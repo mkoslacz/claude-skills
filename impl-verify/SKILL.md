@@ -230,3 +230,10 @@ To generate a fix plan from these findings, run:
 - **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
 - **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
 - **The verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
+
+## NEXT STEP
+
+Suggest based on the completion score:
+- **100% complete, no findings:** `/redo-code-review` in a **new session** to confirm overall improvement, then `/session-wrap-up` to close the iteration.
+- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report.md` in a **new session** to generate fix cards from the findings, then `/start-impl` to execute them.
+- **Requires significant work:** same as above, but flag to the user that another full iteration is needed.

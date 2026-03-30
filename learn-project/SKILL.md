@@ -150,3 +150,7 @@ Show the user what was done:
 - **Don't lie.** If there are no tests — say there are no tests. If the architecture is spaghetti — describe what is, not what should be.
 - **Preserve existing CLAUDE.md.** If someone already wrote notes — integrate, don't overwrite.
 - **Under ~200 lines.** CLAUDE.md is a reference card, not a book. If you need more — link to docs/.
+
+## NEXT STEP
+
+Suggest to the user: `/extended-code-review` or `/product-review` in a **new session** — the review will benefit from a fresh context window reading the code with zero assumptions.

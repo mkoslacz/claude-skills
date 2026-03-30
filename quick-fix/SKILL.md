@@ -110,3 +110,10 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 - **Be actionable.** Every finding must say exactly what to fix and where.
 - **Don't nitpick.** Style preferences that aren't in the project's linter config are not findings.
 - **No file output.** Print to chat only — this is ephemeral feedback, not an audit record.
+
+## NEXT STEP
+
+Suggest based on findings:
+- **Looks good:** commit and carry on — **this session**.
+- **Minor issues:** fix them now and re-run `/quick-fix` — **this session**.
+- **Systemic problems found:** consider `/extended-code-review` in a **new session** for a full audit.

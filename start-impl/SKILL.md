@@ -239,3 +239,7 @@ Implementation complete: X/Y cards done
   Report: docs/impl-guides/{name}-impl-report.md
   Next: /impl-verify to check compliance
 ```
+
+## NEXT STEP
+
+Suggest to the user: `/impl-verify` in a **new session** to verify DoD compliance with fresh eyes. If the implementation was large, also suggest `/redo-code-review` after verification to measure progress against the original audit.

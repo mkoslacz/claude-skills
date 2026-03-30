@@ -103,3 +103,7 @@ Things that are not urgent now but will hurt in 3-6 months.
 - **Pragmatism** — a 20-line util doesn't need a Strategy pattern. Match requirements to project size.
 - **Don't repeat** — same problem in 10 places? Mention once with a list of locations.
 - **Acknowledge good things** — a review is not a list of complaints.
+
+## NEXT STEP
+
+Suggest to the user: `/impl-guide docs/audits/code-review-report-v{N}.md` in a **new session** to turn findings into actionable implementation cards. The user should review the report first and decide which findings to act on.

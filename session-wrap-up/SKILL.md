@@ -172,3 +172,11 @@ The test: if you remove a line and a new session would work exactly the same, th
 - **No existing CLAUDE.md**: Run the First Run discovery process above.
 - **Very short session (<15 min)**: Just update Current State, Known Issues, and Project Intelligence.
 - **Merge conflicts on push**: Help resolve. Never force-push.
+
+## NEXT STEP
+
+This is the end of a session — no next skill. Remind the user what to start with in the **next session** based on project state:
+- Active task handoff exists → pick up where you left off
+- Implementation in progress → `/start-impl` or `/impl-verify`
+- Iteration complete → `/redo-code-review` to measure progress
+- No active work → `/extended-code-review` or `/product-review` for the next improvement cycle

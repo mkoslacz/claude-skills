@@ -233,6 +233,10 @@ Show the user:
 ══════════════════════════════════════════
 ```
 
+## NEXT STEP
+
+Suggest to the user: **start building the first feature** in this session. Then `/extended-code-review` (new session) after the first milestone, `/session-wrap-up` (this session) when done for the day.
+
 ---
 
 ## WHAT NOT TO DO

@@ -148,3 +148,9 @@ What does not hurt now but will in 3-6 months.
 - **Acknowledge progress** — if something was fixed, highlight it. Motivation matters.
 - **Do not inflate** — file deleted != "fix". It's "removed with code."
 - **Stable IDs** — match findings by location and description, not by number (numbers shift).
+
+## NEXT STEP
+
+Suggest based on the overall trend:
+- **Improving / few findings left:** `/impl-guide` in a **new session** to mop up remaining issues, or `/session-wrap-up` in **this session** if the iteration is done.
+- **Degrading / many new findings:** `/impl-guide` in a **new session** for the next implementation round.

@@ -213,3 +213,7 @@ What will hurt if the project grows without these changes.
 - **Don't propose rewrites.** Propose extensions, not revolutions.
 - **Appreciate what exists.** Start with what works well, then move to gaps.
 - **Be specific about what "partial" means.** Don't just say "partially implemented" — say what's missing and what exists.
+
+## NEXT STEP
+
+Suggest to the user: `/impl-guide docs/audits/product-review-report-v{N}.md` in a **new session** to turn proposals into implementation cards. The user should review the report first and pick which proposals to pursue.

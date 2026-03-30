@@ -172,3 +172,7 @@ After ALL cards are done, save as `docs/impl-guides/{name}-impl-report.md`:
 - **Workstreams must be TRULY independent.** Same file = same workstream. Merge conflicts between agents are a disaster.
 - **Estimate complexity, not time.** S/M/L/XL.
 - **DoD must be verifiable.** "Code is cleaner" is not a DoD. "All endpoints return consistent error format" is.
+
+## NEXT STEP
+
+Suggest to the user: `/start-impl` in a **new session** to execute the guide. Fresh context = agent reads the code without assumptions from the planning phase. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
