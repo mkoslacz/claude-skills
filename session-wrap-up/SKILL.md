@@ -29,7 +29,7 @@ Get the code safe first.
 
 ## Phase 2: Update CLAUDE.md
 
-This is where the real value is. Everything you learned this session needs to end up in CLAUDE.md — not as an append, but woven into the existing content.
+**This phase UPDATES the existing CLAUDE.md — it does not recreate it from scratch.** Preserve the existing structure and weave new knowledge into existing content. If no CLAUDE.md exists, run the First Run discovery process (see below) to create one.
 
 ### How to Extract What Matters
 
@@ -47,9 +47,9 @@ If yes to any — it goes into CLAUDE.md.
 
 ### What to Update
 
-Open the existing CLAUDE.md (or create one from `references/memory-schema.md` if none exists). Update these sections — create them if they don't exist, skip any that genuinely didn't change:
+Open the existing CLAUDE.md. Update these sections — create them if they don't exist, skip any that genuinely didn't change. The canonical section structure is:
 
-**Project Overview** — Only touch if the project's scope or direction shifted this session.
+**Overview** — Only touch if the project's scope or direction shifted this session.
 
 **Tech Stack** — Add/update if dependencies changed. Include a word about *why* each non-obvious dependency exists.
 
@@ -57,7 +57,11 @@ Open the existing CLAUDE.md (or create one from `references/memory-schema.md` if
 
 **Architecture** — Reflect architectural changes. For complex architecture, keep details in `docs/architecture.md` and link from here.
 
-**Key Conventions** — Add conventions established this session. Remove abandoned ones. This includes coding patterns, naming rules, git workflow, how the user prefers to work (commit style, testing frequency, etc.).
+**Key Conventions** — Add conventions established this session. Remove abandoned ones. This includes coding patterns, naming rules, git workflow, how the user prefers to work (commit style, testing frequency, etc.). Sub-sections: Naming, Error Handling, Testing, Code Style.
+
+**When Writing New Code** — Update checklists if new patterns or requirements emerged. Sub-sections: Before implementing, During implementation, After implementing.
+
+**Module Template** — Update if the module pattern changed or a new one was established.
 
 **Current State** — Rewrite to reflect NOW:
 ```
@@ -66,7 +70,7 @@ Tests: 47 passing, 2 failing (test_payment_webhook — Stripe mock outdated)
 Stashes: 1 — "WIP: experimental caching approach"
 ```
 
-**Active Task Handoff** — Only if the session ends with work in progress. This isn't "Next Steps" (planned future work). This is "I was literally in the middle of this":
+Include **Active Task Handoff** here if the session ends with work in progress. This isn't "Next Steps" (planned future work). This is "I was literally in the middle of this":
 ```
 What I was doing: Implementing rate limiting for API routes
 Where I stopped: Middleware works for GET. POST routes bypass it due to router ordering.
@@ -74,22 +78,18 @@ The problem: Rate limit middleware needs to run before body parser for POST, but
 Next concrete step: Split into two middlewares — one pre-body-parser for GET, one post for POST with different limits.
 Files: src/middleware/rateLimit.ts, src/api/index.ts (lines 45-80)
 ```
-Remove this section once the task is picked up and completed in a future session.
+Remove the handoff once the task is picked up and completed in a future session.
 
 **Known Issues & Tech Debt** — Remove resolved items. Add new ones with impact (high/medium/low).
 
-**Next Steps** — Reprioritize. Put handoff tasks first. Be specific: "implement X in file Y" not "work on feature Z".
-
-**Project Intelligence** — This is the crown jewel. This section captures knowledge that makes the difference between a new session fumbling around and one that works like a veteran. Categories:
+**Project Intelligence** — This is the crown jewel. This section captures knowledge that makes the difference between a new session fumbling around and one that works like a veteran. Use whichever of these sub-categories are relevant, skip empty ones:
 
 - **Critical Paths** — "If you touch X, you'll break Y because Z." Include file paths.
 - **Gotchas** — Things that surprised you. "The ORM doesn't support nested writes — use raw SQL for order+items creation."
-- **Debugging Playbook** — Symptom → cause → fix. Grows with every debugging session.
+- **Debugging Playbook** — Symptom -> cause -> fix. Grows with every debugging session.
 - **Third-Party Quirks** — "Stripe returns 200 even on failed charges — check the `status` field."
 - **Things That Look Wrong But Aren't** — Prevents future sessions from "fixing" intentional code. "The duplicate query in user-loader warms the connection pool — removing it causes cold-start timeouts."
 - **Tool & Workflow Notes** — "Always run `npm run generate` after changing .graphql files."
-
-Use whichever categories are relevant. Skip empty ones. Don't use categories just for the sake of it.
 
 **Environment & Setup** — Update if env vars, setup steps, or tooling changed.
 
@@ -133,11 +133,11 @@ git status  # should be clean
 Print a brief summary:
 ```
 Session wrap-up complete:
-  ✓ N commits pushed
-  ✓ CLAUDE.md updated: [which sections]
-  ✓ Allowlist: [N new patterns / no changes]
-  ✓ Task handoff: [yes — brief description / none]
-  ✓ Working tree clean
+  N commits pushed
+  CLAUDE.md updated: [which sections]
+  Allowlist: [N new patterns / no changes]
+  Task handoff: [yes — brief description / none]
+  Working tree clean
 ```
 
 ## First Run: Project Discovery
@@ -170,5 +170,5 @@ The test: if you remove a line and a new session would work exactly the same, th
 
 - **Nothing to commit**: Still update CLAUDE.md — exploration sessions produce learnings.
 - **No existing CLAUDE.md**: Run the First Run discovery process above.
-- **Very short session (<15 min)**: Just update Current State, Known Issues, and Next Steps.
+- **Very short session (<15 min)**: Just update Current State, Known Issues, and Project Intelligence.
 - **Merge conflicts on push**: Help resolve. Never force-push.
