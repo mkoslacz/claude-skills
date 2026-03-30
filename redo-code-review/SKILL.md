@@ -33,7 +33,7 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 2: Perform a full audit
 
-Run a full audit following the IDENTICAL template as `/extended-code-review` — all 25 areas. Do not skip, do not shorten. This must be a full-fledged audit, not a diff.
+Run a full audit following the IDENTICAL template as `/extended-code-review` — all 22 areas. Do not skip, do not shorten. This must be a full-fledged audit, not a diff.
 
 ### Step 3: Compare with the previous audit
 
