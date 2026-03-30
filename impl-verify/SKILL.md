@@ -1,0 +1,232 @@
+---
+name: impl-verify
+description: >
+  Verifies implementation against the plan (impl-guide), code review, and product
+  review. Checks whether EVERY card was implemented according to its DoD, tests,
+  layers, and endpoints. Also performs a holistic consistency audit. Output is
+  findings that can be passed to /impl-guide as input for the next iteration.
+  Invoke when the user says: "impl verify", "check implementation", "verify",
+  "is everything implemented", "verify the plan", "check implementation",
+  "is the plan done", "implementation audit", "implementation check".
+  Argument: path to impl-guide OR automatic detection of the latest one.
+---
+
+# Implementation Verification
+
+Verify whether the implementation matches the plan. Check EVERY card from the impl-guide, then perform a holistic consistency audit of the whole.
+
+## CRITICAL REQUIREMENT
+
+**Read the CODE, don't rely on session memory.** Changes may have occurred between generating the guide and verification. Analyze the current state of the repository.
+
+## INPUT
+
+This skill accepts an optional argument — the path to the impl-guide:
+- `docs/impl-guides/code-review-report-v3-impl-guide.md`
+- If no argument — find the latest `*-impl-guide.md` file in `docs/impl-guides/`
+- If no guide exists at all — inform the user and suggest `/impl-guide`
+
+Additionally, automatically load related source reports:
+- If the guide was created from a code review — load the latest `docs/audits/code-review-report-v*.md`
+- If the guide was created from a product review — load the latest `docs/audits/product-review-report-v*.md`
+- If both exist — load both
+
+## PROCEDURE
+
+### Step 1: Gather materials
+
+1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
+2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
+3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
+
+### Step 2: Per-card verification
+
+For EVERY IMPL-{N} card from the guide, perform verification:
+
+#### 2a. Implementation status
+- ✅ **Implemented** — code exists, satisfies DoD
+- ⚠️ **Partially** — code exists, but doesn't meet all DoD criteria
+- ❌ **Not implemented** — no code or implementation doesn't match the card
+- 🔀 **Implemented differently** — solution differs from the card, but the goal is achieved (evaluate whether this is acceptable)
+- 🗑️ **No longer needed** — the finding from the source report is no longer relevant (e.g. code was removed)
+
+#### 2b. DoD checklist
+For each point in the Definition of Done:
+- [x] met — point to where in the code
+- [ ] not met — describe what's missing
+
+#### 2c. Tests
+- Do the tests from the "Test scenarios" section exist
+- Do they cover unit / integration / e2e as specified in the card
+- Do the tests PASS (run if possible: `npm test`, `pytest`, etc.)
+- Are the edge cases from the card covered by tests
+
+#### 2d. Layer and architecture
+- Did the changes land in the correct directories/modules (per "Scope of changes" in the card)
+- Does the new code respect project patterns
+- Are there no abstraction leaks (business logic in controllers, I/O in domain, etc.)
+
+#### 2e. Endpoints and contracts (if applicable)
+- Do the new/changed endpoints exist
+- Is the request/response format consistent with the contract
+- Is input validation in place
+- Are error responses consistent with the rest of the API
+
+### Step 3: Holistic consistency audit
+
+After verifying individual cards — evaluate the WHOLE:
+
+#### 3a. Consistency across cards
+- Do cards from different workstreams conflict with each other
+- Is shared code (utils, types, middleware) consistent
+- Is there duplication introduced by different cards
+
+#### 3b. Regressions
+- Do existing tests still pass
+- Did the changes break existing features
+- Does the build compile without errors/warnings
+
+#### 3c. Missed aspects
+Check whether the implementation missed aspects from SOURCE REPORTS that may not have made it into the guide:
+- Findings from the code review with low severity that were skipped in the guide — do they still exist
+- Proposals from the product review that were not implemented — was this intentional
+- New problems introduced BY the implementation (new code, new bugs)
+
+#### 3d. Implementation cleanliness
+- Were any debug/WIP commits left in
+- Is there commented-out code "for later"
+- Do TODOs in the code have context and a ticket reference
+- Was documentation (README, API docs) updated
+- Are migrations (if any) reversible
+
+#### 3e. Security & performance of new code
+Quick check of new code specifically:
+- Are new inputs validated
+- Do new endpoints have auth/authz
+- Are there N+1 queries, unbounded queries, missing indexes
+- Do new loops/retries have limits
+
+---
+
+## REPORT FORMAT
+
+Save as `docs/impl-guides/{guide-name}-verify-report.md` and display in chat.
+
+```markdown
+# Implementation Verification Report
+
+## Verification moment
+- **Date:** YYYY-MM-DD HH:MM:SS
+- **Branch:** {branch}
+- **Commit:** {SHA} — {message}
+- **Impl guide:** {path to guide}
+- **Source reports:** {paths}
+- **Reviewer:** Claude (impl-verify skill)
+
+## Dashboard
+
+| Metric | Value |
+|--------|-------|
+| Total cards | N |
+| ✅ Implemented | N (X%) |
+| ⚠️ Partial | N (X%) |
+| ❌ Not implemented | N (X%) |
+| 🔀 Differently than plan | N |
+| 🗑️ No longer needed | N |
+| Total DoD points | N |
+| DoD points met | N (X%) |
+| Tests required | N |
+| Tests existing | N (X%) |
+| Tests passing | N / N |
+| New findings (holistic audit) | N |
+
+## Completion score: {X}%
+
+Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 100
+
+---
+
+## Per-card verification
+
+### IMPL-1: {title} — ✅/⚠️/❌/🔀/🗑️
+
+**Status:** {one-sentence description}
+
+**DoD checklist:**
+- [x] Criterion 1 — `src/foo.ts:42`
+- [ ] Criterion 2 — **MISSING**: description of what's absent
+- [x] Criterion 3 — `tests/foo.test.ts`
+
+**Tests:**
+- Unit: ✅ 3/3 exist, passing
+- Integration: ⚠️ 1/2 — missing test for error path
+- E2E: N/A (not required by card)
+
+**Edge cases:**
+- ✅ Empty input — handled in `src/foo.ts:55`
+- ❌ Concurrent access — not handled
+
+**Architecture:** ✅ Changes in the correct layer
+
+**Notes:** [optional — anything worth knowing]
+
+---
+
+[...repeat for every card...]
+
+---
+
+## Holistic audit
+
+### Consistency across cards — ✅/⚠️/❌
+[findings...]
+
+### Regressions — ✅/⚠️/❌
+[test results, build status]
+
+### Missed aspects — ✅/⚠️/❌
+[findings from source reports that were not addressed]
+
+### Implementation cleanliness — ✅/⚠️/❌
+[debug code, TODOs, documentation]
+
+### Security & performance of new code — ✅/⚠️/❌
+[findings...]
+
+---
+
+## Findings (sorted by severity)
+
+Findings ready to be passed to `/impl-guide` as input for the next iteration.
+
+| # | Type | Severity | Source | Location | Problem | Recommendation |
+|---|------|----------|--------|----------|---------|----------------|
+| 1 | DoD gap | ❌ crit. | IMPL-3 | src/api/users.ts | Missing input validation | Add schema validation |
+| 2 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test | Add test for 4xx |
+| 3 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails | Fix auth middleware |
+| 4 | New problem | ⚠️ med. | holistic | src/api/orders.ts | N+1 query in new endpoint | Eager load relations |
+| 5 | Skipped finding | 💡 low | CR#12 | src/utils.ts | Dead code from code review | Remove unused functions |
+
+## Recommendation
+
+[One of:]
+- ✅ **Implementation complete** — all cards implemented, no critical findings. Iteration can be closed.
+- ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
+- ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
+
+## Next step
+
+To generate a fix plan from these findings, run:
+`/impl-guide docs/impl-guides/{name}-verify-report.md`
+```
+
+---
+
+## GUIDELINES
+
+- **Verify the CODE, not declarations.** Don't trust comments like "TODO: done" — check whether the implementation actually exists.
+- **Run the tests** — if the project has a test runner, run it. `npm test`, `pytest`, `go test ./...`, `cargo test`. Real results > guesses.
+- **Be fair with "differently than plan"** — if the dev/agent chose a better solution than the card suggested, that's OK. Evaluate WHETHER the goal is achieved, not WHETHER the instruction was followed literally.
+- **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
+- **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
+- **The verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
