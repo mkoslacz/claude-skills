@@ -1,0 +1,114 @@
+# CLAUDE.md Template
+
+Canonical template shared by kickstart, learn-project, and session-wrap-up.
+For existing files, update in place — don't paste this template over existing content.
+
+**Target: ~200 lines.** Be concrete (paths, names, commands), not abstract.
+
+```markdown
+# {Project Name}
+
+## Overview
+[2-3 sentences: what it is, who it's for, what problem it solves]
+
+## Tech Stack
+- Language: {lang} {version}
+- Framework: {framework} {version}
+- DB: {if applicable}
+- Key deps: {3-5 most important, with a word on WHY for non-obvious ones}
+
+## Project Structure
+[directory tree with layer descriptions — max 20 lines]
+
+## Architecture
+[Pattern description: data flow, layers, key abstractions — max 15 lines]
+[For complex architecture, keep details in docs/architecture.md and link here]
+
+## Key Conventions
+
+### Naming
+- Files: {convention}
+- Functions/variables: {convention}
+- Classes/types: {convention}
+- Tests: {convention}
+
+### Error Handling
+[How the project handles errors — describe existing pattern, not aspirational]
+
+### Testing
+- Framework: {framework}
+- Run: `{command}`
+- Unit: {where, conventions}
+- Integration: {where, conventions}
+- E2E: {where, conventions, if they exist}
+
+### Code Style
+- Linter: {tool} — config: {path}
+- Formatter: {tool}
+- Run: `{command}`
+
+## When Writing New Code
+
+### Before implementing
+- [ ] Read existing code in the module you're modifying
+- [ ] Identify existing patterns — mimic them, don't invent new ones
+
+### During implementation
+- [ ] Guard clauses at function start — fail early
+- [ ] Validate inputs at module boundaries
+- [ ] Every error path: catch, log with context, propagate or handle
+- [ ] Functions: one thing, ~30 lines max, max 3 params
+- [ ] Nesting max 2-3 levels — extract or early return
+- [ ] Loops/retry: explicit iteration limit and timeout
+- [ ] Async operations: timeout, error handling, cleanup
+- [ ] No magic values — named constants
+- [ ] Names reveal intent — not `data`, `item`, `temp`
+
+### After implementing
+- [ ] Tests: unit for logic, integration for interactions, edge cases
+- [ ] Test names describe scenarios: `should_return_404_when_user_not_found`
+- [ ] Run `{test command}` — must pass
+- [ ] Run `{lint command}` — zero warnings
+- [ ] No dead code, console.log, debug artifacts
+
+## Module Template
+[If project has a repeating module pattern — describe it with a concrete example.
+E.g., "When creating a new module, follow src/modules/health/:
+1. controller — routing, input validation, delegation
+2. service — business logic, no direct I/O
+3. types — interfaces, schemas
+4. test — unit + integration"]
+
+## Current State
+- Branch: {current branch}
+- Last session: {date}
+- Active work: {what's in progress}
+
+## Active Task Handoff
+[Only present when previous session ended mid-task. Remove once completed.]
+What I was doing: [task]
+Where I stopped: [exact point]
+The problem: [what's blocking]
+Next step: [specific action]
+Files: [paths]
+
+## Known Issues & Tech Debt
+[max 10 items, with impact: high/med/low]
+
+## Project Intelligence
+[Gotchas, non-obvious behaviors, quirks, intentional patterns that look wrong but aren't.
+Sub-sections as needed: Critical Paths, Gotchas, Debugging Playbook,
+Third-Party Quirks, Things That Look Wrong But Aren't, Tool & Workflow Notes]
+
+## Environment & Setup
+[How to get from clone to running — commands, env vars, prerequisites]
+```
+
+## Principles
+
+1. **Write for zero context.** Name things explicitly. Not "the bug" — "the race condition in processPayment."
+2. **Explain why, not just what.** "Redis for caching" -> "Redis for caching because DB autocomplete was ~200ms."
+3. **NOW, not history.** Snapshot of the present. Remove anything no longer true.
+4. **Concrete over abstract.** File paths, function names, line numbers.
+5. **Prune.** If done, resolved, or outdated — remove. Stale info actively misleads.
+6. **Update, don't append.** Rewrite sections. CLAUDE.md should stay the same size or shrink.

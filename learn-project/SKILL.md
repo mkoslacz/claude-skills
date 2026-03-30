@@ -107,97 +107,9 @@ Identify EXISTING patterns based on code:
 
 Generate CLAUDE.md in the project root. If it exists — update it, don't blindly overwrite.
 
-**CLAUDE.md must be under ~200 lines.** Write concisely. Use specifics (paths, names, commands), not abstractions.
+**Read the template from `references/claude-md-template.md` in the skill directory.** Use it as the structure, filled with REAL content from what you discovered in Phase 1.
 
-#### CLAUDE.md Template:
-
-```markdown
-# {Project Name}
-
-## Overview
-[2-3 sentences: what it is, who it's for, what problem it solves]
-
-## Tech Stack
-- Language: {lang} {version}
-- Framework: {framework} {version}
-- DB: {if applicable}
-- Key deps: {3-5 most important}
-
-## Project Structure
-[directory tree with layer descriptions — max 20 lines]
-
-## Architecture
-[Pattern description: data flow, layers, key abstractions — max 15 lines]
-
-## Key Conventions
-
-### Naming
-- Files: {convention}
-- Functions/variables: {convention}
-- Classes/types: {convention}
-- Tests: {convention}
-
-### Error Handling
-[How the project handles errors — describe existing pattern]
-
-### Testing
-- Framework: {framework}
-- Run: `{command}`
-- Unit: {where, conventions}
-- Integration: {where, conventions}
-- E2E: {where, conventions, if they exist}
-
-### Code Style
-- Linter: {tool} — config: {path}
-- Formatter: {tool}
-- Run: `{command}`
-
-## When Writing New Code
-
-### Before implementing
-- [ ] Read existing code in the module you're modifying
-- [ ] Identify existing patterns — mimic them, don't invent new ones
-
-### During implementation
-- [ ] Guard clauses at function start — fail early
-- [ ] Validate inputs at module boundaries
-- [ ] Every error path: catch, log with context, propagate or handle
-- [ ] Functions: one thing, ~30 lines max, max 3 params
-- [ ] Nesting max 2-3 levels — extract or early return
-- [ ] Loops/retry: explicit iteration limit and timeout
-- [ ] Async operations: timeout, error handling, cleanup
-- [ ] No magic values — named constants
-- [ ] Names reveal intent — not `data`, `item`, `temp`
-
-### After implementing
-- [ ] Tests: unit for logic, integration for interactions, edge cases
-- [ ] Test names describe scenarios: `should_return_404_when_user_not_found`
-- [ ] Run `{test command}` — must pass
-- [ ] Run `{lint command}` — zero warnings
-- [ ] No dead code, console.log, debug artifacts
-
-## Module Template
-[If project has a repeating module pattern — describe it here. E.g.:
-"When creating a new module, follow `src/modules/health/`:
-1. controller — routing, input validation, delegation
-2. service — business logic, no direct I/O
-3. types — interfaces, schemas
-4. test — unit + integration"]
-
-## Current State
-- Branch: {current branch}
-- Last session: {date}
-- Active work: {what's in progress}
-
-## Known Issues & Tech Debt
-[max 10 items]
-
-## Project Intelligence
-[Gotchas, non-obvious behaviors, quirks, intentional patterns that look wrong but aren't]
-
-## Environment & Setup
-[How to get from clone to running — commands, env vars, prerequisites]
-```
+**CLAUDE.md must be under ~200 lines.** Write concisely. Use specifics (paths, names, commands), not abstractions. Every section must contain actual values from this project — no placeholder brackets.
 
 ### Phase 3: Configure docs/
 

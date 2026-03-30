@@ -140,17 +140,17 @@ Session wrap-up complete:
   Working tree clean
 ```
 
-## First Run: Project Discovery
+## First Run: No Existing CLAUDE.md
 
-When there's no CLAUDE.md yet (or it's a bare placeholder), don't just fill in the template with placeholders. Do a real discovery of the project:
+When there's no CLAUDE.md yet (or it's a bare placeholder), create one now. You're wrapping up a session — you already have context from the work you just did. Combine that with a quick scan:
 
-1. Read `README.md`, `package.json` / `requirements.txt` / `Cargo.toml` / `go.mod` (whatever exists) to understand the stack.
-2. Run `find . -type f -name '*.ts' -o -name '*.py' -o -name '*.go' -o -name '*.rs' | head -50` (adapt to language) and `ls -la src/` (or equivalent) to understand the structure.
-3. Read 2-3 key files — the main entry point, the router/app setup, the most central module.
-4. Run the test suite if it exists.
-5. Check `.env.example` or similar for required config.
+1. Read README, package manifest (package.json / pyproject.toml / etc.), main entry point.
+2. Run `ls` on key directories to understand structure.
+3. Use what you already know from the session — decisions made, patterns observed, what surprised you.
 
-Then write CLAUDE.md with real content from what you found — actual file paths, actual patterns you observed, actual architecture. A first-run CLAUDE.md that says "Tech Stack: [e.g., TypeScript 5.x]" with placeholder brackets is worthless. One that says "Tech Stack: TypeScript 5.4, Next.js 14 App Router, Prisma with PostgreSQL, Vitest for testing" is immediately useful.
+Write CLAUDE.md using the template from `references/claude-md-template.md` in the skill directory, filled with REAL content from what you know and just discovered. No placeholder brackets — every section must have actual values from this project.
+
+This is not a deep discovery (that's `/learn-project`). This is capturing what you know NOW so the next session isn't starting blind.
 
 ## What NOT to Put in CLAUDE.md
 

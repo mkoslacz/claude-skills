@@ -168,101 +168,11 @@ Tailored to the stack — complete from the start.
 
 ### Phase 5: CLAUDE.md
 
-Generate CLAUDE.md using this template, filled with the project you just scaffolded.
+Generate CLAUDE.md using the template from `references/claude-md-template.md` in the skill directory, filled with the project you just scaffolded.
 
-**CLAUDE.md must be under ~200 lines.** Write concisely. Use specifics (paths, names, commands), not abstractions.
+**CLAUDE.md must be under ~200 lines.** The "When Writing New Code" section is CRITICAL — it's the checklist Claude will apply on every change.
 
-The "When Writing New Code" section is CRITICAL — it's the checklist Claude will apply on every change.
-
-```markdown
-# {Project Name}
-
-## Overview
-[2-3 sentences: what it is, who it's for, what problem it solves]
-
-## Tech Stack
-- Language: {lang} {version}
-- Framework: {framework} {version}
-- DB: {if applicable}
-- Key deps: {3-5 most important}
-
-## Project Structure
-[directory tree with layer descriptions — max 20 lines]
-
-## Architecture
-[Pattern description: data flow, layers, key abstractions — max 15 lines]
-
-## Key Conventions
-
-### Naming
-- Files: {convention}
-- Functions/variables: {convention}
-- Classes/types: {convention}
-- Tests: {convention}
-
-### Error Handling
-[How the project handles errors — describe existing pattern]
-
-### Testing
-- Framework: {framework}
-- Run: `{command}`
-- Unit: {where, conventions}
-- Integration: {where, conventions}
-- E2E: {where, conventions, if they exist}
-
-### Code Style
-- Linter: {tool} — config: {path}
-- Formatter: {tool}
-- Run: `{command}`
-
-## When Writing New Code
-
-### Before implementing
-- [ ] Read existing code in the module you're modifying
-- [ ] Identify existing patterns — mimic them, don't invent new ones
-
-### During implementation
-- [ ] Guard clauses at function start — fail early
-- [ ] Validate inputs at module boundaries
-- [ ] Every error path: catch, log with context, propagate or handle
-- [ ] Functions: one thing, ~30 lines max, max 3 params
-- [ ] Nesting max 2-3 levels — extract or early return
-- [ ] Loops/retry: explicit iteration limit and timeout
-- [ ] Async operations: timeout, error handling, cleanup
-- [ ] No magic values — named constants
-- [ ] Names reveal intent — not `data`, `item`, `temp`
-
-### After implementing
-- [ ] Tests: unit for logic, integration for interactions, edge cases
-- [ ] Test names describe scenarios: `should_return_404_when_user_not_found`
-- [ ] Run `{test command}` — must pass
-- [ ] Run `{lint command}` — zero warnings
-- [ ] No dead code, console.log, debug artifacts
-
-## Module Template
-When creating a new module, follow `src/modules/health/`:
-1. `{module}.controller.ts` — routing, input validation, delegation to service
-2. `{module}.service.ts` — business logic, no direct I/O
-3. `{module}.types.ts` — interfaces, types, validation schemas
-4. `{module}.test.ts` — unit tests for service, integration tests for controller
-
-Error handling pattern: guard clause -> validate -> execute -> handle error
-Response pattern: { success: true, data: T } | { success: false, error: AppError }
-
-## Current State
-- Branch: {current branch}
-- Last session: {date}
-- Active work: {what's in progress}
-
-## Known Issues & Tech Debt
-[max 10 items]
-
-## Project Intelligence
-[Gotchas, non-obvious behaviors, quirks, intentional patterns that look wrong but aren't]
-
-## Environment & Setup
-[How to get from clone to running — commands, env vars, prerequisites]
-```
+Adapt the Module Template section to the actual stack (the template shows a generic pattern — replace with what fits this project's conventions).
 
 ### Phase 6: .claude/settings.json
 

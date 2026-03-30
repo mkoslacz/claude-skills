@@ -11,15 +11,15 @@ description: >
 
 # Product Review
 
-Analyze this project from a PRODUCT perspective — not a technical one. Answer the questions: "what should this project do but doesn't yet?" and "what does it do, but incompletely?"
+Analyze this project from a PRODUCT perspective — not a technical one. Answer: "what should this project do but doesn't yet?" and "what does it do, but incompletely?"
 
 ## PREPARATION
 
-1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE of the project, not just the stack.
+1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack.
 2. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
-3. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save the new one as `v(N+1)`.
-4. **Scan all code** — build a mental map: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
-5. **Identify the user** — based on code, README, and project structure determine: who is the target user (dev, end-user, admin, system), how they use the project (CLI, API, UI, library), what their typical workflow looks like.
+3. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
+4. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
+5. **Identify the user** — who is the target user, how they use the project, what their typical workflow looks like.
 
 ---
 
@@ -27,146 +27,104 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer 
 
 ### 1. Current functional scope
 
-Create a full inventory of what the project does today:
-- Feature map — each feature with a short description
-- Completeness status: complete | partial | placeholder/stub
+Full inventory of what the project does today:
+- Feature map with completeness status: complete | partial | placeholder/stub
 - Entry points — how the user accesses each feature
-- Relationships between features — what depends on what
+- Relationships — what depends on what
 
 ### 2. User personas and use cases
 
-Based on code (not guesses) answer:
-- Who is the primary user (role, context, technical knowledge)
-- What problems it solves — list of use cases the code ACTUALLY supports
-- What workflows the user likely follows (sequence of steps)
-- What pain points exist today — what is cumbersome, multi-step, non-obvious
+Based on code (not guesses):
+- Primary user (role, context, technical knowledge)
+- Problems it solves — list of use cases the code ACTUALLY supports
+- Pain points — what is cumbersome, multi-step, non-obvious
 
 ### 3. Gaps in existing features
 
 What is implemented but incomplete:
 - Happy path exists but error states / edge cases are missing
 - No undo/rollback for destructive operations
-- No success confirmation (user does not know if it worked)
-- No input validation at the UX level (not security — that belongs in code review)
+- No success confirmation (user doesn't know if it worked)
 - No feedback during long operations (progress, status)
 - No configurability where the user might want to influence behavior
 
 ### 4. Naturally missing features
 
 Features the user would EXPECT in a project of this type:
-- Standard in this category of tools — what is "table stakes"
-- Logical extensions of existing features (e.g., CSV export exists -> no import)
-- Missing CRUD operations (e.g., create and read exist -> no update/delete)
-- Missing modes of operation (e.g., single mode exists -> no batch mode)
+- Standard in this category ("table stakes")
+- Logical extensions (CSV export exists -> no import)
+- Missing CRUD operations (create+read exists -> no update/delete)
+- Missing modes (single mode exists -> no batch mode)
 
 ### 5. DX / UX improvements
 
-Depending on the project type:
+Adapt to project type:
 
-**If a developer tool (CLI, library, SDK):**
-- Quality of error messages — do they help fix the problem
-- Auto-complete, help text, man pages
-- Scaffolding / init / quickstart commands
-- Debug / verbose mode
-- Dry-run mode for destructive operations
-- Sensible defaults — does "zero config" work for 80% of cases
+**Developer tools (CLI, library, SDK):** Error message quality, auto-complete/help, scaffolding commands, debug/verbose mode, dry-run for destructive ops, sensible defaults for 80% of cases.
 
-**If a UI application:**
-- Onboarding flow — does a new user know what to do
-- Empty states — what is shown when there is no data
-- Loading states, skeleton screens
-- Responsiveness, mobile support
-- Keyboard shortcuts, accessibility basics
+**UI applications:** Onboarding flow, empty states, loading states, responsiveness, keyboard shortcuts, accessibility basics.
 
-**If an API / backend:**
-- API documentation (OpenAPI/Swagger)
-- Convention consistency (endpoint naming, response format)
-- Pagination, filtering, sorting
-- Webhooks / events for integrations
+**API / backend:** API documentation, convention consistency, pagination/filtering/sorting, webhooks for integrations.
 
 ### 6. Integrations and ecosystem
-
-- What the project could naturally integrate with
-- Is there a plugin/extension system — and should there be
-- Webhooks, callbacks, events — can external systems react to events
-- Import/export — can data be moved to/from the project
-- Public API — does it exist, should it
+- Natural integration points
+- Plugin/extension system — needed?
+- Import/export capabilities
+- Scriptability / CI integration
 
 ### 7. Observability from the user perspective
 
-Not technical observability (that belongs in code review), but:
-- Does the user know what is happening — statuses, progress, logs
-- Does the user know what HAPPENED — operation history, audit log
-- Does the user know what WENT WRONG — error messages, troubleshooting
-- Can the user check the system state — health, dashboard, stats
+Not technical observability — user-facing:
+- Does the user know what IS happening (statuses, progress)
+- Does the user know what HAPPENED (history, audit log)
+- Does the user know what WENT WRONG (errors, troubleshooting)
 
 ### 8. Configurability
-
-- Can the user customize behavior without changing code
-- Is there too much configuration (overwhelming) or too little (rigid)
-- Config files, env vars, CLI flags, UI settings — are they consistent
-- Are defaults sensible for 80% of cases
-- Does missing config produce a clear message (not a crash)
+- Can the user customize without changing code
+- Too much config (overwhelming) vs too little (rigid)
+- Sensible defaults for 80% of cases
+- Missing config produces clear message (not crash)
 
 ### 9. Documentation and onboarding
-
-- Can a new user get started in <5 minutes
-- README — does it contain a quickstart, not just a description
-- Examples — do they exist, do they work, do they cover main use cases
-- Troubleshooting — are common problems documented
-- Changelog — does the user know what changed
+- Can a new user start in <5 minutes
+- Quickstart in README (not just description)
+- Working examples covering main use cases
+- Troubleshooting for common problems
 
 ### 10. Product scalability
+- Can features be added without rewriting
+- Clear pattern for "how to add a new feature"
+- Risk of spaghetti-monolith
 
-- Does the architecture allow adding features without rewriting
-- Is there a clear pattern for "how to add a new feature"
-- Is the project on a path toward spaghetti-monolith
-- Can modules be extracted if the project grows
+### 11. Competitive landscape (if applicable)
+> For products competing in a market. Internal tools, libraries, scripts — mark N/A.
 
-### 11. Competitive landscape
+Infer from code: what's standard in this category, what's missing for "production ready", what's the USP.
 
-> If applicable — primarily relevant for products/apps competing in a market. For internal tools, libraries, or CLI utilities, mark as N/A.
+### 12. Retention and stickiness (if applicable)
+> For user-facing applications. Libraries, CLI tools, scripts — mark N/A.
 
-Does not require external research — infer from the code:
-- What problems this project solves, and what is standard in this category
-- What is missing for it to be "production ready"
-- What makes it stand out (USP) — and whether that is sufficiently exposed
-- Where it is "good enough" and where it falls below expectations
-
-### 12. Retention and stickiness
-
-> If applicable — primarily relevant for user-facing applications. For libraries, CLI tools, or scripts, mark as N/A.
-
-What makes the user COME BACK:
-- Does the project build value over time (data, configuration, history, personalization)
-- Is there lock-in (positive — the user WANTS to stay, not has to)
-- Export/import — can the user take their data (lack = red flag)
-- Customization — does the project adapt to the user
+Does the project build value over time (data, config, history)? Can the user export data? Does it adapt to the user?
 
 ### 13. Failure modes from the user perspective
-
-Not technical (that belongs in code review), but from UX:
-- What happens when something fails — does the user know what went wrong
-- Can the user fix it themselves (self-service recovery)
-- Does the user lose data on failure
-- Is there undo / rollback for destructive actions
-- Do error messages say WHAT TO DO, not just WHAT HAPPENED
+- What happens on failure — does the user know what went wrong
+- Self-service recovery — can the user fix it themselves
+- Data loss risk on failure
+- Error messages say WHAT TO DO, not just WHAT HAPPENED
 
 ### 14. Automation and workflow
-
 - Can repetitive tasks be automated
-- Batch operations — can multiple items be processed at once
-- Templates / presets — can configuration be saved and reused
-- Scheduling — can operations be planned for later
-- Scriptability — can it integrate with external scripts/CI
+- Batch operations for multiple items
+- Templates / presets for reusable configuration
+- Scheduling, scriptability
 
 ---
 
 ## SAVE PROCEDURE
 
-1. Create the `docs/audits/` directory if it does not exist.
-2. Save the report to `docs/audits/product-review-report-v{N}.md`.
-3. Display the full report to the user in the chat.
+1. Create `docs/audits/` if it does not exist.
+2. Save to `docs/audits/product-review-report-v{N}.md`.
+3. Display the full report to the user.
 4. Provide the path to the saved file.
 
 ---
@@ -201,8 +159,6 @@ Not technical (that belongs in code review), but from UX:
 | 1 | ...     | high   | low    | P0 — quick win | ... | ... |
 | 2 | ...     | high   | high   | P1 — strategic | ... | ... |
 | 3 | ...     | medium | low    | P1 — easy win  | ... | ... |
-| 4 | ...     | medium | medium | P2 — planned   | ... | ... |
-| 5 | ...     | low    | low    | P3 — nice to have | ... | ... |
 
 Impact: high (core value) | medium (quality of life) | low (polish)
 Effort: high (>1 week) | medium (1-3 days) | low (<1 day)
@@ -220,14 +176,11 @@ Effort: high (>1 week) | medium (1-3 days) | low (<1 day)
 
 ### Phase 1: Now (quick wins, <1 day each)
 - [ ] ...
-- [ ] ...
 
 ### Phase 2: Next (medium effort, 1-3 days each)
 - [ ] ...
-- [ ] ...
 
 ### Phase 3: Planned (large changes, >1 week)
-- [ ] ...
 - [ ] ...
 
 ## Product risks
@@ -253,9 +206,10 @@ What will hurt if the project grows without these changes.
 
 ## GUIDELINES
 
-- **Think like a product manager, not a developer.** Do not propose refactoring — propose value for the user.
-- **Base everything on code, not imagination.** Every proposal must stem from what you see in the project.
-- **Impact > novelty.** Do not propose features because they are cool — propose them because they solve a real problem.
+- **Think like a product manager, not a developer.** Don't propose refactoring — propose user value.
+- **Base everything on code, not imagination.** Every proposal must stem from what you see.
+- **Impact > novelty.** Don't propose features because they're cool — propose them because they solve a real problem.
 - **Effort must be realistic.** "Add AI" is not a quick win.
-- **Do not propose rewrites.** Propose extensions, not revolutions.
+- **Don't propose rewrites.** Propose extensions, not revolutions.
 - **Appreciate what exists.** Start with what works well, then move to gaps.
+- **Be specific about what "partial" means.** Don't just say "partially implemented" — say what's missing and what exists.

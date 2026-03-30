@@ -12,16 +12,22 @@ A collection of Claude Code skills forming a review-driven development toolkit. 
 ```
 {skill-name}/
   SKILL.md           # required — skill definition with YAML frontmatter
-  references/        # optional — templates, schemas (only session-wrap-up uses this)
+references/          # shared files referenced by multiple skills
+  claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
+  review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, quick-fix)
+session-wrap-up/
+  references/        # skill-specific references (memory-schema.md)
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
-README.md            # pipeline docs, all 8 skills listed
+README.md            # pipeline docs, all 10 skills listed
 ```
 
 ## Architecture
 Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that Claude Code uses to match slash commands.
 
-Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate.
+Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate. `/quick-fix` runs anytime (reviews current diff only).
+
+Shared content lives in top-level `references/` and is referenced by skills via relative path `references/filename.md`.
 
 ## Key Conventions
 
@@ -34,19 +40,21 @@ Skills form a pipeline: bootstrap → review → plan → implement → verify �
 - YAML frontmatter: `name` + `description` (with trigger phrases)
 - Body: markdown instructions for Claude — procedures, formats, guidelines
 - Language: English (all skills)
-- CLAUDE.md template: canonical template shared across kickstart, learn-project, session-wrap-up (~200 line limit)
+- Shared content in `references/` — skills reference it, don't inline it
 
 ### Writing Skills
 - Be specific: file paths, commands, formats — not vague instructions
 - Include pragmatism notes — don't over-engineer for small projects
 - Output format must be defined (markdown template in code block)
 - Versioned output files: `v{N}` suffix, auto-increment
+- Reference shared files instead of duplicating content
 
 ## When Writing New Code
 
 ### Before implementing
 - [ ] Read existing skills to understand the pattern
 - [ ] Check README.md pipeline diagram for where the skill fits
+- [ ] Check `references/` for content that could be shared
 
 ### During implementation
 - [ ] YAML frontmatter with name + description including trigger phrases
@@ -62,16 +70,17 @@ Skills form a pipeline: bootstrap → review → plan → implement → verify �
 
 ## Current State
 - Branch: main
-- 8 skills: kickstart, learn-project, extended-code-review, redo-code-review, product-review, impl-guide, impl-verify, session-wrap-up
-- All skills in English, unified CLAUDE.md template
+- 10 skills: kickstart, learn-project, extended-code-review, redo-code-review, product-review, quick-fix, impl-guide, start-impl, impl-verify, session-wrap-up
+- All skills in English
+- Shared references: claude-md-template.md, review-areas.md
 
 ## Known Issues & Tech Debt
-- session-wrap-up references `references/memory-schema.md` — only skill with a references/ dir. Could be inlined.
-- redo-code-review says "all 25 areas" in step 2 but extended-code-review now has 22. Needs sync.
+- session-wrap-up has its own `references/memory-schema.md` — could be moved to top-level references/ if other skills need it
 
 ## Project Intelligence
-- **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed (symlinks point to repo files)
+- **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
 - **install.sh is idempotent**: safe to run multiple times, re-links existing skills
 - **uninstall.sh only removes symlinks pointing into this repo**: won't touch manually created skills
 - **Skill trigger matching**: Claude Code matches the `description` field in frontmatter — include all natural phrases a user might say
-- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project creates, session-wrap-up updates, kickstart creates for new projects) — all use the same canonical template with ~200 line limit
+- **Shared references pattern**: skills say "read `references/review-areas.md` from the skill directory" — this works because symlinks point to the repo, so the relative path resolves through the repo structure
+- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project creates, session-wrap-up updates, kickstart creates for new projects) — all reference the same `references/claude-md-template.md`

@@ -17,13 +17,13 @@ Perform a full re-audit of the codebase and compare results with the previous it
 **DO NOT rely on memory from the current session.** The user has made code changes between audits. You must:
 - Read all code from scratch
 - Read the previous audit report from file (not from memory)
-- Evaluate the current state independently
+- Read the review areas checklist from file (not from memory)
 
 ## PROCEDURE
 
 ### Step 1: Find the previous audit
 
-1. Check `docs/audits/` — find the `code-review-report-v*.md` file with the highest version number.
+1. Check `docs/audits/` — find `code-review-report-v*.md` with the highest version number.
 2. Read it in FULL. Extract:
    - Number of findings per severity (critical, medium, low)
    - List of findings with their ID, area, and severity
@@ -31,23 +31,27 @@ Perform a full re-audit of the codebase and compare results with the previous it
    - Audit statistics
 3. If no previous audit exists — inform the user and suggest running `/extended-code-review` instead.
 
-### Step 2: Perform a full audit
+### Step 2: Load the review areas checklist
 
-Run a full audit following the IDENTICAL template as `/extended-code-review` — all 22 areas. Do not skip, do not shorten. This must be a full-fledged audit, not a diff.
+**Read `references/review-areas.md` from the skill directory.** This is the same 22-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 22 areas.
 
-### Step 3: Compare with the previous audit
+### Step 3: Perform a full audit
+
+Run a full audit across all 22 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
+
+### Step 4: Compare with the previous audit
 
 For each finding in the new audit, determine its status:
 - **NEW** — did not exist in the previous audit
 - **PERSISTS** — existed before and still exists (same problem, same location)
-- **WORSENED** — existed before but became more severe (e.g., low -> medium)
+- **WORSENED** — existed before but became more severe
 - **IMPROVED** — existed before but severity decreased
 
 For each finding from the PREVIOUS audit that DISAPPEARED:
 - **FIXED** — the problem was resolved
 - **REMOVED WITH CODE** — the file/function was deleted (does not count as a fix)
 
-### Step 4: Generate the report
+### Step 5: Generate the report
 
 Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
@@ -78,12 +82,7 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
 ### Overall trend
 
-Based on the delta of critical and medium findings, assess the overall direction:
-- **Improving** — critical and medium counts decreased
-- **Stable** — critical and medium counts unchanged (or changes cancel out)
-- **Degrading** — critical and medium counts increased
-
-**Overall trend: {Improving / Stable / Degrading}**
+**{Improving / Stable / Degrading}** — based on critical + medium finding counts.
 
 ### Flow of statuses
 
@@ -104,11 +103,8 @@ Based on the delta of critical and medium findings, assess the overall direction
 | Areas OK                         | X      | Y    | +/-Z  |
 | Areas needing improvement        | X      | Y    | +/-Z  |
 | Areas with problems              | X      | Y    | +/-Z  |
-| Files >500 lines                 | X      | Y    | +/-Z  |
-| Files >1000 lines                | X      | Y    | +/-Z  |
 | Fix rate (fixed/previous total)  | —      | X%   | —     |
 | Regression rate (new/total)      | —      | X%   | —     |
-| Tech debt (estimate)             | X items| Y items | +/-Z |
 
 ---
 
@@ -121,7 +117,6 @@ Based on the delta of critical and medium findings, assess the overall direction
 | # | Area | Severity | Status | Location | Problem | Recommendation |
 |---|------|----------|--------|----------|---------|----------------|
 | 1 | ...  | Critical | New/Persists/Worsened | file:line | ... | ... |
-| 2 | ...  | Medium   | New/Persists | file:line | ... | ... |
 
 ## Fixed since v{N-1}
 
@@ -130,7 +125,7 @@ Based on the delta of critical and medium findings, assess the overall direction
 | #1        | ...  | ... | ...            |
 
 ## Details per area
-[full details as in extended-code-review]
+[full details as in extended-code-review — all 22 areas]
 
 ## Quick wins
 3-5 changes that can be implemented immediately.
@@ -149,7 +144,7 @@ What does not hurt now but will in 3-6 months.
 
 ## GUIDELINES
 
-- **Be honest** — if new code introduced new problems, say so plainly. A delta audit is not meant to praise.
-- **Acknowledge progress** — if something was fixed, highlight it clearly. Motivation matters.
-- **Do not inflate** — if a finding disappeared because the entire file was deleted, that is not a "fix" — it is "removed with code."
-- **Stable IDs** — match findings from the previous audit by location and description, not by number (numbers may shift).
+- **Be honest** — if new code introduced new problems, say so.
+- **Acknowledge progress** — if something was fixed, highlight it. Motivation matters.
+- **Do not inflate** — file deleted != "fix". It's "removed with code."
+- **Stable IDs** — match findings by location and description, not by number (numbers shift).
