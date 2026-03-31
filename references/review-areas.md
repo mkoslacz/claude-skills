@@ -122,8 +122,8 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Type checking works (if typed language)
 - Build passes
 
-**Tier 2 (projects with meaningful business logic — brak = medium finding):**
-- Branch coverage configured with thresholds
+**Tier 2 (projects with meaningful business logic — no measurement at all = high, thresholds not configured = medium):**
+- Branch coverage measured and reported
 - Diff coverage gate on PR or pre-push
 
 **Tier 3 (mature/production projects — brak = low/informational):**
