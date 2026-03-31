@@ -47,51 +47,23 @@ If yes to any — it goes into CLAUDE.md.
 
 ### What to Update
 
-Open the existing CLAUDE.md. Update these sections — create them if they don't exist, skip any that genuinely didn't change. The canonical section structure is:
+Open the existing CLAUDE.md. Read `references/claude-md-template.md` from the skill directory for the canonical section structure. Update each section that changed this session — create missing sections, skip unchanged ones.
 
-**Overview** — Only touch if the project's scope or direction shifted this session.
+**Section-specific guidance** (beyond what the template defines):
 
-**Tech Stack** — Add/update if dependencies changed. Include a word about *why* each non-obvious dependency exists.
+**Session Handoff** — Only present when ending mid-task. This is "I was literally in the middle of this" — not planned future work. Include: what you were doing, where you stopped, the blocking problem, next concrete step, and file paths. Remove once picked up. Do NOT write volatile state (branch, test counts, stashes) — always stale by next session.
 
-**Project Structure** — Update if new directories or significant files were created.
+**Known Issues & Tech Debt** — Actively maintain, not just append:
+- **Remove** resolved items — if you fixed something this session, remove it.
+- **Add** new issues discovered this session with impact (high/medium/low).
+- **Harvest** from reports: check `docs/audits/` and `docs/impl-guides/` for "Known Issues Updates", "Known Issues Additions", or "Technical Debt" sections that suggest additions or removals. Apply them here.
+- Target: max 10 items. If overflowing, move lowest-impact items to `docs/tech-debt.md` backlog.
 
-**Architecture** — Reflect architectural changes. For complex architecture, keep details in `docs/architecture.md` and link from here.
-
-**Key Conventions** — Add conventions established this session. Remove abandoned ones. This includes coding patterns, naming rules, git workflow, how the user prefers to work (commit style, testing frequency, etc.). Sub-sections: Naming, Error Handling, Testing, Code Style.
-
-**When Writing New Code** — Update checklists if new patterns or requirements emerged. Sub-sections: Before implementing, During implementation, After implementing.
-
-**Module Template** — Update if the module pattern changed or a new one was established.
-
-**Current State** — Rewrite to reflect NOW:
-```
-Branch: feature/auth (ahead of main by 12 commits)
-Tests: 47 passing, 2 failing (test_payment_webhook — Stripe mock outdated)
-Stashes: 1 — "WIP: experimental caching approach"
-```
-
-Include **Active Task Handoff** here if the session ends with work in progress. This isn't "Next Steps" (planned future work). This is "I was literally in the middle of this":
-```
-What I was doing: Implementing rate limiting for API routes
-Where I stopped: Middleware works for GET. POST routes bypass it due to router ordering.
-The problem: Rate limit middleware needs to run before body parser for POST, but that breaks file uploads.
-Next concrete step: Split into two middlewares — one pre-body-parser for GET, one post for POST with different limits.
-Files: src/middleware/rateLimit.ts, src/api/index.ts (lines 45-80)
-```
-Remove the handoff once the task is picked up and completed in a future session.
-
-**Known Issues & Tech Debt** — Remove resolved items. Add new ones with impact (high/medium/low).
-
-**Project Intelligence** — This is the crown jewel. This section captures knowledge that makes the difference between a new session fumbling around and one that works like a veteran. Use whichever of these sub-categories are relevant, skip empty ones:
-
-- **Critical Paths** — "If you touch X, you'll break Y because Z." Include file paths.
-- **Gotchas** — Things that surprised you. "The ORM doesn't support nested writes — use raw SQL for order+items creation."
-- **Debugging Playbook** — Symptom -> cause -> fix. Grows with every debugging session.
-- **Third-Party Quirks** — "Stripe returns 200 even on failed charges — check the `status` field."
-- **Things That Look Wrong But Aren't** — Prevents future sessions from "fixing" intentional code. "The duplicate query in user-loader warms the connection pool — removing it causes cold-start timeouts."
-- **Tool & Workflow Notes** — "Always run `npm run generate` after changing .graphql files."
-
-**Environment & Setup** — Update if env vars, setup steps, or tooling changed.
+**Project Intelligence** — The crown jewel. Use the sub-categories from the template as headers. Maintenance rules:
+- Before adding, scan existing entries — update or merge if related.
+- Max ~5 entries per sub-category. Overflow → move details to `docs/architecture.md` or `docs/debugging-playbook.md`, keep a one-line summary + link in PI.
+- Remove entries now obvious from code (fixed gotchas, replaced workarounds).
+- Group related entries — don't let PI become a flat append-only log.
 
 ### Discipline
 
@@ -127,48 +99,32 @@ Project decisions, external tool references, architectural rationale → CLAUDE.
 
 ### What to harvest from this session
 
-Review the conversation and extract memories that are about the **USER**, not the project. For full type definitions, format, and heuristic, see `references/memory-schema.md`.
+Review the conversation and extract memories about the **USER**, not the project. Read `references/memory-schema.md` from the skill directory for full type definitions, file format, and the decision heuristic.
 
-- **`user`** — role, expertise, communication preferences, technical preferences
-- **`feedback`** — corrections ("don't do X"), validations ("yes, exactly like that"), work style preferences
-- **`project`** — personal cross-project context only (e.g., "I also maintain project Y"). **NOT for** project decisions — those go in CLAUDE.md
-- **`reference`** — personal bookmarks only. **NOT for** team-level tools — those go in CLAUDE.md > Tool & Workflow Notes
+Key harvest targets:
+- **`user`** — role, expertise, communication preferences
+- **`feedback`** — corrections, validations, AND anti-patterns (approaches that failed, techniques rejected, paths that wasted time)
+- **`project`/`reference`** — rarely. Only personal cross-project context or personal bookmarks. Project decisions → CLAUDE.md, not memory.
 
 ### How to write memories
 
-For each memory worth saving:
-
+Follow the file format and MEMORY.md index format from `references/memory-schema.md`. For each memory:
 1. Check if a related memory already exists — update rather than duplicate.
-2. Write a memory file with frontmatter:
+2. Write the memory file with frontmatter.
+3. Add a one-line pointer to `MEMORY.md`.
 
-```markdown
----
-name: {short name}
-description: {one-line — used for relevance matching in future sessions}
-type: {user|feedback|project|reference}
----
+### Memory audit
 
-{Content. For feedback/project types, structure as:}
-{Rule or fact.}
-**Why:** {reason the user gave or you inferred}
-**How to apply:** {when/where this matters}
-```
-
-3. Add a one-line pointer to `MEMORY.md` (the index file). Keep entries under 150 chars. If MEMORY.md doesn't exist, create it.
-
-### What NOT to save
-
-- Code patterns, conventions, architecture — that's CLAUDE.md
-- Git history, recent changes — `git log` is authoritative
-- Debugging solutions — the fix is in the code
-- Anything already in CLAUDE.md
-- Ephemeral task details only useful in this session
+Before writing new memories, read ALL existing ones. For each:
+- Is this still true? Does it conflict with what I learned this session? → update or remove.
+- Is it superseded by a newer, more specific memory? → merge and remove the old one.
+- If MEMORY.md has >15 entries → perform a full audit per `references/memory-schema.md` > Memory Lifecycle > Memory audit.
 
 ### Discipline
 
 - **Don't force it.** Some sessions produce zero memories. That's fine — don't manufacture filler.
 - **Update > create.** If a memory exists about the user's role, update it with new context.
-- **Prune stale memories.** If you notice a memory that's no longer true, remove it.
+- **Consolidate > accumulate.** Related memories (e.g., multiple feedback items about testing) → merge into one file.
 - **Short session (<15 min)?** Skip this phase unless the user explicitly gave feedback or preferences.
 
 ## Phase 4: Allowlist & Finalize
@@ -238,7 +194,7 @@ The test: if you remove a line and a new session would work exactly the same, th
 
 - **Nothing to commit**: Still update CLAUDE.md — exploration sessions produce learnings.
 - **No existing CLAUDE.md**: Run the First Run discovery process above.
-- **Very short session (<15 min)**: Just update Current State, Known Issues, and Project Intelligence.
+- **Very short session (<15 min)**: Just update Session Handoff (if WIP), Known Issues, and Project Intelligence.
 - **Merge conflicts on push**: Help resolve. Never force-push.
 
 ## NEXT STEP

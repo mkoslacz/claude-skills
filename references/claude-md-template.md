@@ -87,13 +87,10 @@ E.g., "When creating a new module, follow src/modules/health/:
 3. types — interfaces, schemas
 4. test — unit + integration"]
 
-## Current State
-- Branch: {current branch}
-- Last session: {date}
-- Active work: {what's in progress}
-
-## Active Task Handoff
-[Only present when previous session ended mid-task. Remove once completed.]
+## Session Handoff
+[Only present when previous session ended mid-task. Remove once completed.
+Do NOT write volatile state (branch, test counts, stashes) — always stale by next session.
+A fresh session runs `git status` and test commands to get current state.]
 What I was doing: [task]
 Where I stopped: [exact point]
 The problem: [what's blocking]
@@ -104,9 +101,22 @@ Files: [paths]
 [max 10 items, with impact: high/med/low]
 
 ## Project Intelligence
-[Gotchas, non-obvious behaviors, quirks, intentional patterns that look wrong but aren't.
-Sub-sections as needed: Critical Paths, Gotchas, Debugging Playbook,
-Third-Party Quirks, Things That Look Wrong But Aren't, Tool & Workflow Notes]
+[Non-obvious knowledge a new session needs. Use sub-headers, skip empty ones.
+Max ~5 entries per sub-section. Overflow → move details to docs/ and keep summary + link here.]
+
+### Critical Paths
+[If you touch X, you'll break Y because Z. Include file paths.]
+
+### Gotchas
+[Things that surprised you — non-obvious behaviors, quirks.]
+
+### Things That Look Wrong But Aren't
+[Intentional code that future sessions might "fix" by mistake.]
+
+### Tool & Workflow Notes
+[Commands to run after specific changes, external tool references.]
+
+[Also available when needed: Debugging Playbook (→ docs/debugging-playbook.md if >5 entries), Third-Party Quirks]
 
 ## Environment & Setup
 [How to get from clone to running — commands, env vars, prerequisites]

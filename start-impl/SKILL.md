@@ -188,7 +188,10 @@ Update CLAUDE.md with what this implementation round produced. This is NOT optio
 - **Project Intelligence / Gotchas** — anything non-obvious about the new code
 - **Root causes found** — if multiple cards shared a root cause, document the problem and fix pattern in Project Intelligence > Gotchas (e.g., "No shared validation layer existed — created src/middleware/validate.ts. All endpoint validation goes through it.")
 - **Patterns extracted** — shared mechanisms (3+ occurrence rule) go in Key Conventions so future code uses them instead of reimplementing
-- **Warnings** — 2-occurrence patterns not yet extracted, add to Known Issues & Tech Debt as low priority
+- **Known Issues & Tech Debt** — close the loop:
+  - **Remove** items that were fixed by implemented cards
+  - **Add** 2-occurrence patterns not yet extracted (warnings) as low priority
+  - **Add** failed cards (❌) as new issues if they represent real problems that need future attention
 
 This prevents the next session from bypassing your shared mechanisms and going back to ad-hoc patterns.
 
@@ -230,9 +233,7 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 [Cards that couldn't be implemented — what and why]
 
 ## Suggested Memory Updates
-
-### Implementation Feedback Observed
-[Personal implementation preferences observed — e.g., "prefers single commit per card", "always runs lint before test", "asks to see diff before commit". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
+[Follow `references/suggested-updates-template.md` for format and scope. Focus on implementation preferences and anti-patterns observed.]
 
 [Omit this section if nothing personal was discovered.]
 

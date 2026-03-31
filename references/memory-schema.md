@@ -27,6 +27,9 @@ If 1 or 2 → CLAUDE.md. If 3 or 4 → memory. When in doubt → CLAUDE.md (shar
 - "Bugs tracked in Linear project INGEST" → CLAUDE.md Project Intelligence > Tool & Workflow Notes
 - "User prefers concise responses" → memory `user`
 - "Don't mock the database in tests" → memory `feedback`
+- "Don't split refactors into many PRs — user confirmed bundled approach works better" → memory `feedback` (anti-pattern)
+- "Avoid proposing feature flags — user considers them unnecessary complexity for this project size" → memory `feedback` (anti-pattern)
+- "Approach X failed because Y — don't retry without Z" → memory `feedback` (anti-pattern)
 - "I also maintain project Y which shares auth" → memory `project` (purely personal cross-project context)
 
 ## Memory Types
@@ -34,7 +37,7 @@ If 1 or 2 → CLAUDE.md. If 3 or 4 → memory. When in doubt → CLAUDE.md (shar
 | Type | Contains | When to use | Example |
 |------|----------|-------------|---------|
 | `user` | Role, expertise, communication preferences | Always personal — how Claude should adapt to this user | "Senior dev, prefers terse responses, deep Go expertise" |
-| `feedback` | Corrections and validated approaches from the user | Always personal — how this user wants Claude to work | "Don't mock the database in integration tests" |
+| `feedback` | Corrections, validated approaches, AND anti-patterns from the user | Always personal — how this user wants Claude to work | "Don't mock the database in integration tests" |
 | `project` | **Personal** project context not relevant to other contributors | Rarely — only for cross-project relationships, personal deadlines, personal notes | "I also maintain project Y which shares auth with this one" |
 | `reference` | **Personal** bookmarks and tools only this user uses | Rarely — team-level references go in CLAUDE.md | "My personal Notion board for tracking ideas" |
 
@@ -84,6 +87,30 @@ Skills should reference this section instead of repeating ad-hoc "Factor in..." 
 - **Memory** (local, personal): user preferences, feedback on working with Claude — things that are about the USER, not the project
 
 Don't duplicate between them. If it's in CLAUDE.md, don't also save it to memory.
+
+## Memory Lifecycle
+
+Memories are not permanent — they need maintenance like any knowledge store.
+
+### When reading memory
+- Flag entries that contradict current project state or code.
+- If a memory references a file, function, or pattern that no longer exists — it's stale.
+- Stale memories should be noted for session-wrap-up to clean up.
+
+### When writing memory (session-wrap-up)
+- **Before writing new memories**, read ALL existing ones. For each, ask: is this still true? Does it conflict with what I learned this session?
+- **Update > create**: if a related memory exists, update it rather than creating a new one.
+- **Prune stale memories**: remove or update memories that are outdated, contradicted by current state, or superseded by newer ones.
+- **Consolidate**: if MEMORY.md has >20 entries, merge related memories into fewer files (e.g., multiple feedback memories about testing → one `feedback_testing.md`).
+
+### Memory audit
+When MEMORY.md has >15 entries, session-wrap-up should perform a full audit:
+1. Read every memory file (not just the index).
+2. Verify each against current project state.
+3. Remove stale entries, merge related ones, update outdated content.
+4. Target: keep MEMORY.md under 20 entries through consolidation.
+
+This prevents memory from becoming a noise source that degrades context quality over time.
 
 ## Who Writes Memory
 

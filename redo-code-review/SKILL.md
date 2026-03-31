@@ -148,9 +148,10 @@ What does not hurt now but will in 3-6 months.
 [as in extended-code-review + delta metrics]
 
 ## Suggested CLAUDE.md Updates
+[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: FIXED findings → RESOLVED, PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
 
 ### Conventions That Worked
-[Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective. Keep and reinforce.]
+[Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective.]
 
 ### Conventions That Were Ignored
 [Patterns in CLAUDE.md still violated — documentation needs to be clearer or enforced via linting/tests.]
@@ -158,15 +159,10 @@ What does not hurt now but will in 3-6 months.
 ### New Patterns to Document
 [Patterns that emerged organically in improved code but aren't in CLAUDE.md yet.]
 
-### Project Intelligence Additions
-[Non-obvious project decisions learned during delta analysis — e.g., "deliberate choice to keep legacy API alongside new one until migration complete". Goes to Project Intelligence > Gotchas.]
-
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-
-### Review Feedback Patterns
-[Recurring user preferences observed across audit iterations — e.g., "user consistently deprioritizes test coverage findings", "user values security findings highest". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
+[Follow `references/suggested-updates-template.md` for format and scope. Focus on recurring patterns across audit iterations.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```

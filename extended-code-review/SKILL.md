@@ -95,6 +95,7 @@ Things that are not urgent now but will hurt in 3-6 months.
 - Areas ❌: [list]
 
 ## Suggested CLAUDE.md Updates
+[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these audit-specific sub-sections:]
 
 ### Audit Baseline
 - Maturity: {MVP / growing / production / mature}
@@ -107,18 +108,10 @@ Things that are not urgent now but will hurt in 3-6 months.
 ### Architecture Clarifications
 [If audit found architectural confusion — what to clarify in Architecture section.]
 
-### Project Intelligence Additions
-[Non-obvious project decisions discovered during review — e.g., "team chose X pattern intentionally despite it looking wrong", "module Y is temporary/experimental". Goes to Project Intelligence > Gotchas or Things That Look Wrong But Aren't.]
-
-### Tool & Workflow References
-[External systems, boards, docs, dashboards referenced in code or comments — e.g., "bugs tracked in Linear project INGEST", "monitoring at grafana.internal/d/api-latency". Goes to Project Intelligence > Tool & Workflow Notes.]
-
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-
-### User/Feedback Observations
-[Only personal preferences or feedback patterns observed — e.g., "user deprioritizes test coverage findings", "user prefers fixing security issues first". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
+[Follow `references/suggested-updates-template.md` for format and scope. Only user/feedback observations from this audit.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```

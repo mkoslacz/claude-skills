@@ -203,6 +203,7 @@ What will hurt if the project grows without these changes.
 - Gaps in existing: N
 
 ## Suggested CLAUDE.md Updates
+[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these product-specific sub-sections:]
 
 ### Architecture Extensibility
 [If proposals require architectural changes — what to update in Architecture section of CLAUDE.md to support them.]
@@ -210,18 +211,10 @@ What will hurt if the project grows without these changes.
 ### Integration Points
 [Integration surface area to document for future implementers.]
 
-### Project Intelligence Additions
-[Strategic product decisions inferred from code — e.g., "project deliberately targets power users over beginners", "CLI-first design, GUI is secondary". Goes to Project Intelligence > Gotchas or Things That Look Wrong But Aren't.]
-
-### Tool & Workflow References
-[Roadmap boards, user feedback channels, competitor tools, design docs referenced in code or README. Goes to Project Intelligence > Tool & Workflow Notes.]
-
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-
-### User Product Preferences
-[Only personal product preferences observed — e.g., "user values DX over feature count", "user deprioritizes competitive analysis". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
+[Follow `references/suggested-updates-template.md` for format and scope. Focus on product preferences and anti-patterns.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
