@@ -92,6 +92,21 @@ Things that are not urgent now but will hurt in 3-6 months.
 - Areas ✅: [list]
 - Areas ⚠️: [list]
 - Areas ❌: [list]
+
+## Suggested CLAUDE.md Updates
+
+### Audit Baseline
+- Maturity: {MVP / growing / production / mature}
+- Findings: {X critical, Y medium, Z low}
+- Areas OK / needing attention
+
+### Pattern Gaps to Document
+[Findings stemming from UNDOCUMENTED conventions — what Key Conventions should specify.]
+
+### Architecture Clarifications
+[If audit found architectural confusion — what to clarify in Architecture section.]
+
+[Omit this section entirely if no updates are needed.]
 ```
 
 ---
@@ -106,4 +121,4 @@ Things that are not urgent now but will hurt in 3-6 months.
 
 ## NEXT STEP
 
-Suggest to the user: `/impl-guide docs/audits/code-review-report-v{N}.md` in a **new session** to turn findings into actionable implementation cards. The user should review the report first and decide which findings to act on.
+Suggest to the user: `/impl-guide docs/audits/code-review-report-v{N}.md` in a **new session** to turn findings into actionable implementation cards. The user should review the report first and decide which findings to act on. If CLAUDE.md updates are suggested above, apply them via `/session-wrap-up` at the end of this session, or manually before the next session.

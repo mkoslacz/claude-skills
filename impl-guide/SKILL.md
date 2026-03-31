@@ -55,7 +55,16 @@ For each finding, create a card (format below). Proportionality matters:
 A workstream = cards that touch the same files/modules OR depend on each other.
 Cards in DIFFERENT workstreams must be fully independent — parallel execution without merge conflicts.
 
-### Step 5: Save and display
+### Step 5: Identify new patterns this guide will introduce
+
+Scan all cards for changes creating NEW shared mechanisms, patterns, or architectural precedents:
+- Cards creating new files in shared locations (middleware, utils, schemas)
+- Cards establishing a convention multiple others will follow
+- Cards changing the module template or architecture layers
+
+Summarize these in the output (format below) so implementing agents know what architecture changes to expect and can implement foundations first.
+
+### Step 6: Save and display
 
 1. Create `docs/impl-guides/` if needed.
 2. File name: `{report-name-without-extension}-impl-guide.md`
@@ -103,6 +112,18 @@ Follow the pattern in: [existing code that does something similar, if any]
 - Blocked by: [IMPL-X] OR none
 - Blocks: [IMPL-Y] OR nothing
 ```
+
+---
+
+## New Patterns This Guide Introduces
+
+| Pattern | Created by | Location | Used by |
+|---------|-----------|----------|---------|
+| {e.g., Shared validation middleware} | IMPL-3 | src/middleware/validate.ts | IMPL-3, IMPL-7 |
+
+**Note:** Cards that CREATE patterns must be implemented BEFORE cards that USE them. The execution plan below reflects this.
+
+[Omit this section if no new patterns are introduced.]
 
 ---
 

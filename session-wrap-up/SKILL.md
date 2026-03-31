@@ -14,7 +14,7 @@ description: >
 
 This skill does one essential thing: makes CLAUDE.md so good that a fresh session can work like an expert on this codebase from the first message. Everything else is secondary.
 
-Three phases. No ceremony.
+Four phases. No ceremony.
 
 ## Phase 1: Commit & Push
 
@@ -104,7 +104,76 @@ Remove the handoff once the task is picked up and completed in a future session.
 
 After writing, re-read CLAUDE.md once. If a new session reading this would still be confused about something important you know, add it. If something reads as filler that adds no value, cut it.
 
-## Phase 3: Allowlist & Finalize
+## Phase 3: Update Memory
+
+CLAUDE.md is shared (git). Memory is personal — it lives in `~/.claude/projects/{project}/memory/` and persists across sessions on YOUR machine. Use it for things a fresh session needs to know about the USER and the PROJECT CONTEXT that don't belong in git.
+
+### What to harvest from this session
+
+Review the conversation and extract:
+
+**User memories** (type: `user`) — who the user is, how they work:
+- Role, expertise level, domain knowledge
+- Preferences for how Claude should communicate (terse vs detailed, language, style)
+- Technical preferences (testing philosophy, PR style, commit granularity)
+- Save when: you learned something about the user that would change how you work with them
+
+**Feedback memories** (type: `feedback`) — corrections and confirmations:
+- Things the user corrected ("don't do X", "always do Y")
+- Approaches the user validated ("yes, exactly like that")
+- Work style preferences ("one PR, not many small ones")
+- Save when: the user gave guidance that applies beyond this session
+
+**Project memories** (type: `project`) — decisions, context, constraints:
+- Why something was decided (not what — that's in CLAUDE.md or git)
+- Deadlines, freezes, release schedules (convert relative dates to absolute)
+- Stakeholder context ("legal requires X", "PM wants Y by date")
+- Cross-project relationships ("this shares auth with project Z")
+- Save when: you learned project context not derivable from code or git history
+
+**Reference memories** (type: `reference`) — where to find things:
+- External tools: "bugs tracked in Linear project X", "deploys via ArgoCD"
+- Dashboards, docs, Slack channels relevant to this project
+- Save when: the user mentioned an external resource and its purpose
+
+### How to write memories
+
+For each memory worth saving:
+
+1. Check if a related memory already exists — update rather than duplicate.
+2. Write a memory file with frontmatter:
+
+```markdown
+---
+name: {short name}
+description: {one-line — used for relevance matching in future sessions}
+type: {user|feedback|project|reference}
+---
+
+{Content. For feedback/project types, structure as:}
+{Rule or fact.}
+**Why:** {reason the user gave or you inferred}
+**How to apply:** {when/where this matters}
+```
+
+3. Add a one-line pointer to `MEMORY.md` (the index file). Keep entries under 150 chars. If MEMORY.md doesn't exist, create it.
+
+### What NOT to save
+
+- Code patterns, conventions, architecture — that's CLAUDE.md
+- Git history, recent changes — `git log` is authoritative
+- Debugging solutions — the fix is in the code
+- Anything already in CLAUDE.md
+- Ephemeral task details only useful in this session
+
+### Discipline
+
+- **Don't force it.** Some sessions produce zero memories. That's fine — don't manufacture filler.
+- **Update > create.** If a memory exists about the user's role, update it with new context.
+- **Prune stale memories.** If you notice a memory that's no longer true, remove it.
+- **Short session (<15 min)?** Skip this phase unless the user explicitly gave feedback or preferences.
+
+## Phase 4: Allowlist & Finalize
 
 ### Allowlist
 
@@ -135,6 +204,7 @@ Print a brief summary:
 Session wrap-up complete:
   N commits pushed
   CLAUDE.md updated: [which sections]
+  Memory: [N new / N updated / no changes]
   Allowlist: [N new patterns / no changes]
   Task handoff: [yes — brief description / none]
   Working tree clean

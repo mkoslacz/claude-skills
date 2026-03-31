@@ -38,6 +38,7 @@ Additionally, automatically load related source reports:
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
+4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 
 ### Step 2: Per-card verification
 
@@ -63,7 +64,7 @@ For each point in the Definition of Done:
 
 #### 2d. Layer and architecture
 - Did the changes land in the correct directories/modules (per "Scope of changes" in the card)
-- Does the new code respect project patterns
+- Does the new code respect project patterns documented in CLAUDE.md (architecture, conventions, module template)
 - Are there no abstraction leaks (business logic in controllers, I/O in domain, etc.)
 
 #### 2e. Endpoints and contracts (if applicable)
@@ -213,6 +214,18 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 - ✅ **Implementation complete** — all cards implemented, no critical findings. Iteration can be closed.
 - ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
 - ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
+
+## Suggested CLAUDE.md Updates
+
+### Pattern Clarifications
+[For each pattern violation — where CLAUDE.md was ambiguous enough to cause misimplementation:]
+- {Section}: {What to clarify — reference specific IMPL-N cards}
+
+### New Patterns to Document
+[Shared mechanisms introduced by start-impl not yet in CLAUDE.md:]
+- {Pattern}: {Where it lives, when to use it}
+
+[Omit this section entirely if no updates are needed.]
 
 ## Next step
 

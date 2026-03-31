@@ -177,14 +177,17 @@ Status symbols:
 3. Compare test count: baseline vs final.
 4. Verify no regressions — if tests that passed before now fail, fix them.
 
-### Update CLAUDE.md
+### Update CLAUDE.md (mandatory)
 
-If you introduced architectural changes (new shared mechanisms, new patterns, new layers), update CLAUDE.md so the next session knows about them. Specifically:
+Update CLAUDE.md with what this implementation round produced. This is NOT optional — every implementation round changes the project in ways the next session must know about. Specifically:
 
 - **Architecture** — new layers, middleware, shared mechanisms
 - **Key Conventions** — new patterns that all future code should follow (e.g., "all input validation goes through src/middleware/validate.ts")
 - **Module Template** — if the module pattern changed
 - **Project Intelligence / Gotchas** — anything non-obvious about the new code
+- **Root causes found** — if multiple cards shared a root cause, document the problem and fix pattern in Project Intelligence > Gotchas (e.g., "No shared validation layer existed — created src/middleware/validate.ts. All endpoint validation goes through it.")
+- **Patterns extracted** — shared mechanisms (3+ occurrence rule) go in Key Conventions so future code uses them instead of reimplementing
+- **Warnings** — 2-occurrence patterns not yet extracted, add to Known Issues & Tech Debt as low priority
 
 This prevents the next session from bypassing your shared mechanisms and going back to ad-hoc patterns.
 

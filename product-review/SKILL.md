@@ -15,7 +15,7 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 
 ## PREPARATION
 
-1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack.
+1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack. From CLAUDE.md, extract: architecture patterns, module template, key conventions. Use these when evaluating areas 6 (Integrations), 8 (Configurability), and 10 (Product scalability) — assess whether proposed features can be built within the existing architecture or would require architectural changes.
 2. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 3. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
 4. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
@@ -200,6 +200,16 @@ What will hurt if the project grows without these changes.
 - New feature proposals: N
 - Quick wins: N
 - Gaps in existing: N
+
+## Suggested CLAUDE.md Updates
+
+### Architecture Extensibility
+[If proposals require architectural changes — what to update in Architecture section of CLAUDE.md to support them.]
+
+### Integration Points
+[Integration surface area to document for future implementers.]
+
+[Omit this section entirely if no updates are needed.]
 ```
 
 ---

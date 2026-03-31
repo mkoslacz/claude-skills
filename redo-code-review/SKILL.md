@@ -31,27 +31,34 @@ Perform a full re-audit of the codebase and compare results with the previous it
    - Audit statistics
 3. If no previous audit exists — inform the user and suggest running `/extended-code-review` instead.
 
-### Step 2: Load the review areas checklist
+### Step 2: Read project conventions
+
+1. Read CLAUDE.md — extract documented patterns, architecture, conventions.
+2. Note conventions changed since previous audit: `git diff {prev-audit-SHA}..HEAD -- CLAUDE.md`.
+3. Use these as additional evaluation criteria: does current code follow what CLAUDE.md prescribes?
+
+### Step 3: Load the review areas checklist
 
 **Read `references/review-areas.md` from the skill directory.** This is the same 22-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 22 areas.
 
-### Step 3: Perform a full audit
+### Step 4: Perform a full audit
 
 Run a full audit across all 22 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
-### Step 4: Compare with the previous audit
+### Step 5: Compare with the previous audit
 
 For each finding in the new audit, determine its status:
 - **NEW** — did not exist in the previous audit
 - **PERSISTS** — existed before and still exists (same problem, same location)
 - **WORSENED** — existed before but became more severe
 - **IMPROVED** — existed before but severity decreased
+- **ADOPTED** — code was updated to follow a newly documented CLAUDE.md convention
 
 For each finding from the PREVIOUS audit that DISAPPEARED:
 - **FIXED** — the problem was resolved
 - **REMOVED WITH CODE** — the file/function was deleted (does not count as a fix)
 
-### Step 5: Generate the report
+### Step 6: Generate the report
 
 Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
@@ -138,6 +145,19 @@ What does not hurt now but will in 3-6 months.
 
 ## Audit statistics
 [as in extended-code-review + delta metrics]
+
+## Suggested CLAUDE.md Updates
+
+### Conventions That Worked
+[Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective. Keep and reinforce.]
+
+### Conventions That Were Ignored
+[Patterns in CLAUDE.md still violated — documentation needs to be clearer or enforced via linting/tests.]
+
+### New Patterns to Document
+[Patterns that emerged organically in improved code but aren't in CLAUDE.md yet.]
+
+[Omit this section entirely if no updates are needed.]
 ```
 
 ---

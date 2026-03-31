@@ -68,6 +68,7 @@ Beyond the area checklist, specifically look for:
 - **Incomplete error handling** — new happy path without error path
 - **Missing tests** — new logic without tests (check project conventions for when tests are expected)
 - **Convention drift** — new code doesn't match existing patterns in the file
+- **CLAUDE.md pattern deviation** — if CLAUDE.md was read in Step 1, compare new code against documented conventions. Flag: "CLAUDE.md says X (section), but this code does Y"
 - **Security** — new inputs without validation, new endpoints without auth
 
 ### Step 5: Output
@@ -91,6 +92,14 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 | 1 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query | Use parameterized query |
 | 2 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error | Log error with context |
 | 3 | 💡 | src/utils.ts:8 | Magic number 86400 | Extract to SECONDS_PER_DAY constant |
+
+### Pattern Deviations (if CLAUDE.md exists)
+
+| # | CLAUDE.md Section | Documented Convention | Actual Code | File:Line |
+|---|-------------------|----------------------|-------------|-----------|
+| 1 | Key Conventions > Error Handling | Use AppError class | Raw throw new Error() | src/api/users.ts:42 |
+
+[Only include if deviations found. Omit section entirely if code follows all documented conventions.]
 
 ### Summary
 {1-3 sentences: is this change safe to commit/merge, or does it need fixes first}
