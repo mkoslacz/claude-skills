@@ -31,15 +31,12 @@ If the diff is empty — tell the user and stop.
 
 ## PROCEDURE
 
-### Step 1: Get the diff
+### Step 1: Get context and diff
 
 1. Run the appropriate git diff command based on scope.
 2. Also run `git diff --stat` (same scope) to get the file list and change size.
 3. If CLAUDE.md exists — read it to understand project conventions.
-
-### Step 1b: Read memory context (if exists)
-
-If `~/.claude/projects/{project}/memory/MEMORY.md` exists, scan it for `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
+4. If `~/.claude/projects/{project}/memory/MEMORY.md` exists, scan it for `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
 
 ### Step 2: Read full context of changed files
 

@@ -158,17 +158,17 @@ What does not hurt now but will in 3-6 months.
 ### New Patterns to Document
 [Patterns that emerged organically in improved code but aren't in CLAUDE.md yet.]
 
+### Project Intelligence Additions
+[Non-obvious project decisions learned during delta analysis — e.g., "deliberate choice to keep legacy API alongside new one until migration complete". Goes to Project Intelligence > Gotchas.]
+
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
 
 ### Review Feedback Patterns
-[Recurring user preferences observed across audit iterations — e.g., "user consistently deprioritizes test coverage findings", "user values security findings highest".]
+[Recurring user preferences observed across audit iterations — e.g., "user consistently deprioritizes test coverage findings", "user values security findings highest". These are about the USER, not the project.]
 
-### Project Decisions Discovered
-[Non-obvious project decisions learned during delta analysis — e.g., "deliberate choice to keep legacy API alongside new one until migration complete".]
-
-[Omit this section entirely if nothing worth persisting to memory was discovered.]
+[Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
 
 ---

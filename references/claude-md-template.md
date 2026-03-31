@@ -3,7 +3,15 @@
 Canonical template shared by kickstart, learn-project, and session-wrap-up.
 For existing files, update in place — don't paste this template over existing content.
 
-**Target: ~200 lines.** Be concrete (paths, names, commands), not abstract.
+**Target size depends on project complexity:**
+- Small project (1-5 files, CLI, library): ~100-150 lines
+- Medium project (10-30 modules, API): ~200-300 lines
+- Large project (50+ modules, multiple services): ~300-500 lines
+- **Hard cap: 500 lines.** If you need more, the project needs splitting, not a longer CLAUDE.md.
+
+**The test:** every line must answer "would a new session waste time without this?" If removing a line changes nothing — cut it.
+
+Be concrete (paths, names, commands), not abstract.
 
 ```markdown
 # {Project Name}

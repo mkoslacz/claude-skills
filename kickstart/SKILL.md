@@ -21,14 +21,25 @@ Set up a new project with foundations for code that passes code review. Establis
 
 ## PROCEDURE
 
-### Phase 0: Interview
+### Phase 0: Existing Project Guard
+
+**Before anything else**, check if the current directory already has source code (not just a README or .gitignore — actual implementation files).
+
+If the project is NOT empty:
+- **Stop.** Tell the user: "This project already has code. Kickstart is for empty/fresh repos. Do you want to: (A) run `/learn-project` instead — it'll discover your project and create CLAUDE.md without touching code, or (B) proceed with kickstart anyway — this will overwrite/add structure on top of existing code."
+- Wait for explicit choice. Only proceed with kickstart if the user chooses (B).
+
+### Phase 0b: Context
+
+Read memory context — follow the "How to Read Memory" steps in `references/memory-schema.md`. Also check user's global memory at `~/.claude/memory/`. Look for `user` memories (role, expertise) and `feedback` memories (stack preferences, tooling choices, coding style preferences). Use these to pre-fill sensible defaults in the interview — don't ask about things memory already tells you.
+
+### Phase 0c: Interview
 
 Before creating anything, establish with the user:
 
 1. **What is this project?** — goal, type (API, CLI, web app, library, monorepo), target user
 2. **Stack** — language, framework, database, key dependencies
 3. **Preferences** — favorite linter? Formatter? Test framework? Folder structure?
-4. **Is there a repo?** — if yes, check if it's empty. If not — suggest `/learn-project`.
 
 If the user has no preferences — propose sensible defaults for the stack. But ALWAYS ask for confirmation.
 
@@ -170,7 +181,7 @@ Tailored to the stack — complete from the start.
 
 Generate CLAUDE.md using the template from `references/claude-md-template.md` in the skill directory, filled with the project you just scaffolded.
 
-**CLAUDE.md must be under ~200 lines.** The "When Writing New Code" section is CRITICAL — it's the checklist Claude will apply on every change.
+**CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` for guidance (typically ~100-150 lines for a fresh small project). The "When Writing New Code" section is CRITICAL — it's the checklist Claude will apply on every change.
 
 Adapt the Module Template section to the actual stack (the template shows a generic pattern — replace with what fits this project's conventions).
 

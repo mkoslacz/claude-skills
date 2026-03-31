@@ -220,6 +220,9 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 ## Warnings
 [2-occurrence patterns that didn't trigger refactor yet — watch for growth]
 
+## CLAUDE.md Changes Made
+[What was updated in CLAUDE.md as part of the mandatory post-implementation update — sections modified, patterns added, conventions documented]
+
 ## Deviations from plan
 [Cards where implementation differed from the guide — what and why]
 

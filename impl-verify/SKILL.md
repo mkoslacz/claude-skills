@@ -226,17 +226,17 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 [Shared mechanisms introduced by start-impl not yet in CLAUDE.md:]
 - {Pattern}: {Where it lives, when to use it}
 
+### Project Intelligence Additions
+[Decisions made during implementation that every contributor should know — e.g., "chose Redis over in-memory cache for shared state", "validation middleware pattern established in this round". Goes to Project Intelligence > Gotchas.]
+
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
 
 ### Implementation Preferences Observed
-[How the implementer (user or agent) deviated from the plan in ways that reveal preferences — e.g., "prefers single bundled PR over many small ones", "always adds integration tests even when card only requires unit".]
+[How the implementer deviated from the plan in ways that reveal personal preferences — e.g., "prefers single bundled PR over many small ones", "always adds integration tests even when card only requires unit". These are about the USER, not the project.]
 
-### Project Decisions Discovered
-[Decisions made during implementation that future sessions should know — e.g., "chose Redis over in-memory cache for shared state", "validation middleware pattern established in this round".]
-
-[Omit this section entirely if nothing worth persisting to memory was discovered.]
+[Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 
 ## Next step
 

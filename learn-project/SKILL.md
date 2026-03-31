@@ -115,7 +115,7 @@ Generate CLAUDE.md in the project root. If it exists — update it, don't blindl
 
 **Read the template from `references/claude-md-template.md` in the skill directory.** Use it as the structure, filled with REAL content from what you discovered in Phase 1.
 
-**CLAUDE.md must be under ~200 lines.** Write concisely. Use specifics (paths, names, commands), not abstractions. Every section must contain actual values from this project — no placeholder brackets.
+**CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` for guidance. Write concisely. Use specifics (paths, names, commands), not abstractions. Every section must contain actual values from this project — no placeholder brackets.
 
 ### Phase 3: Configure docs/
 
@@ -155,7 +155,7 @@ Show the user what was done:
 - **Be specific.** Not "tests are in the test folder" — but "tests in `__tests__/`, convention `*.test.ts`, run via `npm test`".
 - **Don't lie.** If there are no tests — say there are no tests. If the architecture is spaghetti — describe what is, not what should be.
 - **Preserve existing CLAUDE.md.** If someone already wrote notes — integrate, don't overwrite.
-- **Under ~200 lines.** CLAUDE.md is a reference card, not a book. If you need more — link to docs/.
+- **Respect size targets.** CLAUDE.md is a reference card, not a book. See `references/claude-md-template.md` for size guidance per project complexity. If you need more — link to docs/.
 
 ## NEXT STEP
 

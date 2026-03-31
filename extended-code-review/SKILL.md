@@ -107,17 +107,20 @@ Things that are not urgent now but will hurt in 3-6 months.
 ### Architecture Clarifications
 [If audit found architectural confusion — what to clarify in Architecture section.]
 
+### Project Intelligence Additions
+[Non-obvious project decisions discovered during review — e.g., "team chose X pattern intentionally despite it looking wrong", "module Y is temporary/experimental". Goes to Project Intelligence > Gotchas or Things That Look Wrong But Aren't.]
+
+### Tool & Workflow References
+[External systems, boards, docs, dashboards referenced in code or comments — e.g., "bugs tracked in Linear project INGEST", "monitoring at grafana.internal/d/api-latency". Goes to Project Intelligence > Tool & Workflow Notes.]
+
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
 
-### Project Decisions Discovered
-[Non-obvious project decisions learned during review that aren't in code or CLAUDE.md — e.g., "team chose X pattern intentionally despite it looking wrong", "module Y is temporary/experimental".]
+### User/Feedback Observations
+[Only personal preferences or feedback patterns observed — e.g., "user deprioritizes test coverage findings", "user prefers fixing security issues first". These are about the USER, not the project.]
 
-### External References Found
-[External systems, boards, docs, dashboards referenced in code or comments — e.g., "bugs tracked in Linear project INGEST", "monitoring at grafana.internal/d/api-latency".]
-
-[Omit this section entirely if nothing worth persisting to memory was discovered.]
+[Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
 
 ---

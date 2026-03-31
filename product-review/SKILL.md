@@ -210,17 +210,20 @@ What will hurt if the project grows without these changes.
 ### Integration Points
 [Integration surface area to document for future implementers.]
 
+### Project Intelligence Additions
+[Strategic product decisions inferred from code — e.g., "project deliberately targets power users over beginners", "CLI-first design, GUI is secondary". Goes to Project Intelligence > Gotchas or Things That Look Wrong But Aren't.]
+
+### Tool & Workflow References
+[Roadmap boards, user feedback channels, competitor tools, design docs referenced in code or README. Goes to Project Intelligence > Tool & Workflow Notes.]
+
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
 
-### Product Decisions Discovered
-[Strategic product decisions inferred from code — e.g., "project deliberately targets power users over beginners", "CLI-first design, GUI is secondary".]
+### User Product Preferences
+[Only personal product preferences observed — e.g., "user values DX over feature count", "user deprioritizes competitive analysis". These are about the USER, not the project.]
 
-### External References Found
-[Roadmap boards, user feedback channels, competitor tools, design docs referenced in code or README.]
-
-[Omit this section entirely if nothing worth persisting to memory was discovered.]
+[Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
 
 ---

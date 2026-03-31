@@ -95,7 +95,7 @@ Remove the handoff once the task is picked up and completed in a future session.
 
 ### Discipline
 
-- **CLAUDE.md must stay under ~200 lines.** If a section exceeds ~30 lines, move details to `docs/` and keep a summary + link.
+- **CLAUDE.md target size depends on project complexity:** ~100-150 lines for small projects (1-5 files), ~200-300 for medium (10-30 modules), up to ~500 for large (50+ modules). Hard cap: 500 lines. If a section exceeds ~30 lines, move details to `docs/` and keep a summary + link.
 - **Update, don't append.** Rewrite sections to incorporate new knowledge into existing text. If CLAUDE.md is growing, you're doing it wrong.
 - **Prune.** Completed next-steps? Remove. Resolved issues? Remove. Fixed gotchas? Remove. Stale information is worse than no information.
 - **Be concrete.** "Use error boundaries" is useless. "Wrap route pages in `ErrorBoundary` from `src/components/ErrorBoundary.tsx`" is actionable.
@@ -106,35 +106,32 @@ After writing, re-read CLAUDE.md once. If a new session reading this would still
 
 ## Phase 3: Update Memory
 
-CLAUDE.md is shared (git). Memory is personal — it lives in `~/.claude/projects/{project}/memory/` and persists across sessions on YOUR machine. Use it for things a fresh session needs to know about the USER and the PROJECT CONTEXT that don't belong in git.
+CLAUDE.md is shared (git). Memory is personal — it lives in `~/.claude/projects/{project}/memory/` and persists across sessions on YOUR machine. Use it ONLY for things about the USER, not the project.
+
+Read `references/memory-schema.md` from the skill directory for the full schema, types, and decision heuristic.
+
+### Harvest suggestions from reports
+
+Before extracting from conversation, check reports generated this session (`docs/audits/`, `docs/impl-guides/`). If any contain "Suggested Memory Updates" or "Suggested CLAUDE.md Updates" sections:
+- **Suggested CLAUDE.md Updates** → apply in Phase 2 (go back and update CLAUDE.md if not done yet)
+- **Suggested Memory Updates** → include in the memory harvest below
+
+### Portability test
+
+Before writing ANY memory, ask:
+1. **Would another contributor or a new machine need this?** → CLAUDE.md (Phase 2), not memory
+2. **Is this about the USER, not the project?** → memory
+
+Project decisions, external tool references, architectural rationale → CLAUDE.md Project Intelligence. Only personal preferences and feedback go to memory.
 
 ### What to harvest from this session
 
-Review the conversation and extract:
+Review the conversation and extract memories that are about the **USER**, not the project. For full type definitions, format, and heuristic, see `references/memory-schema.md`.
 
-**User memories** (type: `user`) — who the user is, how they work:
-- Role, expertise level, domain knowledge
-- Preferences for how Claude should communicate (terse vs detailed, language, style)
-- Technical preferences (testing philosophy, PR style, commit granularity)
-- Save when: you learned something about the user that would change how you work with them
-
-**Feedback memories** (type: `feedback`) — corrections and confirmations:
-- Things the user corrected ("don't do X", "always do Y")
-- Approaches the user validated ("yes, exactly like that")
-- Work style preferences ("one PR, not many small ones")
-- Save when: the user gave guidance that applies beyond this session
-
-**Project memories** (type: `project`) — decisions, context, constraints:
-- Why something was decided (not what — that's in CLAUDE.md or git)
-- Deadlines, freezes, release schedules (convert relative dates to absolute)
-- Stakeholder context ("legal requires X", "PM wants Y by date")
-- Cross-project relationships ("this shares auth with project Z")
-- Save when: you learned project context not derivable from code or git history
-
-**Reference memories** (type: `reference`) — where to find things:
-- External tools: "bugs tracked in Linear project X", "deploys via ArgoCD"
-- Dashboards, docs, Slack channels relevant to this project
-- Save when: the user mentioned an external resource and its purpose
+- **`user`** — role, expertise, communication preferences, technical preferences
+- **`feedback`** — corrections ("don't do X"), validations ("yes, exactly like that"), work style preferences
+- **`project`** — personal cross-project context only (e.g., "I also maintain project Y"). **NOT for** project decisions — those go in CLAUDE.md
+- **`reference`** — personal bookmarks only. **NOT for** team-level tools — those go in CLAUDE.md > Tool & Workflow Notes
 
 ### How to write memories
 

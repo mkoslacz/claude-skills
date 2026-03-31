@@ -16,8 +16,6 @@ references/          # shared files referenced by multiple skills
   claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
   review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, quick-fix)
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
-session-wrap-up/
-  references/        # skill-specific references (memory-schema.md)
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
@@ -31,11 +29,14 @@ Skills form a pipeline: bootstrap → review → plan → implement → verify �
 Shared content lives in top-level `references/` and is referenced by skills via relative path `references/filename.md`.
 
 ### Context Management Flow
-Context flows bidirectionally across skills:
-- **CLAUDE.md** (in git, shared): project state, conventions, architecture. Written by session-wrap-up and start-impl (mandatory). Read by all skills.
-- **Memory** (local, personal): user preferences, feedback, project decisions, external references. Written by session-wrap-up Phase 3. Read by all context-gathering skills. Suggested by review skills ("Suggested Memory Updates" section). Persists across sessions on user's machine.
-- **"Suggested CLAUDE.md Updates"**: review skills (extended-code-review, redo-code-review, impl-verify, product-review) output this section in reports — advisory, not auto-applied. Applied via session-wrap-up or manually.
+Context flows bidirectionally across skills with a clear portability boundary:
+- **CLAUDE.md** (in git, shared): project state, conventions, architecture, project decisions, external references — everything a contributor needs. Written by session-wrap-up, start-impl, learn-project, kickstart. Read by all skills.
+- **docs/** (in git, shared): full review reports, implementation guides, verification reports — detailed artifacts that would bloat CLAUDE.md.
+- **Memory** (local, personal): user preferences and feedback on working with Claude — things about the USER, not the project. Written only by session-wrap-up Phase 3. Read by all context-gathering skills. `project` and `reference` memory types are for purely personal context only.
+- **"Suggested CLAUDE.md Updates"**: review skills output project decisions, external references, and pattern changes here — routed to CLAUDE.md Project Intelligence, not memory.
+- **"Suggested Memory Updates"**: review skills output only user/feedback observations here — personal preferences, not project knowledge.
 - **"New Patterns This Guide Introduces"**: impl-guide previews architectural patterns before execution so implementing agents know what foundations to build first.
+- **Portability rule**: would another contributor or new machine need this? → CLAUDE.md. Is it about the user personally? → memory.
 
 ## Key Conventions
 
@@ -85,8 +86,7 @@ Context flows bidirectionally across skills:
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md
 
 ## Known Issues & Tech Debt
-- `session-wrap-up/references/memory-schema.md` is a CLAUDE.md template duplicate (not a memory schema despite the name). Now redundant with `references/claude-md-template.md` — could be removed or replaced with a symlink to `references/memory-schema.md` — low impact
-- session-wrap-up/SKILL.md loaded via skill system may show stale "Three phases" text until symlink cache refreshes — the file itself is correct ("Four phases") — cosmetic
+- session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
 
 ## Project Intelligence
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
@@ -99,5 +99,6 @@ Context flows bidirectionally across skills:
 - **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other. User reviews output between steps. New session recommended for reviews/verification (fresh context), same session OK for quick-fix/wrap-up
 - **start-impl root cause philosophy**: cards are symptoms pointing at problem classes. Agent must grep for all occurrences, fix at the right abstraction level (≤2 inline, 3+ extract shared mechanism), and update CLAUDE.md with new patterns introduced
 - **"Suggested CLAUDE.md Updates" are advisory**: review skills output suggestions in reports but never modify CLAUDE.md directly — user or session-wrap-up applies them
-- **Memory vs CLAUDE.md boundary**: CLAUDE.md = project knowledge (conventions, architecture, state) committed to git. Memory = personal knowledge (user prefs, feedback, project decisions) local to user's machine. Don't duplicate between them
-- **session-wrap-up is the memory writer**: only skill that writes to both CLAUDE.md and memory. Review skills suggest memory updates in output. All context-gathering skills read memory for user preferences and project decisions
+- **Memory vs CLAUDE.md boundary**: CLAUDE.md = project knowledge (conventions, architecture, decisions, external refs) committed to git — everything a contributor needs. Memory = personal knowledge (user prefs, feedback on working with Claude) local to user's machine. Memory `project` and `reference` types are for purely personal context only (e.g., cross-project relationships, personal bookmarks). When in doubt → CLAUDE.md
+- **session-wrap-up is the memory writer**: only skill that writes to both CLAUDE.md and memory. Review skills suggest CLAUDE.md updates (project decisions, patterns) and memory updates (user preferences) separately. session-wrap-up harvests suggestions from reports generated in the session
+- **Portability test**: "Would another contributor or new machine need this?" → CLAUDE.md. "Is this about the user personally?" → memory. This heuristic is documented in `references/memory-schema.md` and applied by session-wrap-up Phase 3
