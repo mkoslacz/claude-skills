@@ -223,17 +223,7 @@ What will hurt if the project grows without these changes.
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only. Specifically:
-
-1. Read the current CLAUDE.md.
-2. Apply Known Issues Updates.
-3. Apply Project Intelligence Additions and Tool & Workflow References.
-4. Apply Architecture Extensibility and Integration Points notes.
-5. Commit CLAUDE.md changes together with the report.
-
-The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
-
-**Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: product gaps at severity ≥ medium → ADD. Also apply Architecture Extensibility and Integration Points notes from the report.
 
 ---
 

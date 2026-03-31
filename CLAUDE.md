@@ -17,6 +17,7 @@ references/          # shared files referenced by multiple skills
   review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
+  post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
@@ -99,7 +100,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Current State
 - 10 skills with bidirectional context management
 - All skills in English
-- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md
+- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
@@ -107,7 +108,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: symlinks point to the repo, so `../references/` resolves to top-level `references/`. 4 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template
+- **Shared references pattern**: symlinks point to the repo, so `../references/` resolves to top-level `references/`. 5 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 

@@ -152,41 +152,6 @@ Follow the pattern in: [existing code that does something similar, if any]
 
 ---
 
-## PROGRESS TRACKING
-
-When executing, track per-card status using these symbols:
-- ✅ implemented, tests pass
-- 🔄 in progress
-- ⏳ waiting (dependency / previous round)
-- ❌ failed — requires intervention
-- ⏸️ paused by user
-
-Print progress after completing each card, each round, and on user request.
-
----
-
-## IMPLEMENTATION REPORT (after completion)
-
-After ALL cards are done, save as `docs/impl-guides/{name}-impl-report.md`:
-
-```markdown
-# Implementation Report — {guide name}
-
-## Summary
-- **Source guide:** {path}
-- **Total cards:** N | ✅ N | ❌ N | ⏸️ N
-
-## Results
-
-| IMPL | Title | Status | Changed files | New tests | Notes |
-|------|-------|--------|---------------|-----------|-------|
-
-## Follow-up
-[Is another redo-code-review needed? Open issues?]
-```
-
----
-
 ## GUIDELINES
 
 - **Direction > code.** The agent is competent. Point to directories, modules, patterns. Don't write the code for them.

@@ -168,17 +168,7 @@ What does not hurt now but will in 3-6 months.
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only. Specifically:
-
-1. Read the current CLAUDE.md.
-2. Apply Known Issues Updates (FIXED → RESOLVED and remove, PERSISTS at ≥ medium across 2+ iterations → ADD).
-3. Apply Project Intelligence Additions (merge into existing PI sub-sections).
-4. Apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
-5. Commit CLAUDE.md changes together with the report.
-
-The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
-
-**Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: FIXED → RESOLVED and remove, PERSISTS at ≥ medium across 2+ iterations → ADD. Also apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
 
 ---
 

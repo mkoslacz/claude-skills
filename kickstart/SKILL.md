@@ -77,49 +77,37 @@ docs/
 
 ### Phase 2: Code Foundations
 
-Create MINIMAL foundational code — not boilerplate, foundations:
+Create MINIMAL foundational code — not boilerplate, foundations. What to include depends on the project type established in Phase 0c.
 
-#### 2a. Error handling foundation
-Error class/type hierarchy tailored to the stack:
+#### All project types
+- **Config with validation** — load env variables / config file, validate at startup (fail fast on missing values), typed access, sensible defaults
+- **Entry point** — clean startup sequence, global error handler
+- **Error types** — typed errors with `code` (machine-readable), `message` (human-readable), `context` (debug info)
 
-```
-AppError (base)
-├── ValidationError (400 — bad input)
-├── NotFoundError (404 — resource not found)
-├── AuthError (401/403 — unauthorized/forbidden)
-├── ConflictError (409 — duplicate, race condition)
-└── InternalError (500 — unexpected)
-```
+#### API / backend — also include:
+- **Error class hierarchy** mapped to HTTP status codes (400 validation, 404 not found, 401/403 auth, 409 conflict, 500 internal)
+- **Error middleware** — catches errors, maps to response format, logs with context
+- **Structured logger** — JSON in prod, human-readable in dev, with context (request ID, module)
+- **Graceful shutdown** — SIGTERM → close connections → exit
+- **Example endpoint module** (e.g., `health`) demonstrating the pattern: handler, service, types, test — this becomes the TEMPLATE for new modules
 
-Each error:
-- Has `code` (machine-readable), `message` (human-readable), `context` (debug info)
-- Is loggable with full context
-- Has clear mapping to HTTP status (if API) or exit code (if CLI)
+#### CLI — also include:
+- **Exit codes** — 0 success, 1 user error, 2 internal error (or adapt to conventions)
+- **Output convention** — stdout for data, stderr for errors/progress
+- **Help/usage** — built-in help text, argument parsing
+- **Example command** demonstrating the pattern: args, validation, execution, output
 
-#### 2b. Config with validation
-- Load env variables / config file
-- Validate at startup — fail fast if required values are missing
-- Typed (no `process.env.PORT` scattered around)
-- Sensible defaults
+#### Library — also include:
+- **Public API types** — exported interfaces/types for consumers
+- **Error types for consumers** — errors consumers can catch and handle (no internal errors leaking)
+- **Example usage** — one working example showing the primary use case
 
-#### 2c. Logger
-- Structured (JSON in prod, human-readable in dev)
-- With context (request ID, module name)
-- Proper levels (error, warn, info, debug)
+#### Frontend — also include:
+- **Error boundary** — catch rendering errors, show fallback UI
+- **Loading/error states pattern** — consistent way to handle async data
+- **Example component** demonstrating the pattern: data fetching, loading, error, success states
 
-#### 2d. Entry point
-- Graceful startup (validate config -> connections -> start server)
-- Graceful shutdown (SIGTERM -> close connections -> exit)
-- Global error handler (uncaughtException, unhandledRejection)
-
-#### 2e. Example module
-One minimal module (e.g., `health`) to demonstrate the pattern:
-- Controller/handler
-- Service (even if trivial)
-- Test
-- Types
-
-This is the TEMPLATE — Claude and the dev will copy it for new modules.
+Only build what applies. A CLI doesn't need graceful shutdown with connection draining. A library doesn't need a logger.
 
 ### Phase 3: Tooling
 
