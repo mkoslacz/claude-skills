@@ -47,7 +47,7 @@ For each round in the execution plan:
    - Path to CLAUDE.md for project conventions
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
-   - Path to `references/quality-feedback-loop.md` for scoped commands and synthesis format (if quality scripts exist)
+   - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
    - Instruction to return a **workstream report** when done (format below)
 3. Agents in the same round run **in parallel**.
 4. Wait for ALL agents in the round to complete.
@@ -119,17 +119,16 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 
 ### Step 5: Quality feedback loop
 
-Follow `references/quality-feedback-loop.md` — Fallback Hierarchy, Scoped Commands Per Stack, Test Suite Speed, and How to Synthesize Feedback for LLM.
+Follow `references/quality-feedback-loop.md` — Fallback Hierarchy and How to Synthesize Feedback for LLM.
 
-This is the **fast tier** run — unit tests + coverage on changed files + mutation if configured. Target: <1 min. If it exceeds 1 min, apply tiering and optimization per the reference before continuing.
+This is the **fast tier** run — unit tests + coverage on changed files. Target: <30s. Mutation testing runs only in the final check (full tier), not per-card.
 
-1. **Determine what's available** — follow Fallback Hierarchy (mutation + coverage → coverage only → skip).
-2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, apply tiering per Test Suite Speed section.
-3. **Run coverage** scoped to changed files. Use Scoped Commands Per Stack for file-scoping flags.
-4. **Run mutation testing** if configured. Abort if >5 minutes on scoped files.
-5. **Synthesize** into structured summary (use the format from the reference, not raw logs).
-6. **Fix gaps** — missing branches and surviving mutants on code *you just wrote*. Max 2 retries.
-7. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
+1. **Determine what's available** — follow Fallback Hierarchy (coverage exists → run coverage; neither → skip).
+2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).
+3. **Run coverage** scoped to changed files.
+4. **Synthesize** into structured summary (use the format from the reference, not raw logs).
+5. **Fix gaps** — missing branches on code *you just wrote*. Max 2 retries.
+6. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
 
 ### Step 6: Commit
 

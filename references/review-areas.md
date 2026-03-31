@@ -121,7 +121,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Type checking works (if typed language)
 - Build passes
 
-**Tier 2 (>5 source files — brak = medium finding):**
+**Tier 2 (projects with meaningful business logic — brak = medium finding):**
 - Branch coverage configured with thresholds
 - Diff coverage gate on PR or pre-push
 

@@ -90,7 +90,7 @@ Always include: **1 (Quality)** and **7 (Error Handling)** — they apply to eve
 **Only run if** the diff touches ≤3 files AND quality scripts exist (see `references/quality-feedback-loop.md` > How to Detect Quality Scripts). Mutation testing on 1-3 files is fast; on 10+ files it dominates the review time. For larger diffs, skip — full quality gates run during `/start-impl` and `/impl-verify`.
 
 When running:
-- Run coverage scoped to changed files (see `references/quality-feedback-loop.md` > Scoped Commands Per Stack).
+- Run coverage scoped to changed files.
 - Run mutation testing scoped to changed files. Abort if >5 minutes.
 - Include results as findings: missing branches = ⚠️, surviving mutants on new code = ⚠️.
 

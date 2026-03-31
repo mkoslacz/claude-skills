@@ -131,13 +131,12 @@ Install and configure with one example test:
 - Go: go vet (built-in)
 - Rust: compiler handles it
 
-**Coverage** (tier 2 — for projects with >5 source files, skip for small utils/CLIs):
-- Configure branch coverage in the test runner with thresholds (branches ≥ 80%)
-- See `references/quality-setup.md` for install commands per stack
+**Coverage** (tier 2 — for projects with meaningful business logic, skip for small utils/CLIs):
+- Configure branch coverage in the test runner with thresholds
+- Install coverage tooling appropriate for the stack
 
 **Mutation testing** (tier 3 — mature/production projects only):
 - Install mutation testing tool as devDependency only if the project warrants it
-- See `references/quality-setup.md` for install commands per stack
 
 #### 3c. Git hooks (optional — ask the user)
 - Pre-commit: lint + format
@@ -153,7 +152,7 @@ format   — run formatter
 typecheck — run type checker
 ```
 
-For projects with >5 source files, also add:
+For projects with meaningful business logic (tier 2), also add:
 ```
 test:coverage  — run tests with branch coverage report
 ```
