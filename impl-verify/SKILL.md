@@ -39,7 +39,7 @@ Additionally, automatically load related source reports:
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
-5. Read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `feedback` memories (verification preferences, known acceptable deviations) and `project` memories (decisions that may explain why implementation differs from plan).
+5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (verification preferences, known acceptable deviations).
 
 ### Step 2: Per-card verification
 
@@ -234,7 +234,7 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 ## Suggested Memory Updates
 
 ### Implementation Preferences Observed
-[How the implementer deviated from the plan in ways that reveal personal preferences — e.g., "prefers single bundled PR over many small ones", "always adds integration tests even when card only requires unit". These are about the USER, not the project.]
+[How the implementer deviated from the plan in ways that reveal personal preferences — e.g., "prefers single bundled PR over many small ones", "always adds integration tests even when card only requires unit". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 

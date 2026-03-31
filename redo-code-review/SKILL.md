@@ -33,7 +33,7 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 2: Read project context
 
-1. Read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `project` memories (known decisions), `feedback` memories (user preferences on review), and `reference` memories (external systems relevant to findings).
+1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
 3. Note conventions changed since previous audit: `git diff {prev-audit-SHA}..HEAD -- CLAUDE.md`.
 4. Use these as additional evaluation criteria: does current code follow what CLAUDE.md prescribes?
@@ -166,7 +166,7 @@ What does not hurt now but will in 3-6 months.
 ## Suggested Memory Updates
 
 ### Review Feedback Patterns
-[Recurring user preferences observed across audit iterations — e.g., "user consistently deprioritizes test coverage findings", "user values security findings highest". These are about the USER, not the project.]
+[Recurring user preferences observed across audit iterations — e.g., "user consistently deprioritizes test coverage findings", "user values security findings highest". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```

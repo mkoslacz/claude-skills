@@ -26,7 +26,7 @@ Optional argument — path to the impl-guide:
 1. **Read the guide in FULL.** Understand every card, the execution plan, workstream dependencies, and the overall scope.
 2. **Read the source report** that the guide was generated from (code review, product review — path is in the guide metadata). You need the original context to understand WHY each finding exists, not just the card's summary.
 3. **Read CLAUDE.md.** Understand project conventions, patterns, testing expectations. All code must fit in.
-4. **Read memory context** — read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `feedback` memories (implementation preferences, testing expectations) and `project` memories (active decisions, priorities that may affect card ordering or scope).
+4. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (implementation preferences, testing expectations).
 5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
 6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
 7. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
@@ -228,6 +228,13 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 
 ## Failed / skipped cards
 [Cards that couldn't be implemented — what and why]
+
+## Suggested Memory Updates
+
+### Implementation Feedback Observed
+[Personal implementation preferences observed — e.g., "prefers single commit per card", "always runs lint before test", "asks to see diff before commit". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
+
+[Omit this section if nothing personal was discovered.]
 
 ## Follow-up
 - Run `/impl-verify` to check DoD compliance

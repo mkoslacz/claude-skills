@@ -4,9 +4,12 @@ Shared reference for skills that read or suggest updates to memory (`~/.claude/p
 
 ## Memory Location
 
-- Index: `~/.claude/projects/{project}/memory/MEMORY.md`
-- Individual memories: `~/.claude/projects/{project}/memory/{filename}.md`
+- **Per-project**: `~/.claude/projects/{project}/memory/MEMORY.md` — memories specific to this project
+- **Global**: `~/.claude/memory/MEMORY.md` — memories that apply across all projects (e.g., user role, global preferences)
+- Individual memories: `{memory-dir}/{filename}.md`
 - `{project}` is the project path with `/` replaced by `-` (e.g., `-Users-mkoslacz-Workspaces-myapp`)
+
+Most skills read only per-project memory. Global memory is useful in bootstrap scenarios (`/kickstart`) where no per-project memory exists yet — it carries user preferences from other projects.
 
 ## Decision Heuristic: Memory vs CLAUDE.md
 

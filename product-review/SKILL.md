@@ -16,7 +16,7 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 ## PREPARATION
 
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack. From CLAUDE.md, extract: architecture patterns, module template, key conventions. Use these when evaluating areas 6 (Integrations), 8 (Configurability), and 10 (Product scalability) — assess whether proposed features can be built within the existing architecture or would require architectural changes.
-2. **Read memory context** — read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `project` memories (roadmap decisions, priorities), `feedback` memories (user product preferences), and `reference` memories (external tools, boards, docs relevant to product analysis).
+2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (user product preferences) and `reference` memories (external tools, boards relevant to analysis).
 3. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
 5. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
@@ -221,7 +221,7 @@ What will hurt if the project grows without these changes.
 ## Suggested Memory Updates
 
 ### User Product Preferences
-[Only personal product preferences observed — e.g., "user values DX over feature count", "user deprioritizes competitive analysis". These are about the USER, not the project.]
+[Only personal product preferences observed — e.g., "user values DX over feature count", "user deprioritizes competitive analysis". These are about the USER, not the project. Per `references/memory-schema.md` — only `user` or `feedback` types.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```

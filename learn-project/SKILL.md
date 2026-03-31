@@ -29,9 +29,8 @@ Your job is to UNDERSTAND the project as it is and RECORD that knowledge so Clau
 Read and analyze EVERYTHING below. Do not skip any step.
 
 #### 1a. Memory Context
-- Read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists.
-- Scan memories — especially `project`, `feedback`, and `reference` types.
-- Factor user preferences and project decisions into your discovery and CLAUDE.md synthesis.
+- Read memory context — follow "How to Read Memory" in `references/memory-schema.md`.
+- Focus on `user` memories (adapt CLAUDE.md tone/depth) and `feedback` memories (conventions the user cares about).
 - If memory contains project context (e.g., "module X is temporary"), respect that in your analysis.
 
 #### 1b. Project Identification

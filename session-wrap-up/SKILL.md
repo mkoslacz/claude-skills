@@ -112,7 +112,8 @@ Read `references/memory-schema.md` from the skill directory for the full schema,
 
 ### Harvest suggestions from reports
 
-Before extracting from conversation, check reports generated this session (`docs/audits/`, `docs/impl-guides/`). If any contain "Suggested Memory Updates" or "Suggested CLAUDE.md Updates" sections:
+Before extracting from conversation, check reports generated this session in `docs/audits/` and `docs/impl-guides/`. Look for "Suggested Memory Updates" and "Suggested CLAUDE.md Updates" sections. If multiple reports suggest the same thing, apply once (deduplicate).
+
 - **Suggested CLAUDE.md Updates** → apply in Phase 2 (go back and update CLAUDE.md if not done yet)
 - **Suggested Memory Updates** → include in the memory harvest below
 
