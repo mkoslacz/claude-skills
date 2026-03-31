@@ -60,17 +60,14 @@ For each round in the execution plan:
 
 ### Workstream report format (returned by each agent)
 
+A workstream report is a collection of per-card entries (same format as Progress Tracking below) plus a summary line:
+
 ```
 Workstream {letter}: {name} — {status}
-Cards: IMPL-X ✅, IMPL-Y ✅, IMPL-Z ❌
-Root causes found:
-  - {description} → fix: {what was extracted/created} in {files}
-  - {description} → fix: {inline, 1 occurrence}
-Warnings (2-occurrence patterns): {list or none}
-Files changed: {list}
-Files created: {list}
-Tests added: {count}
-Quality metrics: coverage {X%}, mutation {X%} (or N/A if no quality scripts)
+
+{per-card entries — see PROGRESS TRACKING format}
+
+Summary: {N}✅ {N}❌ | Tests: +{N} new | Coverage: {X%} | Mutation: {X%} (or N/A)
 Deviations: {list or none}
 Blocked: {list or none}
 ```
@@ -122,34 +119,17 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 
 ### Step 5: Quality feedback loop
 
-If the project has quality scripts (check for `test:coverage` / `test:mutation` / `test-coverage` / `test-mutation` in package.json, Makefile, pyproject.toml, or equivalent):
+Follow `references/quality-feedback-loop.md` — Fallback Hierarchy, Scoped Commands Per Stack, Test Suite Speed, and How to Synthesize Feedback for LLM.
 
-1. **Run coverage** scoped to changed files. Use file-scoping flags per stack (examples below).
-2. **Run mutation testing** scoped to touched files. If it takes >5 minutes on scoped files, abort and note in the report — the project may need mutation config tuning (timeout per mutant, exclude slow suites).
-3. **Synthesize** into a structured summary (not raw logs):
-   ```
-   Coverage (changed files):
-   - src/billing/calc.ts: 54% branch
-   - src/billing/rules.ts: 63% branch
-   Missing branches:
-   - calc.ts:81 → amount = 0
-   - rules.ts:44 → customerRegion null
-   Mutation survivors:
-   - calc.ts:81: changed `>` to `>=` survived
-   - rules.ts:44: removed null check survived
-   ```
-4. **Fix gaps** — missing branches and surviving mutants on code *you just wrote*. Max 2 retries.
-5. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
+This is the **fast tier** run — unit tests + coverage on changed files + mutation if configured. Target: <1 min. If it exceeds 1 min, apply tiering and optimization per the reference before continuing.
 
-**Scoped commands per stack** (adapt to project scripts):
-- **TS/JS:** `npx vitest --coverage --reporter=json src/changed.ts` / `npx stryker run --mutate 'src/changed.ts'`
-- **Python:** `pytest --cov=src/module --cov-branch tests/test_module.py` / `mutmut run --paths-to-mutate src/changed.py`
-- **Go:** `go test -coverprofile=cover.out ./internal/pkg/...` / `go-mutesting ./internal/pkg/...`
-- **Rust:** `cargo tarpaulin --files src/changed.rs --branch` / `cargo mutants -f src/changed.rs`
-
-First check what quality scripts the project defines (CLAUDE.md > Key Conventions > Testing, or package.json scripts — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts) and how they accept file-scoping arguments. If the project script doesn't support file scoping — run on the full suite and filter results to changed files.
-
-If quality scripts don't exist — **skip this step entirely** (tier 1 project, no tooling to run).
+1. **Determine what's available** — follow Fallback Hierarchy (mutation + coverage → coverage only → skip).
+2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, apply tiering per Test Suite Speed section.
+3. **Run coverage** scoped to changed files. Use Scoped Commands Per Stack for file-scoping flags.
+4. **Run mutation testing** if configured. Abort if >5 minutes on scoped files.
+5. **Synthesize** into structured summary (use the format from the reference, not raw logs).
+6. **Fix gaps** — missing branches and surviving mutants on code *you just wrote*. Max 2 retries.
+7. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
 
 ### Step 6: Commit
 
@@ -206,11 +186,13 @@ Status symbols:
 
 ### Final check
 
-1. Run the full test suite.
+This is the **full tier** run — all tests including integration and e2e, full mutation on all changed files.
+
+1. Run the full test suite (unit + integration + e2e).
 2. Run the linter on the entire project.
 3. Compare test count: baseline vs final.
 4. Verify no regressions — if tests that passed before now fail, fix them.
-5. If quality scripts exist — run coverage and mutation on all files changed during this implementation round. Record summary metrics (branch coverage %, mutation score %) for the implementation report.
+5. Follow Fallback Hierarchy — run coverage and mutation (if configured) on all files changed during this implementation round. Record summary metrics (branch coverage %, mutation score %) for the implementation report.
 
 ### Update CLAUDE.md (mandatory)
 
