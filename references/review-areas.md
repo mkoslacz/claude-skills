@@ -1,6 +1,6 @@
 # Code Review — 22 Areas
 
-Shared reference for extended-code-review, redo-code-review, and quick-fix.
+Shared reference for extended-code-review, redo-code-review, and latest-changes-review.
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
 
 ---

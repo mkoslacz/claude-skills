@@ -14,7 +14,7 @@ A collection of Claude Code skills forming a review-driven development toolkit. 
   SKILL.md           # required — skill definition with YAML frontmatter
 references/          # shared files referenced by multiple skills
   claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
-  review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, quick-fix)
+  review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
@@ -24,7 +24,7 @@ README.md            # pipeline docs, all 10 skills listed
 ## Architecture
 Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that Claude Code uses to match slash commands.
 
-Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate. `/quick-fix` runs anytime (reviews current diff only).
+Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate. `/latest-changes-review` runs anytime (reviews current diff only).
 
 Shared content lives in top-level `references/` and is referenced by skills via relative path `references/filename.md`.
 
@@ -96,7 +96,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **Shared references pattern**: skills say "read `references/review-areas.md` from the skill directory" — this works because symlinks point to the repo, so `../references/` resolves to repo's top-level `references/`
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project creates, session-wrap-up updates, kickstart creates for new projects) — all reference `references/claude-md-template.md`
 - **Skills are globally installed**: `~/.claude/skills/` — available in every project, not per-repo
-- **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other. User reviews output between steps. New session recommended for reviews/verification (fresh context), same session OK for quick-fix/wrap-up
+- **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other. User reviews output between steps. New session recommended for reviews/verification (fresh context), same session OK for latest-changes-review/wrap-up
 - **start-impl root cause philosophy**: cards are symptoms pointing at problem classes. Agent must grep for all occurrences, fix at the right abstraction level (≤2 inline, 3+ extract shared mechanism), and update CLAUDE.md with new patterns introduced
 - **"Suggested CLAUDE.md Updates" are advisory**: review skills output suggestions in reports but never modify CLAUDE.md directly — user or session-wrap-up applies them
 - **Memory vs CLAUDE.md boundary**: CLAUDE.md = project knowledge (conventions, architecture, decisions, external refs) committed to git — everything a contributor needs. Memory = personal knowledge (user prefs, feedback on working with Claude) local to user's machine. Memory `project` and `reference` types are for purely personal context only (e.g., cross-project relationships, personal bookmarks). When in doubt → CLAUDE.md

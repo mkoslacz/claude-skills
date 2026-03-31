@@ -1,31 +1,54 @@
 ---
-name: quick-fix
+name: latest-changes-review
 description: >
-  Fast review of recent changes (diff/staged/last N commits) — not the whole project.
-  Checks only the changed code against the relevant subset of review areas.
-  Trigger when the user says: "quick fix", "check my changes", "review the diff",
-  "review what I wrote", "quick review", "check this", "look at my changes",
-  "sprawdź zmiany", "szybki przegląd", "quick check".
-  Optional argument: scope — "staged", "unstaged", "last 3 commits", a branch name,
-  or a file path. Defaults to all uncommitted changes (staged + unstaged).
+  Fast review of latest code changes — not the whole project.
+  Reviews uncommitted changes plus the last code-changing commit by default.
+  Skips context-only commits (CLAUDE.md, memory, README, docs/).
+  Trigger when the user says: "latest changes review", "review latest changes",
+  "check my changes", "review the diff", "review what I wrote", "quick review",
+  "check this", "look at my changes", "quick fix", "quick check",
+  "sprawdź zmiany", "szybki przegląd".
+  Optional argument: a number N to review last N code-changing commits (e.g., `/latest-changes-review 5`),
+  or "staged", "unstaged", a branch name, or a file path.
 ---
 
-# Quick Fix — Diff Review
+# Latest Changes Review
 
-Fast review of ONLY the changed code. Not a full project audit — that's `/extended-code-review`. This skill checks what you just wrote.
+Fast review of ONLY the latest code changes. Not a full project audit — that's `/extended-code-review`. This skill checks what you just wrote.
 
 ## SCOPE DETECTION
 
-Determine what to review based on the argument or default:
+### Default scope (no argument)
+
+Review uncommitted changes (staged + unstaged) PLUS the last commit that changed actual code.
+
+To find the last code-changing commit, skip commits that ONLY modify context files:
+```bash
+# Find latest commit that touches code, not just context
+git log --oneline --diff-filter=ACDMR -- . ':!CLAUDE.md' ':!README.md' ':!docs/' ':!.claude/' ':!*.memory*' -1
+```
+
+If that commit is a `chore: session wrap-up` or similar context-only commit — skip it and find the next one.
+
+Combined diff command:
+```bash
+# Uncommitted changes
+git diff HEAD
+# Last code-changing commit
+git diff {code-commit}~1..{code-commit}
+```
+
+### Explicit scope (with argument)
 
 | Argument | Git command | What's reviewed |
 |----------|-------------|-----------------|
-| (none) | `git diff HEAD` | All uncommitted changes (staged + unstaged) |
+| number N (e.g., `5`) | Find last N code-changing commits, diff range | Last N commits that touched code |
 | `staged` | `git diff --cached` | Only staged changes |
 | `unstaged` | `git diff` | Only unstaged changes |
-| `last N commits` | `git diff HEAD~N..HEAD` | Last N commits |
 | branch name | `git diff main..{branch}` | All changes on branch vs main |
 | file path | `git diff HEAD -- {path}` | Changes in specific file(s) |
+
+**Context file filter** — when scanning commits, always skip commits that only change: `CLAUDE.md`, `README.md`, `docs/audits/`, `docs/impl-guides/`, `.claude/`, memory files. These are context management artifacts, not code.
 
 If the diff is empty — tell the user and stop.
 
@@ -33,10 +56,11 @@ If the diff is empty — tell the user and stop.
 
 ### Step 1: Get context and diff
 
-1. Run the appropriate git diff command based on scope.
-2. Also run `git diff --stat` (same scope) to get the file list and change size.
-3. If CLAUDE.md exists — read it to understand project conventions.
-4. If `~/.claude/projects/{project}/memory/MEMORY.md` exists, scan it for `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
+1. Determine scope (default or explicit argument).
+2. Run the appropriate git diff command(s).
+3. Also run `git diff --stat` (same scope) to get the file list and change size.
+4. If CLAUDE.md exists — read it to understand project conventions.
+5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
 
 ### Step 2: Read full context of changed files
 
@@ -81,8 +105,9 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 ## RESPONSE FORMAT
 
 ```
-## Quick Fix — {scope description}
+## Latest Changes Review — {scope description}
 
+**Scope:** {uncommitted + commit abc1234 "feat: add auth" | last 5 code commits | staged only | ...}
 **Diff size:** {N files changed, +X/-Y lines}
 **Areas reviewed:** {list of relevant area numbers}
 
@@ -125,6 +150,6 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 
 Suggest based on findings:
 - **Looks good:** commit and carry on — **this session**.
-- **Minor issues:** fix them now and re-run `/quick-fix` — **this session**.
+- **Minor issues:** fix them now and re-run `/latest-changes-review` — **this session**.
 - **Systemic problems found:** consider `/extended-code-review` in a **new session** for a full audit.
 - If this review revealed a recurring pattern or user preference worth remembering, save it via `/session-wrap-up` at end of session.
