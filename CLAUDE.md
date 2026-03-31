@@ -19,7 +19,7 @@ references/          # shared files referenced by multiple skills
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
-  quality-feedback-loop.md   # objective quality tooling setup per stack (kickstart, learn-project, review skills)
+  quality-feedback-loop.md   # quality tooling: tiers, scoped commands, detection, policy, anti-patterns (all skills touching tests/coverage/mutation)
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
