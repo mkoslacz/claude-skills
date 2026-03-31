@@ -79,6 +79,12 @@ Identify EXISTING patterns based on code:
 - What's the test naming convention?
 - How to run tests? (npm test, pytest, etc.)
 
+**Quality feedback tooling** (see `references/quality-feedback-loop.md`):
+- Is coverage configured? With thresholds? Branch mode? (check test config, CI)
+- Is mutation testing available? (StrykerJS, mutmut, PIT, cargo-mutants)
+- What objective quality gates exist? (CI checks, pre-commit/pre-push hooks)
+- What's missing? Flag gaps per tier (tier 1: tests+lint+typecheck, tier 2: coverage+mutation)
+
 **Code style:**
 - Is there a linter/formatter? (eslint, prettier, black, rustfmt, golangci-lint)
 - What config? (read .eslintrc, .prettierrc, etc.)
@@ -98,6 +104,8 @@ Identify EXISTING patterns based on code:
 - .github/workflows/, .gitlab-ci.yml, Jenkinsfile, Dockerfile
 - Pre-commit hooks (.husky/, .pre-commit-config.yaml)
 - Makefile, Taskfile, justfile, scripts/
+- Quality gates in CI: coverage thresholds, lint checks, type checks, mutation runs
+- Note which quality feedback tiers are covered and which are missing
 
 #### 1g. Existing Documentation
 - docs/, ADR, CONTRIBUTING.md, CHANGELOG.md

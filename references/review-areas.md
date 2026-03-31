@@ -1,11 +1,11 @@
-# Code Review — 22 Areas
+# Code Review — 23 Areas
 
 Shared reference for extended-code-review, redo-code-review, and latest-changes-review.
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
 
 ---
 
-## Core Areas (1-16)
+## Core Areas (1-17)
 
 ### 1. Code Quality & Clean Code
 - Idiomatic usage, language/framework conventions
@@ -112,44 +112,63 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Repo bloat (binaries, node_modules, build artifacts)
 - Bundle size (full library imports vs tree-shakeable)
 
+### 17. Quality Feedback Loop
+Objective, tool-based quality signals — not LLM opinions. Apply proportionally to project size (see `references/quality-feedback-loop.md`).
+
+**Tier 1 (every project — brak = high finding):**
+- Tests runnable with one command
+- Lint + format configured and enforced (pre-commit or CI)
+- Type checking works (if typed language)
+- Build passes
+
+**Tier 2 (>5 source files — brak = medium finding):**
+- Branch coverage configured with thresholds
+- Diff coverage gate on PR or pre-push
+- Mutation testing available (at least an optional script)
+
+**Tier 3 (mature/production projects — brak = low/informational):**
+- Security audit (npm/pip audit, govulncheck)
+- Bundle/binary size tracking
+- CI pipeline with full quality gates
+
 ---
 
-## LLM / Agentic Areas (17-22)
+## LLM / Agentic Areas (18-23)
 
 Mark as N/A if the project has no LLM/AI components.
 
-### 17. Prompt Quality
+### 18. Prompt Quality
 - Instruction clarity, prompt structure (system/user/assistant, separators, XML tags)
 - Few-shot examples (present, helpful, unbiased)
 - No redundant/contradictory instructions
 - Prompt injection defense (user input isolated from instructions)
 
-### 18. Context Management
+### 19. Context Management
 - Token budget consciously managed
 - Truncation/summarization strategy
 - Context prioritization (important info near the end)
 - Prompt caching leveraged where possible
 
-### 19. Routing & Orchestration
+### 20. Routing & Orchestration
 - Model/agent/skill selection logic readable
 - Fallback chains for non-response/refusal
 - Agent loops with iteration limits and stop conditions
 - Complete context passed on handoff
 
-### 20. Output Parsing & Validation
+### 21. Output Parsing & Validation
 - Clearly defined response format (structured output)
 - Resilient parsing (regex vs JSON vs XML)
 - Output validated before downstream use
 - Retry logic on malformed output with backoff
 - Content filtering, safety checks, hallucination guardrails
 
-### 21. LLM Costs & Efficiency
+### 22. LLM Costs & Efficiency
 - Model selection proportional to task complexity
 - Token efficiency in prompts
 - Batching and response caching
 - Cost observability per feature/user/pipeline
 
-### 22. Evaluation & Response Quality
+### 23. Evaluation & Response Quality
 - Automated or manual evals exist
 - Quality metrics (accuracy, relevance, format compliance)
 - Regression testing for prompt changes

@@ -15,7 +15,7 @@ A collection of Claude Code skills forming a review-driven development toolkit. 
   references -> ../references  # symlink — makes `references/file.md` resolve inside skill dir
 references/          # shared files referenced by multiple skills
   claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
-  review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
+  review-areas.md        # 23-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
@@ -30,7 +30,7 @@ README.md            # pipeline docs, all 10 skills listed
 |-------|---------|-------|--------|
 | kickstart | Bootstrap new project from scratch | memory, global memory | CLAUDE.md, code, docs/, .claude/ |
 | learn-project | Discover existing project, generate CLAUDE.md | code, README, memory | CLAUDE.md, docs/ dirs |
-| extended-code-review | Full 22-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
+| extended-code-review | Full 23-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
 | latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
@@ -101,7 +101,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Current State
 - 10 skills with bidirectional context management
 - All skills in English
-- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md
+- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
@@ -109,7 +109,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 5 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply
+- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 6 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 

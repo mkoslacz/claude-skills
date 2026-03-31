@@ -118,16 +118,27 @@ Adapt to the stack. Install and configure:
 - Go: golangci-lint + gofmt
 - Rust: clippy + rustfmt
 
-#### 3b. Test framework
+#### 3b. Test framework + quality feedback tools
 Install and configure with one example test:
 - TypeScript: vitest or jest
 - Python: pytest
 - Go: stdlib testing
 - Rust: stdlib testing
 
+**Type checking** (tier 1 — always):
+- TypeScript: tsc --noEmit (already part of the build, add as separate script)
+- Python: mypy or pyright
+- Go: go vet (built-in)
+- Rust: compiler handles it
+
+**Coverage + mutation** (tier 2 — for projects with >5 source files, skip for small utils/CLIs):
+- Configure branch coverage in the test runner with thresholds (branches ≥ 80%)
+- Install mutation testing tool as devDependency
+- See `references/quality-feedback-loop.md` for setup details per stack
+
 #### 3c. Git hooks (optional — ask the user)
 - Pre-commit: lint + format
-- Pre-push: tests
+- Pre-push: tests + typecheck
 
 #### 3d. Scripts in package.json / Makefile / Taskfile
 ```
@@ -136,6 +147,13 @@ build    — build for production
 test     — run tests
 lint     — run linter
 format   — run formatter
+typecheck — run type checker
+```
+
+For projects with >5 source files, also add:
+```
+test:coverage  — run tests with branch coverage report
+test:mutation  — run mutation testing on changed files
 ```
 
 ### Phase 4: Documentation
@@ -180,7 +198,8 @@ Adapt the Module Template section to the actual stack (the template shows a gene
   "allowedTools": [
     // adapt to stack, e.g.:
     // "Bash(npm test)", "Bash(npm run lint)", "Bash(npm run build)",
-    // "Bash(npm run dev)", "Bash(npm run format)"
+    // "Bash(npm run dev)", "Bash(npm run format)", "Bash(npx tsc --noEmit)",
+    // "Bash(npm run test:coverage)", "Bash(npm run test:mutation)"
   ]
 }
 ```

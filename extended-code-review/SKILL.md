@@ -5,7 +5,7 @@ description: >
   Trigger when the user says: "extended code review", "full audit", "code review",
   "project audit", "review the project", "review the whole project",
   "przegląd kodu", "audyt projektu", "sprawdź projekt", "review całego projektu".
-  The skill analyzes 22 areas covering quality, security, architecture, performance,
+  The skill analyzes 23 areas covering quality, security, architecture, performance,
   error handling, observability, clean code, and more. The result is displayed
   to the user and saved in docs/audits/.
 ---
@@ -26,13 +26,14 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 
 ## REVIEW AREAS
 
-**Read the full 22-area checklist from `references/review-areas.md` (relative to this skill).** That file is the canonical source of what to review.
+**Read the full 23-area checklist from `references/review-areas.md` (relative to this skill).** That file is the canonical source of what to review.
 
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
 
 **Key principles:**
 - Apply rules **proportionally** to project size and maturity — don't demand enterprise patterns in a 200-line CLI tool
-- Areas 17-22 (LLM/Agentic) — mark as N/A if the project has no AI components
+- Area 17 (Quality Feedback Loop) — apply proportionally per tier guidance in `references/quality-feedback-loop.md`
+- Areas 18-23 (LLM/Agentic) — mark as N/A if the project has no AI components
 
 ---
 

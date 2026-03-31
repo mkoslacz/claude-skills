@@ -68,18 +68,18 @@ For each changed file, read the FULL file (not just the diff) — you need surro
 
 ### Step 3: Review against relevant areas
 
-**Read `references/review-areas.md` (relative to this skill).** Do NOT review all 22 areas — only the ones relevant to the changes:
+**Read `references/review-areas.md` (relative to this skill).** Do NOT review all 23 areas — only the ones relevant to the changes:
 
 | If the diff contains... | Review areas |
 |-------------------------|-------------|
 | Business logic | 1 (Quality), 7 (Errors), 9 (Readability) |
 | API endpoints | 5 (Security), 15 (Data Integrity), 9 (Readability) |
 | Database queries/models | 6 (Performance), 14 (Concurrency), 15 (Data Integrity) |
-| Tests | 4 (Tests) |
+| Tests | 4 (Tests), 17 (Quality Feedback Loop) |
 | Config / env | 10 (Configuration) |
-| CI/CD / deploy | 11 (DevOps) |
+| CI/CD / deploy | 11 (DevOps), 17 (Quality Feedback Loop) |
 | Dependencies | 13 (Dependencies) |
-| Prompts / LLM code | 17-22 (LLM areas) |
+| Prompts / LLM code | 18-23 (LLM areas) |
 | UI components | 6 (Performance), 9 (Readability) |
 | Any new file | 1 (Quality), 3 (Duplication), 16 (Bloat) |
 

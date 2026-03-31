@@ -37,11 +37,11 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 3: Load the review areas checklist
 
-**Read `references/review-areas.md` (relative to this skill).** This is the same 22-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 22 areas.
+**Read `references/review-areas.md` (relative to this skill).** This is the same 23-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 23 areas.
 
 ### Step 4: Perform a full audit
 
-Run a full audit across all 22 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
+Run a full audit across all 23 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
 ### Step 5: Compare with the previous audit
 
@@ -130,7 +130,7 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 | #1        | ...  | ... | ...            |
 
 ## Details per area
-[full details as in extended-code-review — all 22 areas]
+[full details as in extended-code-review — all 23 areas]
 
 ## Quick wins
 3-5 changes that can be implemented immediately.
