@@ -124,9 +124,9 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 **Tier 2 (>5 source files — brak = medium finding):**
 - Branch coverage configured with thresholds
 - Diff coverage gate on PR or pre-push
-- Mutation testing available (at least an optional script)
 
 **Tier 3 (mature/production projects — brak = low/informational):**
+- Mutation testing available (at least an optional script)
 - Security audit (npm/pip audit, govulncheck)
 - Bundle/binary size tracking
 - CI pipeline with full quality gates

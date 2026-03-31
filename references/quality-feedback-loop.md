@@ -1,6 +1,6 @@
 # Quality Feedback Loop — Objective Tooling for LLM-Assisted Development
 
-Shared reference for kickstart, learn-project, extended-code-review, and start-impl.
+Shared reference for kickstart, learn-project, extended-code-review, redo-code-review, latest-changes-review, impl-verify, and start-impl.
 Describes how to set up **objective, tool-based quality feedback** in a project — signals that come from real tools, not LLM opinions.
 
 ---
@@ -20,39 +20,58 @@ Every project, regardless of size. Brak = critical/high finding in review.
 | **Type checking** | Type safety (typed languages only) | tsc --noEmit · mypy/pyright · go vet · (Rust: compiler) |
 | **Build** | Does it compile/bundle | tsc/vite build · python -m compileall · go build · cargo build |
 
-### Tier 2 — Quality Feedback (projects with >5 source files)
+### Tier 2 — Coverage Feedback (projects with >5 source files)
 
-Gives the LLM **objective data** about test quality. Brak = medium finding in review.
+Gives the LLM **objective data** about which code paths are untested. Brak = medium finding in review.
 
 | Tool | What it gives you | Per stack |
 |------|-------------------|-----------|
 | **Branch coverage** | Which code paths are untested | vitest/jest --coverage · pytest-cov · go test -cover · cargo-tarpaulin |
 | **Diff coverage** | Are new/changed lines tested | diff-cover · jest --changedSince · custom script |
-| **Mutation testing** | Do tests catch real bugs, not just execute code | StrykerJS · mutmut · go-mutesting · cargo-mutants |
 
-### Tier 3 — Mature Projects (optional, informational)
+### Tier 3 — Deep Quality (mature/production projects, optional)
 
-For larger or production-critical projects. Brak = low/informational finding.
+Mutation testing is the strongest signal but expensive to run and set up. Security and size tracking are complementary. Brak = low/informational finding.
 
 | Tool | What it gives you | Per stack |
 |------|-------------------|-----------|
+| **Mutation testing** | Do tests catch real bugs, not just execute code | StrykerJS · mutmut · cargo-mutants · (Go: see note below) · PIT (Java/Kotlin) |
 | **Security audit** | Known vulnerabilities in dependencies | npm audit · pip audit / safety · govulncheck · cargo audit |
 | **Bundle/binary size** | Performance regression signal | size-limit · webpack-bundle-analyzer · go build size · cargo bloat |
+
+> **Go mutation testing:** The ecosystem is immature — `go-mutesting` is abandoned (2020). `ooze` and `gremlins` exist but are experimental. Evaluate current state before committing to a tool. Coverage (tier 2) is the pragmatic ceiling for most Go projects.
+
+---
+
+## Fallback Hierarchy
+
+Before running the feedback loop, determine what's available and act accordingly:
+
+1. **Mutation + coverage exist** → run both (tier 3 project)
+2. **Only coverage exists** → run coverage, skip mutation, note "mutation not configured" in report
+3. **Neither exists** → skip quality gates entirely (tier 1 project)
 
 ---
 
 ## The Feedback Loop Pattern
 
 ```
-code change
-  → run tests (pass/fail)
-  → run coverage (branch + diff on changed files)
-  → run mutation testing (on touched files only)
-  → run lint + typecheck
+per-change (fast tier — target <30s):
+  → unit tests (pass/fail)
+  → lint + typecheck
+  → coverage on changed files (branch + diff)    [tier 2+]
+  → mutation on changed files                    [tier 3 only, if configured]
   → synthesize feedback (structured, not raw logs)
   → LLM fixes specific gaps (max 2 retries)
-  → stop: all gates pass OR escalate to human
+  → stop: fast gates pass OR escalate to human
+
+pre-merge / CI (full tier — target <10 min):
+  → full test suite (unit + integration + e2e)
+  → full mutation run (if tier 3)
+  → stop: all gates pass OR block merge
 ```
+
+If per-change run exceeds 1 minute — apply tiering and optimization (see "Test Suite Speed" below).
 
 ### How to Synthesize Feedback for LLM
 
@@ -81,6 +100,16 @@ Lint/type errors:
 
 This gives the LLM: **where** the gap is, **what type** of gap, and enough context to fix it without guessing.
 
+### Killing Surviving Mutants — Examples
+
+A surviving mutant means the test executes the line but doesn't assert the semantics. Fix by asserting the **behavior change** the mutant introduces:
+
+| Mutant | Survived because | Fix: assert that... |
+|--------|-----------------|---------------------|
+| `>` → `>=` in `if (amount > 0)` | Test never passes `amount = 0` | `calc(0)` returns the zero/error case, not the positive case |
+| removed null check `if (x != null)` | Test never passes `x = null` | `fn(null)` throws / returns default, not NPE |
+| `+` → `-` in `total = base + tax` | Test only checks non-zero result | `calc(100, 10)` equals exactly `110`, not just `> 0` |
+
 ### Scoped Commands Per Stack
 
 Always scope coverage and mutation to **changed/touched files only** — running on the full repo is too slow for the feedback loop.
@@ -108,8 +137,7 @@ mutmut run --paths-to-mutate src/billing/calc.py
 # Coverage on specific package
 go test -coverprofile=cover.out -covermode=atomic ./internal/billing/...
 go tool cover -func=cover.out
-# Mutation on specific package
-go-mutesting ./internal/billing/...
+# Mutation: ecosystem immature — see tier 3 note. If a tool is configured, use project scripts.
 ```
 
 **Rust:**
@@ -137,6 +165,40 @@ Lower ROI (don't feed to LLM unless specifically relevant):
 
 ---
 
+## Test Suite Speed — Tiering and Optimization
+
+A slow test suite doesn't get run. Split early to keep the feedback loop usable.
+
+**Trigger:** if running tests + coverage on changed files takes >1 minute, apply tiering.
+
+| Tier | What's in it | Target | When to run |
+|------|-------------|--------|-------------|
+| **Fast** | Unit tests — no I/O, no DB, no network | <30s | Every code change (quality feedback loop) |
+| **Full** | Integration, e2e, mutation | <10 min | Pre-merge / CI only |
+
+The quality feedback loop in start-impl runs the **fast tier** after each card. The **full tier** runs once in the final check after all cards.
+
+### If fast tier is still slow (>1 min)
+
+Profile to find the culprits — one command per stack:
+- **TS/JS (vitest):** `npx vitest run --reporter=verbose` — look at per-test timings in output
+- **TS/JS (jest):** `npx jest --verbose 2>&1 | sort -t' ' -k3 -rn | head -20`
+- **Python:** `pytest --durations=20`
+- **Go:** `go test -v ./... 2>&1 | grep -E "^(PASS|FAIL|---)" | sort -rk3 | head -20`
+- **Rust:** `cargo test -- --nocapture 2>&1 | grep " ok$" | sort -rk3 | head -20`
+
+Identify the slowest 20% of tests. For each:
+1. **Parallelize** — vitest threads, pytest-xdist `-n auto`, `go test -parallel N`
+2. **Mock slow I/O** — replace real DB/network calls with in-memory doubles in unit tests
+3. **Reduce fixture overhead** — shared setup (`beforeAll`) instead of per-test (`beforeEach`) where safe
+4. **Move to full tier** — if a test genuinely requires real I/O, it belongs in integration, not unit
+
+Max 2 optimization iterations. If fast tier still >1 min — accept and note in report.
+
+**Hard rule:** never remove assertions to speed up a test. Speed gains from less coverage are not gains.
+
+---
+
 ## How to Detect Quality Scripts
 
 Before running the feedback loop, check if the project has quality scripts. Look for these conventional names:
@@ -157,52 +219,15 @@ If neither local scripts nor CI config mention coverage/mutation — **quality s
 
 ## Setup Per Stack (Install)
 
-Install commands and script names for initial project setup. Used by kickstart and learn-project. For runtime commands (running coverage/mutation on specific files), see "Scoped Commands Per Stack" above.
-
-### TypeScript / JavaScript
-```bash
-# Tier 1
-npm install -D vitest eslint prettier     # or jest
-# Tier 2
-npm install -D @stryker-mutator/core @stryker-mutator/vitest-runner  # or jest-runner
-```
-Scripts: `test`, `test:coverage` (vitest --coverage with branch thresholds), `test:mutation` (stryker run), `lint`, `typecheck` (tsc --noEmit)
-
-### Python
-```bash
-# Tier 1
-pip install pytest ruff mypy
-# Tier 2
-pip install pytest-cov mutmut
-```
-Scripts: `test`, `test-coverage` (pytest --cov --cov-branch --cov-fail-under), `test-mutation` (mutmut run), `lint`, `typecheck` (mypy)
-
-### Go
-```bash
-# Tier 1: stdlib (go test, go vet, golangci-lint)
-# Tier 2:
-go install github.com/zimmski/go-mutesting/cmd/go-mutesting@latest
-```
-Scripts: `test`, `test-coverage` (go test -coverprofile -covermode=atomic), `test-mutation` (go-mutesting), `lint` (golangci-lint), `typecheck` (go vet)
-
-### Rust
-```bash
-# Tier 1: cargo test, clippy, rustfmt (stdlib)
-# Tier 2:
-cargo install cargo-tarpaulin cargo-mutants
-```
-Scripts: `test`, `test-coverage` (cargo tarpaulin --branch), `test-mutation` (cargo mutants), `lint` (clippy + fmt --check)
-
-### Java / Kotlin
-Tier 1: JUnit + Gradle/Maven build · checkstyle/ktlint
-Tier 2: JaCoCo (coverage, branches+lines) + PIT (mutation, runs only tests hitting mutated lines)
-Configure in build.gradle / pom.xml.
+See `references/quality-setup.md` — install commands and script names per stack. Used by kickstart and learn-project only. For runtime commands (running coverage/mutation on specific files), see "Scoped Commands Per Stack" above.
 
 ---
 
 ## Policy Recommendations
 
-Suggested defaults for **tier 2+ projects** (>5 source files). Adapt thresholds to project context:
+Adapt thresholds to project context:
+
+**Tier 2 (>5 source files):**
 
 | Gate | Type | Threshold |
 |------|------|-----------|
@@ -210,9 +235,14 @@ Suggested defaults for **tier 2+ projects** (>5 source files). Adapt thresholds 
 | Lint + typecheck pass | Hard gate | 0 errors |
 | Diff coverage (changed files) | Soft gate | ≥ 90% |
 | Branch coverage (changed files) | Soft gate | ≥ 80% |
-| Mutation score (touched files) | Soft gate | ≥ 60% to start |
 | LLM retry iterations | Hard cap | max 2 |
 | Production code unchanged | Hard rule | when task is "improve tests" |
+
+**Tier 3 (mutation configured):**
+
+| Gate | Type | Threshold |
+|------|------|-----------|
+| Mutation score (touched files) | Soft gate | ≥ 60% to start |
 
 **Why coverage is a soft gate, not hard:** Hard-gating coverage incentivizes the LLM to write tests that execute lines without meaningful assertions. Use mutation score as the real quality signal — it tells you whether tests catch semantic changes, not just whether they run the code.
 
@@ -222,7 +252,7 @@ Suggested defaults for **tier 2+ projects** (>5 source files). Adapt thresholds 
 
 - **"Raise coverage to 90%"** as prompt → produces garbage tests that execute lines without asserting behavior
 - **Feeding raw tool output** → eats context, worsens results. Always synthesize
-- **No mutation testing** → can't distinguish real tests from decorative ones
+- **No mutation testing in mature projects with existing coverage** → can't distinguish real tests from decorative ones
 - **Letting LLM modify production code** during "improve tests" task → invalidates the measurement
 - **One threshold for entire repo** → different modules have different risk profiles
 - **Infinite retry loops** → 3rd+ iteration usually produces more smell than value

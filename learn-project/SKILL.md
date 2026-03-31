@@ -79,11 +79,11 @@ Identify EXISTING patterns based on code:
 - What's the test naming convention?
 - How to run tests? (npm test, pytest, etc.)
 
-**Quality feedback tooling** (see `references/quality-feedback-loop.md`):
+**Quality feedback tooling** (see `references/quality-feedback-loop.md` for tiers and runtime commands, `references/quality-setup.md` for install commands):
 - Is coverage configured? With thresholds? Branch mode? (check test config, CI)
 - Is mutation testing available? (StrykerJS, mutmut, PIT, cargo-mutants)
 - What objective quality gates exist? (CI checks, pre-commit/pre-push hooks)
-- What's missing? Flag gaps per tier (tier 1: tests+lint+typecheck, tier 2: coverage+mutation)
+- What's missing? Flag gaps per tier (tier 1: tests+lint+typecheck, tier 2: coverage, tier 3: mutation)
 
 **Code style:**
 - Is there a linter/formatter? (eslint, prettier, black, rustfmt, golangci-lint)
