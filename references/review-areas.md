@@ -81,6 +81,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - CI/CD handles changes, reversible migrations
 - Rollback plan, health checks, readiness/liveness probes
 - API versioning / breaking changes
+- **Versioning policy exists** — semver source defined (package.json / pyproject.toml / version.txt / etc.), version+SHA visible to the user (UI footer, --version flag, API header, /health endpoint — whatever fits the project type). Missing policy = medium finding. Policy exists but version not displayed anywhere = low finding
 
 ### 12. Observability
 - Structured logging with context and correct levels (no passwords/tokens/PII)

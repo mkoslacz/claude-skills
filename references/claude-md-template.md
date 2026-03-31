@@ -64,6 +64,13 @@ For projects with >15 modules, keep the top 10-15 here and overflow the rest to 
 - Formatter: {tool}
 - Run: `{command}`
 
+### Versioning
+[Optional — include if the project has a versioning policy.]
+- Format: semver ({path to version source, e.g., package.json, pyproject.toml, version.txt})
+- Display: {where version+SHA is shown — UI footer, --version flag, API response header, /health endpoint, etc.}
+- SHA: appended from `git describe --always --dirty` or build-time injection
+- Bump policy: {when to bump — e.g., after each implementation round, before release tag}
+
 ## When Writing New Code
 
 ### Before implementing

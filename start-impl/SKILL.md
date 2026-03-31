@@ -210,6 +210,18 @@ Update CLAUDE.md with what this implementation round produced. This is NOT optio
 
 This prevents the next session from bypassing your shared mechanisms and going back to ad-hoc patterns.
 
+### Version bump (if versioning policy exists)
+
+Check CLAUDE.md for a Versioning section. If the project has a versioning policy:
+
+1. **Assess the scope** of changes in this implementation round:
+   - Breaking API/behavior changes → major bump
+   - New features / significant additions → minor bump
+   - Bug fixes / refactors only → patch bump
+2. **Ask the user**: "This implementation round included {scope summary}. Bump version from {current} to {proposed}? (yes / different version / skip)"
+3. If approved — bump the version in the manifest, update the display source if separate, commit: `chore: bump version to {new version} [post-impl]`
+4. If skipped — note in the implementation report that version was not bumped.
+
 ### Implementation report
 
 Save as `docs/impl-guides/{guide-name}-impl-report.md`:

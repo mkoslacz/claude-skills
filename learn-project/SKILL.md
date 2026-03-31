@@ -100,6 +100,12 @@ Identify EXISTING patterns based on code:
 - REST, GraphQL, gRPC, tRPC?
 - Response format convention (envelope? flat? error format?)
 
+**Versioning:**
+- Is there a version field? (package.json `version`, pyproject.toml `version`, Cargo.toml, version.txt, constants file)
+- Is version+SHA displayed anywhere? (UI footer, --version flag, /health endpoint, API response header, exported constant)
+- Is there a bump policy? (CHANGELOG.md, release scripts, CI tags)
+- Record what exists in the Versioning section of CLAUDE.md. If nothing exists — note the gap (review will flag it)
+
 #### 1f. CI/CD and Tooling
 - .github/workflows/, .gitlab-ci.yml, Jenkinsfile, Dockerfile
 - Pre-commit hooks (.husky/, .pre-commit-config.yaml)

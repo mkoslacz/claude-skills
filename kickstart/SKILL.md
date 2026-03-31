@@ -40,6 +40,7 @@ Before creating anything, establish with the user:
 1. **What is this project?** — goal, type (API, CLI, web app, library, monorepo), target user
 2. **Stack** — language, framework, database, key dependencies
 3. **Preferences** — favorite linter? Formatter? Test framework? Folder structure?
+4. **Versioning** — does the user want semver? Where should version be displayed? (propose a default based on project type: API → /health + response header, CLI → --version, web app → UI footer, library → exported constant). Agree on bump policy (e.g., after each implementation round, before release tag)
 
 If the user has no preferences — propose sensible defaults for the stack. But ALWAYS ask for confirmation.
 
@@ -83,6 +84,7 @@ Create MINIMAL foundational code — not boilerplate, foundations. What to inclu
 - **Config with validation** — load env variables / config file, validate at startup (fail fast on missing values), typed access, sensible defaults
 - **Entry point** — clean startup sequence, global error handler
 - **Error types** — typed errors with `code` (machine-readable), `message` (human-readable), `context` (debug info)
+- **Version constant** — semver from manifest (package.json, pyproject.toml, Cargo.toml) + git SHA (`git describe --always --dirty` at build time, or runtime via subprocess if no build step). Implement the display method agreed in Phase 0c
 
 #### API / backend — also include:
 - **Error class hierarchy** mapped to HTTP status codes (400 validation, 404 not found, 401/403 auth, 409 conflict, 500 internal)
@@ -245,6 +247,7 @@ Show the user:
  Linter: {tool}
  Formatter: {tool}
  Test framework: {tool}
+ Versioning: semver + SHA ({display location})
  README.md
  CLAUDE.md
  .claude/settings.json
