@@ -85,7 +85,16 @@ For each changed file, read the FULL file (not just the diff) — you need surro
 
 Always include: **1 (Quality)** and **7 (Error Handling)** — they apply to every change.
 
-### Step 4: Check for common diff-specific issues
+### Step 4: Quality gates (opt-in)
+
+**Only run if** the diff touches ≤3 files AND quality scripts exist (see `references/quality-feedback-loop.md` > How to Detect Quality Scripts). Mutation testing on 1-3 files is fast; on 10+ files it dominates the review time. For larger diffs, skip — full quality gates run during `/start-impl` and `/impl-verify`.
+
+When running:
+- Run coverage scoped to changed files (see `references/quality-feedback-loop.md` > Scoped Commands Per Stack).
+- Run mutation testing scoped to changed files. Abort if >5 minutes.
+- Include results as findings: missing branches = ⚠️, surviving mutants on new code = ⚠️.
+
+### Step 5: Check for common diff-specific issues
 
 Beyond the area checklist, specifically look for:
 - **Forgot something** — changed a function signature but didn't update all callers
@@ -96,7 +105,7 @@ Beyond the area checklist, specifically look for:
 - **CLAUDE.md pattern deviation** — if CLAUDE.md was read in Step 1, compare new code against documented conventions. Flag: "CLAUDE.md says X (section), but this code does Y"
 - **Security** — new inputs without validation, new endpoints without auth
 
-### Step 5: Output
+### Step 6: Output
 
 Display findings inline — no file saved (this is a quick check, not an audit).
 

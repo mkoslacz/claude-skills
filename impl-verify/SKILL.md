@@ -101,7 +101,19 @@ Check whether the implementation missed aspects from SOURCE REPORTS that may not
 - Was documentation (README, API docs) updated
 - Are migrations (if any) reversible
 
-#### 3e. Security & performance of new code
+#### 3e. Quality metrics
+If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
+
+**Determine scope:** get the list of files changed during implementation from the implementation report (`docs/impl-guides/*-impl-report.md` > Results table > Files changed), or fall back to `git diff {pre-impl-commit}..HEAD --name-only` (the pre-impl commit SHA is in the impl-report metadata).
+
+- Run coverage scoped to those files. Report branch coverage %.
+- Run mutation testing scoped to those files. Report mutation score %.
+- Compare with metrics from the implementation report if available.
+- Flag regressions or significant gaps (e.g., new module with 30% coverage).
+
+If no quality scripts exist — skip and note "Quality tooling not configured" in the dashboard.
+
+#### 3f. Security & performance of new code
 Quick check of new code specifically:
 - Are new inputs validated
 - Do new endpoints have auth/authz
@@ -140,6 +152,8 @@ Save as `docs/impl-guides/{guide-name}-verify-report.md` and display in chat.
 | Tests required | N |
 | Tests existing | N (X%) |
 | Tests passing | N / N |
+| Branch coverage (changed files) | X% (or N/A) |
+| Mutation score (changed files) | X% (or N/A) |
 | New findings (holistic audit) | N |
 
 ## Completion score: {X}%
@@ -191,6 +205,9 @@ Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 10
 
 ### Implementation cleanliness — ✅/⚠️/❌
 [debug code, TODOs, documentation]
+
+### Quality metrics — ✅/⚠️/❌
+[coverage and mutation results, comparison with impl-report baseline if available]
 
 ### Security & performance of new code — ✅/⚠️/❌
 [findings...]

@@ -47,6 +47,7 @@ For each round in the execution plan:
    - Path to CLAUDE.md for project conventions
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
+   - Path to `references/quality-feedback-loop.md` for scoped commands and synthesis format (if quality scripts exist)
    - Instruction to return a **workstream report** when done (format below)
 3. Agents in the same round run **in parallel**.
 4. Wait for ALL agents in the round to complete.
@@ -69,6 +70,7 @@ Warnings (2-occurrence patterns): {list or none}
 Files changed: {list}
 Files created: {list}
 Tests added: {count}
+Quality metrics: coverage {X%}, mutation {X%} (or N/A if no quality scripts)
 Deviations: {list or none}
 Blocked: {list or none}
 ```
@@ -118,7 +120,38 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
 
-### Step 5: Commit
+### Step 5: Quality feedback loop
+
+If the project has quality scripts (check for `test:coverage` / `test:mutation` / `test-coverage` / `test-mutation` in package.json, Makefile, pyproject.toml, or equivalent):
+
+1. **Run coverage** scoped to changed files. Use file-scoping flags per stack (examples below).
+2. **Run mutation testing** scoped to touched files. If it takes >5 minutes on scoped files, abort and note in the report — the project may need mutation config tuning (timeout per mutant, exclude slow suites).
+3. **Synthesize** into a structured summary (not raw logs):
+   ```
+   Coverage (changed files):
+   - src/billing/calc.ts: 54% branch
+   - src/billing/rules.ts: 63% branch
+   Missing branches:
+   - calc.ts:81 → amount = 0
+   - rules.ts:44 → customerRegion null
+   Mutation survivors:
+   - calc.ts:81: changed `>` to `>=` survived
+   - rules.ts:44: removed null check survived
+   ```
+4. **Fix gaps** — missing branches and surviving mutants on code *you just wrote*. Max 2 retries.
+5. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
+
+**Scoped commands per stack** (adapt to project scripts):
+- **TS/JS:** `npx vitest --coverage --reporter=json src/changed.ts` / `npx stryker run --mutate 'src/changed.ts'`
+- **Python:** `pytest --cov=src/module --cov-branch tests/test_module.py` / `mutmut run --paths-to-mutate src/changed.py`
+- **Go:** `go test -coverprofile=cover.out ./internal/pkg/...` / `go-mutesting ./internal/pkg/...`
+- **Rust:** `cargo tarpaulin --files src/changed.rs --branch` / `cargo mutants -f src/changed.rs`
+
+First check what quality scripts the project defines (CLAUDE.md > Key Conventions > Testing, or package.json scripts — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts) and how they accept file-scoping arguments. If the project script doesn't support file scoping — run on the full suite and filter results to changed files.
+
+If quality scripts don't exist — **skip this step entirely** (tier 1 project, no tooling to run).
+
+### Step 6: Commit
 
 Commit message reflects the actual scope, not just the card title:
 
@@ -128,7 +161,7 @@ Commit message reflects the actual scope, not just the card title:
 
 If multiple cards were merged because of shared root cause — reference all of them.
 
-### Step 6: If the root cause is massive
+### Step 7: If the root cause is massive
 
 If fixing the root cause means rewriting an entire layer (error handling across 20+ files, introducing a new architectural pattern) — ask the user before proceeding. The card was scoped small; you discovered something big. Let them decide scope.
 
@@ -177,6 +210,7 @@ Status symbols:
 2. Run the linter on the entire project.
 3. Compare test count: baseline vs final.
 4. Verify no regressions — if tests that passed before now fail, fix them.
+5. If quality scripts exist — run coverage and mutation on all files changed during this implementation round. Record summary metrics (branch coverage %, mutation score %) for the implementation report.
 
 ### Update CLAUDE.md (mandatory)
 
@@ -207,6 +241,8 @@ Save as `docs/impl-guides/{guide-name}-impl-report.md`:
 - **Source report:** {path}
 - **Baseline tests:** {count before}
 - **Final tests:** {count after} ({+N new})
+- **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)
+- **Mutation score (changed files):** {X%} (or N/A if no quality scripts)
 - **Total cards:** N | ✅ N | ❌ N | ⏸️ N
 - **Cards merged (shared root cause):** {list of merged groups}
 

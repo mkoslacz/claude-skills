@@ -43,6 +43,15 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 Run a full audit across all 23 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
+**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
+
+If quality scripts exist — run coverage and mutation testing during this step and record metrics for the Additional Metrics table.
+
+**Merging agent results:** After all agents complete, collect their findings and:
+1. Deduplicate by location — if two agents flagged the same file:line from different area perspectives, merge into one finding with both areas noted.
+2. Sort all findings by severity (critical → medium → low).
+3. Proceed to Step 5 (comparison) with the merged finding list.
+
 ### Step 5: Compare with the previous audit
 
 For each finding in the new audit, determine its status:
@@ -108,6 +117,8 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 | Areas OK                         | X      | Y    | +/-Z  |
 | Areas needing improvement        | X      | Y    | +/-Z  |
 | Areas with problems              | X      | Y    | +/-Z  |
+| Branch coverage (changed files)  | X%     | Y%   | +/-Z  |
+| Mutation score (if available)    | X%     | Y%   | +/-Z  |
 | Fix rate (fixed/previous total)  | —      | X%   | —     |
 | Regression rate (new/total)      | —      | X%   | —     |
 

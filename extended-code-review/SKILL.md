@@ -35,6 +35,16 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Area 17 (Quality Feedback Loop) — apply proportionally per tier guidance in `references/quality-feedback-loop.md`
 - Areas 18-23 (LLM/Agentic) — mark as N/A if the project has no AI components
 
+**Execution strategy:**
+- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation. Suggested split: agent 1 (areas 1-4: quality, architecture, duplication, tests), agent 2 (areas 5-8: security, performance, errors, defensive), agent 3 (areas 9-13: readability, config, devops, observability, deps), agent 4 (areas 14-17: concurrency, data integrity, bloat, quality feedback loop), agent 5 (areas 18-23: LLM areas, if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format.
+- **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
+- **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
+
+**Merging agent results:** After all agents complete, collect their findings and:
+1. Deduplicate by location — if two agents flagged the same file:line from different area perspectives, merge into one finding with both areas noted.
+2. Sort all findings by severity (critical → medium → low).
+3. Assemble into the report format below.
+
 ---
 
 ## RESULTS OUTPUT PROCEDURE

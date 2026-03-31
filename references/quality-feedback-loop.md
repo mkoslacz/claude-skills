@@ -81,6 +81,49 @@ Lint/type errors:
 
 This gives the LLM: **where** the gap is, **what type** of gap, and enough context to fix it without guessing.
 
+### Scoped Commands Per Stack
+
+Always scope coverage and mutation to **changed/touched files only** — running on the full repo is too slow for the feedback loop.
+
+**TypeScript / JavaScript:**
+```bash
+# Coverage on specific files (vitest)
+npx vitest --coverage --reporter=json src/billing/calc.ts
+# Coverage on specific files (jest)
+npx jest --coverage --collectCoverageFrom='src/billing/calc.ts' -- src/billing/
+# Mutation on specific files
+npx stryker run --mutate 'src/billing/calc.ts'
+```
+
+**Python:**
+```bash
+# Coverage on specific module
+pytest --cov=src/billing --cov-branch --cov-report=term-missing tests/test_billing.py
+# Mutation on specific file
+mutmut run --paths-to-mutate src/billing/calc.py
+```
+
+**Go:**
+```bash
+# Coverage on specific package
+go test -coverprofile=cover.out -covermode=atomic ./internal/billing/...
+go tool cover -func=cover.out
+# Mutation on specific package
+go-mutesting ./internal/billing/...
+```
+
+**Rust:**
+```bash
+# Coverage on specific file
+cargo tarpaulin --files src/billing/calc.rs --branch
+# Mutation on specific file
+cargo mutants -f src/billing/calc.rs
+```
+
+**Adapt to your project:** these are examples. Use whatever script names the project defines (`test:coverage`, `test:mutation`, etc.) with file-scoping flags.
+
+**Timeout guard:** If mutation testing takes >5 minutes on scoped files, abort and note in the report. The project likely needs mutation config tuning — timeout per mutant, exclude slow test suites, or reduce mutant operators.
+
 ### Signal Priority (highest ROI first)
 
 1. **Missing branches** — most direct: "you didn't test this path"
@@ -94,9 +137,27 @@ Lower ROI (don't feed to LLM unless specifically relevant):
 
 ---
 
-## Setup Per Stack
+## How to Detect Quality Scripts
 
-Install commands and script names. LLM configuring the project should set up branch coverage thresholds and mutation targeting based on the project's structure.
+Before running the feedback loop, check if the project has quality scripts. Look for these conventional names:
+
+| Stack | Coverage script | Mutation script | Where to check |
+|-------|----------------|-----------------|----------------|
+| TS/JS | `test:coverage` | `test:mutation` | package.json `scripts` |
+| Python | `test-coverage` | `test-mutation` | Makefile, pyproject.toml `[tool.taskipy.tasks]`, scripts/ |
+| Go | `test-coverage` | `test-mutation` | Makefile, Taskfile |
+| Rust | `test-coverage` | `test-mutation` | Makefile, Cargo aliases |
+| Java/Kotlin | gradle `jacocoTestReport` | gradle `pitest` | build.gradle, pom.xml |
+
+Also check CI config (`.github/workflows/`, `.gitlab-ci.yml`) — coverage/mutation may run in CI but not have a local script. If so, the CI commands show how to run them locally.
+
+If neither local scripts nor CI config mention coverage/mutation — **quality scripts don't exist**. Skip quality gates.
+
+---
+
+## Setup Per Stack (Install)
+
+Install commands and script names for initial project setup. Used by kickstart and learn-project. For runtime commands (running coverage/mutation on specific files), see "Scoped Commands Per Stack" above.
 
 ### TypeScript / JavaScript
 ```bash
@@ -147,11 +208,13 @@ Suggested defaults for **tier 2+ projects** (>5 source files). Adapt thresholds 
 |------|------|-----------|
 | All tests pass | Hard gate | 100% |
 | Lint + typecheck pass | Hard gate | 0 errors |
-| Diff coverage (changed files) | Hard gate | ≥ 90% |
+| Diff coverage (changed files) | Soft gate | ≥ 90% |
 | Branch coverage (changed files) | Soft gate | ≥ 80% |
-| Mutation score (touched files) | Informational → soft gate | ≥ 60% to start |
+| Mutation score (touched files) | Soft gate | ≥ 60% to start |
 | LLM retry iterations | Hard cap | max 2 |
 | Production code unchanged | Hard rule | when task is "improve tests" |
+
+**Why coverage is a soft gate, not hard:** Hard-gating coverage incentivizes the LLM to write tests that execute lines without meaningful assertions. Use mutation score as the real quality signal — it tells you whether tests catch semantic changes, not just whether they run the code.
 
 ---
 
