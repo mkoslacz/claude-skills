@@ -92,28 +92,22 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: skills say "read `references/review-areas.md` from the skill directory" — this works because symlinks point to the repo, so `../references/` resolves to repo's top-level `references/`
-- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project creates, session-wrap-up updates, kickstart creates for new projects) — all reference `references/claude-md-template.md`
-- **Memory instructions are centralized**: all skills reference `references/memory-schema.md` — no inline instructions. Each skill adds only a one-line focus hint. This prevents drift when the schema changes
+- **Shared references pattern**: symlinks point to the repo, so `../references/` resolves to top-level `references/`. 4 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template
+- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
+- **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 
 ### Gotchas
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
-- **install.sh is idempotent**: safe to run multiple times, re-links existing skills
-- **uninstall.sh only removes symlinks pointing into this repo**: won't touch manually created skills
-- **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Phase 4 of session-wrap-up proposes project-level allowlist entries for durability
+- **install.sh is idempotent**: safe to run multiple times. uninstall.sh only removes symlinks pointing into this repo
+- **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Phase 4 of session-wrap-up proposes project-level allowlist entries
 
 ### Things That Look Wrong But Aren't
-- **Skills are globally installed** (`~/.claude/skills/`): available in every project, not per-repo — this is intentional
-- **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other. User reviews output between steps
+- **Skills are globally installed** (`~/.claude/skills/`): available in every project, not per-repo — intentional
+- **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other
 
 ### Tool & Workflow Notes
-- **Skill trigger matching**: Claude Code matches the `description` field in frontmatter — include all natural phrases a user might say
-- **latest-changes-review smart scope**: default reviews uncommitted + last code-changing commit, skipping context-only commits. Accepts numeric arg for N last code commits. Old name "quick-fix" still works
-- **start-impl root cause philosophy**: cards are symptoms pointing at problem classes. Agent greps for all occurrences, fixes at the right abstraction level (≤2 inline, 3+ extract shared mechanism)
-- **"Suggested CLAUDE.md Updates" are advisory**: review skills output suggestions in reports but never modify CLAUDE.md directly — user or session-wrap-up applies them
-- **Memory vs CLAUDE.md boundary**: CLAUDE.md = project knowledge in git. Memory = personal knowledge local to user's machine. `project`/`reference` memory types rarely used. When in doubt → CLAUDE.md
-- **session-wrap-up is the memory writer**: only skill that writes memory. Review skills + start-impl suggest updates in reports. session-wrap-up harvests from `docs/audits/` and `docs/impl-guides/`
+- **Skill trigger matching**: Claude Code matches `description` field in frontmatter — include all natural phrases a user might say
+- **latest-changes-review smart scope**: reviews uncommitted + last code-changing commit, skipping context-only commits. Accepts numeric arg. Old name "quick-fix" still works
+- **start-impl root cause philosophy**: cards are symptoms → grep for all occurrences, fix at right abstraction level (≤2 inline, 3+ extract shared mechanism)
+- **session-wrap-up is the sole memory writer**: review skills + start-impl suggest updates in reports ("Suggested Memory/CLAUDE.md Updates"). session-wrap-up harvests and applies
 - **kickstart has an existing-project guard**: Phase 0 checks for source code. If not empty, offers `/learn-project` instead
-- **PI has sub-categories and overflow rules**: max ~5 entries per sub-section, overflow moves to `docs/`. session-wrap-up consolidates before adding
-- **Memory has lifecycle management**: session-wrap-up audits when >15 entries, consolidates to keep under 20. `references/memory-schema.md` defines the full lifecycle
-- **Known Issues is bidirectional**: review skills feed findings in, implementation/verification/wrap-up skills close resolved ones
