@@ -29,6 +29,13 @@ Skills form a pipeline: bootstrap → review → plan → implement → verify �
 
 Shared content lives in top-level `references/` and is referenced by skills via relative path `references/filename.md`.
 
+### Context Management Flow
+Context flows bidirectionally across skills:
+- **CLAUDE.md** (in git, shared): project state, conventions, architecture. Written by session-wrap-up and start-impl (mandatory). Read by all skills.
+- **Memory** (local, personal): user preferences, feedback, project decisions, external references. Written by session-wrap-up Phase 3. Persists across sessions on user's machine.
+- **"Suggested CLAUDE.md Updates"**: review skills (extended-code-review, redo-code-review, impl-verify, product-review) output this section in reports — advisory, not auto-applied. Applied via session-wrap-up or manually.
+- **"New Patterns This Guide Introduces"**: impl-guide previews architectural patterns before execution so implementing agents know what foundations to build first.
+
 ## Key Conventions
 
 ### Naming
@@ -71,13 +78,14 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 - [ ] Verify no overlap with existing skills' responsibilities
 
 ## Current State
-- Branch: main
-- 10 skills: kickstart, learn-project, extended-code-review, redo-code-review, product-review, quick-fix, impl-guide, start-impl, impl-verify, session-wrap-up
+- Branch: main (up to date with origin)
+- 10 skills with bidirectional context management
 - All skills in English
 - Shared references: claude-md-template.md, review-areas.md
 
 ## Known Issues & Tech Debt
-- session-wrap-up has its own `references/memory-schema.md` — could be moved to top-level references/ if other skills need it
+- session-wrap-up has its own `references/memory-schema.md` — contains CLAUDE.md template duplicate, could be consolidated with `references/claude-md-template.md` — low impact
+- session-wrap-up/SKILL.md loaded via skill system may show stale "Three phases" text until symlink cache refreshes — the file itself is correct ("Four phases") — cosmetic
 
 ## Project Intelligence
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
@@ -89,3 +97,6 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 - **Skills are globally installed**: `~/.claude/skills/` — available in every project, not per-repo
 - **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other. User reviews output between steps. New session recommended for reviews/verification (fresh context), same session OK for quick-fix/wrap-up
 - **start-impl root cause philosophy**: cards are symptoms pointing at problem classes. Agent must grep for all occurrences, fix at the right abstraction level (≤2 inline, 3+ extract shared mechanism), and update CLAUDE.md with new patterns introduced
+- **"Suggested CLAUDE.md Updates" are advisory**: review skills output suggestions in reports but never modify CLAUDE.md directly — user or session-wrap-up applies them
+- **Memory vs CLAUDE.md boundary**: CLAUDE.md = project knowledge (conventions, architecture, state) committed to git. Memory = personal knowledge (user prefs, feedback, project decisions) local to user's machine. Don't duplicate between them
+- **session-wrap-up is the memory writer**: only skill that writes to both CLAUDE.md and memory. Other skills only read and suggest
