@@ -4,7 +4,7 @@ Shared reference for report sections that route findings to CLAUDE.md and memory
 
 ## Suggested CLAUDE.md Updates
 
-Include these sub-sections when the audit produces relevant findings. Each skill adds its own domain-specific sub-sections alongside these shared ones. Omit the entire section if no updates are needed.
+**These updates are applied directly to CLAUDE.md by the skill's POST-REPORT phase.** The section in the report serves as a record of what was changed. Include these sub-sections when the audit produces relevant findings. Each skill adds its own domain-specific sub-sections alongside these shared ones. Omit the entire section if no updates are needed.
 
 ### Known Issues Updates (shared)
 

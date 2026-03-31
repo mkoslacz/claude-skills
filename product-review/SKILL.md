@@ -16,7 +16,7 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 ## PREPARATION
 
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack. From CLAUDE.md, extract: architecture patterns, module template, key conventions. Use these when evaluating areas 6 (Integrations), 8 (Configurability), and 10 (Product scalability) — assess whether proposed features can be built within the existing architecture or would require architectural changes.
-2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (user product preferences) and `reference` memories (external tools, boards relevant to analysis).
+2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (user product preferences) and `reference` memories (external tools, boards relevant to analysis).
 3. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
 5. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
@@ -203,7 +203,7 @@ What will hurt if the project grows without these changes.
 - Gaps in existing: N
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these product-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these product-specific sub-sections:]
 
 ### Architecture Extensibility
 [If proposals require architectural changes — what to update in Architecture section of CLAUDE.md to support them.]
@@ -214,10 +214,26 @@ What will hurt if the project grows without these changes.
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-[Follow `references/suggested-updates-template.md` for format and scope. Focus on product preferences and anti-patterns.]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on product preferences and anti-patterns.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
+
+---
+
+## POST-REPORT: APPLY CLAUDE.md UPDATES
+
+After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only. Specifically:
+
+1. Read the current CLAUDE.md.
+2. Apply Known Issues Updates.
+3. Apply Project Intelligence Additions and Tool & Workflow References.
+4. Apply Architecture Extensibility and Integration Points notes.
+5. Commit CLAUDE.md changes together with the report.
+
+The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
+
+**Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
 
 ---
 

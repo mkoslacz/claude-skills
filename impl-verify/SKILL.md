@@ -15,9 +15,9 @@ description: >
 
 Verify whether the implementation matches the plan. Check EVERY card from the impl-guide, then perform a holistic consistency audit of the whole.
 
-## CRITICAL REQUIREMENT
+## FRESH SESSION REQUIREMENT
 
-**Read the CODE, don't rely on session memory.** Changes may have occurred between generating the guide and verification. Analyze the current state of the repository.
+**This skill must be run in a fresh session** — not in the same session where implementation was done. A fresh context window is the only reliable way to get unbiased verification. If running in the same session, warn the user that results may be influenced by prior context.
 
 ## INPUT
 
@@ -39,7 +39,7 @@ Additionally, automatically load related source reports:
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
-5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (verification preferences, known acceptable deviations).
+5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
 
 ### Step 2: Per-card verification
 
@@ -217,7 +217,7 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 - ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: ✅ cards addressing Known Issue → RESOLVED, ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: ✅ cards addressing Known Issue → RESOLVED, ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
 
 ### Pattern Clarifications
 [For each pattern violation — where CLAUDE.md was ambiguous enough to cause misimplementation:]
@@ -230,7 +230,7 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-[Follow `references/suggested-updates-template.md` for format and scope. Focus on implementation preferences and anti-patterns observed.]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on implementation preferences and anti-patterns observed.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 
@@ -239,6 +239,22 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 To generate a fix plan from these findings, run:
 `/impl-guide docs/impl-guides/{name}-verify-report.md`
 ```
+
+---
+
+## POST-REPORT: APPLY CLAUDE.md UPDATES
+
+After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only. Specifically:
+
+1. Read the current CLAUDE.md.
+2. Apply Known Issues Updates (✅ cards → RESOLVED and remove, ❌ cards and regressions → ADD).
+3. Apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
+4. Apply Project Intelligence Additions.
+5. Commit CLAUDE.md changes together with the report.
+
+The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
+
+**Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
 
 ---
 

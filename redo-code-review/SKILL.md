@@ -12,12 +12,9 @@ description: >
 
 Perform a full re-audit of the codebase and compare results with the previous iteration.
 
-## CRITICAL REQUIREMENT
+## FRESH SESSION REQUIREMENT
 
-**DO NOT rely on memory from the current session.** The user has made code changes between audits. You must:
-- Read all code from scratch
-- Read the previous audit report from file (not from memory)
-- Read the review areas checklist from file (not from memory)
+**This skill must be run in a fresh session** — not in the same session where code changes were made. A fresh context window is the only reliable way to ensure unbiased re-audit. If running in the same session, warn the user that results may be influenced by prior context.
 
 ## PROCEDURE
 
@@ -33,14 +30,14 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 2: Read project context
 
-1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (review preferences, areas to emphasize).
+1. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, areas to emphasize).
 2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
 3. Note conventions changed since previous audit: `git diff {prev-audit-SHA}..HEAD -- CLAUDE.md`.
 4. Use these as additional evaluation criteria: does current code follow what CLAUDE.md prescribes?
 
 ### Step 3: Load the review areas checklist
 
-**Read `references/review-areas.md` from the skill directory.** This is the same 22-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 22 areas.
+**Read `references/review-areas.md` (relative to this skill).** This is the same 22-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 22 areas.
 
 ### Step 4: Perform a full audit
 
@@ -148,7 +145,7 @@ What does not hurt now but will in 3-6 months.
 [as in extended-code-review + delta metrics]
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: FIXED findings → RESOLVED, PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: FIXED findings → RESOLVED, PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
 
 ### Conventions That Worked
 [Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective.]
@@ -162,10 +159,26 @@ What does not hurt now but will in 3-6 months.
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-[Follow `references/suggested-updates-template.md` for format and scope. Focus on recurring patterns across audit iterations.]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on recurring patterns across audit iterations.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
+
+---
+
+## POST-REPORT: APPLY CLAUDE.md UPDATES
+
+After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only. Specifically:
+
+1. Read the current CLAUDE.md.
+2. Apply Known Issues Updates (FIXED → RESOLVED and remove, PERSISTS at ≥ medium across 2+ iterations → ADD).
+3. Apply Project Intelligence Additions (merge into existing PI sub-sections).
+4. Apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
+5. Commit CLAUDE.md changes together with the report.
+
+The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
+
+**Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
 
 ---
 

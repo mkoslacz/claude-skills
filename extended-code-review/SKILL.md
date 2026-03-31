@@ -17,7 +17,7 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 ## PREPARATION
 
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml / Cargo.toml / go.mod or equivalent.
-2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (review style preferences, areas to skip or emphasize).
+2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review style preferences, areas to skip or emphasize).
 3. **Collect audit metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. **Determine the audit version** — check `docs/audits/code-review-report-v*.md`. Save as `v(N+1)`. If none exist, start from `v1`.
 5. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
@@ -26,7 +26,7 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 
 ## REVIEW AREAS
 
-**Read the full 22-area checklist from `references/review-areas.md` in the skill directory.** That file is the canonical source of what to review.
+**Read the full 22-area checklist from `references/review-areas.md` (relative to this skill).** That file is the canonical source of what to review.
 
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
 
@@ -95,7 +95,7 @@ Things that are not urgent now but will hurt in 3-6 months.
 - Areas ❌: [list]
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these audit-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). Add these audit-specific sub-sections:]
 
 ### Audit Baseline
 - Maturity: {MVP / growing / production / mature}
@@ -111,10 +111,27 @@ Things that are not urgent now but will hurt in 3-6 months.
 [Omit this section entirely if no updates are needed.]
 
 ## Suggested Memory Updates
-[Follow `references/suggested-updates-template.md` for format and scope. Only user/feedback observations from this audit.]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Only user/feedback observations from this audit.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 ```
+
+---
+
+## POST-REPORT: APPLY CLAUDE.md UPDATES
+
+After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only. Specifically:
+
+1. Read the current CLAUDE.md.
+2. Apply Known Issues Updates (RESOLVED → remove, ADD → add with severity).
+3. Apply Project Intelligence Additions (merge into existing PI sub-sections).
+4. Apply Tool & Workflow References.
+5. Apply any audit-specific sub-sections (Pattern Gaps, Architecture Clarifications).
+6. Commit CLAUDE.md changes together with the report.
+
+The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
+
+**Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
 
 ---
 

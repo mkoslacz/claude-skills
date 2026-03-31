@@ -47,7 +47,7 @@ If yes to any — it goes into CLAUDE.md.
 
 ### What to Update
 
-Open the existing CLAUDE.md. Read `references/claude-md-template.md` from the skill directory for the canonical section structure. Update each section that changed this session — create missing sections, skip unchanged ones.
+Open the existing CLAUDE.md. Read `references/claude-md-template.md` (relative to this skill) for the canonical section structure. Update each section that changed this session — create missing sections, skip unchanged ones.
 
 **Section-specific guidance** (beyond what the template defines):
 
@@ -80,14 +80,13 @@ After writing, re-read CLAUDE.md once. If a new session reading this would still
 
 CLAUDE.md is shared (git). Memory is personal — it lives in `~/.claude/projects/{project}/memory/` and persists across sessions on YOUR machine. Use it ONLY for things about the USER, not the project.
 
-Read `references/memory-schema.md` from the skill directory for the full schema, types, and decision heuristic.
+Read `references/memory-schema.md` (relative to this skill) for the full schema, types, and decision heuristic.
 
-### Harvest suggestions from reports
+### Harvest memory suggestions from reports
 
-Before extracting from conversation, check reports generated this session in `docs/audits/` and `docs/impl-guides/`. Look for "Suggested Memory Updates" and "Suggested CLAUDE.md Updates" sections. If multiple reports suggest the same thing, apply once (deduplicate).
+Review skills (extended-code-review, redo-code-review, impl-verify, product-review) now apply CLAUDE.md updates directly — you do NOT need to harvest those. But they still leave "Suggested Memory Updates" sections in reports for you to apply here.
 
-- **Suggested CLAUDE.md Updates** → apply in Phase 2 (go back and update CLAUDE.md if not done yet)
-- **Suggested Memory Updates** → include in the memory harvest below
+Check reports generated this session in `docs/audits/` and `docs/impl-guides/` for "Suggested Memory Updates" sections. Include relevant suggestions in the memory harvest below. If multiple reports suggest the same thing, apply once (deduplicate).
 
 ### Portability test
 
@@ -99,7 +98,7 @@ Project decisions, external tool references, architectural rationale → CLAUDE.
 
 ### What to harvest from this session
 
-Review the conversation and extract memories about the **USER**, not the project. Read `references/memory-schema.md` from the skill directory for full type definitions, file format, and the decision heuristic.
+Review the conversation and extract memories about the **USER**, not the project. Read `references/memory-schema.md` (relative to this skill) for full type definitions, file format, and the decision heuristic.
 
 Key harvest targets:
 - **`user`** — role, expertise, communication preferences
@@ -172,7 +171,7 @@ When there's no CLAUDE.md yet (or it's a bare placeholder), create one now. You'
 2. Run `ls` on key directories to understand structure.
 3. Use what you already know from the session — decisions made, patterns observed, what surprised you.
 
-Write CLAUDE.md using the template from `references/claude-md-template.md` in the skill directory, filled with REAL content from what you know and just discovered. No placeholder brackets — every section must have actual values from this project.
+Write CLAUDE.md using the template from `references/claude-md-template.md` (relative to this skill), filled with REAL content from what you know and just discovered. No placeholder brackets — every section must have actual values from this project.
 
 This is not a deep discovery (that's `/learn-project`). This is capturing what you know NOW so the next session isn't starting blind.
 
