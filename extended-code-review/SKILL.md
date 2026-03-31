@@ -17,9 +17,10 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 ## PREPARATION
 
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml / Cargo.toml / go.mod or equivalent.
-2. **Collect audit metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
-3. **Determine the audit version** — check `docs/audits/code-review-report-v*.md`. Save as `v(N+1)`. If none exist, start from `v1`.
-4. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
+2. **Read memory context** — read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `project` memories (known decisions, active work) and `feedback` memories (user preferences on review style, areas to skip or emphasize).
+3. **Collect audit metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
+4. **Determine the audit version** — check `docs/audits/code-review-report-v*.md`. Save as `v(N+1)`. If none exist, start from `v1`.
+5. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
 
 ---
 
@@ -107,6 +108,16 @@ Things that are not urgent now but will hurt in 3-6 months.
 [If audit found architectural confusion — what to clarify in Architecture section.]
 
 [Omit this section entirely if no updates are needed.]
+
+## Suggested Memory Updates
+
+### Project Decisions Discovered
+[Non-obvious project decisions learned during review that aren't in code or CLAUDE.md — e.g., "team chose X pattern intentionally despite it looking wrong", "module Y is temporary/experimental".]
+
+### External References Found
+[External systems, boards, docs, dashboards referenced in code or comments — e.g., "bugs tracked in Linear project INGEST", "monitoring at grafana.internal/d/api-latency".]
+
+[Omit this section entirely if nothing worth persisting to memory was discovered.]
 ```
 
 ---

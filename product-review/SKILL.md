@@ -16,10 +16,11 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 ## PREPARATION
 
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack. From CLAUDE.md, extract: architecture patterns, module template, key conventions. Use these when evaluating areas 6 (Integrations), 8 (Configurability), and 10 (Product scalability) — assess whether proposed features can be built within the existing architecture or would require architectural changes.
-2. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
-3. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
-4. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
-5. **Identify the user** — who is the target user, how they use the project, what their typical workflow looks like.
+2. **Read memory context** — read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `project` memories (roadmap decisions, priorities), `feedback` memories (user product preferences), and `reference` memories (external tools, boards, docs relevant to product analysis).
+3. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
+4. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
+5. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
+6. **Identify the user** — who is the target user, how they use the project, what their typical workflow looks like.
 
 ---
 
@@ -210,6 +211,16 @@ What will hurt if the project grows without these changes.
 [Integration surface area to document for future implementers.]
 
 [Omit this section entirely if no updates are needed.]
+
+## Suggested Memory Updates
+
+### Product Decisions Discovered
+[Strategic product decisions inferred from code — e.g., "project deliberately targets power users over beginners", "CLI-first design, GUI is secondary".]
+
+### External References Found
+[Roadmap boards, user feedback channels, competitor tools, design docs referenced in code or README.]
+
+[Omit this section entirely if nothing worth persisting to memory was discovered.]
 ```
 
 ---

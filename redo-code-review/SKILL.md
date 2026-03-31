@@ -31,11 +31,12 @@ Perform a full re-audit of the codebase and compare results with the previous it
    - Audit statistics
 3. If no previous audit exists — inform the user and suggest running `/extended-code-review` instead.
 
-### Step 2: Read project conventions
+### Step 2: Read project context
 
-1. Read CLAUDE.md — extract documented patterns, architecture, conventions.
-2. Note conventions changed since previous audit: `git diff {prev-audit-SHA}..HEAD -- CLAUDE.md`.
-3. Use these as additional evaluation criteria: does current code follow what CLAUDE.md prescribes?
+1. Read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `project` memories (known decisions), `feedback` memories (user preferences on review), and `reference` memories (external systems relevant to findings).
+2. Read CLAUDE.md — extract documented patterns, architecture, conventions.
+3. Note conventions changed since previous audit: `git diff {prev-audit-SHA}..HEAD -- CLAUDE.md`.
+4. Use these as additional evaluation criteria: does current code follow what CLAUDE.md prescribes?
 
 ### Step 3: Load the review areas checklist
 
@@ -158,6 +159,16 @@ What does not hurt now but will in 3-6 months.
 [Patterns that emerged organically in improved code but aren't in CLAUDE.md yet.]
 
 [Omit this section entirely if no updates are needed.]
+
+## Suggested Memory Updates
+
+### Review Feedback Patterns
+[Recurring user preferences observed across audit iterations — e.g., "user consistently deprioritizes test coverage findings", "user values security findings highest".]
+
+### Project Decisions Discovered
+[Non-obvious project decisions learned during delta analysis — e.g., "deliberate choice to keep legacy API alongside new one until migration complete".]
+
+[Omit this section entirely if nothing worth persisting to memory was discovered.]
 ```
 
 ---

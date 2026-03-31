@@ -26,9 +26,10 @@ Optional argument — path to the impl-guide:
 1. **Read the guide in FULL.** Understand every card, the execution plan, workstream dependencies, and the overall scope.
 2. **Read the source report** that the guide was generated from (code review, product review — path is in the guide metadata). You need the original context to understand WHY each finding exists, not just the card's summary.
 3. **Read CLAUDE.md.** Understand project conventions, patterns, testing expectations. All code must fit in.
-4. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
-5. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
-6. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
+4. **Read memory context** — read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists. Factor in `feedback` memories (implementation preferences, testing expectations) and `project` memories (active decisions, priorities that may affect card ordering or scope).
+5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
+6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
+7. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
 
 ## PARALLEL EXECUTION
 

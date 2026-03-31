@@ -28,13 +28,19 @@ Your job is to UNDERSTAND the project as it is and RECORD that knowledge so Clau
 
 Read and analyze EVERYTHING below. Do not skip any step.
 
-#### 1a. Project Identification
+#### 1a. Memory Context
+- Read `~/.claude/projects/{project}/memory/MEMORY.md` if it exists.
+- Scan memories — especially `project`, `feedback`, and `reference` types.
+- Factor user preferences and project decisions into your discovery and CLAUDE.md synthesis.
+- If memory contains project context (e.g., "module X is temporary"), respect that in your analysis.
+
+#### 1b. Project Identification
 - README.md — purpose, description, quickstart
 - package.json / pyproject.toml / Cargo.toml / go.mod / Gemfile / pom.xml — stack, dependencies, scripts
 - License
 - .gitignore — what's ignored (hints at what's generated)
 
-#### 1b. Directory Structure
+#### 1c. Directory Structure
 ```bash
 # Run to see full structure (excluding node_modules, .git, build artifacts)
 find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/dist/*' -not -path '*/build/*' -not -path '*/__pycache__/*' -not -path '*/.next/*' -not -path '*/target/*' -not -path '*/vendor/*' | head -200
@@ -42,7 +48,7 @@ find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*
 - Identify layers (src, lib, api, domain, infrastructure, ui, tests)
 - Identify entry points
 
-#### 1c. Key Files
+#### 1d. Key Files
 Read 5-10 most important files — entry points, main modules, configuration:
 - Main entry point (index.ts, main.py, main.go, App.tsx, etc.)
 - Router / routing (if web)
@@ -50,7 +56,7 @@ Read 5-10 most important files — entry points, main modules, configuration:
 - Model/schema (if DB)
 - 2-3 typical "business logic" files — to understand style and patterns
 
-#### 1d. Patterns and Conventions (discover, don't impose)
+#### 1e. Patterns and Conventions (discover, don't impose)
 Identify EXISTING patterns based on code:
 
 **Error handling:**
@@ -89,17 +95,17 @@ Identify EXISTING patterns based on code:
 - REST, GraphQL, gRPC, tRPC?
 - Response format convention (envelope? flat? error format?)
 
-#### 1e. CI/CD and Tooling
+#### 1f. CI/CD and Tooling
 - .github/workflows/, .gitlab-ci.yml, Jenkinsfile, Dockerfile
 - Pre-commit hooks (.husky/, .pre-commit-config.yaml)
 - Makefile, Taskfile, justfile, scripts/
 
-#### 1f. Existing Documentation
+#### 1g. Existing Documentation
 - docs/, ADR, CONTRIBUTING.md, CHANGELOG.md
 - Inline docs — jsdoc, docstrings, godoc
 - API docs — OpenAPI, Swagger
 
-#### 1g. Existing CLAUDE.md
+#### 1h. Existing CLAUDE.md
 - If it exists — read it, keep what's good, update what's stale
 - If it doesn't exist — create from scratch
 

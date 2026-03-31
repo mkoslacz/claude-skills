@@ -37,6 +37,10 @@ If the diff is empty — tell the user and stop.
 2. Also run `git diff --stat` (same scope) to get the file list and change size.
 3. If CLAUDE.md exists — read it to understand project conventions.
 
+### Step 1b: Read memory context (if exists)
+
+If `~/.claude/projects/{project}/memory/MEMORY.md` exists, scan it for `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
+
 ### Step 2: Read full context of changed files
 
 For each changed file, read the FULL file (not just the diff) — you need surrounding context to judge whether the change fits.
@@ -126,3 +130,4 @@ Suggest based on findings:
 - **Looks good:** commit and carry on — **this session**.
 - **Minor issues:** fix them now and re-run `/quick-fix` — **this session**.
 - **Systemic problems found:** consider `/extended-code-review` in a **new session** for a full audit.
+- If this review revealed a recurring pattern or user preference worth remembering, save it via `/session-wrap-up` at end of session.
