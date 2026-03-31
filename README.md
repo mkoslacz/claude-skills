@@ -55,11 +55,12 @@ Kickstart creates the project skeleton and CLAUDE.md. You write code, review cha
 Session 1:  /learn-project → /session-wrap-up
 Session 2:  /extended-code-review → /session-wrap-up
 Session 3:  /impl-guide → /session-wrap-up
-Session 4:  /start-impl → /impl-verify → /session-wrap-up
-Session 5+: /redo-code-review → ... (repeat cycle)
+Session 4:  /start-impl → /session-wrap-up
+Session 5:  /impl-verify → /session-wrap-up
+Session 6+: /redo-code-review → ... (repeat cycle)
 ```
 
-Each heavy skill gets its own session — they consume significant context (deep codebase scans, 22-area audits, multi-card plans). A fresh session means more room for thorough analysis. The exception is `/start-impl` + `/impl-verify` — verify checks whether the implementation matches the plan, so it needs the context of what just changed. Each session ends with wrap-up so the next one inherits full knowledge.
+Each skill gets its own session. They consume significant context (deep codebase scans, 22-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over, like a code review done by someone other than the author. All inputs (code, guide, report) are on disk, so no session context is needed.
 
 ### "Quick sanity check on my changes"
 
@@ -74,12 +75,13 @@ One command, instant feedback in chat. No files generated, no ceremony. Works an
 ```
 Session 1:  /extended-code-review → /session-wrap-up
 Session 2:  /impl-guide → /session-wrap-up
-Session 3:  /start-impl → /impl-verify → /session-wrap-up
-Session 4:  /redo-code-review → /session-wrap-up  (compare with previous audit)
-Session 5:  /impl-guide → ... (next iteration)
+Session 3:  /start-impl → /session-wrap-up
+Session 4:  /impl-verify → /session-wrap-up
+Session 5:  /redo-code-review → /session-wrap-up  (compare with previous audit)
+Session 6:  /impl-guide → ... (next iteration)
 ```
 
-Each skill gets a fresh session with maximum context available. A full 22-area audit fills the context window — starting `/impl-guide` in a new session means it can fully focus on planning without leftover review context. Same logic for implementation: `/start-impl` spawns parallel agents that need room. The one exception is `/impl-verify` — it runs right after implementation to check results while the context of what changed is still present. Repeat the cycle until the delta review comes back clean.
+Each skill gets a fresh session with maximum context available. A full 22-area audit fills the context window — starting `/impl-guide` in a new session means it can fully focus on planning without leftover review context. `/start-impl` spawns parallel agents that need room. `/impl-verify` runs separately — fresh eyes catch things the implementer's session would overlook, same principle as having someone else review your code. Repeat the cycle until the delta review comes back clean.
 
 ## Pipeline
 
