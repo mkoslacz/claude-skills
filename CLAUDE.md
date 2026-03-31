@@ -85,7 +85,7 @@ Context flows bidirectionally across skills:
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md
 
 ## Known Issues & Tech Debt
-- session-wrap-up has its own `references/memory-schema.md` — contains CLAUDE.md template duplicate, could be consolidated with `references/claude-md-template.md` — low impact
+- `session-wrap-up/references/memory-schema.md` is a CLAUDE.md template duplicate (not a memory schema despite the name). Now redundant with `references/claude-md-template.md` — could be removed or replaced with a symlink to `references/memory-schema.md` — low impact
 - session-wrap-up/SKILL.md loaded via skill system may show stale "Three phases" text until symlink cache refreshes — the file itself is correct ("Four phases") — cosmetic
 
 ## Project Intelligence
