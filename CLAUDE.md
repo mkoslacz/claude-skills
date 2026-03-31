@@ -12,6 +12,7 @@ A collection of Claude Code skills forming a review-driven development toolkit. 
 ```
 {skill-name}/
   SKILL.md           # required — skill definition with YAML frontmatter
+  references -> ../references  # symlink — makes `references/file.md` resolve inside skill dir
 references/          # shared files referenced by multiple skills
   claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
   review-areas.md        # 22-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
@@ -43,7 +44,7 @@ Each skill is self-contained in its own directory. `SKILL.md` is the only requir
 
 Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate. `/latest-changes-review` runs anytime (reviews current diff only).
 
-Shared content lives in top-level `references/` and is referenced by skills via relative path `references/filename.md`.
+Shared content lives in top-level `references/` and is referenced by skills via `references/filename.md`. Each skill dir has a `references -> ../references` symlink so the path resolves both in-repo and through `~/.claude/skills/` install symlinks.
 
 ### Context Management Flow
 Context flows bidirectionally across skills with a clear portability boundary:
@@ -108,7 +109,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: symlinks point to the repo, so `../references/` resolves to top-level `references/`. 5 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply
+- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 5 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 
