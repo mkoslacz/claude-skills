@@ -147,11 +147,12 @@ Show proposals to user, apply only what they approve.
 
 Check CLAUDE.md for a Versioning section. If the project has a versioning policy:
 
-1. Find the last version bump commit: `git log --oneline --all --grep="bump version" -1` or check the manifest's version against git tags.
-2. Count code-changing commits since then (skip context-only commits like session-wrap-up, CLAUDE.md updates).
-3. Assess what changed: breaking changes? new features? only fixes/refactors?
-4. If there are meaningful changes since the last bump — recommend a version bump to the user with the proposed level (major/minor/patch) and rationale. If the user approves, bump and include in the wrap-up commit.
-5. If changes are minor or the last bump was recent — skip silently.
+1. Read current version from the manifest (package.json `version`, pyproject.toml, Cargo.toml, version.txt — whichever the project uses).
+2. Compare with the latest version git tag: `git tag --list 'v*' --sort=-version:refname | head -1`. If no tags exist, treat this as first release candidate.
+3. Count code-changing commits since the tag (skip context-only commits like session-wrap-up, CLAUDE.md updates, memory).
+4. Assess what changed: breaking changes? new features? only fixes/refactors?
+5. If there are meaningful changes since the last bump — recommend a version bump to the user with the proposed level (major/minor/patch) and rationale. If the user approves, bump and include in the wrap-up commit.
+6. If changes are minor or the last bump was recent — skip silently.
 
 ### Commit & Verify
 

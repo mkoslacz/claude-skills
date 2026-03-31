@@ -3,6 +3,8 @@
 Shared reference for kickstart, learn-project, extended-code-review, redo-code-review, latest-changes-review, impl-verify, and start-impl.
 Describes how to set up **objective, tool-based quality feedback** in a project — signals that come from real tools, not LLM opinions.
 
+> **TL;DR:** Tier 1 (tests, lint, build) — always. Tier 2 (branch coverage) — if meaningful business logic. Tier 3 (mutation, security, bundle size) — mature projects only. Fast tier (<30s) runs per change, full tier (<10 min) runs pre-merge. Coverage is a soft gate — mutation score is the real quality signal. Fallback: mutation+coverage → coverage only → skip.
+
 ---
 
 ## Tiered Tooling — Proportional to Project Size
