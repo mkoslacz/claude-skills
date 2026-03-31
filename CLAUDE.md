@@ -19,6 +19,7 @@ references/          # shared files referenced by multiple skills
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
+  quality-feedback-loop.md   # objective quality tooling setup per stack (kickstart, learn-project, review skills)
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
@@ -128,3 +129,4 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **start-impl root cause philosophy**: cards are symptoms → grep for all occurrences, fix at right abstraction level (≤2 inline, 3+ extract shared mechanism)
 - **Review skills write CLAUDE.md directly, memory stays with session-wrap-up**: review skills apply CLAUDE.md updates immediately post-report. Memory suggestions stay in reports — session-wrap-up is the sole memory writer
 - **kickstart has an existing-project guard**: Phase 0 checks for source code. If not empty, offers `/learn-project` instead
+- **Quality feedback loop is tiered**: area 17 in review-areas.md uses 3 tiers proportional to project size (tier 1: always, tier 2: >5 files, tier 3: mature). `references/quality-feedback-loop.md` is the single source of truth for tooling per stack. Skills reference it, don't inline tool lists
