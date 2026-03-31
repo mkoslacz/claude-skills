@@ -74,8 +74,8 @@ For projects with >15 modules, keep the top 10-15 here and overflow the rest to 
 - [ ] Guard clauses at function start — fail early
 - [ ] Validate inputs at module boundaries
 - [ ] Every error path: catch, log with context, propagate or handle
-- [ ] Functions: one thing, ~30 lines max, max 3 params
-- [ ] Nesting max 2-3 levels — extract or early return
+- [ ] Functions: single responsibility, keep short, max 3 params
+- [ ] Nesting: extract or early return to stay shallow
 - [ ] Loops/retry: explicit iteration limit and timeout
 - [ ] Async operations: timeout, error handling, cleanup
 - [ ] No magic values — named constants

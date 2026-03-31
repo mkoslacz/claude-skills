@@ -14,7 +14,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Comments explain "why", not "what"
 - Style consistency, magic numbers extracted to constants
 - SOLID principles (apply proportionally to complexity — don't force patterns on simple code)
-- Functions: short (~20 lines guideline), one thing, few arguments (max 3)
+- Functions: single responsibility, few arguments (max 3), keep short (see area 16 for size flags)
 - DRY with Rule of Three (premature abstraction > duplication)
 - YAGNI — no code written "for the future"
 - Composition over inheritance, Law of Demeter
