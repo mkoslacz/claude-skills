@@ -1,58 +1,85 @@
-# Claude Skills
+# Claude Code Review-Driven Development Toolkit
 
-Custom skills for Claude Code — a review-driven development toolkit.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 10 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
 
-## Setup
+## The Problem
 
-```bash
-git clone <repo-url> ~/claude-skills
-cd ~/claude-skills
-chmod +x install.sh uninstall.sh
-./install.sh
+Every Claude Code session starts from zero. It doesn't know your project conventions, hasn't seen the codebase, and will happily reinvent patterns that already exist. You end up re-explaining the same things, catching the same mistakes, and hoping nothing slips through.
+
+These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one.
+
+## What You Get
+
+### Setup & Onboarding
+
+**`/kickstart`** — Bootstraps a new project from scratch. Creates directory structure, error handling patterns, configuration, tooling, and a CLAUDE.md that teaches future sessions how to work in this codebase.
+
+**`/learn-project`** — Onboards Claude to an existing project. Scans the codebase, identifies conventions, architecture, and patterns, then generates a CLAUDE.md so every future session starts with full context.
+
+### Code Review & Analysis
+
+**`/extended-code-review`** — A thorough 22-area code audit. Checks everything from error handling and security to naming consistency and test coverage. Produces a detailed report with prioritized findings, and updates CLAUDE.md with discovered patterns and issues.
+
+**`/redo-code-review`** — Re-runs the full audit and compares it against the previous version. Shows what improved, what regressed, and what's new. Use it after implementing fixes to measure progress.
+
+**`/product-review`** — Analyzes the project from a product perspective. Inventories current features, identifies gaps, and proposes improvements sorted by impact vs effort.
+
+**`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
+
+### Planning & Implementation
+
+**`/impl-guide`** — Takes any review report and turns it into an actionable implementation plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each.
+
+**`/start-impl`** — Executes an implementation guide. Picks up the plan, launches parallel agents per workstream, implements cards one by one, runs tests, and tracks progress.
+
+**`/impl-verify`** — Verifies the implementation against the original plan. Checks every card's done criteria, tests, and architecture. Outputs findings for the next iteration if anything was missed.
+
+### Session Management
+
+**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, and proposes command allowlist optimizations.
+
+## Typical Workflows
+
+### "I'm starting a new project"
+
+```
+Session 1:  /kickstart → write code → /latest-changes-review → /session-wrap-up
+Session 2+: write code → /latest-changes-review → /session-wrap-up
 ```
 
-This symlinks each skill to `~/.claude/skills/` so they're available globally in Claude Code. Edits in the repo take effect immediately.
+Kickstart creates the project skeleton and CLAUDE.md. You write code, review changes as you go, and wrap up when done. Each subsequent session picks up where the last left off thanks to CLAUDE.md — just start coding.
 
-## Skills
+### "I have an existing codebase and want to improve it"
 
-### Bootstrap
+```
+Session 1:  /learn-project → /session-wrap-up
+Session 2:  /extended-code-review → /session-wrap-up
+Session 3:  /impl-guide → /session-wrap-up
+Session 4:  /start-impl → /impl-verify → /session-wrap-up
+Session 5+: /redo-code-review → ... (repeat cycle)
+```
 
-| Skill | Trigger | What it does |
-|-------|---------|-------------|
-| `/kickstart` | "new project", "bootstrap", "scaffold" | Bootstraps a new project with structure, error handling, config, tooling, CLAUDE.md |
-| `/learn-project` | "learn project", "onboard", "set up context" | Deep discovery of an existing project — generates CLAUDE.md with conventions |
+Each heavy skill gets its own session — they consume significant context (deep codebase scans, 22-area audits, multi-card plans). A fresh session means more room for thorough analysis. The exception is `/start-impl` + `/impl-verify` — verify checks whether the implementation matches the plan, so it needs the context of what just changed. Each session ends with wrap-up so the next one inherits full knowledge.
 
-### Review & Analysis
+### "Quick sanity check on my changes"
 
-| Skill | Trigger | What it does |
-|-------|---------|-------------|
-| `/extended-code-review` | "code review", "full audit" | Full 22-area code audit → `docs/audits/code-review-report-v{N}.md` |
-| `/redo-code-review` | "redo code review", "re-review" | Re-audit with delta comparison to previous version |
-| `/product-review` | "product review", "feature gap analysis" | Product analysis — missing features, gaps, roadmap → `docs/audits/product-review-report-v{N}.md` |
-| `/latest-changes-review` | "latest changes review", "check my changes", "quick fix" | Fast review of latest code changes — uncommitted + last code-changing commit (skips context-only commits) |
+```
+/latest-changes-review
+```
 
-### Implementation
+One command, instant feedback in chat. No files generated, no ceremony. Works anytime — mid-session, before a commit, during a PR.
 
-| Skill | Trigger | What it does |
-|-------|---------|-------------|
-| `/impl-guide` | "impl guide", "break into tasks" | Transforms any report into implementation cards with parallel agent workstreams → `docs/impl-guides/` |
-| `/start-impl` | "start impl", "implement the guide" | Executes an impl-guide card by card — reads the plan, writes code, runs tests, tracks progress |
-| `/impl-verify` | "impl verify", "check implementation" | Verifies implementation against the plan — DoD, tests, architecture → findings for next iteration |
+### "I want to plan and execute a big refactor"
 
-### Session
+```
+Session 1:  /extended-code-review → /session-wrap-up
+Session 2:  /impl-guide → /session-wrap-up
+Session 3:  /start-impl → /impl-verify → /session-wrap-up
+Session 4:  /redo-code-review → /session-wrap-up  (compare with previous audit)
+Session 5:  /impl-guide → ... (next iteration)
+```
 
-| Skill | Trigger | What it does |
-|-------|---------|-------------|
-| `/session-wrap-up` | "wrap up", "end session", "done" | Commits work, updates CLAUDE.md with session learnings, optimizes allowlist |
-
-## Shared References
-
-Skills share common files via `references/`:
-
-| File | Used by | What it is |
-|------|---------|------------|
-| `references/claude-md-template.md` | kickstart, learn-project, session-wrap-up | Canonical CLAUDE.md template (scaled size guidance) |
-| `references/review-areas.md` | extended-code-review, redo-code-review, latest-changes-review | 22-area review checklist |
+Each skill gets a fresh session with maximum context available. A full 22-area audit fills the context window — starting `/impl-guide` in a new session means it can fully focus on planning without leftover review context. Same logic for implementation: `/start-impl` spawns parallel agents that need room. The one exception is `/impl-verify` — it runs right after implementation to check results while the context of what changed is still present. Repeat the cycle until the delta review comes back clean.
 
 ## Pipeline
 
@@ -87,28 +114,49 @@ NEW PROJECT                    EXISTING PROJECT
   /latest-changes-review (review latest code changes)
 ```
 
-## Output locations
+## Installation
+
+```bash
+git clone https://github.com/mkoslacz/claude-skills.git ~/claude-skills
+cd ~/claude-skills
+./install.sh
+```
+
+This symlinks each skill to `~/.claude/skills/`, making them available globally in every Claude Code session. Edits in the repo take effect immediately — no reinstall needed.
+
+To remove:
+
+```bash
+./uninstall.sh
+```
+
+## Where Reports Go
 
 | Report | Path |
 |--------|------|
 | Code review | `docs/audits/code-review-report-v{N}.md` |
 | Product review | `docs/audits/product-review-report-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |
+| Implementation report | `docs/impl-guides/{name}-impl-report.md` |
 | Verification report | `docs/impl-guides/{guide-name}-verify-report.md` |
-| Implementation report | `docs/impl-guides/{name}-impl-report.md` (generated by start-impl) |
-| Latest changes review | (chat only — no file output) |
+| Latest changes review | Chat only — no file output |
 
-## Adding a new skill
+Reports are versioned (`v1`, `v2`, ...) so you never overwrite previous runs.
+
+## How It Works
+
+Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude. No runtime dependencies, no build step — just text that Claude Code reads and follows.
+
+Skills are installed as symlinks from `~/.claude/skills/{skill-name}/SKILL.md` pointing into this repo. They share common reference files (review checklists, templates, memory schemas) via a `references/` directory.
+
+The key mechanism is **CLAUDE.md** — a project-level file that skills read and write. It acts as persistent memory across sessions: conventions, architecture, known issues, and project intelligence. When you run `/learn-project` or `/session-wrap-up`, they update CLAUDE.md so the next session inherits everything the previous one learned.
+
+## Adding a New Skill
 
 ```bash
 mkdir my-skill
-# write my-skill/SKILL.md (required)
-# optionally add my-skill/references/, my-skill/scripts/, etc.
+# Create my-skill/SKILL.md with name + description in YAML frontmatter
 ./install.sh
 ```
 
-## Uninstall
-
-```bash
-./uninstall.sh
-```
+See existing skills for the pattern. The `description` field in frontmatter should include trigger phrases so Claude Code knows when to suggest the skill.
