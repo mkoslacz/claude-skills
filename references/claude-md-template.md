@@ -28,6 +28,15 @@ Be concrete (paths, names, commands), not abstract.
 ## Project Structure
 [directory tree with layer descriptions — max 20 lines]
 
+### Key Modules
+[List the project's main modules/components with a one-line description of what each does.
+This saves tool calls — an LLM reading CLAUDE.md should understand what exists without globbing.
+For projects with >15 modules, keep the top 10-15 here and overflow the rest to docs/architecture.md.]
+
+| Module | Purpose |
+|--------|---------|
+| {name} | {what it does — one line} |
+
 ## Architecture
 [Pattern description: data flow, layers, key abstractions — max 15 lines]
 [For complex architecture, keep details in docs/architecture.md and link here]

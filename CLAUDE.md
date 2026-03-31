@@ -22,6 +22,21 @@ uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
 ```
 
+### Key Modules (Skills)
+
+| Skill | Purpose | Reads | Writes |
+|-------|---------|-------|--------|
+| kickstart | Bootstrap new project from scratch | memory, global memory | CLAUDE.md, code, docs/, .claude/ |
+| learn-project | Discover existing project, generate CLAUDE.md | code, README, memory | CLAUDE.md, docs/ dirs |
+| extended-code-review | Full 22-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
+| redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
+| latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
+| product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
+| impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
+| start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
+| impl-verify | Verify implementation vs plan | code, guide, report, CLAUDE.md, memory | docs/impl-guides/, CLAUDE.md |
+| session-wrap-up | End-of-session context preservation | conversation, docs/, CLAUDE.md | CLAUDE.md, memory, .claude/ |
+
 ## Architecture
 Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that Claude Code uses to match slash commands.
 
@@ -34,8 +49,8 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **CLAUDE.md** (in git, shared): project state, conventions, architecture, project decisions, external references — everything a contributor needs. Written by session-wrap-up, start-impl, learn-project, kickstart. Read by all skills.
 - **docs/** (in git, shared): full review reports, implementation guides, verification reports — detailed artifacts that would bloat CLAUDE.md.
 - **Memory** (local, personal): user preferences and feedback on working with Claude — things about the USER, not the project. Written only by session-wrap-up Phase 3. Read by all context-gathering skills. `project` and `reference` memory types are for purely personal context only.
-- **"Suggested CLAUDE.md Updates"**: review skills output project decisions, PI additions, Known Issues updates, and pattern changes — routed to CLAUDE.md, not memory.
-- **"Suggested Memory Updates"**: review skills and start-impl output only user/feedback observations (including anti-patterns) — personal preferences, not project knowledge.
+- **Review skills apply CLAUDE.md updates directly**: review skills (extended-code-review, redo-code-review, impl-verify, product-review) update CLAUDE.md immediately after generating their report — Known Issues, PI additions, pattern changes. The report keeps a "Suggested CLAUDE.md Updates" section as a record of what was changed.
+- **"Suggested Memory Updates"**: review skills and start-impl output only user/feedback observations (including anti-patterns) — personal preferences, not project knowledge. Session-wrap-up harvests and applies these.
 - **"New Patterns This Guide Introduces"**: impl-guide previews architectural patterns before execution so implementing agents know what foundations to build first.
 - **Known Issues lifecycle**: review skills feed findings in, start-impl/impl-verify/redo-code-review/session-wrap-up close resolved ones. Bidirectional flow prevents stale tech debt lists.
 - **Portability rule**: would another contributor or new machine need this? → CLAUDE.md. Is it about the user personally? → memory.
@@ -109,5 +124,5 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **Skill trigger matching**: Claude Code matches `description` field in frontmatter — include all natural phrases a user might say
 - **latest-changes-review smart scope**: reviews uncommitted + last code-changing commit, skipping context-only commits. Accepts numeric arg. Old name "quick-fix" still works
 - **start-impl root cause philosophy**: cards are symptoms → grep for all occurrences, fix at right abstraction level (≤2 inline, 3+ extract shared mechanism)
-- **session-wrap-up is the sole memory writer**: review skills + start-impl suggest updates in reports ("Suggested Memory/CLAUDE.md Updates"). session-wrap-up harvests and applies
+- **Review skills write CLAUDE.md directly, memory stays with session-wrap-up**: review skills apply CLAUDE.md updates immediately post-report. Memory suggestions stay in reports — session-wrap-up is the sole memory writer
 - **kickstart has an existing-project guard**: Phase 0 checks for source code. If not empty, offers `/learn-project` instead
