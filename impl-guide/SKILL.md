@@ -43,7 +43,7 @@ If no argument — ask the user for the report path.
 1. Read README, CLAUDE.md, directory structure.
 2. Understand patterns and conventions — new changes must respect them.
 3. Identify existing tests, CI/CD, linting — new code must pass through them.
-4. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (implementation preferences, scoping style, testing expectations) that should influence how cards are written and grouped.
+4. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, scoping style, testing expectations) that should influence how cards are written and grouped.
 
 ### Step 3: Generate implementation cards
 

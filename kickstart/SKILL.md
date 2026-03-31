@@ -31,7 +31,7 @@ If the project is NOT empty:
 
 ### Phase 0b: Context
 
-Read memory context — follow the "How to Read Memory" steps in `references/memory-schema.md`. Also check user's global memory at `~/.claude/memory/`. Look for `user` memories (role, expertise) and `feedback` memories (stack preferences, tooling choices, coding style preferences). Use these to pre-fill sensible defaults in the interview — don't ask about things memory already tells you.
+Read memory context — follow the "How to Read Memory" steps in `references/memory-schema.md` (relative to this skill). Also check user's global memory at `~/.claude/memory/`. Look for `user` memories (role, expertise) and `feedback` memories (stack preferences, tooling choices, coding style preferences). Use these to pre-fill sensible defaults in the interview — don't ask about things memory already tells you.
 
 ### Phase 0c: Interview
 
@@ -179,9 +179,9 @@ Tailored to the stack — complete from the start.
 
 ### Phase 5: CLAUDE.md
 
-Generate CLAUDE.md using the template from `references/claude-md-template.md` in the skill directory, filled with the project you just scaffolded.
+Generate CLAUDE.md using the template from `references/claude-md-template.md` (relative to this skill), filled with the project you just scaffolded.
 
-**CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` for guidance (typically ~100-150 lines for a fresh small project). The "When Writing New Code" section is CRITICAL — it's the checklist Claude will apply on every change.
+**CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` (relative to this skill) for guidance (typically ~100-150 lines for a fresh small project). The "When Writing New Code" section is CRITICAL — it's the checklist Claude will apply on every change.
 
 Adapt the Module Template section to the actual stack (the template shows a generic pattern — replace with what fits this project's conventions).
 

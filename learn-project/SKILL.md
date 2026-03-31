@@ -29,7 +29,7 @@ Your job is to UNDERSTAND the project as it is and RECORD that knowledge so Clau
 Read and analyze EVERYTHING below. Do not skip any step.
 
 #### 1a. Memory Context
-- Read memory context — follow "How to Read Memory" in `references/memory-schema.md`.
+- Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill).
 - Focus on `user` memories (adapt CLAUDE.md tone/depth) and `feedback` memories (conventions the user cares about).
 - If memory contains project context (e.g., "module X is temporary"), respect that in your analysis.
 
@@ -112,9 +112,9 @@ Identify EXISTING patterns based on code:
 
 Generate CLAUDE.md in the project root. If it exists — update it, don't blindly overwrite.
 
-**Read the template from `references/claude-md-template.md` in the skill directory.** Use it as the structure, filled with REAL content from what you discovered in Phase 1.
+**Read the template from `references/claude-md-template.md` (relative to this skill).** Use it as the structure, filled with REAL content from what you discovered in Phase 1.
 
-**CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` for guidance. Write concisely. Use specifics (paths, names, commands), not abstractions. Every section must contain actual values from this project — no placeholder brackets.
+**CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` (relative to this skill) for guidance. Write concisely. Use specifics (paths, names, commands), not abstractions. Every section must contain actual values from this project — no placeholder brackets.
 
 ### Phase 3: Configure docs/
 
@@ -154,7 +154,7 @@ Show the user what was done:
 - **Be specific.** Not "tests are in the test folder" — but "tests in `__tests__/`, convention `*.test.ts`, run via `npm test`".
 - **Don't lie.** If there are no tests — say there are no tests. If the architecture is spaghetti — describe what is, not what should be.
 - **Preserve existing CLAUDE.md.** If someone already wrote notes — integrate, don't overwrite.
-- **Respect size targets.** CLAUDE.md is a reference card, not a book. See `references/claude-md-template.md` for size guidance per project complexity. If you need more — link to docs/.
+- **Respect size targets.** CLAUDE.md is a reference card, not a book. See `references/claude-md-template.md` (relative to this skill) for size guidance per project complexity. If you need more — link to docs/.
 
 ## NEXT STEP
 

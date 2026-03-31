@@ -60,7 +60,7 @@ If the diff is empty — tell the user and stop.
 2. Run the appropriate git diff command(s).
 3. Also run `git diff --stat` (same scope) to get the file list and change size.
 4. If CLAUDE.md exists — read it to understand project conventions.
-5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md`. Focus on `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
+5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (review preferences, known acceptable patterns) that should influence what you flag or skip.
 
 ### Step 2: Read full context of changed files
 
@@ -68,7 +68,7 @@ For each changed file, read the FULL file (not just the diff) — you need surro
 
 ### Step 3: Review against relevant areas
 
-**Read `references/review-areas.md` from the skill directory.** Do NOT review all 22 areas — only the ones relevant to the changes:
+**Read `references/review-areas.md` (relative to this skill).** Do NOT review all 22 areas — only the ones relevant to the changes:
 
 | If the diff contains... | Review areas |
 |-------------------------|-------------|
