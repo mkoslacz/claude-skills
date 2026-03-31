@@ -48,6 +48,7 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 - Output format must be defined (markdown template in code block)
 - Versioned output files: `v{N}` suffix, auto-increment
 - Reference shared files instead of duplicating content
+- End with a NEXT STEP section: which skill next + whether new session or current
 
 ## When Writing New Code
 
@@ -66,6 +67,7 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 ### After implementing
 - [ ] Run `./install.sh` to verify symlink creation
 - [ ] Update README.md skills table and pipeline diagram
+- [ ] Update CLAUDE.md Current State (skill count)
 - [ ] Verify no overlap with existing skills' responsibilities
 
 ## Current State
@@ -82,5 +84,8 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 - **install.sh is idempotent**: safe to run multiple times, re-links existing skills
 - **uninstall.sh only removes symlinks pointing into this repo**: won't touch manually created skills
 - **Skill trigger matching**: Claude Code matches the `description` field in frontmatter — include all natural phrases a user might say
-- **Shared references pattern**: skills say "read `references/review-areas.md` from the skill directory" — this works because symlinks point to the repo, so the relative path resolves through the repo structure
-- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project creates, session-wrap-up updates, kickstart creates for new projects) — all reference the same `references/claude-md-template.md`
+- **Shared references pattern**: skills say "read `references/review-areas.md` from the skill directory" — this works because symlinks point to the repo, so `../references/` resolves to repo's top-level `references/`
+- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project creates, session-wrap-up updates, kickstart creates for new projects) — all reference `references/claude-md-template.md`
+- **Skills are globally installed**: `~/.claude/skills/` — available in every project, not per-repo
+- **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other. User reviews output between steps. New session recommended for reviews/verification (fresh context), same session OK for quick-fix/wrap-up
+- **start-impl root cause philosophy**: cards are symptoms pointing at problem classes. Agent must grep for all occurrences, fix at the right abstraction level (≤2 inline, 3+ extract shared mechanism), and update CLAUDE.md with new patterns introduced
