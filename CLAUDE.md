@@ -19,7 +19,8 @@ references/          # shared files referenced by multiple skills
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
-  quality-feedback-loop.md   # quality tooling: tiers, scoped commands, detection, policy, anti-patterns (all skills touching tests/coverage/mutation)
+  quality-feedback-loop.md   # quality tooling: tiers, fast/full split, scoped commands, detection, policy, anti-patterns (all skills touching tests/coverage/mutation)
+  quality-setup.md           # install commands per stack for tier 1/2/3 tooling (kickstart, learn-project only)
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
@@ -129,6 +130,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **start-impl root cause philosophy**: cards are symptoms → grep for all occurrences, fix at right abstraction level (≤2 inline, 3+ extract shared mechanism)
 - **Review skills write CLAUDE.md directly, memory stays with session-wrap-up**: review skills apply CLAUDE.md updates immediately post-report. Memory suggestions stay in reports — session-wrap-up is the sole memory writer
 - **kickstart has an existing-project guard**: Phase 0 checks for source code. If not empty, offers `/learn-project` instead
-- **Quality feedback loop is tiered**: tier 1 (tests/lint/build — always), tier 2 (coverage — >5 files), tier 3 (mutation/security/size — mature projects). `references/quality-feedback-loop.md` is the single source of truth for tooling per stack. Skills reference it, don't inline tool lists. Fallback hierarchy: mutation+coverage → coverage only → skip
-- **Quality feedback loop is operational, not just documented**: start-impl runs quality loop after each card (Step 5 references quality-feedback-loop.md), impl-verify reports actual metrics in dashboard, latest-changes-review runs quality gates on diff if scripts exist. Coverage gates are soft (not hard) — mutation score is the real quality signal
+- **Quality feedback loop is tiered**: tier 1 (tests/lint/build — always), tier 2 (coverage — >5 files), tier 3 (mutation/security/size — mature projects). Fallback hierarchy: mutation+coverage → coverage only → skip. `references/quality-feedback-loop.md` is single source of truth; install commands are in `references/quality-setup.md` (kickstart+learn-project only)
+- **Test suite speed tiering**: fast tier (unit tests, <30s) runs per card in start-impl Step 5; full tier (integration+e2e+full mutation) runs once in Final Check. If fast tier >1 min → profile → optimize → move slow tests to full tier. Max 2 optimization iterations
+- **Quality feedback loop is operational, not just documented**: start-impl runs quality loop after each card (fast tier), impl-verify and redo-code-review report actual metrics, latest-changes-review runs quality gates on small diffs. Coverage is a soft gate — mutation score is the real quality signal
 - **Review agentization for large projects**: extended-code-review and redo-code-review launch parallel agents per area cluster (5 agents for 23 areas) on projects with >10 source files. Area 17 agent runs quality scripts and reports real numbers. Smaller projects are reviewed sequentially
