@@ -102,7 +102,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Current State
 - 10 skills with bidirectional context management
 - All skills in English
-- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md
+- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, quality-setup.md
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
@@ -110,7 +110,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 6 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop
+- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 7 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop, quality-setup (kickstart + learn-project only)
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 
@@ -129,6 +129,6 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **start-impl root cause philosophy**: cards are symptoms → grep for all occurrences, fix at right abstraction level (≤2 inline, 3+ extract shared mechanism)
 - **Review skills write CLAUDE.md directly, memory stays with session-wrap-up**: review skills apply CLAUDE.md updates immediately post-report. Memory suggestions stay in reports — session-wrap-up is the sole memory writer
 - **kickstart has an existing-project guard**: Phase 0 checks for source code. If not empty, offers `/learn-project` instead
-- **Quality feedback loop is tiered**: area 17 in review-areas.md uses 3 tiers proportional to project size (tier 1: always, tier 2: >5 files, tier 3: mature). `references/quality-feedback-loop.md` is the single source of truth for tooling per stack. Skills reference it, don't inline tool lists
-- **Quality feedback loop is operational, not just documented**: start-impl runs coverage+mutation after each card (Step 5), impl-verify reports actual metrics in dashboard, latest-changes-review runs quality gates on diff if scripts exist. Coverage gates are soft (not hard) — mutation score is the real quality signal
+- **Quality feedback loop is tiered**: tier 1 (tests/lint/build — always), tier 2 (coverage — >5 files), tier 3 (mutation/security/size — mature projects). `references/quality-feedback-loop.md` is the single source of truth for tooling per stack. Skills reference it, don't inline tool lists. Fallback hierarchy: mutation+coverage → coverage only → skip
+- **Quality feedback loop is operational, not just documented**: start-impl runs quality loop after each card (Step 5 references quality-feedback-loop.md), impl-verify reports actual metrics in dashboard, latest-changes-review runs quality gates on diff if scripts exist. Coverage gates are soft (not hard) — mutation score is the real quality signal
 - **Review agentization for large projects**: extended-code-review and redo-code-review launch parallel agents per area cluster (5 agents for 23 areas) on projects with >10 source files. Area 17 agent runs quality scripts and reports real numbers. Smaller projects are reviewed sequentially

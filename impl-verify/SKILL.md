@@ -106,8 +106,9 @@ If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — s
 
 **Determine scope:** get the list of files changed during implementation from the implementation report (`docs/impl-guides/*-impl-report.md` > Results table > Files changed), or fall back to `git diff {pre-impl-commit}..HEAD --name-only` (the pre-impl commit SHA is in the impl-report metadata).
 
+- Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
 - Run coverage scoped to those files. Report branch coverage %.
-- Run mutation testing scoped to those files. Report mutation score %.
+- Run mutation testing scoped to those files (if configured). Report mutation score %.
 - Compare with metrics from the implementation report if available.
 - Flag regressions or significant gaps (e.g., new module with 30% coverage).
 
