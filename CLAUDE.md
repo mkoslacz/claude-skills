@@ -20,6 +20,9 @@ references/          # shared files referenced by multiple skills
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
   quality-feedback-loop.md   # quality tooling: tiers, fast/full split, policy, anti-patterns (all skills touching tests/coverage/mutation)
+docs/
+  audits/              # code review and product review reports (versioned v{N})
+  impl-guides/         # implementation guides and verification reports
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 10 skills listed
