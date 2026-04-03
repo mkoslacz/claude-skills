@@ -15,7 +15,7 @@ A collection of Claude Code skills forming a review-driven development toolkit. 
   references -> ../references  # symlink — makes `references/file.md` resolve inside skill dir
 references/          # shared files referenced by multiple skills
   claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
-  review-areas.md        # 23-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
+  review-areas.md        # 24-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
   memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
@@ -31,7 +31,7 @@ README.md            # pipeline docs, all 10 skills listed
 |-------|---------|-------|--------|
 | kickstart | Bootstrap new project from scratch | memory, global memory | CLAUDE.md, code, docs/, .claude/ |
 | learn-project | Discover existing project, generate CLAUDE.md | code, README, memory | CLAUDE.md, docs/ dirs |
-| extended-code-review | Full 23-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
+| extended-code-review | Full 24-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
 | latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
@@ -99,10 +99,21 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - [ ] Update CLAUDE.md (skill count, Known Issues if relevant)
 - [ ] Verify no overlap with existing skills' responsibilities
 
+## Environment & Setup
+```bash
+git clone https://github.com/mkoslacz/claude-skills.git ~/claude-skills
+cd ~/claude-skills
+./install.sh    # symlinks all skills to ~/.claude/skills/
+./uninstall.sh  # removes only symlinks pointing into this repo
+```
+No runtime dependencies. No build step. No tests — pure markdown consumed by Claude Code.
+
 ## Current State
 - 10 skills with bidirectional context management
+- 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
 - All skills in English
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md
+- No versioning policy — appropriate for a markdown-only toolkit (no semver, no tags)
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
@@ -131,5 +142,5 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **kickstart has an existing-project guard**: Phase 0 checks for source code. If not empty, offers `/learn-project` instead
 - **Quality feedback loop is tiered**: tier 1 (tests/lint/build — always), tier 2 (coverage — projects with meaningful business logic), tier 3 (mutation/security/size — mature projects). Fallback hierarchy: mutation+coverage → coverage only → skip. `references/quality-feedback-loop.md` is single source of truth. Mutation runs only in full tier (final check, impl-verify, redo-code-review), not per-card
 - **Quality feedback loop is operational, not just documented**: start-impl runs fast tier (tests+coverage) per card, full tier (mutation+integration+e2e) once in Final Check. impl-verify and redo-code-review report actual metrics. Coverage is a soft gate — mutation score is the real quality signal
-- **Review agentization for large projects**: extended-code-review and redo-code-review launch parallel agents per area cluster (5 agents for 23 areas) on projects with >10 source files. Area 17 agent runs quality scripts and reports real numbers. Smaller projects are reviewed sequentially
+- **Review agentization for large projects**: extended-code-review and redo-code-review launch parallel agents per area cluster (5 agents for 24 areas) on projects with >10 source files. Area 17 agent runs quality scripts and reports real numbers. Smaller projects are reviewed sequentially
 - **Versioning policy is cross-cutting**: kickstart sets it up (interview → code → CLAUDE.md), learn-project detects it, review area 11 flags missing policy (severity scaled by project type: medium for libs/APIs/products, low for scripts/prototypes), start-impl asks about bump post-implementation, session-wrap-up compares manifest version against git tags and recommends if needed. Policy lives in CLAUDE.md Versioning section. Format: semver + git SHA, displayed per project type

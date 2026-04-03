@@ -68,7 +68,7 @@ For each changed file, read the FULL file (not just the diff) — you need surro
 
 ### Step 3: Review against relevant areas
 
-**Read `references/review-areas.md` (relative to this skill).** Do NOT review all 23 areas — only the ones relevant to the changes:
+**Read `references/review-areas.md` (relative to this skill).** Do NOT review all 24 areas — only the ones relevant to the changes:
 
 | If the diff contains... | Review areas |
 |-------------------------|-------------|

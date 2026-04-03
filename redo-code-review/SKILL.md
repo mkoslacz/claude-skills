@@ -37,11 +37,11 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 3: Load the review areas checklist
 
-**Read `references/review-areas.md` (relative to this skill).** This is the same 23-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 23 areas.
+**Read `references/review-areas.md` (relative to this skill).** This is the same 24-area checklist used by `/extended-code-review`. Do not skip, do not shorten — perform a full audit across all 24 areas.
 
 ### Step 4: Perform a full audit
 
-Run a full audit across all 23 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
+Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
 **Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
 
@@ -141,7 +141,7 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 | #1        | ...  | ... | ...            |
 
 ## Details per area
-[full details as in extended-code-review — all 23 areas]
+[full details as in extended-code-review — all 24 areas]
 
 ## Quick wins
 3-5 changes that can be implemented immediately.

@@ -18,7 +18,7 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 ### Code Review & Analysis
 
-**`/extended-code-review`** — A thorough 23-area code audit. Checks everything from error handling and security to naming consistency and test coverage. Produces a detailed report with prioritized findings, and updates CLAUDE.md with discovered patterns and issues.
+**`/extended-code-review`** — A thorough 24-area code audit. Checks everything from error handling and security to naming consistency and test coverage. Produces a detailed report with prioritized findings, and updates CLAUDE.md with discovered patterns and issues.
 
 **`/redo-code-review`** — Re-runs the full audit and compares it against the previous version. Shows what improved, what regressed, and what's new. Use it after implementing fixes to measure progress.
 
@@ -60,7 +60,7 @@ Session 5:  /impl-verify → /session-wrap-up
 Session 6+: /redo-code-review → ... (repeat cycle)
 ```
 
-Each skill gets its own session. They consume significant context (deep codebase scans, 23-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over, like a code review done by someone other than the author. All inputs (code, guide, report) are on disk, so no session context is needed.
+Each skill gets its own session. They consume significant context (deep codebase scans, 24-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over, like a code review done by someone other than the author. All inputs (code, guide, report) are on disk, so no session context is needed.
 
 ### "Quick sanity check on my changes"
 
@@ -81,7 +81,7 @@ Session 5:  /redo-code-review → /session-wrap-up  (compare with previous audit
 Session 6:  /impl-guide → ... (next iteration)
 ```
 
-Each skill gets a fresh session with maximum context available. A full 23-area audit fills the context window — starting `/impl-guide` in a new session means it can fully focus on planning without leftover review context. `/start-impl` spawns parallel agents that need room. `/impl-verify` runs separately — fresh eyes catch things the implementer's session would overlook, same principle as having someone else review your code. Repeat the cycle until the delta review comes back clean.
+Each skill gets a fresh session with maximum context available. A full 24-area audit fills the context window — starting `/impl-guide` in a new session means it can fully focus on planning without leftover review context. `/start-impl` spawns parallel agents that need room. `/impl-verify` runs separately — fresh eyes catch things the implementer's session would overlook, same principle as having someone else review your code. Repeat the cycle until the delta review comes back clean.
 
 ## Pipeline
 
