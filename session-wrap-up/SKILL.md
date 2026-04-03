@@ -135,7 +135,7 @@ Analyze what bash commands and tools you used repeatedly this session. Check the
 cat .claude/settings.json 2>/dev/null
 ```
 
-If you used commands 3+ times that aren't already allowlisted, propose additions. Safety rules:
+If you used commands 2+ times that aren't already allowlisted, propose additions. Safety rules:
 - Specific over broad: `Bash(npm run test*)` not `Bash(npm:*)`
 - Never allowlist destructive commands (rm -rf, force push, reset hard, DROP)
 - Project-level `.claude/settings.json`, not user-level

@@ -1,4 +1,4 @@
-# Code Review — 23 Areas
+# Code Review — 24 Areas
 
 Shared reference for extended-code-review, redo-code-review, and latest-changes-review.
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
@@ -134,7 +134,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 
 ---
 
-## LLM / Agentic Areas (18-23)
+## LLM / Agentic Areas (18-24)
 
 Mark as N/A if the project has no LLM/AI components.
 
@@ -143,12 +143,21 @@ Mark as N/A if the project has no LLM/AI components.
 - Few-shot examples (present, helpful, unbiased)
 - No redundant/contradictory instructions
 - Prompt injection defense (user input isolated from instructions)
+- **Spec architecture (for multi-agent pipelines):**
+  - Monolithic spec file read by N agents? → should be split (each agent reads only its section)
+  - Shared rules (taxonomy, language, formatting) in one place or duplicated across prompts? → duplication = drift risk
+  - Each prompt self-contained vs requiring runtime file reads? Self-contained = fewer failure modes + faster
+  - If shared files exist: are they minimal and precise (<50 lines), or bloated catch-alls?
 
 ### 19. Context Management
 - Token budget consciously managed
 - Truncation/summarization strategy
 - Context prioritization (important info near the end)
 - Prompt caching leveraged where possible
+- **Agent data flow audit (for multi-agent pipelines):**
+  - For each agent: list files in Input section vs files actually referenced in prompt logic. "Ghost reads" (listed but unused) = wasted tokens
+  - Orchestrator params vs step prompt params — do they match? (e.g., orchestrator passes OUTPUT_MAIN_PATH but prompt never uses it)
+  - Does each agent read the minimum necessary? (e.g., validator doesn't need source book — model weights have it via title/author params)
 
 ### 20. Routing & Orchestration
 - Model/agent/skill selection logic readable
@@ -168,9 +177,18 @@ Mark as N/A if the project has no LLM/AI components.
 - Token efficiency in prompts
 - Batching and response caching
 - Cost observability per feature/user/pipeline
+- **Redundant reads across pipeline agents:** same file read by N agents where M < N actually use it. Trace orchestrator data flow to find waste
+- **Oversized context:** agent reads 600-line file to extract 50 lines? → embed the relevant section or split the file
 
 ### 23. Evaluation & Response Quality
 - Automated or manual evals exist
 - Quality metrics (accuracy, relevance, format compliance)
 - Regression testing for prompt changes
 - Golden dataset of input/output pairs
+
+### 24. Output Language & Content Quality
+- **Language rules explicit and enforceable:** if output is in a non-English language, are there concrete rules for when English terms are allowed vs forbidden? (not just "write in Polish" — need decision criteria, examples, whitelists)
+- **Ponglish/Denglish/Franglais detection:** are validators checking for hybrid language patterns? (e.g., English roots with target-language endings, unnecessary English where native equivalent exists, calques)
+- **Loanword policy:** is there a whitelist of accepted loanwords that don't need translation? Without one, agents either over-translate ("nowo założone przedsiębiorstwo" for "startup") or under-translate ("disruptive innovation" in Polish text)
+- **Validator coverage of language:** do fixer/validator agents have explicit language quality checks, or only format/structure checks?
+- Mark as N/A if the project outputs only in the LLM's native language (English) or has no language constraints
