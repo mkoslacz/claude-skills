@@ -38,7 +38,7 @@ README.md            # pipeline docs, all 11 skills listed
 | redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
 | latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
-| merge-reviews | Merge code + product review into one report | docs/audits/ (both reports) | docs/audits/ |
+| merge-reviews | Merge code + product review into one report | docs/audits/ (both reports), memory | docs/audits/ |
 | impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
 | start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
 | impl-verify | Verify implementation vs plan | code, guide, report, CLAUDE.md, memory | docs/impl-guides/, CLAUDE.md |
@@ -121,7 +121,6 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
-- ~~impl-guide has no proposal filtering~~ — RESOLVED: severity filter argument added (critical/medium/low)
 - No progress feedback during parallel agent execution in extended-code-review and start-impl — user waits in silence — medium
 - CLAUDE.md template has no monorepo / multi-service guidance — medium
 
