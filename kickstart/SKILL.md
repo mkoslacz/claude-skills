@@ -7,6 +7,8 @@ description: >
   Trigger when the user says: "kickstart", "bootstrap project", "new project",
   "start project", "initialize project", "scaffold", "set up project".
   Run on EMPTY or FRESH repositories.
+  Optional argument: short project brief — what to build, stack, project type
+  (e.g., "/kickstart REST API in TypeScript for invoice management").
 ---
 
 # Kickstart — New Project Bootstrap
@@ -42,7 +44,9 @@ Before creating anything, establish with the user:
 3. **Preferences** — favorite linter? Formatter? Test framework? Folder structure?
 4. **Versioning** — does the user want semver? Where should version be displayed? (propose a default based on project type: API → /health + response header, CLI → --version, web app → UI footer, library → exported constant). Agree on bump policy (e.g., after each implementation round, before release tag)
 
-If the user has no preferences — propose sensible defaults for the stack. But ALWAYS ask for confirmation.
+**If the user provided a brief as argument** — extract answers to questions 1-4 from it. Only ask questions the brief doesn't cover. If the brief answers everything — confirm your understanding and proceed without interview (e.g., "Based on your brief, I'll set up a TypeScript REST API for invoice management with Express. Confirm?").
+
+If the user has no preferences and no brief — propose sensible defaults for the stack. But ALWAYS ask for confirmation.
 
 ### Phase 1: Project Structure
 

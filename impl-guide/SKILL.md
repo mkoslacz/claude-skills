@@ -7,6 +7,8 @@ description: >
   "create implementation plan", "turn report into tasks", "prepare guide",
   "plan the implementation", "break this into agents".
   Argument: path to the report file OR "conversation" if findings are in the chat.
+  Optional second argument: minimum severity filter — "critical", "medium", or "low" (default).
+  Only findings at or above this severity become cards (e.g., "/impl-guide docs/audits/code-review-report-v3.md critical").
   Saves to docs/impl-guides/.
 ---
 
@@ -28,7 +30,12 @@ Accepts an argument — the path to the source report:
 - `docs/audits/product-review-report-v1.md`
 - Or the word `conversation` — collect findings from the current chat
 
-If no argument — ask the user for the report path.
+Optional second argument — minimum severity filter:
+- `critical` — only ❌ critical findings become cards
+- `medium` — ❌ critical + ⚠️ medium findings become cards
+- `low` (default) — all findings become cards (existing behavior)
+
+If no path argument — ask the user for the report path.
 
 ## PROCEDURE
 
@@ -37,6 +44,7 @@ If no argument — ask the user for the report path.
 1. Read the entire report.
 2. List ALL findings/proposals with ID, severity/priority, area, description.
 3. Discard purely informational findings (OK / no action needed).
+4. If a severity filter was provided — discard findings below the threshold. Note the filter in the guide header (e.g., "Severity filter: medium — 💡 low findings excluded").
 
 ### Step 2: Understand the project context
 

@@ -8,6 +8,8 @@ description: >
   "execute the plan", "run the guide", "implement the guide", "zacznij implementację",
   "implementuj", "zaimplementuj plan".
   Optional argument: path to impl-guide file. Defaults to the latest in docs/impl-guides/.
+  Optional second argument: comma-separated card IDs to implement (e.g., "/start-impl docs/impl-guides/guide.md IMPL-1,IMPL-3,IMPL-5").
+  Defaults to all cards.
 ---
 
 # Start Implementation
@@ -20,6 +22,11 @@ Optional argument — path to the impl-guide:
 - `docs/impl-guides/code-review-report-v3-impl-guide.md`
 - If no argument — find the latest `*-impl-guide.md` in `docs/impl-guides/`
 - If no guide exists — inform the user and suggest `/impl-guide`
+
+Optional second argument — comma-separated card IDs to implement:
+- `IMPL-1,IMPL-3,IMPL-5` — implement only these cards, skip all others
+- If not provided — implement all cards (existing behavior)
+- Cards filter respects workstream grouping — only workstreams containing selected cards are launched. If a workstream has some selected and some unselected cards, the agent gets only the selected ones.
 
 ## BEFORE YOU START
 

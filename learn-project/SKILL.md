@@ -8,6 +8,8 @@ description: >
   "set up context", "configure claude for this project", "bootstrap claude",
   "onboard", "prepare claude".
   Run on EXISTING projects with code.
+  Optional argument: short project brief from the user — what the project does,
+  what matters, what to focus on (e.g., "/learn-project payment gateway, focus on security and API design").
 ---
 
 # Learn Project
@@ -24,6 +26,15 @@ Your job is to UNDERSTAND the project as it is and RECORD that knowledge so Clau
 
 ## PROCEDURE
 
+### Phase 0: User Brief
+
+If the user provided an argument (brief) — parse it as context for discovery:
+- **Project purpose** — what the project does, who it's for
+- **Focus areas** — what the user considers important (security, performance, API design, etc.)
+- **Key context** — anything not derivable from code (e.g., "we're migrating from v1", "this replaces service X")
+
+Use this brief throughout Phase 1 to prioritize discovery. If no brief — proceed with pure discovery as before.
+
 ### Phase 1: Project Discovery
 
 Read and analyze EVERYTHING below. Do not skip any step.
@@ -38,6 +49,7 @@ Read and analyze EVERYTHING below. Do not skip any step.
 - package.json / pyproject.toml / Cargo.toml / go.mod / Gemfile / pom.xml — stack, dependencies, scripts
 - License
 - .gitignore — what's ignored (hints at what's generated)
+- If a user brief exists — compare with README. The brief has priority for intent and purpose (user knows better than the README what the project is for). Note discrepancies for CLAUDE.md.
 
 #### 1c. Directory Structure
 ```bash

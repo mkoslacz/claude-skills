@@ -25,7 +25,7 @@ docs/
   impl-guides/         # implementation guides and verification reports
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
-README.md            # pipeline docs, all 10 skills listed
+README.md            # pipeline docs, all 11 skills listed
 ```
 
 ### Key Modules (Skills)
@@ -38,6 +38,7 @@ README.md            # pipeline docs, all 10 skills listed
 | redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
 | latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
+| merge-reviews | Merge code + product review into one report | docs/audits/ (both reports) | docs/audits/ |
 | impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
 | start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
 | impl-verify | Verify implementation vs plan | code, guide, report, CLAUDE.md, memory | docs/impl-guides/, CLAUDE.md |
@@ -54,7 +55,7 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 Context flows bidirectionally across skills with a clear portability boundary:
 - **CLAUDE.md** (in git, shared): project state, conventions, architecture, project decisions, external references — everything a contributor needs. Written by session-wrap-up, start-impl, learn-project, kickstart. Read by all skills.
 - **docs/** (in git, shared): full review reports, implementation guides, verification reports — detailed artifacts that would bloat CLAUDE.md.
-- **Memory** (local, personal): user preferences and feedback on working with Claude — things about the USER, not the project. Written only by session-wrap-up Phase 3. Read by all context-gathering skills. `project` and `reference` memory types are for purely personal context only.
+- **Memory** (local, personal): two layers — **project memory** (`~/.claude/projects/{project}/memory/`, Phase 3) for project-specific user context, **global memory** (`~/.claude/memory/`, Phase 3b) for cross-project user preferences (communication style, decision patterns, universal feedback). Both written only by session-wrap-up. Read by all context-gathering skills.
 - **Review skills apply CLAUDE.md updates directly**: review skills (extended-code-review, redo-code-review, impl-verify, product-review) update CLAUDE.md immediately after generating their report — Known Issues, PI additions, pattern changes. The report keeps a "Suggested CLAUDE.md Updates" section as a record of what was changed.
 - **"Suggested Memory Updates"**: review skills and start-impl output only user/feedback observations (including anti-patterns) — personal preferences, not project knowledge. Session-wrap-up harvests and applies these.
 - **"New Patterns This Guide Introduces"**: impl-guide previews architectural patterns before execution so implementing agents know what foundations to build first.
@@ -112,7 +113,7 @@ cd ~/claude-skills
 No runtime dependencies. No build step. No tests — pure markdown consumed by Claude Code.
 
 ## Current State
-- 10 skills with bidirectional context management
+- 11 skills with bidirectional context management
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
 - All skills in English
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md
@@ -120,6 +121,9 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
+- ~~impl-guide has no proposal filtering~~ — RESOLVED: severity filter argument added (critical/medium/low)
+- No progress feedback during parallel agent execution in extended-code-review and start-impl — user waits in silence — medium
+- CLAUDE.md template has no monorepo / multi-service guidance — medium
 
 ## Project Intelligence
 
@@ -127,8 +131,10 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 6 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
+- **Dual memory layers**: session-wrap-up writes both project memory (`~/.claude/projects/{project}/memory/`) and global memory (`~/.claude/memory/`). Global = cross-project user preferences (communication style, decision patterns, universal feedback). Filter test: "would this help in a completely different tech stack?"
 
 ### Gotchas
+- **Broken symlinks are silent**: if the user moves the repo after install, skill symlinks and references/ symlinks break without warning. No health check mechanism exists
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
 - **install.sh is idempotent**: safe to run multiple times. uninstall.sh only removes symlinks pointing into this repo
 - **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Phase 4 of session-wrap-up proposes project-level allowlist entries
@@ -147,3 +153,5 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **Quality feedback loop is operational, not just documented**: start-impl runs fast tier (tests+coverage) per card, full tier (mutation+integration+e2e) once in Final Check. impl-verify and redo-code-review report actual metrics. Coverage is a soft gate — mutation score is the real quality signal
 - **Review agentization for large projects**: extended-code-review and redo-code-review launch parallel agents per area cluster (5 agents for 24 areas) on projects with >10 source files. Area 17 agent runs quality scripts and reports real numbers. Smaller projects are reviewed sequentially
 - **Versioning policy is cross-cutting**: kickstart sets it up (interview → code → CLAUDE.md), learn-project detects it, review area 11 flags missing policy (severity scaled by project type: medium for libs/APIs/products, low for scripts/prototypes), start-impl asks about bump post-implementation, session-wrap-up compares manifest version against git tags and recommends if needed. Policy lives in CLAUDE.md Versioning section. Format: semver + git SHA, displayed per project type
+- **merge-reviews bridges two reports into one pipeline run**: auto-detects latest versioned code-review-report and product-review-report in docs/audits/, maps product priorities to severity (P0→med, P1/P2→low; critical reserved for code review bugs/security), de-duplicates across ALL collected items (findings, quick wins, strategic recs — not just findings/proposals), tags each item with source ([CR]/[PR]/[CR+PR]). Merged items go to Unified Findings table; sub-sections keep only non-duplicated items. Output is a standard findings table compatible with impl-guide
+- **Skill argument patterns**: learn-project and kickstart accept optional brief (project context upfront), extended-code-review accepts area numbers (e.g., `1,5,7`), impl-guide accepts severity filter (`critical`/`medium`/`low`), start-impl accepts card IDs (e.g., `IMPL-1,IMPL-3`). All arguments are optional — skills work without them as before

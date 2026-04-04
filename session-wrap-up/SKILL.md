@@ -126,6 +126,46 @@ Before writing new memories, read ALL existing ones. For each:
 - **Consolidate > accumulate.** Related memories (e.g., multiple feedback items about testing) → merge into one file.
 - **Short session (<15 min)?** Skip this phase unless the user explicitly gave feedback or preferences.
 
+## Phase 3b: Update Global Memory (cross-project)
+
+Project memory captures project-specific context. Global memory captures who you ARE as a user — preferences and patterns that apply everywhere, regardless of project.
+
+Global memory lives in `~/.claude/memory/` (create directory if it doesn't exist). Same file format as project memory (frontmatter with name/description/type + content). Same `MEMORY.md` index file.
+
+### What belongs in global memory
+
+Only things that are **project-independent** and about the **user**:
+- **Communication style** — language preferences, verbosity level, response format expectations
+- **Working patterns** — how the user structures sessions, reviews code, makes decisions
+- **Technical preferences** — preferred tools, languages, paradigms, naming conventions
+- **Feedback patterns** — corrections or validations that apply universally (not just this project's stack)
+- **Decision-making style** — how the user evaluates tradeoffs, what they consider over-engineering
+
+### What does NOT belong in global memory
+
+- Anything project-specific (architecture, conventions, tech stack details) → project memory or CLAUDE.md
+- Feedback that only applies to a specific framework or tool used in this project → project memory
+- Project relationships or references → project memory
+
+### Filter test
+
+For each candidate memory, ask: **Would this be useful if the user started a brand new project in a completely different tech stack?** If yes → global. If no → project memory only.
+
+### How to write
+
+1. Create `~/.claude/memory/` if it doesn't exist.
+2. Read existing `~/.claude/memory/MEMORY.md` if present — check for duplicates/updates.
+3. Same format as project memory: file with frontmatter + one-line entry in MEMORY.md.
+4. Update existing entries rather than duplicating. Consolidate related items.
+5. Keep MEMORY.md under 20 entries — audit if approaching limit.
+
+### Discipline
+
+- **Most sessions produce zero global memories.** That's expected — cross-project learnings are rare.
+- **Merge with existing.** If global memory already says "user prefers concise responses", don't create a second entry — update the existing one with richer context if needed.
+- **Don't duplicate project memory.** If it's already in project memory, don't copy to global unless the insight is genuinely universal.
+- **Short session?** Skip this phase entirely.
+
 ## Phase 4: Allowlist & Finalize
 
 ### Allowlist

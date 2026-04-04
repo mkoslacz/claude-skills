@@ -1,6 +1,6 @@
 # Claude Code Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 10 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 11 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
 
 ## The Problem
 
@@ -25,6 +25,8 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 **`/product-review`** — Analyzes the project from a product perspective. Inventories current features, identifies gaps, and proposes improvements sorted by impact vs effort.
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
+
+**`/merge-reviews`** — Merges the latest code review and product review reports into a single consolidated report. One merged report = one `/impl-guide` = one `/start-impl` run. Auto-detects the latest versioned reports, de-duplicates overlapping findings, and preserves traceability to the source.
 
 ### Planning & Implementation
 
@@ -54,10 +56,11 @@ Kickstart creates the project skeleton and CLAUDE.md. You write code, review cha
 ```
 Session 1:  /learn-project → /session-wrap-up
 Session 2:  /extended-code-review → /session-wrap-up
-Session 3:  /impl-guide → /session-wrap-up
-Session 4:  /start-impl → /session-wrap-up
-Session 5:  /impl-verify → /session-wrap-up
-Session 6+: /redo-code-review → ... (repeat cycle)
+Session 3:  /product-review → /session-wrap-up
+Session 4:  /merge-reviews → /impl-guide → /session-wrap-up
+Session 5:  /start-impl → /session-wrap-up
+Session 6:  /impl-verify → /session-wrap-up
+Session 7+: /redo-code-review → ... (repeat cycle)
 ```
 
 Each skill gets its own session. They consume significant context (deep codebase scans, 24-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over, like a code review done by someone other than the author. All inputs (code, guide, report) are on disk, so no session context is needed.
@@ -100,6 +103,8 @@ NEW PROJECT                    EXISTING PROJECT
         │               │
         └───────┬───────┘
                 │
+          /merge-reviews (optional — when both reports exist)
+                │
            /impl-guide ──→ /start-impl (execute the plan)
                 │
            /impl-verify
@@ -138,6 +143,7 @@ To remove:
 |--------|------|
 | Code review | `docs/audits/code-review-report-v{N}.md` |
 | Product review | `docs/audits/product-review-report-v{N}.md` |
+| Merged review | `docs/audits/merged-review-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |
 | Implementation report | `docs/impl-guides/{name}-impl-report.md` |
 | Verification report | `docs/impl-guides/{guide-name}-verify-report.md` |

@@ -8,6 +8,8 @@ description: >
   The skill analyzes 24 areas covering quality, security, architecture, performance,
   error handling, observability, clean code, and more. The result is displayed
   to the user and saved in docs/audits/.
+  Optional argument: comma-separated area numbers to review (e.g., "/extended-code-review 1,5,7,14").
+  Defaults to all 24 areas.
 ---
 
 # Extended Code Review
@@ -27,6 +29,8 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 ## REVIEW AREAS
 
 **Read the full 24-area checklist from `references/review-areas.md` (relative to this skill).** That file is the canonical source of what to review.
+
+**Area filter:** If the user provided area numbers as argument (e.g., `1,5,7,14`) — review ONLY those areas. Skip all others. The report header must note "Partial review (areas: 1, 5, 7, 14)". If fewer than 5 areas are selected — review sequentially (no agent parallelization). If no argument — review all 24 areas as usual.
 
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
 
