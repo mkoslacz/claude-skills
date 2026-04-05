@@ -70,6 +70,7 @@ For projects with >15 modules, keep the top 10-15 here and overflow the rest to 
 - Display: {where version+SHA is shown — UI footer, --version flag, API response header, /health endpoint, etc.}
 - SHA: appended from `git describe --always --dirty` or build-time injection
 - Bump policy: {when to bump — e.g., after each implementation round, before release tag}
+- Changelog: CHANGELOG.md at project root, [Keep a Changelog](https://keepachangelog.com/) format
 
 ## When Writing New Code
 

@@ -82,6 +82,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Rollback plan, health checks, readiness/liveness probes
 - API versioning / breaking changes
 - **Versioning policy exists** — semver source defined (package.json / pyproject.toml / version.txt / etc.), version+SHA visible to the user (UI footer, --version flag, API header, /health endpoint — whatever fits the project type). Missing policy = medium for libraries/APIs/products, low for utility scripts/prototypes/internal tools. Policy exists but version not displayed anywhere = low finding
+- **Changelog maintained** (only check when versioning policy exists) — CHANGELOG.md exists and has entries for recent versions. Missing changelog alongside existing versioning policy = low finding. Projects without versioning policy: skip this check entirely
 
 ### 12. Observability
 - Structured logging with context and correct levels (no passwords/tokens/PII)
