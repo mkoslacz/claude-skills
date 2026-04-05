@@ -137,7 +137,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **Broken symlinks are silent**: if the user moves the repo after install, skill symlinks and references/ symlinks break without warning. No health check mechanism exists
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
 - **install.sh is idempotent**: safe to run multiple times. uninstall.sh only removes symlinks pointing into this repo
-- **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Baseline allowlist (`references/baseline-allowlist.md`) + session-wrap-up Phase 4 ensure `.claude/settings.json` stays populated
+- **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Baseline allowlist (`references/baseline-allowlist.md`) + session-wrap-up Phase 4 ensure `.claude/settings.json` stays populated. Step 7 also promotes useful project-specific commands back to the shared baseline after user confirmation — the baseline grows organically from real usage
 
 ### Things That Look Wrong But Aren't
 - **Skills are globally installed** (`~/.claude/skills/`): available in every project, not per-repo — intentional
