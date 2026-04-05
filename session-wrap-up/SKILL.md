@@ -170,18 +170,26 @@ For each candidate memory, ask: **Would this be useful if the user started a bra
 
 ### Allowlist
 
-Analyze what bash commands and tools you used repeatedly this session. Check the current allowlist:
+**This step is MANDATORY — never skip it.** Stale allowlists cause dozens of unnecessary confirmation prompts in future sessions.
+
+1. Read the current allowlist:
 ```bash
 cat .claude/settings.json 2>/dev/null
 ```
 
-If you used commands 2+ times that aren't already allowlisted, propose additions. Safety rules:
-- Specific over broad: `Bash(npm run test*)` not `Bash(npm:*)`
-- Never allowlist destructive commands (rm -rf, force push, reset hard, DROP)
-- Project-level `.claude/settings.json`, not user-level
-- Merge with existing settings, don't replace
+2. **Ensure baseline allowlist exists.** Follow `references/baseline-allowlist.md` (relative to this skill) — apply all tiers matching the project's stack. These are non-destructive commands every project needs. If any baseline entries are missing, add them.
 
-Show proposals to user, apply only what they approve.
+3. **Scan your conversation history** for every Bash tool call. List each unique command prefix (e.g., `npm version`, `npx`, `wc -l`) and count how many times it appeared.
+
+4. For every command used **2+ times** that is NOT already in the allowlist (including the baseline just applied) — add it. Focus on project-specific commands not covered by the baseline (e.g., `npm run perf:budget`, `npx cap sync`).
+
+5. Safety rules:
+   - Specific over broad: `Bash(npm run test*)` not `Bash(npm:*)`
+   - **NEVER allowlist destructive commands:** `rm -rf`, `git push --force`, `git reset --hard`, `git checkout .`, `git clean`, `DROP`
+   - Project-level `.claude/settings.json`, not user-level
+   - Merge with existing settings, don't replace
+
+6. Show the full proposed additions list to the user, then apply approved ones immediately. If the list is >5 items, default to "add all" with a single confirmation.
 
 ### Version check (if versioning policy exists)
 

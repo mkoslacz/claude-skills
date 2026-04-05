@@ -205,16 +205,9 @@ Adapt the Module Template section to the actual stack (the template shows a gene
 
 ### Phase 6: .claude/settings.json
 
-```json
-{
-  "allowedTools": [
-    // adapt to stack, e.g.:
-    // "Bash(npm test)", "Bash(npm run lint)", "Bash(npm run build)",
-    // "Bash(npm run dev)", "Bash(npm run format)", "Bash(npx tsc --noEmit)",
-    // "Bash(npm run test:coverage)", "Bash(npm run test:mutation)"
-  ]
-}
-```
+Create `.claude/settings.json` with a baseline allowlist of non-destructive commands.
+
+Follow `references/baseline-allowlist.md` (relative to this skill) for the full tier list and application process. Detect the stack you just scaffolded and apply matching tiers. Also add project-specific commands from the scripts you just created in package.json (or equivalent).
 
 ### Phase 7: First Commit
 

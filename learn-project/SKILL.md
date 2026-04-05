@@ -150,18 +150,9 @@ Create if they don't exist:
 
 ### Phase 4: .claude/settings.json
 
-Check if `.claude/settings.json` exists. If not — propose creating one with:
+Ensure `.claude/settings.json` exists and contains a baseline allowlist of non-destructive commands.
 
-```json
-{
-  "allowedTools": [
-    // commands typical for the project's stack, e.g.:
-    // "Bash(npm test)", "Bash(npm run lint)", "Bash(npm run build)"
-  ]
-}
-```
-
-Ask the user for approval before creating.
+Follow `references/baseline-allowlist.md` (relative to this skill) for the full tier list and application process. Detect the project stack and apply matching tiers. Merge with existing entries — never remove what's already there. Show the full proposed list to the user and ask for confirmation before writing.
 
 ### Phase 5: Summary
 
