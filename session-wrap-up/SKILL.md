@@ -203,6 +203,7 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 4. Assess what changed: breaking changes? new features? only fixes/refactors?
 5. If there are meaningful changes since the last bump — recommend a version bump to the user with the proposed level (major/minor/patch) and rationale. If the user approves, bump and include in the wrap-up commit.
 6. If changes are minor or the last bump was recent — skip silently.
+7. **If bump approved — update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header with `# Changelog` and the "All notable changes…" preamble). Add a new entry at the top of the log under `## [{version}] - {YYYY-MM-DD}` with session changes categorized as Added / Changed / Fixed / Removed. Derive entries from your session memory and the diff — same sources as Phase 2. Include `CHANGELOG.md` in the version bump commit. If the user declines the bump — do not touch the changelog.
 
 ### Commit & Verify
 

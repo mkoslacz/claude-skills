@@ -226,8 +226,10 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
    - New features / significant additions → minor bump
    - Bug fixes / refactors only → patch bump
 2. **Ask the user**: "This implementation round included {scope summary}. Bump version from {current} to {proposed}? (yes / different version / skip)"
-3. If approved — bump the version in the manifest, update the display source if separate, commit: `chore: bump version to {new version} [post-impl]`
-4. If skipped — note in the implementation report that version was not bumped.
+3. If approved — bump the version in the manifest, update the display source if separate.
+4. **Update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header). Add a new entry `## [{version}] - {YYYY-MM-DD}` with implemented changes categorized as Added / Changed / Fixed based on card nature. Derive entries from completed cards — reference card IDs or summarize the change. Only include completed cards (not failed/skipped). Include `CHANGELOG.md` in the bump commit.
+5. Commit: `chore: bump version to {new version} [post-impl]`
+6. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
 
 ### Implementation report
 

@@ -89,6 +89,7 @@ Create MINIMAL foundational code — not boilerplate, foundations. What to inclu
 - **Entry point** — clean startup sequence, global error handler
 - **Error types** — typed errors with `code` (machine-readable), `message` (human-readable), `context` (debug info)
 - **Version constant** — semver from manifest (package.json, pyproject.toml, Cargo.toml) + git SHA (`git describe --always --dirty` at build time, or runtime via subprocess if no build step). Implement the display method agreed in Phase 0c
+- **CHANGELOG.md** (only if versioning was agreed in Phase 0c) — create with [Keep a Changelog](https://keepachangelog.com/) structure: `# Changelog` header, "All notable changes…" preamble, and an initial entry `## [{version}] - {YYYY-MM-DD}` with an `### Added` section listing key features from the scaffold ("Initial release"). If the user declined versioning — skip
 
 #### API / backend — also include:
 - **Error class hierarchy** mapped to HTTP status codes (400 validation, 404 not found, 401/403 auth, 409 conflict, 500 internal)
@@ -245,6 +246,7 @@ Show the user:
  Formatter: {tool}
  Test framework: {tool}
  Versioning: semver + SHA ({display location})
+ CHANGELOG.md (if versioning enabled)
  README.md
  CLAUDE.md
  .claude/settings.json
