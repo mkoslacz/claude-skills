@@ -24,6 +24,8 @@ references/          # shared files referenced by multiple skills
 docs/
   audits/              # code review and product review reports (versioned v{N})
   impl-guides/         # implementation guides and verification reports
+version.txt          # toolkit semver (single source of truth)
+CHANGELOG.md         # Keep a Changelog format
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
 README.md            # pipeline docs, all 11 skills listed
