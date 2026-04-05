@@ -20,6 +20,7 @@ references/          # shared files referenced by multiple skills
   suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
   quality-feedback-loop.md   # quality tooling: tiers, fast/full split, policy, anti-patterns (all skills touching tests/coverage/mutation)
+  baseline-allowlist.md      # tiered non-destructive commands for .claude/settings.json (kickstart, learn-project, session-wrap-up)
 docs/
   audits/              # code review and product review reports (versioned v{N})
   impl-guides/         # implementation guides and verification reports
@@ -116,7 +117,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - 11 skills with bidirectional context management
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
 - All skills in English
-- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md
+- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md
 - No versioning policy — appropriate for a markdown-only toolkit (no semver, no tags)
 
 ## Known Issues & Tech Debt
@@ -127,7 +128,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 6 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop
+- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 7 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop, baseline-allowlist
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 - **Dual memory layers**: session-wrap-up writes both project memory (`~/.claude/projects/{project}/memory/`) and global memory (`~/.claude/memory/`). Global = cross-project user preferences (communication style, decision patterns, universal feedback). Filter test: "would this help in a completely different tech stack?"
@@ -136,7 +137,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **Broken symlinks are silent**: if the user moves the repo after install, skill symlinks and references/ symlinks break without warning. No health check mechanism exists
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
 - **install.sh is idempotent**: safe to run multiple times. uninstall.sh only removes symlinks pointing into this repo
-- **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Phase 4 of session-wrap-up proposes project-level allowlist entries
+- **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Baseline allowlist (`references/baseline-allowlist.md`) + session-wrap-up Phase 4 ensure `.claude/settings.json` stays populated
 
 ### Things That Look Wrong But Aren't
 - **Skills are globally installed** (`~/.claude/skills/`): available in every project, not per-repo — intentional
