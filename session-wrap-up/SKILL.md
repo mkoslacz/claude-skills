@@ -191,6 +191,8 @@ cat .claude/settings.json 2>/dev/null
 
 6. Show the full proposed additions list to the user, then apply approved ones immediately. If the list is >5 items, default to "add all" with a single confirmation.
 
+7. **Baseline upstream check.** After updating the project allowlist, review the commands you just added. For each one that is NOT already in `references/baseline-allowlist.md` (relative to this skill), ask: **is this command non-destructive and useful across most projects?** If yes — propose adding it to the baseline. Tier placement: read-only with zero side effects → Tier 1, build/test/lint with CPU cost but no file mutations → Tier 2 (under the matching stack header), local reversible state changes → Tier 3. Show the proposed additions with target tier to the user and apply only after confirmation. This grows the shared baseline organically from real usage across projects.
+
 ### Version check (if versioning policy exists)
 
 Check CLAUDE.md for a Versioning section. If the project has a versioning policy:
