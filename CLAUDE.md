@@ -118,7 +118,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
 - All skills in English
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md
-- No versioning policy — appropriate for a markdown-only toolkit (no semver, no tags)
+- Versioning: semver in `version.txt` at repo root, changelog in `CHANGELOG.md` (Keep a Changelog format)
 
 ## Known Issues & Tech Debt
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
