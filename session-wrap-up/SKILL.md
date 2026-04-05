@@ -12,6 +12,8 @@ description: >
 
 # Session Wrap-Up
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+
 This skill does one essential thing: makes CLAUDE.md so good that a fresh session can work like an expert on this codebase from the first message. Everything else is secondary.
 
 Four phases. No ceremony.

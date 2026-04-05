@@ -14,6 +14,8 @@ description: >
 
 # Learn Project
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+
 Deeply learn an existing project and configure Claude's memory (CLAUDE.md) so that future work is consistent with existing conventions and passes code review.
 
 ## GOVERNING PRINCIPLE

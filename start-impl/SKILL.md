@@ -14,6 +14,8 @@ description: >
 
 # Start Implementation
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the implementation report metadata. If version.txt is missing, skip silently.
+
 Execute an implementation guide. You are the lead developer — you read the plan, spin up agents for parallel workstreams, and drive the implementation to completion.
 
 ## INPUT
@@ -241,6 +243,7 @@ Save as `docs/impl-guides/{guide-name}-impl-report.md`:
 ## Summary
 - **Source guide:** {path}
 - **Source report:** {path}
+- **Toolkit version:** {version from version.txt}
 - **Baseline tests:** {count before}
 - **Final tests:** {count after} ({+N new})
 - **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)

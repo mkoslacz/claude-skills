@@ -159,6 +159,14 @@ Skills are installed as symlinks from `~/.claude/skills/{skill-name}/SKILL.md` p
 
 The key mechanism is **CLAUDE.md** — a project-level file that skills read and write. It acts as persistent memory across sessions: conventions, architecture, known issues, and project intelligence. When you run `/learn-project` or `/session-wrap-up`, they update CLAUDE.md so the next session inherits everything the previous one learned.
 
+## Versioning
+
+The toolkit uses a single semver version for all skills.
+
+- **Check current version:** `cat version.txt` at the repo root
+- **Changelog:** `CHANGELOG.md` at the repo root, following [Keep a Changelog](https://keepachangelog.com/) format
+- **Where it appears:** report-generating skills include the version in report metadata; interactive skills display it at the start of output
+
 ## Adding a New Skill
 
 ```bash

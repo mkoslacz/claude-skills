@@ -14,6 +14,8 @@ description: >
 
 # Implementation Guide Generator
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the guide metadata header. If version.txt is missing, skip silently.
+
 Take the source report and transform EVERY finding/proposal into an unambiguous implementation card for Claude Code, grouped into workstreams for parallel execution.
 
 ## GOVERNING PRINCIPLE
@@ -77,7 +79,8 @@ Summarize these in the output (format below) so implementing agents know what ar
 
 1. Create `docs/impl-guides/` if needed.
 2. File name: `{report-name-without-extension}-impl-guide.md`
-3. Save and display to the user.
+3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
+4. Save and display to the user.
 
 ---
 

@@ -11,6 +11,8 @@ description: >
 
 # Merge Reviews
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+
 Combine the latest code review report and product review report from `docs/audits/` into a single consolidated report that `/impl-guide` can consume as one input.
 
 ## WHY THIS SKILL EXISTS
@@ -113,6 +115,7 @@ Use the output format below. The report must be compatible with what `/impl-guid
 - **Sources:**
   - Code review: `{code-review-filename}` ({date})
   - Product review: `{product-review-filename}` ({date})
+- **Toolkit version:** {version from version.txt}
 
 ## Summary
 

@@ -11,6 +11,8 @@ description: >
 
 # Product Review
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+
 Analyze this project from a PRODUCT perspective — not a technical one. Answer: "what should this project do but doesn't yet?" and "what does it do, but incompletely?"
 
 ## PREPARATION
@@ -140,6 +142,7 @@ Does the project build value over time (data, config, history)? Can the user exp
 - **Branch:** {branch}
 - **Commit:** {SHA} — {message}
 - **Reviewer:** Claude (product-review skill)
+- **Toolkit version:** {version from version.txt}
 
 ## Project profile
 - **Type:** [CLI tool / web app / API / library / ...]

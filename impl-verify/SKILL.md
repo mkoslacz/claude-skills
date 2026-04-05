@@ -13,6 +13,8 @@ description: >
 
 # Implementation Verification
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+
 Verify whether the implementation matches the plan. Check EVERY card from the impl-guide, then perform a holistic consistency audit of the whole.
 
 ## FRESH SESSION REQUIREMENT
@@ -137,6 +139,7 @@ Save as `docs/impl-guides/{guide-name}-verify-report.md` and display in chat.
 - **Impl guide:** {path to guide}
 - **Source reports:** {paths}
 - **Reviewer:** Claude (impl-verify skill)
+- **Toolkit version:** {version from version.txt}
 
 ## Dashboard
 

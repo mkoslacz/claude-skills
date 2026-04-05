@@ -13,6 +13,8 @@ description: >
 
 # Kickstart — New Project Bootstrap
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+
 Set up a new project with foundations for code that passes code review. Establish structure, conventions, CLAUDE.md, and tooling from day zero.
 
 ## GOVERNING PRINCIPLE

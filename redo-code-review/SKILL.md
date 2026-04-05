@@ -10,6 +10,8 @@ description: >
 
 # Redo Code Review — Delta Audit
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+
 Perform a full re-audit of the codebase and compare results with the previous iteration.
 
 ## FRESH SESSION REQUIREMENT
@@ -82,6 +84,7 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 - **Commit:** {SHA} — {message}
 - **Previous audit:** v{N-1} from {date} (commit {SHA})
 - **Reviewer:** Claude (redo-code-review skill)
+- **Toolkit version:** {version from version.txt}
 
 ## Change Dashboard
 

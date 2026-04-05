@@ -14,6 +14,8 @@ description: >
 
 # Extended Code Review
 
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+
 Perform an in-depth review of this project. Analyze ALL source code — do not limit yourself to a handful of files. Read, grep, explore.
 
 ## PREPARATION
@@ -70,6 +72,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - **Branch:** {branch name}
 - **Commit:** {SHA} — {message}
 - **Reviewer:** Claude (extended-code-review skill)
+- **Toolkit version:** {version from version.txt}
 
 ## Summary
 
