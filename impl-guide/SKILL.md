@@ -37,7 +37,12 @@ Optional second argument — minimum severity filter:
 - `medium` — ❌ critical + ⚠️ medium findings become cards
 - `low` (default) — all findings become cards (existing behavior)
 
-If no path argument — ask the user for the report path.
+If no path argument — auto-detect the latest report in `docs/audits/`:
+1. List all `*-v{N}.md` files in `docs/audits/`.
+2. Prefer `merged-review-v{N}.md` (highest N) if it exists.
+3. Otherwise pick the single report with the highest version number.
+4. If multiple report types exist at the same version (e.g., code-review + product-review) and no merged report — ask the user which one to use, or suggest `/merge-reviews` first.
+5. If `docs/audits/` is empty or missing — then ask the user for the report path.
 
 ## PROCEDURE
 
