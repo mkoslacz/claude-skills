@@ -49,7 +49,7 @@ Optional second argument — comma-separated card IDs to implement:
 For each round in the execution plan:
 
 1. Identify the workstreams in that round.
-2. **Launch one agent per workstream** using the Agent tool. Each agent gets:
+2. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Each agent gets:
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
    - Any card merges you identified in step 6 of "Before you start"
@@ -60,12 +60,109 @@ For each round in the execution plan:
    - Instruction to return a **workstream report** when done (format below)
 3. Agents in the same round run **in parallel**.
 4. Wait for ALL agents in the round to complete.
-5. **Reconcile agent results:**
+5. **Merge worktree results** (see Worktree merge protocol below).
+6. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before next round: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues
-6. Start the next round.
+7. Start the next round.
+
+### Worktree merge protocol
+
+Each agent runs in an isolated worktree (`isolation: "worktree"`). To merge results back:
+
+**CRITICAL: Agent commit rule.** Every agent prompt MUST include this instruction:
+
+> **IMPORTANT — Worktree commit rule:** You are running in an isolated git worktree.
+> When you are DONE with all your work, you MUST commit all your changes with a
+> descriptive message. Do NOT leave changes uncommitted. The commit message should
+> follow the format: `feat: {workstream summary} [{card IDs}]`.
+> After committing:
+> 1. Run `git status` — confirm working tree is clean. If commit failed (pre-commit hook), fix and retry.
+> 2. Run `git rev-parse HEAD` — note the commit hash.
+> 3. **Create a tag to protect the commit from cleanup:**
+>    `git tag impl-save/{workstream-letter} HEAD`
+>    (e.g., `git tag impl-save/A HEAD`)
+> 4. Include the commit hash in your workstream report under `Commit:`.
+> Do NOT report a commit hash if `git status` shows uncommitted changes.
+
+**Why tags are critical:** Worktree auto-cleanup removes the worktree **and its branch**
+even when the branch has commits ahead of main. This makes the commit a dangling object
+that `git gc` will eventually delete. A lightweight tag anchors the commit — tags are
+NOT removed by worktree cleanup — so the orchestrator can always cherry-pick it.
+
+**Orchestrator validation — before merge:** When an agent completes, immediately check its workstream report for a `Commit:` line. Recovery priority order:
+1. **Tag** — `git tag -l "impl-save/*"` — most reliable, survives worktree cleanup.
+2. **Commit hash** from report — `git cat-file -t <hash>` to verify it still exists.
+3. **worktreeBranch** from agent result — may already be deleted by cleanup.
+4. **worktreePath** from agent result — copy files if worktree dir still exists.
+5. If nothing found → declare WORKTREE LOSS immediately (don't wait for the merge phase).
+
+**Timeout / error recovery:** If an agent times out, crashes, or returns an error without a workstream report:
+1. Check for tags: `git tag -l "impl-save/*"` — if the agent tagged before crashing, the commit is safe.
+2. Check worktree branch: `git log worktree-agent-<id> --oneline` — salvage any commits found.
+3. Partial progress is better than re-implementing from scratch.
+
+**How to merge after agents complete:**
+
+Primary path — cherry-pick from tag or commit hash:
+```bash
+# From tag (most reliable):
+git cherry-pick impl-save/A
+# From raw commit hash:
+git cherry-pick <commit-hash>
+# From branch (if it survived cleanup):
+git cherry-pick <commit-hash>..worktree-agent-<id>
+```
+
+If cherry-pick hits conflicts:
+- For files within the agent's card scope → prefer the agent's version.
+- For shared files both agents touched → reconcile manually, keeping the better abstraction.
+- If conflict is complex (architectural disagreement between agents) → resolve before continuing to next agent's merge.
+
+Fallback — copy from worktree path (if worktree dir still exists):
+```bash
+cp <worktree_path>/<changed_file> <main_path>/<changed_file>
+```
+
+For agents with no recoverable changes (no tag, no hash, no branch, no worktree):
+- The agent's work is lost. **Report this as a WORKTREE LOSS incident** (see below) and re-implement directly.
+
+**After merging all agents in a round:**
+1. Run the full test suite to catch cross-workstream conflicts.
+2. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
+3. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
+4. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
+
+### Worktree loss incident reporting
+
+When an agent's worktree changes are lost (no worktreePath, no worktreeBranch, no branch in git), this is a **significant failure** that wastes compute and time. Report it prominently so the user is aware:
+
+```
+╔══════════════════════════════════════════════════════════════════╗
+║  WORKTREE LOSS — agent work lost, must re-implement             ║
+╠══════════════════════════════════════════════════════════════════╣
+║  Agent: {agent_id}                                              ║
+║  Workstream: {workstream letter + name}                         ║
+║  Cards: {IMPL-N, IMPL-M}                                       ║
+║  Reported changes: {summary of what agent said it did}          ║
+║  Recovery: {cherry-pick from branch / copy from worktree /      ║
+║            MUST RE-IMPLEMENT}                                   ║
+║  Time wasted: {agent duration from result metadata}             ║
+╚══════════════════════════════════════════════════════════════════╝
+```
+
+Print this **immediately** when detected — don't bury it in the reconciliation summary. The user needs to see which agents' work survived and which didn't.
+
+After all agents in a round complete, print a round-level merge summary:
+
+```
+Round N merge results:
+  Agent {id} (WS-A): cherry-picked {hash} ✅
+  Agent {id} (WS-B): copied from worktree ✅
+  Agent {id} (WS-C): WORKTREE LOSS — re-implementing ❌
+```
 
 ### Workstream report format (returned by each agent)
 
@@ -73,6 +170,7 @@ A workstream report is a collection of per-card entries (same format as Progress
 
 ```
 Workstream {letter}: {name} — {status}
+Commit: {git rev-parse HEAD hash}
 
 {per-card entries — see PROGRESS TRACKING format}
 
@@ -141,6 +239,8 @@ This is the **fast tier** run — unit tests + coverage on changed files. Target
 
 ### Step 6: Commit
 
+**You MUST commit all changes before finishing.** This is critical when running in a worktree — uncommitted changes risk being lost during worktree cleanup. Commit after each card or after all cards in your workstream are done.
+
 Commit message reflects the actual scope, not just the card title:
 
 - Inline fix: `fix: add input validation to /users endpoint [IMPL-3]`
@@ -148,6 +248,12 @@ Commit message reflects the actual scope, not just the card title:
 - Fix in shared mechanism: `fix: add schema validation rules to shared middleware [IMPL-3, IMPL-7]`
 
 If multiple cards were merged because of shared root cause — reference all of them.
+
+After committing:
+1. Run `git status` — confirm working tree is clean. If not, fix and recommit.
+2. Run `git rev-parse HEAD` — note the commit hash.
+3. **Tag the commit** to protect it from worktree cleanup: `git tag impl-save/{workstream-letter} HEAD` (e.g., `git tag impl-save/A HEAD`). This is critical — worktree cleanup deletes branches but NOT tags.
+4. Include the **commit hash** in your workstream report under `Commit:`. This allows the orchestrator to cherry-pick your work.
 
 ### Step 7: If the root cause is massive
 
