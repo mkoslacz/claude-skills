@@ -203,9 +203,8 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 2. Compare with the latest version git tag: `git tag --list 'v*' --sort=-version:refname | head -1`. If no tags exist, treat this as first release candidate.
 3. Count code-changing commits since the tag (skip context-only commits like session-wrap-up, CLAUDE.md updates, memory).
 4. Assess what changed: breaking changes? new features? only fixes/refactors?
-5. If there are meaningful changes since the last bump — recommend a version bump to the user with the proposed level (major/minor/patch) and rationale. If the user approves, bump and include in the wrap-up commit.
-6. If changes are minor or the last bump was recent — skip silently.
-7. **If bump approved — update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header with `# Changelog` and the "All notable changes…" preamble). Add a new entry at the top of the log under `## [{version}] - {YYYY-MM-DD}` with session changes categorized as Added / Changed / Fixed / Removed. Derive entries from your session memory and the diff — same sources as Phase 2. Include `CHANGELOG.md` in the version bump commit. If the user declines the bump — do not touch the changelog.
+5. **Always ask the user** if there are any code-changing commits since the last bump. Present: current version, proposed bump level (major/minor/patch), rationale, and a summary of what changed. Let the user decide — never skip silently, never decide on your own that changes are "too minor" or "too recent".
+6. **If bump approved — update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header with `# Changelog` and the "All notable changes…" preamble). Add a new entry at the top of the log under `## [{version}] - {YYYY-MM-DD}` with session changes categorized as Added / Changed / Fixed / Removed. Derive entries from your session memory and the diff — same sources as Phase 2. Include `CHANGELOG.md` in the version bump commit. If the user declines the bump — do not touch the changelog.
 
 ### Commit & Verify
 
