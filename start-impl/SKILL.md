@@ -49,7 +49,7 @@ Optional second argument — comma-separated card IDs to implement:
 For each round in the execution plan:
 
 1. Identify the workstreams in that round.
-2. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Each agent gets:
+2. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Set the `model` parameter from the card's `Model` field (`opus` or `sonnet`). If a workstream has mixed models across cards, use the highest (opus > sonnet). If no `Model` field exists on a card, default to `opus`. Each agent gets:
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
    - Any card merges you identified in step 6 of "Before you start"

@@ -97,6 +97,7 @@ Summarize these in the output (format below) so implementing agents know what ar
 **Source:** {report}#{finding number}
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
+**Model:** {opus OR sonnet}
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
@@ -150,23 +151,42 @@ Follow the pattern in: [existing code that does something similar, if any]
 ## Execution plan
 
 ### Round 1 (parallel)
-- **Agent 1 — Workstream A: {name}** — IMPL-1, IMPL-4, IMPL-7 — files: `src/auth/*` — complexity: M
-- **Agent 2 — Workstream B: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S
+- **Agent 1 — Workstream A: {name}** — IMPL-1, IMPL-4, IMPL-7 — files: `src/auth/*` — complexity: M — model: opus
+- **Agent 2 — Workstream B: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — model: sonnet
 
 ### Round 2 (after Round 1)
-- **Agent 3 — Workstream C: {name}** — IMPL-3, IMPL-6 — requires: Workstream A — complexity: S
+- **Agent 3 — Workstream C: {name}** — IMPL-3, IMPL-6 — requires: Workstream A — complexity: S — model: sonnet
 
 ### Round 3 (sequential) — Integration
 - Verify all changes together, integration + e2e tests, resolve conflicts
 
-| Round | Agents | Cards | Complexity | Dependencies |
-|-------|--------|-------|------------|--------------|
-| 1     | 2 parallel | 5 | M | none |
-| 2     | 1 | 2 | S | Round 1 |
-| 3     | 1 sequential | integration | S | Round 2 |
+| Round | Agents | Cards | Complexity | Model | Dependencies |
+|-------|--------|-------|------------|-------|--------------|
+| 1     | 2 parallel | 5 | M | opus, sonnet | none |
+| 2     | 1 | 2 | S | sonnet | Round 1 |
+| 3     | 1 sequential | integration | S | opus | Round 2 |
 ```
 
 ---
+
+## MODEL ASSIGNMENT
+
+Each card gets a `Model` field — `opus` or `sonnet`. This controls which model the executing agent uses in start-impl. The orchestrator always runs on the session model (typically opus).
+
+**Assign `sonnet` when ALL of these are true:**
+- Card touches ≤3 files
+- Complexity is S or M
+- The change follows an existing pattern (add endpoint like existing ones, add field, rename, move)
+- No cross-module reasoning needed — the card is self-contained
+
+**Assign `opus` when ANY of these is true:**
+- Card touches >3 files or multiple modules
+- Complexity is L or XL
+- Refactoring, architectural change, or new shared mechanism
+- Card creates a pattern others depend on (listed in "New Patterns This Guide Introduces")
+- Cross-cutting concern (auth, error handling, middleware) affecting multiple layers
+
+**Default: `opus`** — when uncertain, prefer the stronger model. The cost difference is worth it for correctness.
 
 ## GUIDELINES
 
