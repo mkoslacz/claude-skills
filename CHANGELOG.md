@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-04-08
+
+### Added
+
+- Per-card model routing: impl-guide assigns `Model: opus` or `Model: sonnet` to each card based on complexity/scope criteria. start-impl reads the field and passes it to Agent tool's `model` parameter, enabling mixed-model workstreams
+
 ## [1.2.0] - 2026-04-08
 
 ### Added
