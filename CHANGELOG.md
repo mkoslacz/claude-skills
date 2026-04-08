@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-04-08
+
+### Added
+
+- ux-review skill — 17-area visual UX audit with screenshots (12th skill)
+- start-impl worktree isolation with tag anchoring (`impl-save/{letter}`) to prevent branch loss on worktree cleanup
+- Worktree merge protocol: orchestrator validation, cherry-pick conflict handling, mandatory round-level commits, timeout/crash recovery
+- impl-guide auto-detects latest report in `docs/audits/` when no path argument given
+
+### Fixed
+
+- session-wrap-up version check no longer skips silently — always asks user about bump when code-changing commits exist
+- review-areas area 11 changelog check now verifies latest entry matches current manifest version (bump without changelog = medium finding)
+
 ## [1.1.0] - 2026-04-05
 
 ### Added
