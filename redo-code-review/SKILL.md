@@ -54,18 +54,38 @@ If quality scripts exist — follow the Fallback Hierarchy in `references/qualit
 2. Sort all findings by severity (critical → medium → low).
 3. Proceed to Step 5 (comparison) with the merged finding list.
 
+### Step 4b: Cross-reference with verify report (if exists)
+
+Check `docs/impl-guides/` for `*-verify-report.md` files generated since the previous audit. If a verify report exists:
+1. Read its findings table.
+2. For each verify-report finding, check whether the v{N} audit independently detected it.
+3. Any verify-report finding NOT captured by the audit agents → add it as a finding (status: PERSISTS or NEW depending on origin).
+4. Note in the report which findings were surfaced by the verify report cross-check.
+
+This prevents findings from falling through cracks between impl-verify and redo-code-review.
+
 ### Step 5: Compare with the previous audit
 
-For each finding in the new audit, determine its status:
-- **NEW** — did not exist in the previous audit
-- **PERSISTS** — existed before and still exists (same problem, same location)
-- **WORSENED** — existed before but became more severe
-- **IMPROVED** — existed before but severity decreased
-- **ADOPTED** — code was updated to follow a newly documented CLAUDE.md convention
+For each finding in the new audit, determine its status using the **full taxonomy**:
 
-For each finding from the PREVIOUS audit that DISAPPEARED:
+**Findings that carry over from v{N-1}:**
+- **PERSISTS** — existed before and still exists (same problem, same location)
+- **WORSENED** — existed before but became more severe (e.g., count grew, severity upgraded)
+- **IMPROVED** — existed before but severity decreased or scope reduced
+
+**Findings from v{N-1} that disappeared:**
 - **FIXED** — the problem was resolved
 - **REMOVED WITH CODE** — the file/function was deleted (does not count as a fix)
+
+**Findings that were FIXED in v{N-1} but came back:**
+- **REGRESSION** — a finding that was marked FIXED in the previous audit has reappeared. This is distinct from WORSENED (which means a finding was never fixed and got worse). Regression means the fix process failed — either the fix was reverted, the same defect class was reintroduced in new code, or the fix was incomplete. This is a serious signal.
+
+**New findings not in v{N-1}:**
+- **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed). This measures whether new development introduces problems.
+- **NEW (in old code)** — finding in code that existed unchanged at v{N-1} but the previous audit did not detect it. This measures audit depth improvement, not codebase degradation.
+
+**Convention adoption:**
+- **ADOPTED** — code was updated to follow a newly documented CLAUDE.md convention
 
 ### Step 6: Generate the report
 
@@ -103,14 +123,16 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
 ### Flow of statuses
 
-| Status         | Count | Findings                          |
-|----------------|-------|-----------------------------------|
-| Fixed          | N     | #1 (desc), #5 (desc), ...        |
-| New            | N     | #12 (desc), #14 (desc), ...      |
-| Persists       | N     | #3 (desc), #7 (desc), ...        |
-| Worsened       | N     | #4: low->medium (desc), ...      |
-| Improved       | N     | #9: medium->low (desc), ...      |
-| Removed w/code | N     | #6 (file deleted), ...           |
+| Status                | Count | Findings                          |
+|-----------------------|-------|-----------------------------------|
+| Fixed                 | N     | #1 (desc), #5 (desc), ...        |
+| Improved              | N     | #9: medium->low (desc), ...      |
+| Persists              | N     | #3 (desc), #7 (desc), ...        |
+| Worsened              | N     | #4: low->medium (desc), ...      |
+| Regression            | N     | #X was FIXED in v{N-1}, came back |
+| New (in new code)     | N     | #12 (desc) — in code changed since v{N-1} |
+| New (in old code)     | N     | #14 (desc) — deeper audit found in unchanged code |
+| Removed w/code        | N     | #6 (file deleted), ...           |
 
 ### Additional metrics
 
@@ -122,8 +144,10 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 | Areas with problems              | X      | Y    | +/-Z  |
 | Branch coverage (changed files)  | X%     | Y%   | +/-Z  |
 | Mutation score (if available)    | X%     | Y%   | +/-Z  |
-| Fix rate (fixed/previous total)  | —      | X%   | —     |
-| Regression rate (new/total)      | —      | X%   | —     |
+| Fix rate (fixed/previous total)         | —      | X%   | —     |
+| Regression rate (regressions/fixed)     | —      | X%   | —     |
+| New code defect rate (new-in-new/total) | —      | X%   | —     |
+| Audit depth gain (new-in-old/total)     | —      | X%   | —     |
 
 ---
 
@@ -135,7 +159,9 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
 | # | Area | Severity | Status | Location | Problem | Recommendation |
 |---|------|----------|--------|----------|---------|----------------|
-| 1 | ...  | Critical | New/Persists/Worsened | file:line | ... | ... |
+| 1 | ...  | Critical | {status from taxonomy} | file:line | ... | ... |
+
+Status values: Fixed, Improved, Persists, Worsened, Regression, New (new code), New (old code), Removed w/code, Adopted
 
 ## Fixed since v{N-1}
 
@@ -192,6 +218,9 @@ What does not hurt now but will in 3-6 months.
 - **Acknowledge progress** — if something was fixed, highlight it. Motivation matters.
 - **Do not inflate** — file deleted != "fix". It's "removed with code."
 - **Stable IDs** — match findings by location and description, not by number (numbers shift).
+- **Distinguish new-in-new from new-in-old** — use `git diff {prev-SHA}..HEAD -- {file}` to determine if the finding location was modified since the last audit. If the file/function was changed → "New (new code)". If unchanged → "New (old code)". This matters: new-in-new means the implementation round introduced defects; new-in-old means the audit got deeper. Both are valid findings but they tell different stories.
+- **Cross-check verify reports** — findings from impl-verify that the audit agents missed are real gaps in the audit. Flag them explicitly so the audit process improves over time.
+- **Regression is the worst status** — a finding that was FIXED and came back signals a broken fix process. Highlight regressions prominently even if they're low severity.
 
 ## NEXT STEP
 
