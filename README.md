@@ -1,6 +1,6 @@
 # Claude Code Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 11 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 12 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
 
 ## The Problem
 
@@ -23,6 +23,8 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 **`/redo-code-review`** — Re-runs the full audit and compares it against the previous version. Shows what improved, what regressed, and what's new. Use it after implementing fixes to measure progress.
 
 **`/product-review`** — Analyzes the project from a product perspective. Inventories current features, identifies gaps, and proposes improvements sorted by impact vs effort.
+
+**`/ux-review`** — A visual UX audit of a running application. Takes screenshots at multiple viewports and evaluates 17 areas: visual hierarchy, typography, contrast, spacing, navigation, forms, feedback, error states, loading, responsiveness, interactive elements, consistency, accessibility, microcopy, user flows, edge cases, and mobile interactions. Produces a report with screenshot-backed findings.
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
 
@@ -97,11 +99,11 @@ NEW PROJECT                    EXISTING PROJECT
                 │
            CLAUDE.md ready
                 │
-        ┌───────┴───────┐
-        │               │
-/extended-code-review  /product-review
-        │               │
-        └───────┬───────┘
+        ┌───────┴────────────────┐
+        │               │       │
+/extended-code-review  /product-review  /ux-review
+        │               │       │
+        └───────┬───────┴───────┘
                 │
           /merge-reviews (optional — when both reports exist)
                 │
@@ -143,6 +145,7 @@ To remove:
 |--------|------|
 | Code review | `docs/audits/code-review-report-v{N}.md` |
 | Product review | `docs/audits/product-review-report-v{N}.md` |
+| UX review | `docs/audits/ux-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |
 | Implementation report | `docs/impl-guides/{name}-impl-report.md` |

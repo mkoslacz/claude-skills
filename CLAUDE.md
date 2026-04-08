@@ -28,7 +28,7 @@ version.txt          # toolkit semver (single source of truth)
 CHANGELOG.md         # Keep a Changelog format
 install.sh           # symlinks all skills to ~/.claude/skills/
 uninstall.sh         # removes symlinks
-README.md            # pipeline docs, all 11 skills listed
+README.md            # pipeline docs, all 12 skills listed
 ```
 
 ### Key Modules (Skills)
@@ -41,6 +41,7 @@ README.md            # pipeline docs, all 11 skills listed
 | redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
 | latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
+| ux-review | Visual UX audit with screenshots | running app, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | merge-reviews | Merge code + product review into one report | docs/audits/ (both reports), memory | docs/audits/ |
 | impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
 | start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
@@ -59,7 +60,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - **CLAUDE.md** (in git, shared): project state, conventions, architecture, project decisions, external references — everything a contributor needs. Written by session-wrap-up, start-impl, learn-project, kickstart. Read by all skills.
 - **docs/** (in git, shared): full review reports, implementation guides, verification reports — detailed artifacts that would bloat CLAUDE.md.
 - **Memory** (local, personal): two layers — **project memory** (`~/.claude/projects/{project}/memory/`, Phase 3) for project-specific user context, **global memory** (`~/.claude/memory/`, Phase 3b) for cross-project user preferences (communication style, decision patterns, universal feedback). Both written only by session-wrap-up. Read by all context-gathering skills.
-- **Review skills apply CLAUDE.md updates directly**: review skills (extended-code-review, redo-code-review, impl-verify, product-review) update CLAUDE.md immediately after generating their report — Known Issues, PI additions, pattern changes. The report keeps a "Suggested CLAUDE.md Updates" section as a record of what was changed.
+- **Review skills apply CLAUDE.md updates directly**: review skills (extended-code-review, redo-code-review, impl-verify, product-review, ux-review) update CLAUDE.md immediately after generating their report — Known Issues, PI additions, pattern changes. The report keeps a "Suggested CLAUDE.md Updates" section as a record of what was changed.
 - **"Suggested Memory Updates"**: review skills and start-impl output only user/feedback observations (including anti-patterns) — personal preferences, not project knowledge. Session-wrap-up harvests and applies these.
 - **"New Patterns This Guide Introduces"**: impl-guide previews architectural patterns before execution so implementing agents know what foundations to build first.
 - **Known Issues lifecycle**: review skills feed findings in, start-impl/impl-verify/redo-code-review/session-wrap-up close resolved ones. Bidirectional flow prevents stale tech debt lists.
@@ -116,7 +117,7 @@ cd ~/claude-skills
 No runtime dependencies. No build step. No tests — pure markdown consumed by Claude Code.
 
 ## Current State
-- 11 skills with bidirectional context management
+- 12 skills with bidirectional context management
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
 - All skills in English
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md
