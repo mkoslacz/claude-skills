@@ -9,6 +9,9 @@ description: >
   Argument: path to the report file OR "conversation" if findings are in the chat.
   Optional second argument: minimum severity filter — "critical", "medium", or "low" (default).
   Only findings at or above this severity become cards (e.g., "/impl-guide docs/audits/code-review-report-v3.md critical").
+  Add the flag "--goal" to also emit a handoff package for Claude Code's /goal command
+  so the implement → verify → re-plan loop runs autonomously until a verifiable end state
+  (e.g., "/impl-guide --goal", "/impl-guide conversation --goal", "goal mode", "run in a loop", "pętla goal").
   Saves to docs/impl-guides/.
 ---
 
@@ -36,6 +39,11 @@ Optional second argument — minimum severity filter:
 - `critical` — only ❌ critical findings become cards
 - `medium` — ❌ critical + ⚠️ medium findings become cards
 - `low` (default) — all findings become cards (existing behavior)
+
+Optional flag — `--goal` (anywhere in the arguments):
+- In addition to the normal guide, emit a **goal handoff package** for Claude Code's built-in `/goal` command — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
+- Works with any source: a report path, `conversation`, or just a loose description in the chat.
+- Triggers **Step 7** below. Follow `references/goal-loop.md` (relative to this skill) for the full procedure, templates, and guardrail rationale — it is the single source of truth.
 
 If no path argument — auto-detect the latest report in `docs/audits/`:
 1. List all `*-v{N}.md` files in `docs/audits/`.
@@ -86,6 +94,17 @@ Summarize these in the output (format below) so implementing agents know what ar
 2. File name: `{report-name-without-extension}-impl-guide.md`
 3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
 4. Save and display to the user.
+
+### Step 7: Goal handoff package (only with `--goal`)
+
+Skip this step entirely unless `--goal` was passed. When it was, **follow `references/goal-loop.md` (relative to this skill)** — it is the single source of truth for the procedure, templates, and guardrail rationale. In short:
+
+1. **Confirm a verifiable end state.** Loose work descriptions are fine, but the success criterion must be concrete and checkable from a transcript. If it isn't derivable from the input, ask the user 1–2 questions to pin down acceptance criteria before generating anything.
+2. **Extract goal-level business acceptance criteria** (BC-1…) — the emergent outcome, NOT per-card DoD (impl-verify already covers per-card DoD).
+3. **Write the stable goal-doc** `docs/impl-guides/{name}-goal.md` (BC + loop playbook + guardrails) using the template in the reference. This file persists across all loop iterations; the per-iteration guide churns, the goal-doc does not.
+4. **Emit the paste-ready `/goal` condition string** in a fenced block for the user to copy. It encodes the directive, the transcript-surfaced check, the guardrails, and the iteration bound — with success and every stop branch all framed as "condition met" so `/goal` terminates instead of looping forever.
+
+Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports — never re-extract BC; they live immutably in the goal-doc.
 
 ---
 
@@ -198,4 +217,6 @@ Each card gets a `Model` field — `opus` or `sonnet`. This controls which model
 
 ## NEXT STEP
 
-Suggest to the user: `/start-impl` in a **new session** to execute the guide. Fresh context = agent reads the code without assumptions from the planning phase. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
+**Normal mode:** Suggest to the user: `/start-impl` in a **new session** to execute the guide. Fresh context = agent reads the code without assumptions from the planning phase. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
+
+**Goal mode (`--goal`):** Tell the user to review the goal-doc and acceptance criteria, then **paste the emitted condition string after `/goal`** to start the autonomous loop. `/goal` becomes the orchestrator — it re-runs start-impl → impl-verify → business-verify → impl-guide each turn until the condition (success or a guardrail stop) is met. No `/start-impl` step needed first; the loop's iteration 1 runs it.

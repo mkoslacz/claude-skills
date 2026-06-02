@@ -32,7 +32,7 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 ### Planning & Implementation
 
-**`/impl-guide`** — Takes any review report and turns it into an actionable implementation plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each.
+**`/impl-guide`** — Takes any review report and turns it into an actionable implementation plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each. Add `--goal` to also emit a handoff package for Claude Code's built-in `/goal` command — a stable goal-doc with business acceptance criteria plus a paste-ready completion condition — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
 
 **`/start-impl`** — Executes an implementation guide. Picks up the plan, launches parallel agents per workstream, implements cards one by one, runs tests, and tracks progress.
 
@@ -119,6 +119,14 @@ NEW PROJECT                    EXISTING PROJECT
         │
   /session-wrap-up
 
+  ─── autonomous loop ───
+  /impl-guide --goal  ──→  emits a goal-doc + completion condition
+                │
+         paste condition after  /goal
+                │
+   /goal drives the loop each turn until the condition is met (or a guardrail stops it):
+   /start-impl → /impl-verify → business-verify → /impl-guide (on findings) → repeat
+
   ─── at any time ───
   /latest-changes-review (review latest code changes)
 ```
@@ -148,6 +156,7 @@ To remove:
 | UX review | `docs/audits/ux-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |
+| Goal-doc (`--goal`) | `docs/impl-guides/{name}-goal.md` |
 | Implementation report | `docs/impl-guides/{name}-impl-report.md` |
 | Verification report | `docs/impl-guides/{guide-name}-verify-report.md` |
 | Latest changes review | Chat only — no file output |

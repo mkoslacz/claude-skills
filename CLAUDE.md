@@ -21,6 +21,7 @@ references/          # shared files referenced by multiple skills
   post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
   quality-feedback-loop.md   # quality tooling: tiers, fast/full split, policy, anti-patterns (all skills touching tests/coverage/mutation)
   baseline-allowlist.md      # tiered non-destructive commands for .claude/settings.json (kickstart, learn-project, session-wrap-up)
+  goal-loop.md               # /goal handoff package: goal-doc template, condition string, guardrails (impl-guide --goal)
 docs/
   audits/              # code review and product review reports (versioned v{N})
   impl-guides/         # implementation guides and verification reports
@@ -120,7 +121,8 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - 12 skills with bidirectional context management
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
 - All skills in English
-- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md
+- Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md, goal-loop.md
+- impl-guide has a `--goal` mode that emits a handoff package (goal-doc + completion condition) for Claude Code's built-in `/goal` command — `/goal` then drives the implement → verify → re-plan loop autonomously
 - Versioning: semver in `version.txt` at repo root, changelog in `CHANGELOG.md` (Keep a Changelog format)
 
 ## Known Issues & Tech Debt
@@ -161,3 +163,4 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **impl-guide auto-detects latest report**: when no path argument given, scans `docs/audits/` for latest `*-v{N}.md`, preferring merged-review. Falls back to asking user only when empty
 - **Skill argument patterns**: learn-project and kickstart accept optional brief (project context upfront), extended-code-review accepts area numbers (e.g., `1,5,7`), impl-guide accepts severity filter (`critical`/`medium`/`low`), start-impl accepts card IDs (e.g., `IMPL-1,IMPL-3`). All arguments are optional — skills work without them as before
 - **Per-card model routing**: impl-guide assigns `Model: opus` or `Model: sonnet` to each card based on complexity/scope. start-impl reads the field and passes it to Agent tool's `model` parameter. Orchestrator always runs on session model. Default is `opus` when field is missing or uncertain. Mixed-model workstreams use the highest model
+- **Goal mode handoff (`impl-guide --goal`)**: the toolkit does NOT build a loop orchestrator — Claude Code's built-in `/goal` IS the orchestrator. impl-guide `--goal` emits two files + one string: the churning per-iteration guide, a stable goal-doc (`{name}-goal.md`) with goal-level business acceptance criteria (BC, distinct from per-card DoD), and a paste-ready `/goal` completion condition. Two contract constraints drive the design: (1) the `/goal` evaluator (Haiku) reads only the transcript, never files — so each loop turn must surface its metrics into the reply; (2) `/goal` is binary, so guardrails are encoded as "condition met = success OR provably stuck" (else it loops to the cap on every plateau). In the loop, impl-guide runs in normal mode on verify-reports (no re-extraction of BC). business-verify is an inline playbook step (run the app vs BC), not a skill. Single source of truth: `references/goal-loop.md`. Defaults: max 5 iterations, stall window 2 — both configurable with rationale in the reference
