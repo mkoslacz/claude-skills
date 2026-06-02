@@ -129,6 +129,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
 - No progress feedback during parallel agent execution in extended-code-review and start-impl — user waits in silence — medium
 - CLAUDE.md template has no monorepo / multi-service guidance — medium
+- Goal mode (`impl-guide --goal`): the `/goal` iteration counter resets on session resume (`--resume`), so the "max 5 iterations" guardrail restarts after a resume — counter lives in the transcript, not the goal-doc ledger — low
 
 ## Project Intelligence
 
