@@ -1,6 +1,6 @@
 # Claude Code Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 12 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 13 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
 
 ## The Problem
 
@@ -25,6 +25,8 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 **`/product-review`** — Analyzes the project from a product perspective. Inventories current features, identifies gaps, and proposes improvements sorted by impact vs effort.
 
 **`/ux-review`** — A visual UX audit of a running application. Takes screenshots at multiple viewports and evaluates 17 areas: visual hierarchy, typography, contrast, spacing, navigation, forms, feedback, error states, loading, responsiveness, interactive elements, consistency, accessibility, microcopy, user flows, edge cases, and mobile interactions. Produces a report with screenshot-backed findings.
+
+**`/vault-review`** — A quality audit of an Obsidian knowledge vault populated by an AI agent (like OpenClaw). Scans notes, facts, intelligence, and artifacts across 20 areas, traces every systemic defect back to the bot's configuration files, and produces a repair & development guide for the bot. Runs in the vault; the report lands in the bot workspace's `docs/audits/`, ready for `/impl-guide`.
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
 
@@ -74,6 +76,16 @@ Each skill gets its own session. They consume significant context (deep codebase
 ```
 
 One command, instant feedback in chat. No files generated, no ceremony. Works anytime — mid-session, before a commit, during a PR.
+
+### "My AI assistant's Obsidian vault needs an audit"
+
+```
+Session 1 (cwd = the vault):         /vault-review → review the report
+Session 2 (cwd = the bot workspace): /impl-guide → /session-wrap-up
+Session 3 (cwd = the bot workspace): /start-impl → /session-wrap-up
+```
+
+The review runs where the content is (the vault, read-only), but the report and all fixes live where the bot is configured (its git-tracked workspace). Findings are classified [BOT]/[CONTENT]/[HUMAN]/[MIXED] — config fixes implement directly, content cleanups become cards with explicit backup steps.
 
 ### "I want to plan and execute a big refactor"
 
@@ -129,6 +141,11 @@ NEW PROJECT                    EXISTING PROJECT
 
   ─── at any time ───
   /latest-changes-review (review latest code changes)
+
+  ─── agent-populated vault (e.g. OpenClaw) ───
+  /vault-review (run in the vault)
+        │
+   /impl-guide → /start-impl → /impl-verify (in the bot workspace)
 ```
 
 ## Installation
@@ -154,6 +171,7 @@ To remove:
 | Code review | `docs/audits/code-review-report-v{N}.md` |
 | Product review | `docs/audits/product-review-report-v{N}.md` |
 | UX review | `docs/audits/ux-review-report-v{N}.md` |
+| Vault review | `{bot-workspace}/docs/audits/vault-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |
 | Goal-doc (`--goal`) | `docs/impl-guides/{name}-goal.md` |

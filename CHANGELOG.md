@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-07-10
+
+### Added
+
+- vault-review skill — 20-area quality audit of an AI-agent-populated Obsidian vault (13th skill): notes, facts, intelligence, and artifacts, with root-cause tracing to the bot's config files ([BOT]/[CONTENT]/[HUMAN]/[MIXED] finding classes), a Bot Repair Guide + Cleanup Plan + Development Proposals in the report, vault read-only safety protocol (fs-watcher awareness, no sensitive data in reports, backup-first cleanups), and cross-repo output (report saved in the bot workspace's docs/audits/, e.g. OpenClaw's `~/.openclaw/workspace`)
+
 ## [1.4.0] - 2026-06-02
 
 ### Added
