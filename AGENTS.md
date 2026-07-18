@@ -82,7 +82,7 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 
 ## Current state
 
-- Version: `1.6.0`.
+- Version: `1.6.1`.
 - 14 skills; 24 review areas (17 core + 7 LLM/agentic).
 - Eight shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`.
 - `brain-memory` was added in `fc99660`: it includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, and strict MCP safety boundaries.

@@ -57,6 +57,8 @@ Loading context, or answering "what do we know about X".
 3. **Session log** — search `<vault_root>/AI/Sessions/` before starting anything from scratch. Someone may have already done it, or already hit the dead end you are about to walk into.
 4. **The vault itself** — 10 000+ notes. Local grep/glob when you know what you are looking for; MCP when you do not.
 
+When a historical session conflicts with a current core file, follow the core file. Follow `supersedes:` links in session frontmatter before treating an older operational conclusion as current.
+
 **Never ask Mateusz for context that is already in these files.** Asking about something written down reads as not having prepared.
 
 ### Using the MCP
@@ -107,11 +109,11 @@ Write one if the session produced any of:
 
 ### How to write it
 
-Path: `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, where `<tool>` is the actual writer (`claude`, `codex`, `openclaw`; `chatgpt-work` only for a locally connected Work session when the vault template permits it).
+Path: `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, where `<tool>` is the actual writer (`claude`, `codex`, `openclaw`; `chatgpt-work` only for a locally connected Work session when the vault template permits it). The timestamp in the filename is **when the record was written**, not necessarily when the underlying work occurred.
 
 One file per session, named by author and timestamp, means two agents never write the same file — that is what keeps Obsidian Sync from producing conflicts. **Never edit someone else's session file.** To correct an earlier finding, write a new file and link the old one.
 
-Template: `AI/Sessions/__manifest.md`. Sections: Cel / Co ustalono / Co powstało / Co zostało otwarte / Ślepe zaułki. Skip empty sections rather than leaving a heading with "none".
+Template: `AI/Sessions/__manifest.md`. Keep the actual event date in `date:` and add `occurred_at:` plus `recorded_at:` whenever the exact times are known. Add `writer_host:` when an artifact exists only on one machine, and `supersedes:` when correcting an earlier record. Use portable artifact identifiers (`repo:`, `vault:`, `host:<name>:`) instead of another machine's bare absolute path where possible. Sections: Cel / Co ustalono / Co powstało / Co zostało otwarte / Ślepe zaułki. Skip empty sections rather than leaving a heading with "none".
 
 **Write in Polish**, densely and factually — this is material for a model to read, not a status report for a human. Absolute dates only.
 

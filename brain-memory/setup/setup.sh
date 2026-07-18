@@ -177,7 +177,7 @@ pointer_block() {
 
 Lokalna ścieżka vaultu jest w \`$CONFIG_FILE\` (\`vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
 
-Użyj MCP \`openclaw_memory\` do wyszukiwania znaczeniowego po całym vaulcie. Po decyzji, artefakcie albo nieoczywistym wyniku zapisz własną sesję według \`AI/Sessions/__manifest.md\`. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj go do wyszukiwania znaczeniowego po całym vaulcie; gdy nie jest, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Po decyzji, artefakcie albo nieoczywistym wyniku zapisz własną sesję według \`AI/Sessions/__manifest.md\`. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
 
 Ta sekcja jest zarządzana przez \`brain-memory/setup/setup.sh\` dla $tool. Zmieniaj ją przez ponowne uruchomienie setupu, nie ręcznie.
 <!-- brain-memory:end -->

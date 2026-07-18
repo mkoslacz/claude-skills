@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-07-18
+
+### Fixed
+
+- brain-memory SessionStart hooks and managed global pointers now treat `openclaw_memory` as optional, so a `--skip-mcp` installation directs agents to the local vault instead of implying a live semantic-search connection
+- session-writing guidance now distinguishes event time from record time and supports portable artifact identifiers plus explicit supersession links
+- Claude's start hook now recognizes only the vault itself or its descendants and always emits absolute `AI/` paths from within nested vault directories
+
 ## [1.6.0] - 2026-07-18
 
 ### Added
