@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-07-18
+
+### Added
+
+- brain-memory skill (14th skill): shared Obsidian `AI/` operational memory for Codex, Claude Code and OpenClaw, including owner/context recall, semantic MCP search guidance, append-only session notes and durable working-agreement updates
+- portable `brain-memory/setup/` bootstrap for a second machine: explicit local vault path, dry-run-first installation, XDG-local config, idempotent marked hook/pointer merging, `doctor.sh`, safe rollback and a paste-ready Polish Codex prompt
+- support for global skill symlinks in both `~/.claude/skills/` and `~/.codex/skills/`
+
+### Security
+
+- MCP bootstrap requires exact SSH arguments with strict host-key checking, preserves conflicting existing configuration and reports host-key/network state independently from local vault access
+- session persistence remains conscious and append-only; no untrusted Claude transcript is automatically given broad write access
+- installer leaves symlinks owned by another location untouched
+
 ## [1.5.0] - 2026-07-10
 
 ### Added

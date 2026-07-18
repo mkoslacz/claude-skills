@@ -1,10 +1,10 @@
-# Claude Code Review-Driven Development Toolkit
+# Claude Code & Codex Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). 13 skills that give Claude persistent project knowledge, structured code reviews, and guided implementation workflows.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. 14 skills provide persistent project knowledge, structured reviews, guided implementation workflows, and a portable shared operational memory.
 
 ## The Problem
 
-Every Claude Code session starts from zero. It doesn't know your project conventions, hasn't seen the codebase, and will happily reinvent patterns that already exist. You end up re-explaining the same things, catching the same mistakes, and hoping nothing slips through.
+Every coding-agent session starts from zero. It doesn't know your project conventions, hasn't seen the codebase, and will happily reinvent patterns that already exist. You end up re-explaining the same things, catching the same mistakes, and hoping nothing slips through.
 
 These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one.
 
@@ -43,6 +43,8 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 ### Session Management
 
 **`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, and proposes command allowlist optimizations.
+
+**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
 
 ## Typical Workflows
 
@@ -140,7 +142,10 @@ NEW PROJECT                    EXISTING PROJECT
    /start-impl → /impl-verify → business-verify → /impl-guide (on findings) → repeat
 
   ─── at any time ───
-  /latest-changes-review (review latest code changes)
+/latest-changes-review (review latest code changes)
+
+  ─── shared operational memory ───
+/brain-memory (Codex / Claude Code / OpenClaw)
 
   ─── agent-populated vault (e.g. OpenClaw) ───
   /vault-review (run in the vault)
@@ -156,7 +161,7 @@ cd ~/claude-skills
 ./install.sh
 ```
 
-This symlinks each skill to `~/.claude/skills/`, making them available globally in every Claude Code session. Edits in the repo take effect immediately — no reinstall needed.
+This symlinks each skill to both `~/.claude/skills/` and `~/.codex/skills/`, making them available globally in Claude Code and Codex. Existing symlinks to another location are left untouched. Edits in this repo take effect immediately — no reinstall needed.
 
 To remove:
 
@@ -183,9 +188,22 @@ Reports are versioned (`v1`, `v2`, ...) so you never overwrite previous runs.
 
 ## How It Works
 
-Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude. No runtime dependencies, no build step — just text that Claude Code reads and follows.
+Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude Code and/or Codex. The review skills have no runtime dependency or build step. The optional `brain-memory/setup/` bootstrap additionally requires `bash`, `jq`, local agent CLIs and, for semantic search, a separately verified SSH/Tailscale path.
 
-Skills are installed as symlinks from `~/.claude/skills/{skill-name}/SKILL.md` pointing into this repo. They share common reference files (review checklists, templates, memory schemas) via a `references/` directory.
+Skills are installed as symlinks from `~/.claude/skills/{skill-name}/` and `~/.codex/skills/{skill-name}/` pointing into this repo. They share common reference files (review checklists, templates, memory schemas) via a `references/` directory.
+
+### Shared Brain Memory on another machine
+
+After cloning the repository and running `./install.sh`, use the portable bootstrap from `brain-memory/setup/`:
+
+```bash
+cd brain-memory/setup
+./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --dry-run
+./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --apply
+./doctor.sh
+```
+
+The vault path is stored only in that machine’s `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`. If SSH host identity or Tailscale is not independently verified yet, use `--skip-mcp`; local vault memory remains available and MCP can be added later. See [the bootstrap guide](brain-memory/setup/README.md) and [the paste-ready other-machine prompt](brain-memory/setup/PROMPT-OTHER-MACHINE.md).
 
 The key mechanism is **CLAUDE.md** — a project-level file that skills read and write. It acts as persistent memory across sessions: conventions, architecture, known issues, and project intelligence. When you run `/learn-project` or `/session-wrap-up`, they update CLAUDE.md so the next session inherits everything the previous one learned.
 
@@ -205,4 +223,4 @@ mkdir my-skill
 ./install.sh
 ```
 
-See existing skills for the pattern. The `description` field in frontmatter should include trigger phrases so Claude Code knows when to suggest the skill.
+See existing skills for the pattern. The `description` field in frontmatter should include trigger phrases so the target agent knows when to suggest the skill.

@@ -1,12 +1,12 @@
-# Claude Skills
+# Claude Code & Codex Skills
 
 ## Overview
-A collection of Claude Code skills forming a review-driven development toolkit. Skills are installed via symlinks to `~/.claude/skills/` and invoked as slash commands.
+A collection of Claude Code and Codex skills forming a review-driven development toolkit. Skills are installed via symlinks to `~/.claude/skills/` and `~/.codex/skills/` and invoked as slash commands or natural-language triggers.
 
 ## Tech Stack
 - Format: Markdown (SKILL.md files with YAML frontmatter)
-- Installation: Bash scripts (install.sh, uninstall.sh) creating symlinks
-- No runtime dependencies — pure markdown consumed by Claude Code
+- Installation: Bash scripts (`install.sh`, `uninstall.sh`) creating symlinks for both agents
+- Review skills: pure markdown; the optional `brain-memory/setup/` bootstrap additionally uses Bash, jq and local agent CLIs
 
 ## Project Structure
 ```
@@ -27,9 +27,9 @@ docs/
   impl-guides/         # implementation guides and verification reports
 version.txt          # toolkit semver (single source of truth)
 CHANGELOG.md         # Keep a Changelog format
-install.sh           # symlinks all skills to ~/.claude/skills/
-uninstall.sh         # removes symlinks
-README.md            # pipeline docs, all 13 skills listed
+install.sh           # symlinks all skills to ~/.claude/skills/ and ~/.codex/skills/
+uninstall.sh         # removes only this repo's symlinks from both locations
+README.md            # pipeline docs, all 14 skills listed
 ```
 
 ### Key Modules (Skills)
@@ -44,6 +44,7 @@ README.md            # pipeline docs, all 13 skills listed
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | ux-review | Visual UX audit with screenshots | running app, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | vault-review | Quality audit of agent-populated Obsidian vault + bot repair guide | vault (read-only), bot workspace config, memory | bot workspace docs/audits/ + CLAUDE.md |
+| brain-memory | Shared operational Obsidian memory across Codex, Claude Code and OpenClaw | local `AI/`, session log, optional MCP | append-only `AI/Sessions/`; local agent configuration only via explicit bootstrap |
 | merge-reviews | Merge code + product review into one report | docs/audits/ (both reports), memory | docs/audits/ |
 | impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
 | start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
@@ -51,11 +52,11 @@ README.md            # pipeline docs, all 13 skills listed
 | session-wrap-up | End-of-session context preservation | conversation, docs/, CLAUDE.md | CLAUDE.md, memory, .claude/ |
 
 ## Architecture
-Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that Claude Code uses to match slash commands.
+Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that the target agent uses to match slash commands or requests.
 
 Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate. `/latest-changes-review` runs anytime (reviews current diff only).
 
-Shared content lives in top-level `references/` and is referenced by skills via `references/filename.md`. Each skill dir has a `references -> ../references` symlink so the path resolves both in-repo and through `~/.claude/skills/` install symlinks.
+Shared content lives in top-level `references/` and is referenced by skills via `references/filename.md`. Each skill dir has a `references -> ../references` symlink so the path resolves both in-repo and through the Claude/Codex install symlinks.
 
 ### Context Management Flow
 Context flows bidirectionally across skills with a clear portability boundary:
@@ -78,7 +79,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ### Skill Structure
 - YAML frontmatter: `name` + `description` (with trigger phrases)
 - Body: markdown instructions for Claude — procedures, formats, guidelines
-- Language: English (all skills)
+- Language: English for skill instructions; operator-facing bootstrap prompts may be Polish
 - Shared content in `references/` — skills reference it, don't inline it
 
 ### Writing Skills
@@ -113,17 +114,18 @@ Context flows bidirectionally across skills with a clear portability boundary:
 ```bash
 git clone https://github.com/mkoslacz/claude-skills.git ~/claude-skills
 cd ~/claude-skills
-./install.sh    # symlinks all skills to ~/.claude/skills/
-./uninstall.sh  # removes only symlinks pointing into this repo
+./install.sh    # symlinks all skills to ~/.claude/skills/ and ~/.codex/skills/
+./uninstall.sh  # removes only symlinks pointing into this repo, for both clients
 ```
-No runtime dependencies. No build step. No tests — pure markdown consumed by Claude Code.
+Review skills have no runtime dependencies or build step. `brain-memory/setup/` is an explicit, tested Bash/JQ bootstrap for local Codex and Claude Code configuration.
 
 ## Current State
-- 13 skills with bidirectional context management
+- 14 skills with bidirectional context management
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
-- All skills in English
+- Skill instructions are English; the portable brain-memory operator prompt is Polish
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md, goal-loop.md
 - impl-guide has a `--goal` mode that emits a handoff package (goal-doc + completion condition) for Claude Code's built-in `/goal` command — `/goal` then drives the implement → verify → re-plan loop autonomously
+- brain-memory has a portable, machine-local bootstrap: `setup.sh --vault <absolute-path>` writes only marked pointer/hook entries, stores `vault_root` under XDG config, keeps MCP status separate, and never auto-summarizes an untrusted Claude transcript
 - Versioning: semver in `version.txt` at repo root, changelog in `CHANGELOG.md` (Keep a Changelog format)
 
 ## Known Issues & Tech Debt
@@ -135,7 +137,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 ## Project Intelligence
 
 ### Critical Paths
-- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through `~/.claude/skills/` install symlinks. 7 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop, baseline-allowlist
+- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through Claude/Codex install symlinks. 8 shared files: claude-md-template, review-areas, memory-schema, suggested-updates-template, post-report-apply, quality-feedback-loop, baseline-allowlist, goal-loop
 - **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
 - **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
 - **Dual memory layers**: session-wrap-up writes both project memory (`~/.claude/projects/{project}/memory/`) and global memory (`~/.claude/memory/`). Global = cross-project user preferences (communication style, decision patterns, universal feedback). Filter test: "would this help in a completely different tech stack?"
@@ -147,11 +149,11 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Baseline allowlist (`references/baseline-allowlist.md`) + session-wrap-up Phase 4 ensure `.claude/settings.json` stays populated. Step 7 also promotes useful project-specific commands back to the shared baseline after user confirmation — the baseline grows organically from real usage
 
 ### Things That Look Wrong But Aren't
-- **Skills are globally installed** (`~/.claude/skills/`): available in every project, not per-repo — intentional
+- **Skills are globally installed** (`~/.claude/skills/` and `~/.codex/skills/`): available in every project, not per-repo — intentional
 - **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other
 
 ### Tool & Workflow Notes
-- **Skill trigger matching**: Claude Code matches `description` field in frontmatter — include all natural phrases a user might say
+- **Skill trigger matching**: the target agent matches the `description` field in frontmatter — include all natural phrases a user might say
 - **latest-changes-review smart scope**: reviews uncommitted + last code-changing commit, skipping context-only commits. Accepts numeric arg. Old name "quick-fix" still works
 - **start-impl root cause philosophy**: cards are symptoms → grep for all occurrences, fix at right abstraction level (≤2 inline, 3+ extract shared mechanism)
 - **Review skills write CLAUDE.md directly, memory stays with session-wrap-up**: review skills apply CLAUDE.md updates immediately post-report. Memory suggestions stay in reports — session-wrap-up is the sole memory writer
@@ -159,7 +161,7 @@ No runtime dependencies. No build step. No tests — pure markdown consumed by C
 - **Quality feedback loop is tiered**: tier 1 (tests/lint/build — always), tier 2 (coverage — projects with meaningful business logic), tier 3 (mutation/security/size — mature projects). Fallback hierarchy: mutation+coverage → coverage only → skip. `references/quality-feedback-loop.md` is single source of truth. Mutation runs only in full tier (final check, impl-verify, redo-code-review), not per-card
 - **Quality feedback loop is operational, not just documented**: start-impl runs fast tier (tests+coverage) per card, full tier (mutation+integration+e2e) once in Final Check. impl-verify and redo-code-review report actual metrics. Coverage is a soft gate — mutation score is the real quality signal
 - **Review agentization for large projects**: extended-code-review and redo-code-review launch parallel agents per area cluster (5 agents for 24 areas) on projects with >10 source files. Area 17 agent runs quality scripts and reports real numbers. Smaller projects are reviewed sequentially
-- **Versioning policy is cross-cutting**: kickstart sets it up (interview → code → CLAUDE.md + CHANGELOG.md), learn-project detects it, review area 11 flags missing policy and missing changelog (severity scaled by project type), start-impl asks about bump post-implementation and generates changelog entry, session-wrap-up compares manifest version against git tags and generates changelog entry on bump. All 13 skills display toolkit version in output (report metadata or chat header) read from `version.txt`. Policy lives in CLAUDE.md Versioning section. Format: semver + git SHA, displayed per project type
+- **Versioning policy is cross-cutting**: kickstart sets it up (interview → code → CLAUDE.md + CHANGELOG.md), learn-project detects it, review area 11 flags missing policy and missing changelog (severity scaled by project type), start-impl asks about bump post-implementation and generates changelog entry, session-wrap-up compares manifest version against git tags and generates changelog entry on bump. All 14 skills display toolkit version in output (report metadata or chat header) read from `version.txt`. Policy lives in CLAUDE.md Versioning section. Format: semver + git SHA, displayed per project type
 - **merge-reviews bridges two reports into one pipeline run**: auto-detects latest versioned code-review-report and product-review-report in docs/audits/, maps product priorities to severity (P0→med, P1/P2→low; critical reserved for code review bugs/security), de-duplicates across ALL collected items (findings, quick wins, strategic recs — not just findings/proposals), tags each item with source ([CR]/[PR]/[CR+PR]). Merged items go to Unified Findings table; sub-sections keep only non-duplicated items. Output is a standard findings table compatible with impl-guide
 - **start-impl worktree isolation with tag anchoring**: agents run in `isolation: "worktree"` and must commit + tag (`impl-save/{letter}`) before finishing. Tags survive worktree cleanup (which deletes branches even with commits ahead of main). Orchestrator recovery priority: tag → hash → branch → worktree path → LOSS. Cherry-pick conflicts resolved by scope ownership. Mandatory round-level commit before next round
 - **impl-guide auto-detects latest report**: when no path argument given, scans `docs/audits/` for latest `*-v{N}.md`, preferring merged-review. Falls back to asking user only when empty

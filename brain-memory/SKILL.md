@@ -1,0 +1,164 @@
+---
+name: brain-memory
+description: >
+  Read from and write to the shared AI memory in Mateusz's Obsidian vault (the `AI/` folder) —
+  owner profile, working agreement, current state, vault map, and the session log — plus semantic
+  search across the whole vault through the optional `openclaw_memory` MCP server.
+  Use at session start to load who you are working with; mid-session to look something up
+  ("co ustaliliśmy", "sprawdź w pamięci", "co wiemy o X", "czy już to robiliśmy", "what do we know about");
+  and at session end to record what came out of it ("zapisz sesję", "zapisz to do pamięci",
+  "zapamiętaj", "save session", "log this"). Also use when Mateusz states a preference or corrects
+  how you work — that belongs in the working agreement, not just in the session log.
+  On a new machine, resolve the machine-local vault path from the brain-memory config; never copy
+  or guess a path from another host. The portable bootstrap configures local Codex and Claude Code
+  separately and reports MCP network state independently from local vault access.
+---
+
+# Brain Memory
+
+Shared operational memory for every AI assistant working with Mateusz — Claude Code, Codex, ChatGPT Work (with local vault access), and the OpenClaw agent. One write, everyone reads.
+
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+
+## Resolve the local vault first
+
+The vault has the same synced content on several hosts, but its filesystem path is **machine-specific**. Resolve it from:
+
+```text
+${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json → vault_root
+```
+
+Read `vault_root` before accessing any memory path. Never infer it from a username, an old session, the bot host, or an example in documentation. If the file is missing or invalid, do not pretend memory is connected: use [`setup/README.md`](setup/README.md) or the ready-to-paste [`setup/PROMPT-OTHER-MACHINE.md`](setup/PROMPT-OTHER-MACHINE.md) to bootstrap that machine.
+
+The local root contains the following shared `AI/` area:
+
+| File | Holds |
+|---|---|
+| `AI/__manifest.md` | Entry point, reading order, write protocol |
+| `AI/Working-Agreement.md` | How to work with Mateusz — the rules that matter most |
+| `AI/Owner-Profile.md` | Role, organisation, key people |
+| `AI/Current-State.md` | Projects in flight — dated snapshot, ages fast |
+| `AI/Vault-Map.md` | Where things live, where writing is allowed |
+| `AI/Environment.md` | Hosts, sync, OpenClaw, MCP |
+| `AI/Sessions/` | Session log — one file per session, append-only |
+
+This skill is the **procedure**. Those files are the **content** — do not restate their contents here or in your answers; link to them.
+
+---
+
+## Mode: RECALL
+
+Loading context, or answering "what do we know about X".
+
+**Order of lookup — stop as soon as you have enough:**
+
+1. **Core** — `AI/Working-Agreement.md` and `AI/Owner-Profile.md`. Always, at session start. ~23 KB.
+2. **Task-dependent** — `AI/Current-State.md` for operational work (check `snapshot_date` first), `AI/Vault-Map.md` before searching or writing, `AI/Environment.md` before touching infrastructure.
+3. **Session log** — search `<vault_root>/AI/Sessions/` before starting anything from scratch. Someone may have already done it, or already hit the dead end you are about to walk into.
+4. **The vault itself** — 10 000+ notes. Local grep/glob when you know what you are looking for; MCP when you do not.
+
+**Never ask Mateusz for context that is already in these files.** Asking about something written down reads as not having prepared.
+
+### Using the MCP
+
+`openclaw_memory` is a per-client, SSH-over-Tailscale MCP connection to the OpenClaw memory index. Its configuration is expected after the portable bootstrap, but its live availability is independent from the local vault: DNS, Tailscale, SSH, the bot host, or the index can be temporarily unavailable.
+
+Before saying semantic search is available, check whether the current client exposes the server and, if necessary, use the non-mutating `setup/doctor.sh --network` diagnostic. If it is unavailable, report `network-unverified` (or the concrete error) and continue with the local synced vault; do not replace the host or relax SSH host-key verification blindly.
+
+| Tool | Use |
+|---|---|
+| `search_memory` | Hybrid FTS + vector search. Params: `query`, `agent` (default `executor`, `main` is the largest index), `max_results`, `min_score` |
+| `read_memory_source` | Read a line range from a hit |
+| `memory_status` | Index health across all agents — for diagnostics |
+
+Practice that actually works:
+
+- **Fire several differently-worded queries**, not one. Hybrid search rewards variety — a Polish phrasing and an English phrasing surface different chunks.
+- Map a remote hit to the configured `vault_root` only after checking that it refers to the same logical note. Do not substitute a hard-coded path from another host.
+- Then `read_memory_source` on the strongest hits. Cite path plus line range.
+- **Local grep beats MCP when you know the target** — it is faster and cheaper. MCP earns its cost on meaning-based search across the whole corpus, or when working from a host without a local copy.
+
+### Pitfalls that will waste your time
+
+- **Dashboards contain no data.** `Dashboards/*.md` are Dataview queries rendered client-side. Read as files they show nothing. Go to sources (`Memory/Facts/`, `Projects/`, `Briefs/`) or ask Mateusz for a screenshot.
+- **Sync lags 30-45 minutes, in batches.** A file written on one host is not immediately visible on the other. The bot's index can be a cycle ahead of the local copy — when they disagree, fresher wins. Never diagnose sync from a single `mtime` comparison; a backed-up queue looks exactly like a broken one.
+- **Person profiles have duplicates and redirects.** 33 files are "→ See ..." stubs, and the redirect can point *away* from the file that holds the content. Before concluding a profile is empty, try spelling variants: without diacritics, with underscores (`Viktoria_Pravda`), reversed (`Pravda, Viktória`).
+- **File naming is not uniform.** `Mail_threads/` mixes `mail-thread-<slug>-<date>.md` with `mail-thread-<hex>.md`; `Chat_threads/` mostly does *not* start with `chat-thread-`. Globbing one pattern silently misses most of the corpus.
+- **`Daily/` is not a daily journal** — it holds OpenClaw cost and quality reports. Day context lives in `Briefs/`.
+- **`Cockpit-Guide.md` documents intent, not reality.** It describes mechanisms that do not exist in the vault (e.g. `## Routing` sections in `Projects/` — zero occurrences). Verify against the filesystem before repeating anything from it.
+
+---
+
+## Mode: SAVE
+
+At session end, when the session produced something worth carrying forward.
+
+### What earns a file
+
+Write one if the session produced any of:
+
+- a decision, or a settled direction,
+- an artifact — with its path,
+- a non-obvious fact about the world that cost real work to establish,
+- **something that failed, and why** — a negative result saves the next session a dead end,
+- a preference or correction from Mateusz (also propagate it — see UPDATE below).
+
+**Do not write** a file for purely executional sessions with no durable conclusion, or for anything readable from the files themselves. Memory cluttered with noise is worse than empty memory: search cost rises, signal falls.
+
+### How to write it
+
+Path: `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, where `<tool>` is the actual writer (`claude`, `codex`, `openclaw`; `chatgpt-work` only for a locally connected Work session when the vault template permits it).
+
+One file per session, named by author and timestamp, means two agents never write the same file — that is what keeps Obsidian Sync from producing conflicts. **Never edit someone else's session file.** To correct an earlier finding, write a new file and link the old one.
+
+Template: `AI/Sessions/__manifest.md`. Sections: Cel / Co ustalono / Co powstało / Co zostało otwarte / Ślepe zaułki. Skip empty sections rather than leaving a heading with "none".
+
+**Write in Polish**, densely and factually — this is material for a model to read, not a status report for a human. Absolute dates only.
+
+Write at the *end*, not during — mid-session you would be recording hypotheses instead of results.
+
+---
+
+## Mode: UPDATE core
+
+When a fact in the core files turns out to be wrong or stale, or Mateusz states a durable preference.
+
+- **Only for facts that will still be true in a month.** Current arrangements go to the session log, not the core.
+- **One edit, whole file, then bump `updated:` in the frontmatter.** Do not leave a core file open across a long series of small edits — that is what invites sync conflicts.
+- **Correct in place; do not append a correction next to the stale claim.** Two contradictory versions in one file are worse than one outdated version. The audit trail lives in `AI/Sessions/`.
+  - This is the opposite of the rule for *notes and Kanban cards*, where the history of a change is itself content and gets struck through rather than overwritten. Files under `AI/` describe present state for a model; notes record what was agreed with a person.
+- A preference caught mid-session goes to `AI/Working-Agreement.md` as an imperative rule, with Mateusz's verbatim quote if one was said. Sessions are the archive; the working agreement is what gets read every time.
+
+---
+
+## Hard rules
+
+- **Never write to `Drafts/` or `Quicknotes/`** — those are Mateusz's own intake, reserved for him even though writing there would wake the bot.
+- **`Bot/Inbox/` is the only agent write path that dispatches the bot.** Use it to hand work to OpenClaw deliberately.
+- **`AI/` does not wake the bot** — it is not on the watcher whitelist — but it *is* in the memory index, so it stays semantically searchable. Safe to write, discoverable to read.
+- **Never delete notes, tasks, or feedback** — change status instead (`superseded` / `rejected`). History is the point.
+- **Never edit `Dashboards/`** — generated; fix the sources.
+
+## Tool differences
+
+The portable bootstrap creates only global, marked pointer blocks in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; it does not create or assume project- or vault-root `CLAUDE.md` / `AGENTS.md` files.
+
+- **Codex** gets a read-only `SessionStart` hook from `setup/setup.sh`. A human must inspect and trust it through `/hooks`; Codex writes a qualifying session note itself before ending work.
+- **Claude Code** gets the same global pointer and a read-only `SessionStart` hook. It also writes qualifying session notes consciously; no untrusted transcript is automatically summarised or written back.
+- **`openclaw_memory`** is configured per client and can be deliberately skipped. Its status is not implied by the presence of the local vault: distinguish `configured`, `host-key-unverified`, `network-unverified`, and `skipped`.
+
+- **ChatGPT Work desktop** can work with the local vault only after the user grants that folder access; it is outside this bootstrap. ChatGPT Chat and cloud Work cannot read a local filesystem path or local stdio MCP. They need a separately approved remote MCP server (or Secure MCP Tunnel); never claim they are connected merely because Codex and Claude are.
+
+## Installing on another machine
+
+From this skill's repository, use the canonical portable setup rather than copying a host-specific configuration:
+
+```bash
+./install.sh
+cd brain-memory/setup
+./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --dry-run
+./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --apply
+./doctor.sh
+```
+
+If the SSH host key or Tailscale endpoint has not been independently verified, add `--skip-mcp` to both setup commands. The local read/write memory still works; configure MCP later by rerunning the same setup without that flag. Full operator guidance and the paste-ready second-machine prompt live in `setup/README.md` and `setup/PROMPT-OTHER-MACHINE.md`.
