@@ -107,13 +107,48 @@ Write one if the session produced any of:
 
 **Do not write** a file for purely executional sessions with no durable conclusion, or for anything readable from the files themselves. Memory cluttered with noise is worse than empty memory: search cost rises, signal falls.
 
+### Distil and route before writing
+
+A session note is an **audit trail**, not the only place where future agents should
+learn something. Before writing, list every durable item and consciously choose its
+home. Do this at the end, after the result is known — never by automatically
+summarising an untrusted transcript.
+
+| Durable item | Canonical home | Required action |
+|---|---|---|
+| Mateusz's direct preference or correction | `AI/Working-Agreement.md` | Update it in the same session as an imperative rule; preserve a verbatim quote when available. |
+| Stable, verified fact about Mateusz, his organisation or a key person | `AI/Owner-Profile.md` | Update only when it is likely to remain true for a month; otherwise keep it operational. |
+| Live commitment, operational decision or project state | `AI/Current-State.md` or the relevant project note | Put the current source of truth where the next operational session will look. |
+| Host, MCP, sync or configuration fact | `AI/Environment.md` | Update the current state, not a historical copy. |
+| Reusable workflow, technical convention or lesson | The relevant project `CLAUDE.md`, procedure or source document | Record the trigger, what to do or avoid, and why. |
+
+`session-only` is allowed when no other home is safe or useful, but the note must say
+why. Do **not** turn one isolated agent observation into a personal preference:
+record it as an observation until Mateusz confirms it or repeated evidence makes it
+durable.
+
 ### How to write it
 
 Path: `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, where `<tool>` is the actual writer (`claude`, `codex`, `openclaw`; `chatgpt-work` only for a locally connected Work session when the vault template permits it). The timestamp in the filename is **when the record was written**, not necessarily when the underlying work occurred.
 
 One file per session, named by author and timestamp, means two agents never write the same file — that is what keeps Obsidian Sync from producing conflicts. **Never edit someone else's session file.** To correct an earlier finding, write a new file and link the old one.
 
-Template: `AI/Sessions/__manifest.md`. Keep the actual event date in `date:` and add `occurred_at:` plus `recorded_at:` whenever the exact times are known. Add `writer_host:` when an artifact exists only on one machine, and `supersedes:` when correcting an earlier record. Use portable artifact identifiers (`repo:`, `vault:`, `host:<name>:`) instead of another machine's bare absolute path where possible. Sections: Cel / Co ustalono / Co powstało / Co zostało otwarte / Ślepe zaułki. Skip empty sections rather than leaving a heading with "none".
+Template: `AI/Sessions/__manifest.md`. Follow the contract actually declared there.
+For a vault using `session_contract: 2`, new qualifying notes use its additive
+frontmatter (`retrieval`, `source_refs`, `canonical_files`) and a non-empty
+`## Routing pamięci` table. That table records each durable item, its kind, its
+canonical home or session-only reason, and the action taken. Include `## Decyzje`
+when there is a decision (choice, why/evidence, material rejected alternative or
+constraint, owner/scope and revisit trigger) and `## Lekcje wielokrotnego użycia`
+when a conclusion should change future work (trigger → do/avoid → why).
+
+Keep the actual event date in `date:` and add `occurred_at:` plus `recorded_at:`
+whenever the exact times are known. Add `writer_host:` when an artifact exists only
+on one machine, and `supersedes:` when correcting an earlier record. Use portable
+artifact identifiers (`repo:`, `vault:`, `host:<name>:`) instead of another
+machine's bare absolute path where possible. Do not retrofit historical append-only
+notes solely to make them match a newer contract. Skip empty conditional sections
+rather than leaving a heading with "none".
 
 **Write in Polish**, densely and factually — this is material for a model to read, not a status report for a human. Absolute dates only.
 
@@ -123,13 +158,16 @@ Write at the *end*, not during — mid-session you would be recording hypotheses
 
 ## Mode: UPDATE core
 
-When a fact in the core files turns out to be wrong or stale, or Mateusz states a durable preference.
+When a fact in the core files turns out to be wrong or stale, Mateusz states a
+durable preference, or the SAVE routing table identifies a canonical update.
 
 - **Only for facts that will still be true in a month.** Current arrangements go to the session log, not the core.
 - **One edit, whole file, then bump `updated:` in the frontmatter.** Do not leave a core file open across a long series of small edits — that is what invites sync conflicts.
 - **Correct in place; do not append a correction next to the stale claim.** Two contradictory versions in one file are worse than one outdated version. The audit trail lives in `AI/Sessions/`.
   - This is the opposite of the rule for *notes and Kanban cards*, where the history of a change is itself content and gets struck through rather than overwritten. Files under `AI/` describe present state for a model; notes record what was agreed with a person.
 - A preference caught mid-session goes to `AI/Working-Agreement.md` as an imperative rule, with Mateusz's verbatim quote if one was said. Sessions are the archive; the working agreement is what gets read every time.
+- For a current decision, commitment or project state, update `AI/Current-State.md` **or the relevant project note**, not `Owner-Profile.md`. For a reusable procedure, update its project source rather than bloating `AI/` with a second copy.
+- Record every core or project update in the new session note's `## Routing pamięci` table. If you deliberately leave an item session-only, name the reason and a review trigger when the uncertainty is time-bound.
 
 ---
 

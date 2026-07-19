@@ -12,11 +12,11 @@ Jedynym parametrem zależnym od maszyny jest absolutne `--vault`. Po instalacji 
    - `~/.codex/AGENTS.md`;
    - `~/.claude/CLAUDE.md`.
 4. Tylko hooki startowe:
-   - Codex `SessionStart`, który podaje krótki kontekst i lokalną ścieżkę pamięci;
+   - Codex `SessionStart`, który podaje krótki kontekst, lokalną ścieżkę i regułę „destyluj → zrutuj → zapisz";
    - Claude Code `SessionStart`, który robi to samo.
 5. Opcjonalnie per-klient MCP `openclaw_memory` przez SSH/Tailscale do indeksu OpenClaw.
 
-Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, agent zapisuje świadomie jedną notatkę w `AI/Sessions/` według `AI/Sessions/__manifest.md`.
+Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, agent zapisuje świadomie jedną notatkę w `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem zostawia ślad routingu w notatce.
 
 ## Poza zakresem
 
@@ -87,6 +87,7 @@ Po instalacji uruchom tylko do odczytu:
 
 ```bash
 ./doctor.sh
+./doctor.sh --session-quality
 ./doctor.sh --network
 ```
 
@@ -98,6 +99,7 @@ Po instalacji uruchom tylko do odczytu:
 | Konfiguracja MCP | wpis istnieje per klient i ma oczekiwane bezpieczne argumenty; `--skip-mcp` jest pokazany jawnie |
 | Klucz hosta / sieć | klucz jest uprzednio zaufany, a po `--network` DNS, Tailscale i SSH odpowiadają |
 | Zaufanie hooka Codexa | hook jest zainstalowany; jego zaufanie sprawdza i nadaje człowiek w interfejsie |
+| Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy v2, nie zapisuje vaultu ani nie uruchamia hooków |
 
 Po `--apply` dla Codexa otwórz nową **interaktywną** sesję, wpisz `/hooks`, sprawdź pełną komendę `brain-memory` i ręcznie nadaj zaufanie. Nie używaj `--dangerously-bypass-hook-trust`.
 
@@ -107,7 +109,9 @@ Na końcu otwórz nową sesję w obu klientach i potwierdź, że potrafią przec
 2. `AI/Working-Agreement.md`;
 3. `AI/Owner-Profile.md`.
 
-Jeśli sesja przyniesie decyzję, artefakt, trwały fakt albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`. Nie zapisuj sesji pustych i nie edytuj notatek napisanych przez innego agenta.
+Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`. Dla vaultu z `session_contract: 2` notatka musi mieć `## Routing pamięci`: preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
+
+Jeżeli migrujesz istniejący vault do kontraktu v2, zachowaj historię append-only. Nie przerabiaj starych wpisów; po pierwszej nowej sesji możesz sprawdzać tylko nowe rekordy od umowionego momentu, np. `./doctor.sh --session-quality --since 2026-07-19-1200`.
 
 ## Wycofanie
 

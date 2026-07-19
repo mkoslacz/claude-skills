@@ -82,7 +82,7 @@ backup_once() {
   fi
 }
 
-owned_script() { [ -f "$1" ] && grep -Fqx '# brain-memory-managed: v1' "$1"; }
+owned_script() { [ -f "$1" ] && grep -Eq '^# brain-memory-managed: v[12]$' "$1"; }
 
 remove_managed_script() {
   local path="$1"

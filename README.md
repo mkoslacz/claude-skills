@@ -44,7 +44,7 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 **`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, and proposes command allowlist optimizations.
 
-**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
+**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Durable session knowledge is consciously distilled and routed to its canonical source, while an opt-in read-only linter checks new-note structure. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
 
 ## Typical Workflows
 
@@ -201,6 +201,7 @@ cd brain-memory/setup
 ./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --dry-run
 ./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --apply
 ./doctor.sh
+./doctor.sh --session-quality
 ```
 
 The vault path is stored only in that machine’s `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`. If SSH host identity or Tailscale is not independently verified yet, use `--skip-mcp`; local vault memory remains available and MCP can be added later. See [the bootstrap guide](brain-memory/setup/README.md) and [the paste-ready other-machine prompt](brain-memory/setup/PROMPT-OTHER-MACHINE.md).

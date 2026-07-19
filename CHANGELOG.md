@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-07-19
+
+### Added
+
+- brain-memory now requires conscious `distil → route → record` handling for new qualifying session notes: direct preferences, stable facts, live decisions, environment facts and reusable lessons each have an explicit canonical destination or a documented session-only reason
+- `doctor.sh --session-quality` is an opt-in, read-only linter for the v2 session contract; it leaves historical append-only notes untouched and can enforce the contract only after an explicit cutoff
+
+### Changed
+
+- Codex, Claude Code and global managed memory prompts now name preferences, durable facts and useful failures, require routing before a session note, and explicitly retain the no-auto-transcript safety boundary
+- managed SessionStart hook scripts advance to v2; reinstall safely upgrades existing v1 scripts while uninstall continues to recognise both owned versions
+
 ## [1.6.1] - 2026-07-18
 
 ### Fixed

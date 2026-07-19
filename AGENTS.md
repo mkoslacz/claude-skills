@@ -53,7 +53,7 @@ Every skill has `SKILL.md` and a `references -> ../references` symlink. Keep sha
 
 - Resolve the vault path only from `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json` (`vault_root`). Never copy a path from another machine.
 - At relevant session start, read `<vault_root>/AI/__manifest.md`, then the working agreement and owner profile. Search `AI/Sessions/` before starting from zero.
-- Write a new append-only `AI/Sessions/YYYY-MM-DD-HHMM-codex-<slug>.md` only for durable results: decisions, artifacts, non-obvious facts, useful failures, or user preferences.
+- Write a new append-only `AI/Sessions/YYYY-MM-DD-HHMM-codex-<slug>.md` only for durable results: decisions, artifacts, non-obvious facts, useful failures, or user preferences. First distil and route every durable item to its canonical source, then record that routing in the note.
 - Do not write to `Drafts/`, `Quicknotes/` or `Dashboards/`. `Bot/Inbox/` is the deliberate path to dispatch OpenClaw.
 - Local vault access and MCP connectivity are separate. When MCP is unavailable, report `host-key-unverified` or `network-unverified` and continue with the local vault.
 
@@ -82,10 +82,10 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 
 ## Current state
 
-- Version: `1.6.1`.
+- Version: `1.7.0`.
 - 14 skills; 24 review areas (17 core + 7 LLM/agentic).
 - Eight shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`.
-- `brain-memory` was added in `fc99660`: it includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, and strict MCP safety boundaries.
+- `brain-memory` was added in `fc99660`: it includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a conscious distil→route→record session contract with an opt-in read-only quality check.
 - Known limitation: a new Codex hook waits for manual trust. MCP health depends on DNS/Tailscale/SSH and is deliberately not inferred from a local vault being present.
 
 ## Critical project intelligence

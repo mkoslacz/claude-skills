@@ -44,7 +44,7 @@ README.md            # pipeline docs, all 14 skills listed
 | product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | ux-review | Visual UX audit with screenshots | running app, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | vault-review | Quality audit of agent-populated Obsidian vault + bot repair guide | vault (read-only), bot workspace config, memory | bot workspace docs/audits/ + CLAUDE.md |
-| brain-memory | Shared operational Obsidian memory across Codex, Claude Code and OpenClaw | local `AI/`, session log, optional MCP | append-only `AI/Sessions/`; local agent configuration only via explicit bootstrap |
+| brain-memory | Shared operational Obsidian memory across Codex, Claude Code and OpenClaw | local `AI/`, session log, optional MCP | consciously distil → route → record in append-only `AI/Sessions/`; local agent configuration only via explicit bootstrap |
 | merge-reviews | Merge code + product review into one report | docs/audits/ (both reports), memory | docs/audits/ |
 | impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
 | start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
@@ -125,7 +125,7 @@ Review skills have no runtime dependencies or build step. `brain-memory/setup/` 
 - Skill instructions are English; the portable brain-memory operator prompt is Polish
 - Shared references: claude-md-template.md, review-areas.md, memory-schema.md, suggested-updates-template.md, post-report-apply.md, quality-feedback-loop.md, baseline-allowlist.md, goal-loop.md
 - impl-guide has a `--goal` mode that emits a handoff package (goal-doc + completion condition) for Claude Code's built-in `/goal` command — `/goal` then drives the implement → verify → re-plan loop autonomously
-- brain-memory has a portable, machine-local bootstrap: `setup.sh --vault <absolute-path>` writes only marked pointer/hook entries, stores `vault_root` under XDG config, keeps MCP status separate, and never auto-summarizes an untrusted Claude transcript
+- brain-memory has a portable, machine-local bootstrap: `setup.sh --vault <absolute-path>` writes only marked pointer/hook entries, stores `vault_root` under XDG config, keeps MCP status separate, never auto-summarizes an untrusted Claude transcript, and provides an opt-in read-only session-quality linter for the conscious distil→route→record contract
 - Versioning: semver in `version.txt` at repo root, changelog in `CHANGELOG.md` (Keep a Changelog format)
 
 ## Known Issues & Tech Debt
