@@ -56,7 +56,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Graceful degradation, retry logic, timeouts, circuit breakers
 - Fail-fast with guard clauses
 - Unified error hierarchy (no empty catch / silent failures)
-- Error messages with context (what input, what operation, what state)
+- Error messages with context (what input, what operation, what state) — log/exception strings only; user-facing wording belongs to `/ux-review`, including a log string leaking into the UI
 
 ### 8. Defensive Coding — Loops, Freezes, Resource Exhaustion
 - Every loop/recursion/retry: explicit stop condition + max iteration count + timeout
@@ -88,6 +88,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Structured logging with context and correct levels (no passwords/tokens/PII)
 - Metrics for key operations, end-to-end tracing
 - Alerting — will someone know when something is down
+- Client-side failure reporting — uncaught exceptions, unhandled promise rejections and render failures swallowed by error boundaries reach a crash reporting tool (Sentry or equivalent), with a reference the user could quote attached; SDK initialized, release tagged, source maps uploaded, nothing dropped before it is sent
 
 ### 13. Dependency Management
 - Freshness (not outdated/deprecated/unmaintained)
@@ -131,6 +132,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Mutation testing available (at least an optional script)
 - Security audit (npm/pip audit, govulncheck)
 - Bundle/binary size tracking
+- Automated accessibility check (axe, eslint-plugin-jsx-a11y or equivalent) wired into CI — projects with a UI only; `/ux-review` says what is broken now, this gate says whether it comes back
 - CI pipeline with full quality gates
 
 ---

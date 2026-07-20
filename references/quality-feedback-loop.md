@@ -3,7 +3,7 @@
 Shared reference for kickstart, learn-project, extended-code-review, redo-code-review, latest-changes-review, impl-verify, and start-impl.
 Describes how to set up **objective, tool-based quality feedback** in a project — signals that come from real tools, not LLM opinions.
 
-> **TL;DR:** Tier 1 (tests, lint, build) — always. Tier 2 (branch coverage) — if meaningful business logic. Tier 3 (mutation, security, bundle size) — mature projects only. Fast tier (<30s) runs per change, full tier (<10 min) runs pre-merge. Coverage is a soft gate — mutation score is the real quality signal. Fallback: mutation+coverage → coverage only → skip.
+> **TL;DR:** Tier 1 (tests, lint, build) — always. Tier 2 (branch coverage) — if meaningful business logic. Tier 3 (mutation, security, bundle size, a11y gate on UI projects) — mature projects only. Fast tier (<30s) runs per change, full tier (<10 min) runs pre-merge. Coverage is a soft gate — mutation score is the real quality signal. Fallback: mutation+coverage → coverage only → skip.
 
 ---
 
@@ -40,6 +40,7 @@ Mutation testing is the strongest signal but expensive to run. Security and size
 | **Mutation testing** | Do tests catch real bugs, not just execute code |
 | **Security audit** | Known vulnerabilities in dependencies |
 | **Bundle/binary size** | Performance regression signal |
+| **Accessibility gate** (UI projects only) | Whether an a11y defect `/ux-review` found comes back |
 
 > **Go mutation testing:** The ecosystem is immature — `go-mutesting` is abandoned (2020). `ooze` and `gremlins` exist but are experimental. Coverage (tier 2) is the pragmatic ceiling for most Go projects.
 

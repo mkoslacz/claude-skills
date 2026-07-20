@@ -40,15 +40,15 @@ Full inventory of what the project does today:
 Based on code (not guesses):
 - Primary user (role, context, technical knowledge)
 - Problems it solves — list of use cases the code ACTUALLY supports
-- Pain points — what is cumbersome, multi-step, non-obvious
+- Pain points — workflows that need a capability the product does not have, so no layout or copy change could fix them. Interaction cost and step count on existing **screens** belong to `/ux-review` (and on a purchase path to `/conversion-review`); in a non-visual interface — CLI, API, SDK — they stay here, because no sibling skill can see it
 
 ### 3. Gaps in existing features
 
 What is implemented but incomplete:
 - Happy path exists but error states / edge cases are missing
 - No undo/rollback for destructive operations
-- No success confirmation (user doesn't know if it worked)
-- No feedback during long operations (progress, status)
+- No success confirmation the user could ever receive — nothing in code reports the result: no status field, no event, no response an interface could render
+- No feedback during long operations — nothing in code reports progress: no status, no event stream, nothing an interface could render
 - No configurability where the user might want to influence behavior
 
 ### 4. Naturally missing features
@@ -65,7 +65,7 @@ Adapt to project type:
 
 **Developer tools (CLI, library, SDK):** Error message quality, auto-complete/help, scaffolding commands, debug/verbose mode, dry-run for destructive ops, sensible defaults for 80% of cases.
 
-**UI applications:** Onboarding flow, empty states, loading states, responsiveness, keyboard shortcuts, accessibility basics.
+**UI applications:** Keyboard shortcut system, offline/multi-device capability, in-product feature discovery. (Rendered-experience quality — empty/loading states, responsiveness, accessibility, in-app onboarding — belongs to `/ux-review`; do not duplicate.)
 
 **API / backend:** API documentation, convention consistency, pagination/filtering/sorting, webhooks for integrations.
 
@@ -78,9 +78,11 @@ Adapt to project type:
 ### 7. Observability from the user perspective
 
 Not technical observability — user-facing:
-- Does the user know what IS happening (statuses, progress)
+- Does the user know what IS HAPPENING (is there any status or progress signal in the code an interface could render)
 - Does the user know what HAPPENED (history, audit log)
 - Does the user know what WENT WRONG (errors, troubleshooting)
+
+Whether the rendered indicator is any good is `/ux-review`'s — this area asks only whether the product produces the signal at all.
 
 ### 8. Configurability
 - Can the user customize without changing code
@@ -89,6 +91,8 @@ Not technical observability — user-facing:
 - Missing config produces clear message (not crash)
 
 ### 9. Documentation and onboarding
+> In-app onboarding and first-run empty states belong to `/ux-review` (its area 18, Self-Explanation & First-Run Budget). This area covers documentation and out-of-app setup only — a missing quickstart is this skill's finding, a screen that only makes sense after reading the quickstart is `/ux-review`'s.
+
 - Can a new user start in <5 minutes
 - Quickstart in README (not just description)
 - Working examples covering main use cases
@@ -111,9 +115,9 @@ Does the project build value over time (data, config, history)? Can the user exp
 
 ### 13. Failure modes from the user perspective
 - What happens on failure — does the user know what went wrong
+- Error messages are actionable on the surfaces `/ux-review` cannot see — CLI output, API error bodies, SDK exceptions, logs the user is expected to read. Rendered in-app error copy belongs to `/ux-review`
 - Self-service recovery — can the user fix it themselves
 - Data loss risk on failure
-- Error messages say WHAT TO DO, not just WHAT HAPPENED
 
 ### 14. Automation and workflow
 - Can repetitive tasks be automated

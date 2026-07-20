@@ -1,6 +1,6 @@
 # Claude Code & Codex Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. 14 skills provide persistent project knowledge, structured reviews, guided implementation workflows, and a portable shared operational memory.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. 15 skills provide persistent project knowledge, structured reviews, guided implementation workflows, and a portable shared operational memory.
 
 ## The Problem
 
@@ -24,7 +24,9 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 **`/product-review`** — Analyzes the project from a product perspective. Inventories current features, identifies gaps, and proposes improvements sorted by impact vs effort.
 
-**`/ux-review`** — A visual UX audit of a running application. Takes screenshots at multiple viewports and evaluates 17 areas: visual hierarchy, typography, contrast, spacing, navigation, forms, feedback, error states, loading, responsiveness, interactive elements, consistency, accessibility, microcopy, user flows, edge cases, and mobile interactions. Produces a report with screenshot-backed findings.
+**`/ux-review`** — A UI, UX and data-architecture audit of a running application, settled against its source code. It opens with a **first-run pass**: a walk to the product's primary outcome consulting nothing — no README, no source, no in-app help — keeping a consult log where every "I had to look this up" is a finding naming the screen that failed to explain itself. Only then does it read the docs and derive a **Screen Job Map** (what each screen is for, and the information the user needs, ranked) that gives attention and space findings something to be measured against. 18 areas: visual hierarchy and space economy, typography, contrast, spacing, navigation, forms, feedback, non-ideal states and recovery, loading and data freshness, responsiveness, interactive elements, consistency, accessibility, microcopy and localisation, user flows, edge cases, mobile, and self-explanation with a first-run budget — onboarding may exist for consent, permissions and login, but every screen that teaches a *feature* is a finding against the UI that could not explain itself. Code is read only as evidence for something the user experiences: whether a state exists at all, whether an async surface has a placeholder, what sets and clears a badge, whether a gesture is the only path. Measured values are the default evidence; screenshots are for what only the eye can settle. Re-running produces a delta report.
+
+**`/conversion-review`** — A conversion-optimization audit of a running e-commerce product. It first derives the KPI tree itself — from the live product and the code, not from a briefing — then walks the funnel in a browser (mobile first, secondary markets, reject-all consent, failure paths), reading the code as evidence. 28 areas: instrumentation, conversion truth and behavioural-data granularity, marketing-automation capability (profiles, triggers, recommendations), consent architecture and consent-click burden, entry intent, search and dead ends, speed and silent breakage, viewport economics and attention hierarchy, decision support, offer and price integrity, trust and dark patterns, forward momentum (step justification, exit inventory, preselection, prefill, interaction cost), checkout, payment methods and authorization, promo and reference prices, purchase-path accessibility, AOV levers, the pre-conversion ladder for users who will not buy today, post-purchase surface, the post-conversion lifecycle (unpaid-order recovery, status communication, the wait before fulfilment) and marketplace supply. Findings are ranked P0 (purchase/booking) → P1 (AOV, acceptance rate, opt-ins, retention) by a printed lexicographic rule — no invented uplift percentages, no composite score. Re-running produces a delta report.
 
 **`/vault-review`** — A quality audit of an Obsidian knowledge vault populated by an AI agent (like OpenClaw). Scans notes, facts, intelligence, and artifacts across 20 areas, traces every systemic defect back to the bot's configuration files, and produces a repair & development guide for the bot. Runs in the vault; the report lands in the bot workspace's `docs/audits/`, ready for `/impl-guide`.
 
@@ -89,6 +91,21 @@ Session 3 (cwd = the bot workspace): /start-impl → /session-wrap-up
 
 The review runs where the content is (the vault, read-only), but the report and all fixes live where the bot is configured (its git-tracked workspace). Findings are classified [BOT]/[CONTENT]/[HUMAN]/[MIXED] — config fixes implement directly, content cleanups become cards with explicit backup steps.
 
+### "My shop converts badly and I don't know where the money leaks"
+
+```
+Session 1:  /conversion-review → review the report (findings ranked P0 → P1)
+Session 2:  /impl-guide docs/audits/conversion-review-report-v1.md critical → /session-wrap-up
+Session 3:  /start-impl → /session-wrap-up
+Session 4:  /impl-verify → /session-wrap-up
+Session 5:  /conversion-review  (delta: what got fixed, what regressed, how the KPIs moved)
+```
+
+The review drives the running product in a browser and reads the code to settle what the browser
+only raises. It never completes a real purchase and never enters real payment data — a checkout
+that cannot be exercised in a sandbox is itself a finding. Without analytics access it still
+produces the full finding list, labelled HEURISTIC, with the sizing marked as assumed.
+
 ### "I want to plan and execute a big refactor"
 
 ```
@@ -113,11 +130,11 @@ NEW PROJECT                    EXISTING PROJECT
                 │
            CLAUDE.md ready
                 │
-        ┌───────┴────────────────┐
-        │               │       │
-/extended-code-review  /product-review  /ux-review
-        │               │       │
-        └───────┬───────┴───────┘
+        ┌───────┴────────────────┬──────────────────┐
+        │               │        │                  │
+/extended-code-review  /product-review  /ux-review  /conversion-review
+        │               │        │                  │
+        └───────┬───────┴────────┴──────────────────┘
                 │
           /merge-reviews (optional — when both reports exist)
                 │
@@ -176,6 +193,7 @@ To remove:
 | Code review | `docs/audits/code-review-report-v{N}.md` |
 | Product review | `docs/audits/product-review-report-v{N}.md` |
 | UX review | `docs/audits/ux-review-report-v{N}.md` |
+| Conversion review | `docs/audits/conversion-review-report-v{N}.md` |
 | Vault review | `{bot-workspace}/docs/audits/vault-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |

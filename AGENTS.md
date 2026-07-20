@@ -2,7 +2,7 @@
 
 ## Overview
 
-This repository is a review-driven toolkit for Claude Code and Codex. It contains 14 skills: project onboarding, audits, planning, implementation, verification, session preservation, vault review, and shared operational memory.
+This repository is a review-driven toolkit for Claude Code and Codex. It contains 15 skills: project onboarding, audits, planning, implementation, verification, session preservation, conversion and vault reviews, and shared operational memory.
 
 Read [`CLAUDE.md`](CLAUDE.md) for the full project intelligence shared with Claude Code. This file is the Codex-specific entry point and must stay consistent with it.
 
@@ -41,7 +41,7 @@ Every skill has `SKILL.md` and a `references -> ../references` symlink. Keep sha
 | kickstart | Bootstrap a new project |
 | learn-project | Discover an existing project and prepare its context |
 | extended-code-review / redo-code-review / latest-changes-review | Full, delta and fast code review |
-| product-review / ux-review / vault-review | Product, visual and Obsidian-vault reviews |
+| product-review / ux-review / conversion-review / vault-review | Product, visual, e-commerce-conversion and Obsidian-vault reviews |
 | merge-reviews | Consolidate audit reports |
 | impl-guide / start-impl / impl-verify | Plan, implement and verify work |
 | session-wrap-up | Preserve project context at session end |
@@ -82,8 +82,8 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 
 ## Current state
 
-- Version: `1.7.0`.
-- 14 skills; 24 review areas (17 core + 7 LLM/agentic).
+- Version: `1.9.0`.
+- 15 skills; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas.
 - Eight shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`.
 - `brain-memory` was added in `fc99660`: it includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a conscious distil→route→record session contract with an opt-in read-only quality check.
 - Known limitation: a new Codex hook waits for manual trust. MCP health depends on DNS/Tailscale/SSH and is deliberately not inferred from a local vault being present.
