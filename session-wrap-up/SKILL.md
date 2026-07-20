@@ -168,6 +168,38 @@ For each candidate memory, ask: **Would this be useful if the user started a bra
 - **Don't duplicate project memory.** If it's already in project memory, don't copy to global unless the insight is genuinely universal.
 - **Short session?** Skip this phase entirely.
 
+## Phase 3c: Route to the shared brain memory (only if configured)
+
+Project memory and global memory are Claude's own. The **shared brain memory** is a vault the user also reaches from other tools (Codex, an assistant bot), so it is the only layer where a durable result becomes visible outside this client.
+
+**Detection — skip this phase silently when it does not apply.** Read `~/.config/brain-memory/config.json`. No file, no `vault_root`, or the path does not exist → this machine has no shared memory configured; say nothing and move on. Never guess a vault path and never copy one from another host.
+
+**Applicability.** Write only when the session produced something durable: a decision with a rationale, an artifact someone will look for later, a stable fact about the user's environment or organisation, a preference or correction they stated, or a dead end worth not repeating. A session of routine edits produces no note — an archive of non-events is worse than no archive.
+
+**The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes.
+
+**Procedure — distil, route, then record. In that order.**
+
+1. **Distil.** Decide what from this session is durable, in the user's terms. Not a transcript, not a list of tool calls, not a changelog — the toolkit already has `CHANGELOG.md` for that.
+2. **Route each durable item to its canonical home first**, and update that home:
+   - a preference or a correction about how to work → `AI/Working-Agreement.md`
+   - a stable fact about the user, their role or their organisation → `AI/Owner-Profile.md`
+   - a machine, path, tool or infrastructure fact → `AI/Environment.md`
+   - a live decision or commitment → `AI/Current-State.md`, or the project's own note
+   - a reusable lesson → the procedure or document it should change
+   An item that genuinely belongs nowhere is `session-only` **with the reason written down**.
+3. **Record one session note** under `AI/Sessions/`, per the manifest. It is append-only: never edit an existing session file, and correct an earlier conclusion by writing a new note that names the old one in `supersedes:`.
+
+**Hard rules.**
+
+- **Never auto-summarize the raw transcript into the vault.** Conscious distillation only — that is the whole point of the contract.
+- **A single observation is not a preference.** Mark it as an observation. A preference is something the user stated or confirmed.
+- **Never write to `Drafts/`, `Quicknotes/` or `Dashboards/`** — those are the user's own surfaces.
+- **The vault may be watched.** An assistant bot can be triggered by file changes there, so write deliberately: the routed updates plus one session note, nothing exploratory.
+- Prefer portable artifact identifiers (`repo:project/file.md`, `vault:AI/file.md`, `host:name:/path`) over bare local paths.
+
+Report what you routed and where, in one line each, so the user can see the note before it is buried in the log.
+
 ## Phase 4: Allowlist & Finalize
 
 ### Allowlist
@@ -221,6 +253,7 @@ Session wrap-up complete:
   N commits pushed
   CLAUDE.md updated: [which sections]
   Memory: [N new / N updated / no changes]
+  Brain memory: [routed to N canonical files + 1 session note / nothing durable / not configured]
   Allowlist: [N new patterns / no changes]
   Version: [bumped to X.Y.Z / no bump needed / no versioning policy]
   Task handoff: [yes — brief description / none]

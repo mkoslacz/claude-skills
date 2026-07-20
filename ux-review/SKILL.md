@@ -636,5 +636,5 @@ When it applies, **follow the procedure in `references/post-report-apply.md` (re
 Suggest to the user, in a **new session**:
 
 - `/impl-guide {save-dir}/ux-review-report-v{N}.md` — turns findings into implementation cards. It filters on the **Severity** column: add `critical` for a first pass.
-- `/merge-reviews` auto-detects only code-review and product-review reports. To merge this one, pass explicit paths and tell it to use this report's Severity column verbatim.
+- `/merge-reviews` auto-detects this report and uses its Severity column verbatim. Pass explicit paths only when the report was saved outside `docs/audits/`.
 - After implementation: `/impl-verify`, then re-run `/ux-review` in a fresh session for the delta report.

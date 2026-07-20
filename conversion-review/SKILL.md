@@ -870,6 +870,6 @@ The mechanics the areas above already flag as findings AGAINST — fake urgency 
 Suggest to the user, in a **new session**:
 
 - `/impl-guide {save-dir}/conversion-review-report-v{N}.md` — turns findings into implementation cards. `/impl-guide` has no awareness of the Decision column, so the **detail block carries the contract in prose**: Card type (implement / behind-flag with the experiment design / data-collection), the Definition-of-Done guardrail line, and `Blocked by` for instrumentation dependencies. It filters on the **Severity** column: `… conversion-review-report-v{N}.md critical` for a first pass.
-- `/merge-reviews` maps a product review's P0→medium and P1/P2→low; this report's P-values are Tiers, not priorities — the mapping would silently demote a P0 Blocker to medium. If merging, pass explicit paths and tell it to use this report's Severity column verbatim, preserving Tier and Decision in the Problem cell.
+- `/merge-reviews` auto-detects this report, uses its Severity column verbatim and knows not to map its Tiers as if they were product-review priorities. Pass explicit paths only when the report was saved outside `docs/audits/`.
 - `--goal` mode applies only to the SHIP subset and only against staging or local — never with production as the audited environment (the loop re-drives the app each iteration), and never for TEST/INVESTIGATE rows, whose acceptance depends on a data window the loop cannot wait for.
 - After implementation: `/impl-verify`, then re-run `/conversion-review` in a fresh session for the delta report.

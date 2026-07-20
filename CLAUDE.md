@@ -46,11 +46,11 @@ README.md            # pipeline docs, all 15 skills listed
 | conversion-review | E-commerce conversion audit (28 areas, P0/P1, self-delta) | running product, code, analytics (optional), CLAUDE.md, memory | docs/audits/, CLAUDE.md |
 | vault-review | Quality audit of agent-populated Obsidian vault + bot repair guide | vault (read-only), bot workspace config, memory | bot workspace docs/audits/ + CLAUDE.md |
 | brain-memory | Shared operational Obsidian memory across Codex, Claude Code and OpenClaw | local `AI/`, session log, optional MCP | consciously distil → route → record in append-only `AI/Sessions/`; local agent configuration only via explicit bootstrap |
-| merge-reviews | Merge code + product review into one report | docs/audits/ (both reports), memory | docs/audits/ |
+| merge-reviews | Merge code + product + ux + conversion reviews into one report | docs/audits/ (all reports found), memory | docs/audits/ |
 | impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
 | start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
 | impl-verify | Verify implementation vs plan | code, guide, report, CLAUDE.md, memory | docs/impl-guides/, CLAUDE.md |
-| session-wrap-up | End-of-session context preservation | conversation, docs/, CLAUDE.md | CLAUDE.md, memory, .claude/ |
+| session-wrap-up | End-of-session context preservation | conversation, docs/, CLAUDE.md, brain-memory config | CLAUDE.md, memory, .claude/, vault `AI/` (if configured) |
 
 ## Architecture
 Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that the target agent uses to match slash commands or requests.
@@ -63,7 +63,7 @@ Shared content lives in top-level `references/` and is referenced by skills via 
 Context flows bidirectionally across skills with a clear portability boundary:
 - **CLAUDE.md** (in git, shared): project state, conventions, architecture, project decisions, external references — everything a contributor needs. Written by session-wrap-up, start-impl, learn-project, kickstart. Read by all skills.
 - **docs/** (in git, shared): full review reports, implementation guides, verification reports — detailed artifacts that would bloat CLAUDE.md.
-- **Memory** (local, personal): two layers — **project memory** (`~/.claude/projects/{project}/memory/`, Phase 3) for project-specific user context, **global memory** (`~/.claude/memory/`, Phase 3b) for cross-project user preferences (communication style, decision patterns, universal feedback). Both written only by session-wrap-up. Read by all context-gathering skills.
+- **Memory** (local, personal): two layers — **project memory** (`~/.claude/projects/{project}/memory/`, Phase 3) for project-specific user context, **global memory** (`~/.claude/memory/`, Phase 3b) for cross-project user preferences (communication style, decision patterns, universal feedback). Both written only by session-wrap-up. Read by all context-gathering skills. A third layer, **shared brain memory** (the Obsidian vault's `AI/` folder, Phase 3c), is the only one visible outside this client — Codex and the assistant bot read it too; session-wrap-up writes it via conscious distil → route → record, and skips silently when `~/.config/brain-memory/config.json` is absent.
 - **Review skills apply CLAUDE.md updates directly**: review skills (extended-code-review, redo-code-review, impl-verify, product-review, ux-review, conversion-review, vault-review) update CLAUDE.md immediately after generating their report — Known Issues, PI additions, pattern changes. The report keeps a "Suggested CLAUDE.md Updates" section as a record of what was changed.
 - **"Suggested Memory Updates"**: review skills and start-impl output only user/feedback observations (including anti-patterns) — personal preferences, not project knowledge. Session-wrap-up harvests and applies these.
 - **"New Patterns This Guide Introduces"**: impl-guide previews architectural patterns before execution so implementing agents know what foundations to build first.
@@ -136,7 +136,6 @@ Review skills have no runtime dependencies or build step. `brain-memory/setup/` 
 - session-wrap-up/SKILL.md loaded via skill system may show stale text until symlink cache refreshes — the file itself is correct — cosmetic
 - No progress feedback during parallel agent execution in extended-code-review and start-impl — user waits in silence — medium
 - CLAUDE.md template has no monorepo / multi-service guidance — medium
-- merge-reviews auto-detects only `code-review-report-v*` and `product-review-report-v*`; ux-review and conversion-review reports must be passed as explicit paths, and both skills' NEXT STEP says so rather than merge-reviews being taught the other two filenames — medium
 - Goal mode (`impl-guide --goal`): the `/goal` iteration counter resets on session resume (`--resume`), so the "max 5 iterations" guardrail restarts after a resume — counter lives in the transcript, not the goal-doc ledger — low
 
 ## Project Intelligence

@@ -32,7 +32,7 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
 
-**`/merge-reviews`** — Merges the latest code review and product review reports into a single consolidated report. One merged report = one `/impl-guide` = one `/start-impl` run. Auto-detects the latest versioned reports, de-duplicates overlapping findings, and preserves traceability to the source.
+**`/merge-reviews`** — Merges the latest code, product, ux and conversion review reports into a single consolidated report. One merged report = one `/impl-guide` = one `/start-impl` run. Auto-detects the latest versioned report of every type present, normalizes their severity scales without overriding the ones the source reports already computed, de-duplicates across the known overlap zones, and preserves traceability and stable finding IDs back to the source.
 
 ### Planning & Implementation
 
@@ -44,7 +44,7 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 ### Session Management
 
-**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, and proposes command allowlist optimizations.
+**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, writes project and global memory, and proposes command allowlist optimizations. Where a shared brain-memory vault is configured on the machine, it also consciously distils the session's durable results, routes each one to its canonical note, and appends a single session record — never an auto-summarized transcript.
 
 **`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Durable session knowledge is consciously distilled and routed to its canonical source, while an opt-in read-only linter checks new-note structure. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
 
