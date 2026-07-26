@@ -53,6 +53,8 @@ It must also say, when true:
 3. CLI/preflight output exposes low-level flags but no stable workflow stage or single authorized next action, so each skill can paraphrase it differently.
 4. Detached delivery combines evaluation status with authority scope in labels such as `blocked-detached`, which obscures whether testing failed, the snapshot drifted, or the result is merely historical-only.
 5. V3 wording makes a memory pointer sound like a second workflow ledger.
+6. `lineage-v4.py snapshot` defines default exclusions for `.git` and `.review-lineage`, but the CLI passes a supplied `--exclude` list as a replacement, not an addition. The documented command adds `--exclude docs/audits`, so it accidentally loses both defaults and captures its own `.review-lineage/pending/<manifest>` file. Immediate verification returns `SNAPSHOT_EXTRA`; this is a contract defect, not source drift.
+7. A fresh cutover may create an active graph before the current root review runs. If code changes in that gap, the graph remains empty (two initialization events, zero artifacts/runs/cases/attempts) but `ingest-review` rejects the new verified current snapshot with `STALE_CODE_HEAD:source_ref_set`. No legal integration exists because there is no attempt, case, or integration proof. Calling this merely “fresh root review required” hides an actual dead end.
 
 ---
 
@@ -305,7 +307,7 @@ contract itself must not be changed or retrofitted.
 
 ### IMPL-5: Lock the language and recovery boundary with tests and examples
 
-**Source:** conversation findings 1–5
+**Source:** conversation findings 1–7
 **Case ID:** assigned only by the future fresh root review
 **Severity/Priority:** P1 — regression prevention
 **Workstream:** E — end-to-end documentation and contract verification
@@ -360,8 +362,178 @@ or calling a healthy initialized graph missing.
 
 #### Dependencies
 
-- Blocked by: IMPL-1, IMPL-2, IMPL-3, IMPL-4
+- Blocked by: IMPL-1, IMPL-2, IMPL-3, IMPL-4, IMPL-6, IMPL-7
 - Blocks: none
+
+---
+
+### IMPL-6: Make a V4 source snapshot valid immediately after its own capture
+
+**Source:** conversation finding 6; reproduced on 2026-07-26 with
+`SNAPSHOT_EXTRA:.review-lineage/pending/art_code_review_…snapshot.json`
+**Case ID:** assigned only by the future fresh root review
+**Severity/Priority:** P1 — a documented root-review path must be executable
+**Workstream:** F — snapshot and ingress contract
+**Model:** opus
+
+#### Context
+
+`lineage/snapshot.py` defines `DEFAULT_EXCLUSIONS = (".git", ".review-lineage")`.
+The CLI's `--exclude` argument currently replaces that tuple when it calls
+`create_snapshot`, rather than adding to it. The documented root-review command
+therefore drops the V4 metadata exclusion as soon as it excludes generated
+`docs/audits/`. Its own manifest becomes an extra in-scope entry. The failure
+looks like source drift, but it is produced by the command itself.
+
+#### What to do
+
+1. Make CLI `--exclude` values **additive** to canonical defaults, never a
+   replacement. A caller adding `docs/audits` must still get `.git` and
+   `.review-lineage` excluded and recorded in the manifest.
+2. Define `.review-lineage/pending/` and `.review-lineage/receipts/` as V4
+   generated metadata beneath the already-canonical `.review-lineage`
+   exclusion. Do not create a second, broad escape hatch for arbitrary output
+   paths.
+3. Update every producer skill that gives the snapshot command to show that
+   `--exclude docs/audits` supplements the defaults, and require an immediate
+   `verify-snapshot: complete` check.
+4. Preserve the meaningful boundary: `docs/audits/` may be excluded only when
+   it is generated report output, and no source directory may be hidden to
+   obtain a green snapshot. Default exclusions must remain an explicit,
+   documented policy; a project that declares V4 ledger bytes as audited source
+   needs an explicit different workflow rather than a silent exception.
+5. Replace technical failure wording with an actionable distinction:
+   **"The snapshot command created untracked workflow metadata that was not
+   declared generated output"** is a tool/configuration error; actual changed
+   source remains **"the reviewed source changed after snapshot"**.
+
+#### Scope
+
+- Files: `lineage/snapshot.py`, `lineage/cli.py`, `references/lineage-v4.md`,
+  `extended-code-review/SKILL.md`, and every V4 producer skill whose example
+  writes under `.review-lineage/pending/`.
+- Tests: snapshot/ingress fixtures plus documentation-command contract tests.
+- No changes to historical graph bytes, active events, cases, or attempts.
+
+#### Definition of Done
+
+- [ ] The documented snapshot command followed by `verify-snapshot` is
+  `complete` without any source change.
+- [ ] Supplying `--exclude docs/audits` retains `.git` and `.review-lineage` in
+  the manifest exclusion set.
+- [ ] A generated manifest/request/receipt under the recognized staging
+  directories does not invalidate its source snapshot.
+- [ ] An unrelated new source file still returns `SNAPSHOT_EXTRA` and cannot
+  be masked through an arbitrary `--exclude` value.
+- [ ] A V4 event, case, or observation is never excluded as generated staging
+  output.
+- [ ] All relevant skills distinguish this self-produced-metadata failure from
+  real source drift in plain language.
+
+#### Test scenarios
+
+- **Unit:** snapshot to `.review-lineage/pending/x.snapshot.json` with
+  `--exclude docs/audits`, immediately verify it, and assert `complete` plus
+  all three recorded exclusions.
+- **Ingress:** create report/request metadata in the recognized directories;
+  ingress still accepts the unchanged reviewed tree at the exact frontier.
+- **Negative:** add a source file outside declared generated-output directories
+  and assert `SNAPSHOT_EXTRA`; request an arbitrary source exclusion and assert
+  rejection.
+- **Documentation contract:** every copied command stays valid when pasted into
+  a clean fixture.
+
+#### Dependencies
+
+- Blocked by: none
+- Blocks: IMPL-5
+
+---
+
+### IMPL-7: Give an empty fresh graph one explicit baseline-advance path
+
+**Source:** conversation finding 7; reproduced on 2026-07-27 by a verified
+current root snapshot whose ingress returned `STALE_CODE_HEAD:source_ref_set`
+against an active graph with exactly two initialization events and zero
+workflow objects.
+**Case ID:** assigned only by the future fresh root review
+**Severity/Priority:** P1 — current root review must not dead-end after safe fixes
+**Workstream:** G — fresh-root baseline transition
+**Model:** opus
+
+#### Context
+
+The legacy cutover correctly activates a new graph at one exact current source
+snapshot. If users then fix an independently authorized current issue before
+the first root review, the initial refs become stale. `ingest-review` correctly
+refuses to attach a new review to those old refs, but there is no legal event to
+advance them: an integration requires cases, attempts, and an integration proof
+that cannot exist before the first review. Reinitialization, archive revival,
+manual event edits, or fabricated integration evidence would all violate the
+authority model.
+
+#### What to do
+
+1. Add a read-only preflight that recognizes **only** this state: one complete
+   active graph head, exact registered project/repository/component identity,
+   exactly initialization events, and zero runs/artifacts/cases/attempts/
+   observations. Return a stable workflow stage such as
+   `empty_graph_baseline_stale` and one action code such as
+   `advance_empty_root_baseline_then_review`.
+2. Add a distinct confirmed writer (for example
+   `root_baseline_advanced`) that records the old and verified new ref sets,
+   snapshot digest, reason, actor confirmation, and expected graph frontier.
+   It updates `current_refs` only for this empty-graph state; it must not alter
+   immutable initialization bytes.
+3. Make the transition one-time and fail closed if any review, case, attempt,
+   artifact, observation, release, or parallel head exists. It is not a generic
+   rebase, integration substitute, history repair, or way to reopen archives.
+4. After a complete postflight, require a **new** snapshot and root review;
+   never reuse the human report that was blocked at the older baseline.
+5. Show the plain-language outcome in all producer skills:
+   **"Graf jest zdrowy, ale pusty; kod zmienił się po jego inicjalizacji. Nie
+   wolno reanimować archiwum ani udawać integracji. Najpierw jawnie przesuń
+   baseline pustego grafu, potem wykonaj nowy root review."**
+
+#### Scope
+
+- Files: `lineage/model.py`, `lineage/resolver.py`, `lineage/cli.py`, linter
+  and ingress/preflight helpers, `references/lineage-v4.md`, and all root-review
+  producer skills.
+- Tests: active-empty-graph fixtures, negative non-empty/parallel cases, and
+  end-to-end root-review ingress after the transition.
+- No archive import, no historical case/attempt mutation, no
+  `verified_resolved`, and no deploy/live assertion.
+
+#### Definition of Done
+
+- [ ] The exact empty-but-stale state gets its own workflow stage and one
+  authorized next action instead of a generic `fresh root required` message.
+- [ ] An explicit baseline-advance receipt preserves the original initialization
+  event and records old/new refs and confirmation.
+- [ ] A non-empty graph, changed identity/scope, invalid snapshot, or parallel
+  head cannot use the transition.
+- [ ] The next current-root review ingests only a new snapshot after a complete
+  baseline advance; its result opens current cases without reviving archived
+  state.
+- [ ] All other code-ref changes still require normal, case-scoped integration
+  proof and cannot call this transition.
+
+#### Test scenarios
+
+- **Unit:** two-event graph + changed verified snapshot returns the specific
+  preflight state; same graph with a run/case/attempt returns unavailable.
+- **Integration:** confirm baseline advance, lint, create a second snapshot,
+  ingest a root review, and assert only new cases/observations exist.
+- **Negative:** reject guessed old heads, missing confirmation, source drift,
+  archive references, `verified_resolved`, and a generic integration payload.
+- **Documentation:** every producer reports the plain-language safe action and
+  explicitly prohibits reinitialization and archive reanimation.
+
+#### Dependencies
+
+- Blocked by: IMPL-1 for canonical state naming
+- Blocks: IMPL-5
 
 ---
 
@@ -373,6 +545,8 @@ or calling a healthy initialized graph missing.
 | Plain-language assessment and authority axes | IMPL-2 | `impl-verify` output contract | detached reports and final handoffs |
 | Shared recovery decision table | IMPL-3 | `references/lineage-v4-operator-guide.md` | all producer, plan, implementation, and verification skills |
 | V3 memory versus V4 authority comparison | IMPL-4 | memory/handoff documentation | receipts and operator summaries |
+| Generated V4 staging exclusion | IMPL-6 | `lineage/snapshot.py` and producer commands | snapshot, verification, and ingress |
+| Empty-graph baseline advance | IMPL-7 | explicit V4 transition and preflight | first current root review after post-cutover drift |
 
 ## Execution plan
 
@@ -381,31 +555,36 @@ or calling a healthy initialized graph missing.
 - **Agent 1 — Workstream A: lineage resolver and CLI** — IMPL-1 — files: `lineage/*`, tests — complexity: L — model: opus
 - **Agent 2 — Workstream B: implementation-verification output** — IMPL-2 — files: `impl-verify/SKILL.md`, `references/lineage-v4.md` — complexity: M — model: opus
 - **Agent 3 — Workstream D: memory and handoff wording** — IMPL-4 — files: `brain-memory/SKILL.md`, `session-wrap-up/SKILL.md`, `README.md` — complexity: S — model: sonnet
+- **Agent 4 — Workstream F: snapshot and ingress contract** — IMPL-6 — files: `lineage/snapshot.py`, CLI, producer docs, tests — complexity: M — model: opus
 
 ### Round 2 (after IMPL-1)
 
-- **Agent 4 — Workstream C: shared lineage documentation** — IMPL-3 — requires: IMPL-1 — complexity: M — model: opus
+- **Agent 6 — Workstream C: shared lineage documentation** — IMPL-3 — requires: IMPL-1 — complexity: M — model: opus
+- **Agent 5 — Workstream G: fresh-root baseline transition** — IMPL-7 — requires: IMPL-1 — files: model, resolver, CLI, docs, tests — complexity: L — model: opus
 
 ### Round 3 (sequential) — integration
 
-- **Agent 5 — Workstream E: contract verification** — IMPL-5 — requires: IMPL-1 through IMPL-4 — complexity: M — model: opus
+- **Agent 7 — Workstream E: contract verification** — IMPL-5 — requires: IMPL-1 through IMPL-4, IMPL-6, and IMPL-7 — complexity: M — model: opus
 
 | Round | Agents | Cards | Complexity | Dependencies |
 |---|---:|---|---|---|
-| 1 | 3 parallel | IMPL-1, IMPL-2, IMPL-4 | L/M/S | none |
-| 2 | 1 | IMPL-3 | M | IMPL-1 |
-| 3 | 1 | IMPL-5 | M | IMPL-1–4 |
+| 1 | 4 parallel | IMPL-1, IMPL-2, IMPL-4, IMPL-6 | L/M/S/M | none |
+| 2 | 2 parallel | IMPL-3, IMPL-7 | M/L | IMPL-1 |
+| 3 | 1 | IMPL-5 | M | IMPL-1–4, IMPL-6–7 |
 
 ## Required fresh-root handoff
 
 After this proposal is reviewed, the authoritative path is:
 
 1. Stabilize the `claude-skills` worktree and create a new current root review.
-2. Bind that review to its exact snapshot using V4 ingress.
-3. Generate a new immutable V4 guide from the exact review artifact, run, cases,
+2. If the active graph is empty but its bootstrap refs are stale, use only the
+   new explicit empty-graph baseline-advance protocol; never reinitialize it or
+   manufacture integration proof.
+3. Bind a newly captured review to its exact snapshot using V4 ingress.
+4. Generate a new immutable V4 guide from the exact review artifact, run, cases,
    and graph frontier; use this proposal as explicit requirements, not as a
    substitute for the review.
-4. Only then run `/start-impl`; do not use an archived guide or a detached
+5. Only then run `/start-impl`; do not use an archived guide or a detached
    report as a shortcut.
 
 The OpenClaw `pip.conf` containment fix, trusted local tool policy, and merge
