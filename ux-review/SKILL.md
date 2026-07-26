@@ -87,6 +87,92 @@ Now read everything.
 
 ---
 
+## V4 REVIEW INGRESS — SOURCE AUTHORITY AND EXTERNAL BOUNDARY
+
+The report remains useful to a person even when it cannot enter the V4 graph.
+It becomes an implementation-planning source **only** through the shared
+root-review ingress after its bytes are final. A filename, branch, live URL,
+screenshot, signed-in session, release-note claim, or report-local `UX-nn` is
+never V4 authority.
+
+If a read-only V4 check exposes
+`MISSING_REF:integration.integration_proof_run_id`, stop before treating this
+run as root material. Do not repair the old graph, reuse its guide/attempt, or
+call ingress. Complete the separately confirmed archive → fresh-root cutover in
+`references/lineage-v4.md`, then rerun the UX review from scratch with fresh
+snapshot and live/build evidence.
+
+1. **Decide sourceability without contaminating the FIRST-RUN PASS.** After
+   the naive first-run evidence and before source-informed review, establish a
+   legitimate project/repository/component identity, exact expected graph
+   frontier, and canonical implementation snapshot. Capturing that snapshot is
+   mechanical only; do not use its source contents before the FIRST-RUN PASS.
+   For a running external environment, also require a trustworthy build or
+   release identity and an explicit mapping from that build to the exact
+   snapshot/ref set. A URL, wall-clock observation, screenshot, or bundle
+   filename alone is not that mapping. Exclude `docs/audits` only when it is
+   declared generated output rather than source, and write the manifest outside
+   the source tree or in an already excluded location.
+
+   ```text
+   python3 references/lineage-v4.py snapshot \
+     --root {implementation-repo} --repo-id {repo-id} --repo-key {repo-key} \
+     --component {component} --exclude docs/audits --output {canonical-snapshot.json}
+   python3 references/lineage-v4.py verify-snapshot \
+     --root {implementation-repo} --manifest {canonical-snapshot.json}
+   ```
+
+   Omit `--exclude docs/audits` when that directory contains in-scope source;
+   the exact declared exclusion set is part of the immutable snapshot.
+2. **External-only is source-unavailable.** If the repository, verified
+   snapshot, external build/release identity, or its source mapping is absent
+   or stale, write the normal report but label it
+   `source-unavailable / non-plannable`. Do not initialise a ledger, invent a
+   repository ref, use `HEAD`/`latest`, or call it an `/impl-guide` input. A
+   screenshot-only or live-only audit therefore has no V4 planning authority.
+3. **Use local keys only as producer keys.** `UX-nn` is stable within this
+   producer and across delta reports, but is never a canonical V4 case ID. For
+   each active finding, use
+   `review_case_fingerprint("ux-review", normalized_finding)` with a stable
+   normalized projection such as area, screen/route, canonical location and
+   mechanism/root-cause summary. Do not include report version, row position,
+   severity, a mutable title, or a guessed case ID. Send
+   `{producer_key, fingerprint, title, related_case_ids?}` to the shared
+   matcher; an ambiguity stays blocked rather than being deduplicated by this
+   skill.
+4. **Finalise once; keep the receipt detached.** Write the static V4 source
+   boundary header in the report, then finalise the Markdown bytes exactly
+   once. Build the ingress request from those bytes and call:
+
+   ```text
+   python3 references/lineage-v4.py ingest-review \
+     --root {implementation-repo} --snapshot {canonical-snapshot.json} \
+     --request {review-ingress.json} \
+     --artifact-file {save-dir}/ux-review-report-v{N}.md
+   ```
+
+   The request contains the exact `project_id`, `project_key`, `repo_id`,
+   `repo_key`, `review_run_id`, `artifact_id`, `document_ref`, `findings`, and
+   `expected_graph_heads` (`GENESIS` only for a real root, otherwise exact
+   event IDs), plus `source_available: true`. Run `lint` after a complete
+   ingress. Its JSON result is the **detached receipt**: artifact digest,
+   run/artifact IDs, source ref set, and a compact `case_mapping` table of
+   producer key → canonical case ID / observation ID / match, plus graph heads
+   and event ID/digest. The graph event is authority; a receipt
+   may be copied under excluded `.review-lineage/receipts/` only as a local
+   convenience. Never add the result, digest, frontier, or mapping back into
+   the report whose bytes were hashed.
+5. **Keep state axes separate.** The report may describe code state and
+   observation evidence. It must state integration, deployment, and live or
+   release proof independently as `not evidenced` unless exact evidence was
+   supplied. Test results, a release note, a build label, or an observed UI
+   change are not deployment or live-proof events. The ingress and an optional
+   detached receipt are local/reversible metadata only; they do not relax the
+   existing stop-line, authentication, destructive-action, or no-production-
+   write safety protocol.
+
+---
+
 ## EVIDENCE & CAPTURE PROTOCOL
 
 Screenshots are the evidence for what only the eye can settle. They are **not** the evidence for anything measurable — and treating them as such is both the largest context cost in the run and the reason findings come out vague.
@@ -436,8 +522,8 @@ When a previous report `{save-dir}/ux-review-report-v{N-1}.md` exists, this run 
 1. **Run in a fresh session.** Re-auditing in the session that implemented the fixes produces biased results. Warn the user if that is the case.
 2. Read the previous report in full: IDs, severities, screens, locations, its NOT CHECKED list and its audited commit.
 3. **Re-audit from scratch** — re-capture the screens that carried findings and re-run the areas. Do not diff reports. Findings match the previous version by **ID + (Screen, Route)**, with the `Location` only as a tiebreaker because a fix moves file paths — never by row number. A persisting finding keeps its `UX-nn`.
-4. Assign each finding a status: **Fixed · Improved · Persists · Worsened · Regression** (was Fixed in v{N-1} and came back — highlight it even at low severity) · **New (changed code)** · **New (unchanged code)** — the second means the audit got deeper, not that the product degraded — · **Removed with screen** (the surface no longer exists; not a fix).
-5. **`Fixed` and `Removed with screen` rows appear only in the Status flow table — never in the Findings table.** Everything in the Findings table is open work, because `/impl-guide` turns every row into a card.
+4. For every prior `UX-nn`, record a **case-scoped observation**, never a closure: `observed` (qualify as persists / improved / worsened / new), `not_observed_at_ref`, `regression`, or `unresolved`. `not_observed_at_ref` means only that this re-audit did not reproduce the symptom at the exact stated ref/build; it does not mean fixed, resolved, removed, deployed, or live-verified. `regression` is used only when the common matcher relates a repeated finding to a previously `verified_resolved` V4 case; otherwise record `observed` and state the uncertainty. A screen that no longer exists is `not_observed_at_ref` with the reason, not a case deletion. A finding that cannot be revisited is `unresolved` and names the missing evidence.
+5. **The Findings table contains active `observed`/`regression` work only.** Put `not_observed_at_ref` and `unresolved` in the Status flow so `/impl-guide` does not create a card from an absence claim. Keep every earlier report and graph observation immutable. Do not remove the underlying case, and do not mark it `verified_resolved`, `accepted-risk`, or `RESOLVED`; only a valid `/impl-verify` flow can perform V4 closure.
 6. **The FIRST-RUN PASS re-runs in full.** It is the check most likely to regress silently: a team that fixes a confusing screen by adding a coach-mark to it has made this area worse, and only a fresh naive walk detects that.
 
 ---
@@ -445,9 +531,11 @@ When a previous report `{save-dir}/ux-review-report-v{N-1}.md` exists, this run 
 ## RESULTS OUTPUT PROCEDURE
 
 1. Create `{save-dir}` (default `./docs/audits/`) if it does not exist.
-2. Save the full report to `{save-dir}/ux-review-report-v{N}.md` and delete the `.ux-review-v{N}-notes.md` scratch file once the report is written.
-3. Display the report to the user in chat (large reports: header, consult log, findings table and next steps — point to the file for per-finding detail).
-4. Provide the path to the saved file.
+2. Save the complete static report to `{save-dir}/ux-review-report-v{N}.md`, delete the `.ux-review-v{N}-notes.md` scratch file, and do not edit that report again. Its V4 boundary header may predeclare sourceability and planned IDs, but never its own digest or a post-ingress case mapping.
+3. If the source boundary is proven, create/verify the canonical snapshot captured before source-informed review, construct the ingress request from the active findings, call `ingest-review`, then run `lint`. Persist or show the detached JSON receipt only after a `complete` result; it must name the artifact/run IDs, digest, exact ref set, case/observation mapping, graph heads, and event ID/digest. If the result is `ambiguous`, `stale`, `unavailable`, or `invalid`, append nothing else, do not repair it by choosing a newer ref, and label the report non-plannable.
+4. If sourceability is absent, create no graph event. Save a detached local `source-unavailable` receipt with the exact missing boundary (for example `SOURCE_UNAVAILABLE`), state that the report is non-plannable, and keep it out of the report bytes and source snapshot.
+5. Display the report to the user in chat (large reports: header, consult log, findings table and next steps — point to the file for per-finding detail), together with the receipt status and the separate integration/deployment/live boundary.
+6. Provide the report path and, only if created, the detached receipt path/graph identities.
 
 ---
 
@@ -473,6 +561,14 @@ When a previous report `{save-dir}/ux-review-report-v{N-1}.md` exists, this run 
 - **NOT CHECKED (blind spots):** {screens, states, viewports and checks whose prerequisite
   was unavailable — explicit list. Screen-reader behaviour, real gestures, orientation and
   throttled performance are here unless a real device or recording was supplied.}
+
+## V4 source boundary
+- **Planning authority:** sourceable pending detached ingress receipt | `source-unavailable / non-plannable` — {exact missing or proven boundary}
+- **Implementation source:** {project/repository/component identity + canonical snapshot/ref set, or `unavailable`}
+- **External build/release identity:** {independently verifiable build/release ID mapped to that snapshot/ref set, or `not applicable` / `unavailable`}
+- **Planned V4 IDs:** review run {run ID} · artifact {artifact ID} · expected graph heads {exact IDs or GENESIS}; `UX-nn` remains a producer key, never a V4 case ID
+- **Detached receipt:** generated only after final report bytes and stored outside the report body; its digest, case/observation mapping and graph frontier are receipt/graph data, never self-referential report text
+- **State boundary:** code {state} · evidence {state} · integration {not evidenced / exact proof} · deployment {not evidenced / exact proof} · live/release {not evidenced / exact proof}
 
 ## Screen Job Map
 
@@ -501,7 +597,7 @@ what a first-time user cannot do, and the maturity of the interface. No praise p
 
 | ID | Area | Severity | Status | Screen | Location | Problem | Root cause | Recommendation |
 |----|------|----------|--------|--------|----------|---------|------------|----------------|
-| UX-01 | 8 | critical | New | Orders — mobile | src/orders/OrderList.tsx:OrderList | ... | ... | ... |
+| UX-01 | 8 | critical | observed — new | Orders — mobile | src/orders/OrderList.tsx:OrderList | ... | ... | ... |
 
 Severity is the column `/impl-guide` and `/merge-reviews` filter on — use exactly
 **critical** / **medium** / **low**.
@@ -510,8 +606,7 @@ Severity is the column `/impl-guide` and `/merge-reviews` filter on — use exac
 - **medium** — hurts the experience, inconsistency, poor readability, avoidable confusion
 - **low** — polish, minor inconsistency, improvement opportunity
 
-`ID` is stable across report versions. `Status` column appears in delta runs only.
-`Root cause` is informational — it is what makes one shared-component fix close many rows.
+`UX-nn` is stable across report versions as a producer key, not a canonical V4 case ID. In a sourceable run, the detached ingress receipt maps each active producer key to its canonical case and observation. The `Status` column appears in delta runs only; every row here is active observed/regression work. `Root cause` is informational — it is what makes one shared-component fix address many rows, never a review-side closure.
 
 ## Details per Area
 
@@ -597,11 +692,13 @@ Insert directly after Audit Metadata:
 ### Status flow
 | Status | Count | Findings |
 |--------|-------|----------|
-| Fixed | N | UX-03, UX-11 |
-| Improved | N | UX-05 (critical→medium) |
-| Persists / Worsened / Regression | N | ... |
-| New (changed code) / New (unchanged code) | N | ... |
-| Removed with screen | N | ... |
+| observed — persists / improved / worsened | N | UX-05 (critical→medium), ... |
+| not_observed_at_ref — exact ref/build and scope | N | UX-03, UX-11 |
+| regression (only after a prior `verified_resolved` case) | N | ... |
+| unresolved — reason and missing evidence | N | ... |
+| new — changed code / unchanged code | N | ... |
+
+Every row above is observational. `not_observed_at_ref` does not close or remove a case; only `/impl-verify` can set `verified_resolved` with complete evidence.
 ```
 
 ---
@@ -613,7 +710,7 @@ Insert directly after Audit Metadata:
 When it applies, **follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill:
 
 - Findings at severity **critical** or **medium** → ADD to Known Issues.
-- **In a delta run, findings with status `Fixed` → RESOLVED and removed from Known Issues.** Without this rule the list only ever grows.
+- A delta `not_observed_at_ref` is evidence only: do not mark a finding `RESOLVED`, remove it, or write an accepted-risk closure. Only the valid `/impl-verify` lifecycle may set `verified_resolved`; then an explicitly evidenced update may reflect that outcome.
 - If the list would exceed the Known Issues cap in `references/claude-md-template.md`, keep the top items by severity and add one line pointing at the report path for the rest.
 - Also apply UX Baseline, **UX Invariants to Protect** and Design Patterns. The invariants matter most — they are what prevents silent regressions.
 
@@ -635,6 +732,6 @@ When it applies, **follow the procedure in `references/post-report-apply.md` (re
 
 Suggest to the user, in a **new session**:
 
-- `/impl-guide {save-dir}/ux-review-report-v{N}.md` — turns findings into implementation cards. It filters on the **Severity** column: add `critical` for a first pass.
-- `/merge-reviews` auto-detects this report and uses its Severity column verbatim. Pass explicit paths only when the report was saved outside `docs/audits/`.
+- Only after a **complete detached V4 ingress receipt**, invoke `/impl-guide` with its exact source artifact ID/digest, source run ID, case IDs, ref set and graph heads — never the report path alone. It filters on the **Severity** column: add `critical` for a first pass.
+- A `source-unavailable / non-plannable` report may be read, discussed, or re-audited, but is not an `/impl-guide` or `/merge-reviews` source. Do not substitute a similar report, a current branch, or a live URL for its missing receipt.
 - After implementation: `/impl-verify`, then re-run `/ux-review` in a fresh session for the delta report.

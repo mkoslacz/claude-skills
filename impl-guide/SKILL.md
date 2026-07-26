@@ -45,12 +45,46 @@ Optional flag — `--goal` (anywhere in the arguments):
 - Works with any source: a report path, `conversation`, or just a loose description in the chat.
 - Triggers **Step 7** below. Follow `references/goal-loop.md` (relative to this skill) for the full procedure, templates, and guardrail rationale — it is the single source of truth.
 
-If no path argument — auto-detect the latest report in `docs/audits/`:
-1. List all `*-v{N}.md` files in `docs/audits/`.
-2. Prefer `merged-review-v{N}.md` (highest N) if it exists.
-3. Otherwise pick the single report with the highest version number.
-4. If multiple report types exist at the same version (e.g., code-review + product-review) and no merged report — ask the user which one to use, or suggest `/merge-reviews` first.
-5. If `docs/audits/` is empty or missing — then ask the user for the report path.
+For a **new, graphless root plan** only, a directory listing may show candidate
+reports to the operator. It is discovery, never lineage authority. A continued
+flow must provide one exact source artifact plus its immutable digest and V4
+graph references below. A `merged_review` additionally requires its complete
+raw source receipt set; do not select a report because it is newest, has the
+highest version, or was returned by semantic search. If candidates cannot be
+distinguished by exact provenance, return `ambiguous` and stop rather than
+guessing.
+
+## V4 lineage preflight — mandatory for every continued flow
+
+Read `references/lineage-v4.md` (relative to this skill) before planning a
+continuation. It defines the shared resolver, linter, graph schema, IDs, and
+state boundaries.
+
+1. Locate the target repository's `.review-lineage/v4/events/`. A graphless
+   report/guide is discovery or bootstrap material only: it is not authority
+   for this continuation and this skill must not initialize a ledger or invent
+   events from it. The only legal new root is a finalized, snapshot-verified
+   root review through `ingest-review`. Import a historical root only as
+   `history_incomplete: true`; do not mass-migrate reports.
+   An incompatible pre-hardening V4 ledger is not this historical-case bridge:
+   preserve it unchanged and use only the read-only
+   `legacy-bootstrap-preflight` plus explicit archive → fresh-root cutover in
+   `references/lineage-v4.md`. Never turn its old guide, attempt, integration,
+   or cases into a planning source or a bulk `history_incomplete` import.
+2. For a continuation, prepare a resolver request with `flow: impl-guide`,
+   `project_id`, `project_key`, `expected_graph_heads`, `source_artifact_id`,
+   `source_artifact_digest`, `source_run_id`, `source_ref_set`, and explicit
+   active `case_ids`. When the source type is `merged_review`, also supply
+   `merge_source_artifacts`: every raw source artifact ID/digest/run/ref set.
+   The resolver returns the full `source_artifact_ids` set; use that exact set
+   in the planning run, guide `based_on`, and guide `source_artifact_ids`.
+3. Run the shared launcher: `python3 references/lineage-v4.py resolve --root . --request preflight.json`, then `... lint --root .`.
+   Continue only when both return `complete`. `ambiguous`, `stale`,
+   `unavailable`, or `invalid` is a BLOCKED result with its exact reason — never
+   a prompt to use a newer report.
+4. Resolve duplicate / merged / split cases explicitly before planning. A case
+   that is already `verified_resolved`, `accepted-risk`, or `deferred` is not a
+   new card merely because a report describes a similar symptom.
 
 ## PROCEDURE
 
@@ -60,6 +94,12 @@ If no path argument — auto-detect the latest report in `docs/audits/`:
 2. List ALL findings/proposals with ID, severity/priority, area, description.
 3. Discard purely informational findings (OK / no action needed).
 4. If a severity filter was provided — discard findings below the threshold. Note the filter in the guide header (e.g., "Severity filter: medium — 💡 low findings excluded").
+5. Map every actionable finding to one explicit V4 `case_id`. A merged-report
+   row with several canonical IDs expands to every listed case (possibly in a
+   shared workstream); never collapse it into a synthetic case. Reuse the case
+   only when its stable fingerprint and prior observations support it; otherwise
+   open a new case or record `split`, `merged_into`, or `duplicate_of`. Do not
+   infer identity from wording similarity alone.
 
 ### Step 2: Understand the project context
 
@@ -91,9 +131,21 @@ Summarize these in the output (format below) so implementing agents know what ar
 ### Step 6: Save and display
 
 1. Create `docs/impl-guides/` if needed.
-2. File name: `{report-name-without-extension}-impl-guide.md`
+2. Create a **new immutable guide artifact** on every run, named
+   `{report-name-without-extension}-impl-guide-{artifact_id}.md`. Never overwrite
+   a prior guide, including a rerun with the same source report.
 3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
-4. Save and display to the user.
+4. Put a compact `## Semantic retrieval` block immediately below the header. It must name the system and intended change, why it is planned, the source report/provenance, 3–8 discriminating retrieval terms, and the explicit delivery state `planned`. A guide is never evidence that implementation, verification, merge, or deployment happened.
+5. Finalize the guide bytes, bind their raw digest through
+   `register-artifact`, and append a `run_recorded` planning event plus an
+   `artifact_registered` guide event with the exact full source artifact set,
+   ref set, digests, and current graph frontier. For a merged source this is
+   the merged artifact **and every raw review artifact**, not only the merged
+   Markdown.
+   This skill creates a plan only: no attempt, integration, case closure, or
+   release event belongs here.
+6. Run the shared linter and postflight resolver; save and display only after
+   they return `complete`.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 
@@ -101,10 +153,16 @@ Skip this step entirely unless `--goal` was passed. When it was, **follow `refer
 
 1. **Confirm a verifiable end state.** Loose work descriptions are fine, but the success criterion must be concrete and checkable from a transcript. If it isn't derivable from the input, ask the user 1–2 questions to pin down acceptance criteria before generating anything.
 2. **Extract goal-level business acceptance criteria** (BC-1…) — the emergent outcome, NOT per-card DoD (impl-verify already covers per-card DoD).
-3. **Write the stable goal-doc** `docs/impl-guides/{name}-goal.md` (BC + loop playbook + guardrails) using the template in the reference. This file persists across all loop iterations; the per-iteration guide churns, the goal-doc does not.
+3. **Write a new immutable goal-doc revision**
+   `docs/impl-guides/{name}-goal-{artifact_id}.md` (BC + loop playbook +
+   guardrails) using the template in the reference. `goal_id` is stable, but a
+   changed document is a new artifact with a supersession edge; never append a
+   mutable iteration ledger to an older goal-doc.
 4. **Emit the paste-ready `/goal` condition string** in a fenced block for the user to copy. It encodes the directive, the transcript-surfaced check, the guardrails, and the iteration bound — with success and every stop branch all framed as "condition met" so `/goal` terminates instead of looping forever.
 
 Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports — never re-extract BC; they live immutably in the goal-doc.
+Its continuation input is the exact verify artifact/run/case references emitted
+by the preceding turn, never an inferred report.
 
 ---
 
@@ -114,6 +172,9 @@ Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports 
 ### IMPL-{NR}: {Title}
 
 **Source:** {report}#{finding number}
+**Case ID:** {case_id}
+**Hypothesis ID:** {hypothesis_id} — {immutable hypothesis / RCA digest}
+**Source artifact:** {artifact_id} at {immutable ref}
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
 **Model:** {opus OR sonnet}
@@ -149,6 +210,39 @@ Follow the pattern in: [existing code that does something similar, if any]
 - Blocked by: [IMPL-X] OR none
 - Blocks: [IMPL-Y] OR nothing
 ```
+
+---
+
+## GUIDE RETRIEVAL HEADER
+
+Every generated guide starts with this compact, source-level retrieval contract.
+It is deliberately in the artifact itself so a semantic index can find the
+plan without requiring a duplicated session note.
+
+```markdown
+# Implementation Guide — {name}
+
+- **Source:** `{source report path}`
+- **Generated:** YYYY-MM-DD
+- **Severity filter:** {critical | medium | low}
+- **Toolkit version:** {version}
+
+## V4 lineage
+- **Project:** `{project_id}` / `{project_key}`; initiative `{initiative_id or N/A}`
+- **Planning run / guide artifact:** `{run_id}` / `{artifact_id}`; content `{sha256}`
+- **Based on:** source artifacts `{source_artifact_ids}` at exact `{ref_set}`; graph frontier `{event_id}`. For a merged review, include the merged artifact and every raw source receipt.
+- **Cases:** `{case_id}` ... — each card below has one explicit case and hypothesis ID.
+- **Authority:** this immutable plan is not an attempt, integration, verification, merge, deployment, or live proof.
+
+## Semantic retrieval
+- **Semantic summary:** {one dense sentence: system, intended change, why, strongest source evidence, and planning boundary}
+- **Delivery state:** planned — this guide is not implementation, verification, merge, or deployment evidence.
+- **Source provenance:** `{source report path}` at `{commit/ref if known; otherwise explicitly state worktree/uncommitted}`
+- **Retrieval terms:** {3–8 meaningful phrases: system, component/card, intended outcome, decision/boundary, evidence term; never filenames or generic tags}
+```
+
+Keep this block factual. Do not invent a commit, a test result, or a live state
+that has not happened yet.
 
 ---
 
@@ -214,9 +308,16 @@ Each card gets a `Model` field — `opus` or `sonnet`. This controls which model
 - **Workstreams must be TRULY independent.** Same file = same workstream. Merge conflicts between agents are a disaster.
 - **Estimate complexity, not time.** S/M/L/XL.
 - **DoD must be verifiable.** "Code is cleaner" is not a DoD. "All endpoints return consistent error format" is.
+- **No `latest` authority.** A listing or semantic retrieval may help locate a
+  candidate only for a new root; every continuation names an immutable graph
+  artifact and exact ref set.
 
 ## NEXT STEP
 
-**Normal mode:** Suggest to the user: `/start-impl` in a **new session** to execute the guide. Fresh context = agent reads the code without assumptions from the planning phase. The user should review the guide and execution plan first — remove or reprioritize cards if needed.
+**Normal mode:** Suggest `/start-impl` in a **new session** with this exact guide
+artifact ID, its content digest, selected case IDs, and the resolver's expected
+graph/code heads. Fresh context = agent reads the code without assumptions from
+the planning phase. The user should review the guide and execution plan first —
+remove or reprioritize cards only through a new immutable guide revision.
 
 **Goal mode (`--goal`):** Tell the user to review the goal-doc and acceptance criteria, then **paste the emitted condition string after `/goal`** to start the autonomous loop. `/goal` becomes the orchestrator — it re-runs start-impl → impl-verify → business-verify → impl-guide each turn until the condition (success or a guardrail stop) is met. No `/start-impl` step needed first; the loop's iteration 1 runs it.

@@ -6,7 +6,17 @@ A review-driven development toolkit for [Claude Code](https://docs.anthropic.com
 
 Every coding-agent session starts from zero. It doesn't know your project conventions, hasn't seen the codebase, and will happily reinvent patterns that already exist. You end up re-explaining the same things, catching the same mistakes, and hoping nothing slips through.
 
-These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one.
+These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one. V4 adds a repo-local append-only case graph, so a repeated report is tied to the same logical problem and exact evidence instead of being mistaken for a fresh loop.
+
+### Upgrading a pre-hardening V4 ledger
+
+Valid V4 graphs continue normally. A short-lived earlier V4 shape that lacks
+the required integration proof is deliberately not patched in place: the
+profile-specific read-only bootstrap preflight can authorize an explicit,
+byte-preserving archive and a fresh snapshot-based active root. The archive is
+historical context, not V4 authority; no old guide, attempt, proof, verification
+or `verified_resolved` state continues. Run a new root review before planning
+again.
 
 ## What You Get
 
@@ -32,21 +42,21 @@ These skills fix that by creating a **review-driven loop**: learn the project, r
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
 
-**`/merge-reviews`** — Merges the latest code, product, ux and conversion review reports into a single consolidated report. One merged report = one `/impl-guide` = one `/start-impl` run. Auto-detects the latest versioned report of every type present, normalizes their severity scales without overriding the ones the source reports already computed, de-duplicates across the known overlap zones, and preserves traceability and stable finding IDs back to the source.
+**`/merge-reviews`** — Creates a presentation-only merge of explicit code, product, UX and conversion V4 review receipts. It may list candidates, but never chooses `latest`: every source needs its exact artifact ID/digest/run/ref receipt on one graph frontier. Grouped findings retain all canonical case IDs and source observations; the merge cannot open, relate, resolve, or otherwise change a case.
 
 ### Planning & Implementation
 
-**`/impl-guide`** — Takes any review report and turns it into an actionable implementation plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each. Add `--goal` to also emit a handoff package for Claude Code's built-in `/goal` command — a stable goal-doc with business acceptance criteria plus a paste-ready completion condition — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
+**`/impl-guide`** — Resolves explicit active cases and turns them into an immutable actionable plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each; it creates a planning run and guide artifact only. Add `--goal` to also emit a V4-bound handoff package for Claude Code's built-in `/goal` command.
 
-**`/start-impl`** — Executes an implementation guide. Picks up the plan, launches parallel agents per workstream, implements cards one by one, runs tests, and tracks progress.
+**`/start-impl`** — Executes an exact guide as a concrete attempt on an immutable code head. It launches parallel workstreams, records integration/reconciliation events, runs tests, and may mark work implemented — never a finding resolved.
 
-**`/impl-verify`** — Verifies the implementation against the original plan. Checks every card's done criteria, tests, and architecture. Outputs findings for the next iteration if anything was missed.
+**`/impl-verify`** — Verifies one exact guide + attempt + code ref. It records observations for every case and is the only step permitted to set `verified_resolved`; tests do not imply merge, deploy, or live verification.
 
 ### Session Management
 
-**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, writes project and global memory, and proposes command allowlist optimizations. Where a shared brain-memory vault is configured on the machine, it also consciously distils the session's durable results, routes each one to its canonical note, and appends a single session record — never an auto-summarized transcript.
+**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, writes project and global memory, and proposes command allowlist optimizations. Where a shared brain-memory vault is configured on the machine, it also consciously distils the session's durable results, routes each one to its canonical note, and appends a single record directly to the local vault — never an auto-summarized transcript, OpenClaw dispatch, or admission-gated task.
 
-**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Durable session knowledge is consciously distilled and routed to its canonical source, while an opt-in read-only linter checks new-note structure. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
+**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Durable session knowledge is consciously distilled and routed to its canonical source; Codex/Claude V3 receipts are direct local writes and never depend on OpenClaw, MCP, admission capacity, or the bot host. V3 records also distinguish plan, implementation, verification and deployment with compact semantic summaries and provenance. Read-only checks validate new-note structure and exercise real MCP retrieval against local fixtures. Final impl guides and audits can be retrieved directly through bounded opaque artifact handles, without mirroring a worker stream into `AI/`. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
 
 ## Typical Workflows
 
@@ -71,7 +81,7 @@ Session 6:  /impl-verify → /session-wrap-up
 Session 7+: /redo-code-review → ... (repeat cycle)
 ```
 
-Each skill gets its own session. They consume significant context (deep codebase scans, 24-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over, like a code review done by someone other than the author. All inputs (code, guide, report) are on disk, so no session context is needed.
+Each skill gets its own session. They consume significant context (deep codebase scans, 24-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over. In a V4 continuation, each step also receives the exact project/case/attempt/artifact IDs, immutable refs, and graph frontier; it never relies on whichever report happens to sort last.
 
 ### "Quick sanity check on my changes"
 
@@ -138,13 +148,16 @@ NEW PROJECT                    EXISTING PROJECT
                 │
           /merge-reviews (optional — when both reports exist)
                 │
-           /impl-guide ──→ /start-impl (execute the plan)
+  V4 resolver + linter (exact cases, artifacts, attempts, immutable refs)
                 │
-           /impl-verify
+           /impl-guide ──→ /start-impl (one exact attempt)
+                │                    │
+                │              integration / reconciliation events
+           /impl-verify (only closure gate)
                 │
         ┌───────┴───────┐
         │               │
-   ✅ complete    findings → /impl-guide (next iteration)
+   ✅ verified cases    active cases → /impl-guide (new immutable plan)
         │
   /redo-code-review (delta)
         │
@@ -156,7 +169,7 @@ NEW PROJECT                    EXISTING PROJECT
          paste condition after  /goal
                 │
    /goal drives the loop each turn until the condition is met (or a guardrail stops it):
-   /start-impl → /impl-verify → business-verify → /impl-guide (on findings) → repeat
+   resolve → /start-impl → /impl-verify → business-verify → /impl-guide (exact active cases) → repeat
 
   ─── at any time ───
 /latest-changes-review (review latest code changes)
@@ -196,10 +209,10 @@ To remove:
 | Conversion review | `docs/audits/conversion-review-report-v{N}.md` |
 | Vault review | `{bot-workspace}/docs/audits/vault-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
-| Implementation guide | `docs/impl-guides/{report-name}-impl-guide.md` |
-| Goal-doc (`--goal`) | `docs/impl-guides/{name}-goal.md` |
-| Implementation report | `docs/impl-guides/{name}-impl-report.md` |
-| Verification report | `docs/impl-guides/{guide-name}-verify-report.md` |
+| Implementation guide | `docs/impl-guides/{report-name}-impl-guide-{artifact_id}.md` |
+| Goal-doc (`--goal`) | `docs/impl-guides/{name}-goal-{artifact_id}.md` |
+| Implementation report | `docs/impl-guides/{name}-impl-report-{artifact_id}.md` |
+| Verification report | `docs/impl-guides/{guide-name}-verify-report-{artifact_id}.md` |
 | Latest changes review | Chat only — no file output |
 
 Reports are versioned (`v1`, `v2`, ...) so you never overwrite previous runs.

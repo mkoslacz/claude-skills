@@ -16,7 +16,7 @@ Jedynym parametrem zależnym od maszyny jest absolutne `--vault`. Po instalacji 
    - Claude Code `SessionStart`, który robi to samo.
 5. Opcjonalnie per-klient MCP `openclaw_memory` przez SSH/Tailscale do indeksu OpenClaw.
 
-Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, agent zapisuje świadomie jedną notatkę w `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem zostawia ślad routingu w notatce.
+Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, Codex lub Claude Code zapisuje świadomie jedną notatkę **bezpośrednio do lokalnego** `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem zostawia ślad routingu, stanu dostarczenia i dowodów provenance w notatce. Ten receipt nie jest zadaniem OpenClaw: nie wymaga MCP, hosta bota, `Bot/Inbox` ani wolnego slotu admission.
 
 ## Poza zakresem
 
@@ -65,6 +65,8 @@ Jeżeli MCP nie jest jeszcze gotowy (brak zweryfikowanego klucza hosta, VPN/Tail
 ./setup.sh --vault "/absolutna/sciezka/do/brain" --agents codex,claude --apply --skip-mcp
 ```
 
+`--skip-mcp` nie ogranicza lokalnego zapisu receiptu V3: po skonfigurowaniu `vault_root` Codex i Claude Code nadal zapisują go bezpośrednio w `AI/Sessions/`. MCP służy wyłącznie do opcjonalnego odczytu znaczeniowego.
+
 Gdy plan bez `--skip-mcp` jest poprawny i endpoint został niezależnie zweryfikowany, wykonaj pełny zapis:
 
 ```bash
@@ -75,7 +77,7 @@ Ponowne uruchomienie zachowuje cudze wpisy i aktualizuje tylko własny, oznaczon
 
 ## MCP i zaufanie do SSH
 
-Bootstrap dodaje `openclaw_memory` wyłącznie przez oficjalne CLI klientów i akceptuje istniejący wpis tylko wtedy, gdy dokładnie odpowiada bezpiecznej konfiguracji (`BatchMode=yes`, `StrictHostKeyChecking=yes`, limit połączenia, właściwy host i zdalna komenda). Nie zastępuje wpisu o tej samej nazwie.
+Bootstrap dodaje `openclaw_memory` wyłącznie przez oficjalne CLI klientów i akceptuje istniejący wpis tylko wtedy, gdy dokładnie odpowiada bezpiecznej konfiguracji (`BatchMode=yes`, `StrictHostKeyChecking=yes`, limit połączenia, właściwy host i zdalna komenda). Dla Codexa ustawia także limit wywołania narzędzia na 180 s, aby zimne wyszukiwanie po pełnym indeksie nie zostało przedwcześnie przerwane. Nie zastępuje wpisu o tej samej nazwie.
 
 Przed użyciem MCP trzeba osobnym, zaufanym kanałem poznać i porównać odcisk klucza SSH hosta `macbook-bot-mateusz`. Dopiero zgodny, zweryfikowany wpis może trafić do `~/.ssh/known_hosts`. Sam wynik `ssh-keyscan` nie jest dowodem tożsamości — służy wyłącznie do porównania z odciskiem dostarczonym niezależnie. Bootstrap nigdy nie używa `StrictHostKeyChecking=accept-new` i nie dodaje klucza w ciemno.
 
@@ -88,6 +90,7 @@ Po instalacji uruchom tylko do odczytu:
 ```bash
 ./doctor.sh
 ./doctor.sh --session-quality
+./doctor.sh --session-quality-only --since 2026-07-24-1720
 ./doctor.sh --network
 ```
 
@@ -99,7 +102,7 @@ Po instalacji uruchom tylko do odczytu:
 | Konfiguracja MCP | wpis istnieje per klient i ma oczekiwane bezpieczne argumenty; `--skip-mcp` jest pokazany jawnie |
 | Klucz hosta / sieć | klucz jest uprzednio zaufany, a po `--network` DNS, Tailscale i SSH odpowiadają |
 | Zaufanie hooka Codexa | hook jest zainstalowany; jego zaufanie sprawdza i nadaje człowiek w interfejsie |
-| Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy v2, nie zapisuje vaultu ani nie uruchamia hooków |
+| Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od wybranego cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
 
 Po `--apply` dla Codexa otwórz nową **interaktywną** sesję, wpisz `/hooks`, sprawdź pełną komendę `brain-memory` i ręcznie nadaj zaufanie. Nie używaj `--dangerously-bypass-hook-trust`.
 
@@ -109,9 +112,29 @@ Na końcu otwórz nową sesję w obu klientach i potwierdź, że potrafią przec
 2. `AI/Working-Agreement.md`;
 3. `AI/Owner-Profile.md`.
 
-Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`. Dla vaultu z `session_contract: 2` notatka musi mieć `## Routing pamięci`: preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
+Jeśli sesja przyniesie decyzję, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`. Sam artefakt kwalifikuje się tylko wtedy, gdy następna sesja potrzebuje kontekstu nieodzyskiwalnego z niego samego (powodu, refu, dowodu, granicy live/deploy albo lekcji); notatka wskazuje artefakt, nigdy nie kopiuje jego treści ani streamu. Dla vaultu z `session_contract: 3` notatka musi mieć `semantic_summary`, `record_type`, `delivery_state`, rozróżnione `source_refs` / `artifacts` / `provenance_refs` oraz `## Routing pamięci`; rekord ze stanem dostawy ma też tabelę `## Stan wykonania i provenance`. Preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
 
-Jeżeli migrujesz istniejący vault do kontraktu v2, zachowaj historię append-only. Nie przerabiaj starych wpisów; po pierwszej nowej sesji możesz sprawdzać tylko nowe rekordy od umowionego momentu, np. `./doctor.sh --session-quality --since 2026-07-19-1200`.
+Jeżeli migrujesz istniejący vault do kontraktu v3, zachowaj historię append-only. Nie przerabiaj starych wpisów; wpisz `session_contract_cutover` w manifeście. `doctor.sh --session-quality` użyje go domyślnie, a `--since` pozwala zawęzić kontrolę, np. `./doctor.sh --session-quality-only --since 2026-07-24-1720`.
+
+## Próba wyszukiwalności semantycznej
+
+Struktura notatki nie dowodzi jeszcze, że następny agent ją znajdzie. `retrieval-eval.py` sprawdza realne `memory_status` i `search_memory` przez **dokładnie tę** konfigurację `openclaw_memory`, której używa Codex — bez indeksowania własnego raportu do vaultu.
+
+Fixture przechowuj lokalnie, poza repozytorium i vaultem, z uprawnieniami `0600`, np. `${XDG_CONFIG_HOME:-~/.config}/brain-memory/retrieval-eval.json`. Zawiera nieoczywiste pytania, dozwolone ścieżki i kotwice odpowiedzi; nie powinien zawierać tajemnic ani pełnych nazw notatek. Uruchom:
+
+```bash
+./retrieval-eval.py \
+  --fixture "${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory/retrieval-eval.json" \
+  --record
+./doctor.sh --retrieval-quality \
+  --fixture "${XDG_CONFIG_HOME:-$HOME/.config}/brain-memory/retrieval-eval.json"
+```
+
+Wynik `0` oznacza, że wszystkie wymagane przypadki przeszły, `1` — regresję wymagającą naprawy, a `75` — brak rozstrzygającego wyniku (np. brudny indeks albo niedostępna sieć). Raport z `--record` trafia do `${XDG_STATE_HOME:-~/.local/state}/brain-memory/retrieval-eval/`, a nie do vaultu. Przypadek oznaczony `known_gap` jest widoczny jako XFAIL; nie maskuje wymaganej regresji.
+
+Jeżeli finalne impl guide’y i reporty żyją poza vaultem, nie kopiuj ich do `AI/` i nie przekierowuj tam strumienia roboczego OpenClaw. Po osobnej kontroli rozmiaru i kosztu można dodać do indeksu wyłącznie ich wąskie katalogi jako dodatkowe źródła, a następnie dopisać do fixture’u przypadek wymagający bezpośredniego hitu w raport. Nigdy nie dodawaj pełnego workspace’u, surowych skrzynek, transkryptów ani katalogu `memory/`.
+
+Zarządzany MCP może udostępnić wyłącznie dwa opt-in corpusy końcowych artefaktów: `docs/impl-guides` i `docs/audits`. Wynik dostaje uchwyt `artifact://docs/...`; trzeba przekazać go bez zmian do `read_memory_source`, a nie konstruować własnej ścieżki workspace. Bootstrap rozpoznaje i migruje wyłącznie dokładne, wcześniejsze warianty własnej komendy MCP; dowolną inną konfigurację pozostawia nietkniętą. Wbudowany indeks OpenClaw nadal ma swój domyślny stream pamięci, ale bramka nie zwraca go do wspólnego klienta i pobiera dodatkowe kandydaty przed filtrowaniem. Twarde wyłączenie tej warstwy na poziomie indeksu wymaga sprawdzonego QMD — nie przełączaj backendu, dopóki status nie potwierdzi, że naprawdę działa.
 
 ## Wycofanie
 

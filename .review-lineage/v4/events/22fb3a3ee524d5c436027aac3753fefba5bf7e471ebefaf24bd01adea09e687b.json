@@ -1,0 +1,311 @@
+{
+  "event_digest": "sha256:22fb3a3ee524d5c436027aac3753fefba5bf7e471ebefaf24bd01adea09e687b",
+  "event_id": "evt_51f0788fd8a1f3102cba1df5",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_repo_ae3b96aaf7cdd036"
+  ],
+  "parents": [
+    "evt_repo_ae3b96aaf7cdd036"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "artifact_root_code_review_20260726_v2",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:b9cefa662ac7ef6e61976e379f253e874e331368c1c57264124f9dad6631b8d9",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5:docs/audits/code-review-report-v2.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+          "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+        }
+      ],
+      "run_id": "run_root_code_review_20260726_v2"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_fcbca89741168f5c346e6e68",
+          "fingerprint": "sha256:1d20a1414f988aa2b6f2f59c341af1acc2467bd977c5b632b6804e1d4c01bc56",
+          "history_incomplete": false,
+          "title": "Public generic writers can bypass dedicated V4 admission and artifact proof adapters"
+        },
+        "case_id": "case_fcbca89741168f5c346e6e68",
+        "fingerprint": "sha256:1d20a1414f988aa2b6f2f59c341af1acc2467bd977c5b632b6804e1d4c01bc56",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_fcbca89741168f5c346e6e68",
+          "observation_id": "obs_72cca032cd065651b1f78ed7",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A01"
+      },
+      {
+        "case": {
+          "case_id": "case_c68a0318943ba1f644159199",
+          "fingerprint": "sha256:e7dd33de7888e078bfc6c61b821193d46783bab82a72d115f175fd74388cc0b2",
+          "history_incomplete": false,
+          "title": "Ingress appends against refreshed graph heads instead of the frontier validated by preflight"
+        },
+        "case_id": "case_c68a0318943ba1f644159199",
+        "fingerprint": "sha256:e7dd33de7888e078bfc6c61b821193d46783bab82a72d115f175fd74388cc0b2",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_c68a0318943ba1f644159199",
+          "observation_id": "obs_e9b0a58423fcbf349435d934",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A02"
+      },
+      {
+        "case": {
+          "case_id": "case_90ded47282637a0fc9000cb4",
+          "fingerprint": "sha256:0b8fd37f208298c1a554021ae1692e4abc550766cb9e4ee6f94ca421ef43362b",
+          "history_incomplete": false,
+          "title": "Malformed root review findings can leave bootstrap events after rejected ingress"
+        },
+        "case_id": "case_90ded47282637a0fc9000cb4",
+        "fingerprint": "sha256:0b8fd37f208298c1a554021ae1692e4abc550766cb9e4ee6f94ca421ef43362b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_90ded47282637a0fc9000cb4",
+          "observation_id": "obs_8fc76c6e30cbdf4a97e8bc62",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A03"
+      },
+      {
+        "case": {
+          "case_id": "case_cbc040022b42b4ea238c4a39",
+          "fingerprint": "sha256:0bd29b4e8b1d9a8118d59b593588c433316e9f80a47d8cb7003b88d1c20a73b8",
+          "history_incomplete": false,
+          "title": "Root review ingress implicitly defaults a missing expected graph frontier to GENESIS"
+        },
+        "case_id": "case_cbc040022b42b4ea238c4a39",
+        "fingerprint": "sha256:0bd29b4e8b1d9a8118d59b593588c433316e9f80a47d8cb7003b88d1c20a73b8",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_cbc040022b42b4ea238c4a39",
+          "observation_id": "obs_5e9ae4d5103b47427083e781",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A04"
+      },
+      {
+        "case": {
+          "case_id": "case_fc74fd0276d61a22b0baf5e2",
+          "fingerprint": "sha256:3ebf0a1e2591d4bc6a30e7346d24b510510e033c28506008fb8bcaa3b6a0f670",
+          "history_incomplete": false,
+          "title": "Document locator and repository key are not bound to the admitted snapshot ref"
+        },
+        "case_id": "case_fc74fd0276d61a22b0baf5e2",
+        "fingerprint": "sha256:3ebf0a1e2591d4bc6a30e7346d24b510510e033c28506008fb8bcaa3b6a0f670",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_fc74fd0276d61a22b0baf5e2",
+          "observation_id": "obs_0886680d2757fc6775731d3e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A05"
+      },
+      {
+        "case": {
+          "case_id": "case_2190d1fac61ab01e3754eb7e",
+          "fingerprint": "sha256:0ec23b5a92c37fb478db05c47c1fbec6f71479a5f173c727b36474cc064ff963",
+          "history_incomplete": false,
+          "title": "Merge ingress does not verify raw source report bytes immediately before use"
+        },
+        "case_id": "case_2190d1fac61ab01e3754eb7e",
+        "fingerprint": "sha256:0ec23b5a92c37fb478db05c47c1fbec6f71479a5f173c727b36474cc064ff963",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_2190d1fac61ab01e3754eb7e",
+          "observation_id": "obs_ba01ac49edcbb95571f94dda",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A06"
+      },
+      {
+        "case": {
+          "case_id": "case_8649476f85e85e6bd722eb35",
+          "fingerprint": "sha256:ca5ce9fb75d59412ab6f44fc89ad704bdd80c0e1f6349e0d009c0b1b2626148c",
+          "history_incomplete": false,
+          "title": "Explicit snapshot exclusions replace protective defaults and permit generated artifacts into normal review snapshots"
+        },
+        "case_id": "case_8649476f85e85e6bd722eb35",
+        "fingerprint": "sha256:ca5ce9fb75d59412ab6f44fc89ad704bdd80c0e1f6349e0d009c0b1b2626148c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_8649476f85e85e6bd722eb35",
+          "observation_id": "obs_ca6e5c89a38812114e7e3569",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A07"
+      },
+      {
+        "case": {
+          "case_id": "case_e137031a220fc3c7afc7d366",
+          "fingerprint": "sha256:92b554b74c2d0b52b282e297954fea9711aab82dd45cd2b15af5fb0f2ff1e594",
+          "history_incomplete": false,
+          "title": "Snapshot CLI output failures are unstructured and manifest writes are not atomic"
+        },
+        "case_id": "case_e137031a220fc3c7afc7d366",
+        "fingerprint": "sha256:92b554b74c2d0b52b282e297954fea9711aab82dd45cd2b15af5fb0f2ff1e594",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_e137031a220fc3c7afc7d366",
+          "observation_id": "obs_15bdc535a4f861ac0be70f59",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A08"
+      },
+      {
+        "case": {
+          "case_id": "case_800bf52e2ea77617c8e0ac57",
+          "fingerprint": "sha256:798a041b07ac334deafc35ce86f9826a64691940d30303e261e81ea5d9241368",
+          "history_incomplete": false,
+          "title": "V4 skill instructions prescribe contradictory artifact finalization order"
+        },
+        "case_id": "case_800bf52e2ea77617c8e0ac57",
+        "fingerprint": "sha256:798a041b07ac334deafc35ce86f9826a64691940d30303e261e81ea5d9241368",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_root_code_review_20260726_v2",
+          "case_id": "case_800bf52e2ea77617c8e0ac57",
+          "observation_id": "obs_99f601555a7ea46c06da0c90",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+            }
+          ],
+          "run_id": "run_root_code_review_20260726_v2",
+          "status": "open"
+        },
+        "producer_key": "CR-A09"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+          "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+        }
+      ],
+      "run_id": "run_root_code_review_20260726_v2",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-26T16:58:34Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

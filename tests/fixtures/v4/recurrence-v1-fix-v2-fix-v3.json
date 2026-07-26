@@ -1,0 +1,6 @@
+{
+  "scenario": "recurrence-v1-fix-v2-fix-v3",
+  "event_trace": ["review-v1", "attempt-fix-1", "verify-fix-1", "review-v2", "attempt-fix-2", "verify-fix-2", "review-v3"],
+  "case_id": "case-auth-boundary",
+  "expected": {"observations": 5, "attempts": 2, "outcome": "regressed"}
+}

@@ -1,0 +1,6 @@
+{
+  "scenario": "many-findings-one-verify",
+  "event_trace": ["attempt-shared", "verification-report", "two-verification-observations"],
+  "case_ids": ["case-token-expiry", "case-session-revocation"],
+  "expected": {"verification_observations": 2, "outcome": "verified_resolved"}
+}

@@ -7,7 +7,8 @@ description: >
   Trigger when the user says: "start impl", "start implementation", "implement",
   "execute the plan", "run the guide", "implement the guide", "zacznij implementację",
   "implementuj", "zaimplementuj plan".
-  Optional argument: path to impl-guide file. Defaults to the latest in docs/impl-guides/.
+  Optional argument: path to impl-guide file. For a graphless root it may be
+  selected explicitly; a V4 continuation never defaults to `latest`.
   Optional second argument: comma-separated card IDs to implement (e.g., "/start-impl docs/impl-guides/guide.md IMPL-1,IMPL-3,IMPL-5").
   Defaults to all cards.
 ---
@@ -22,7 +23,9 @@ Execute an implementation guide. You are the lead developer — you read the pla
 
 Optional argument — path to the impl-guide:
 - `docs/impl-guides/code-review-report-v3-impl-guide.md`
-- If no argument — find the latest `*-impl-guide.md` in `docs/impl-guides/`
+- For a graphless legacy root, list candidates only to ask for an exact path.
+  For every V4 continuation, require the exact immutable guide artifact ID,
+  content digest, and ref set; never pick a guide because it is newest.
 - If no guide exists — inform the user and suggest `/impl-guide`
 
 Optional second argument — comma-separated card IDs to implement:
@@ -32,6 +35,51 @@ Optional second argument — comma-separated card IDs to implement:
 
 ## BEFORE YOU START
 
+### V4 preflight — do this before reading or changing code
+
+Read `references/lineage-v4.md` (relative to this skill). This is the shared
+anti-loop contract, not optional metadata.
+
+1. Require an exact `project_id` / `project_key`, `guide_artifact_id`, guide
+   content digest, producing `guide_run_id`, selected duplicate-free `case_ids`,
+   `attempt_id`, immutable `expected_head_set`, and `expected_graph_heads`. The
+   selected cases may be a nonempty subset of the guide's immutable case scope;
+   capture the resolver's `guide_case_ids` and `outstanding_case_ids` rather than
+   silently treating the subset as the whole guide. The guide path is a locator;
+   IDs and refs are authority.
+2. Run `python3 references/lineage-v4.py resolve --root . --request preflight.json`
+   with `flow: start-impl` and `mode: create` or `mode: resume`, then run the
+   shared `lint`. Continue only on `complete`.
+3. `ambiguous`, `stale`, `unavailable`, or `invalid` means **BLOCKED**. Do not
+   substitute a newer guide, use `HEAD`, or choose an attempt from a directory
+   listing. Reconcile the graph/head conflict or ask for the missing immutable
+   reference first.
+   If both read-only checks expose
+   `MISSING_REF:integration.integration_proof_run_id`, this is not a missing
+   continuation reference. Before reading the supplied guide, source report,
+   code, or tests, do not append/edit an event or reconstruct a proof. Run the
+   read-only `legacy-bootstrap-preflight` from `references/lineage-v4.md`
+   against a current verified snapshot. Its recognized
+   `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is intentionally still BLOCKED:
+   only a separately confirmed archive → fresh-root cutover may follow, and
+   this `/start-impl` invocation never continues the old guide or attempt.
+4. Append `attempt_started` for `mode: create`, or record a resume/progress event
+   for `mode: resume`. The attempt binds one explicit hypothesis/RCA and one
+   exact code head to one or more cases. Its `base_ref_set`, `head_ref_set`, and
+   `expected_head_set` must all be the resolver-approved current head. A retry
+   after a failed, flaky, environmental, or inconclusive result needs a changed
+   hypothesis or RCA even when it narrows the case scope or starts from a newer
+   code head; a blind repeat is invalid.
+5. Every `attempt_progressed` event repeats the attempt's exact `case_ids` and
+   includes `work_state`, registered `result_ref_set`, canonical
+   `evidence_state`, and immutable `evidence_digest`. Only `unverified` is
+   valid for `in_progress` / `implemented`; attempt progress cannot claim
+   `verified`.
+
+This skill may set only attempt work state (`implemented`, `blocked`, etc.). It
+must never set a case to `verified_resolved`, `accepted-risk`, `deferred`, or
+any release state.
+
 1. **Read the guide in FULL.** Understand every card, the execution plan, workstream dependencies, and the overall scope.
 2. **Read the source report** that the guide was generated from (code review, product review — path is in the guide metadata). You need the original context to understand WHY each finding exists, not just the card's summary.
 3. **Read CLAUDE.md.** Understand project conventions, patterns, testing expectations. All code must fit in.
@@ -39,6 +87,14 @@ Optional second argument — comma-separated card IDs to implement:
 5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
 6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
 7. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
+8. **Keep case scope exact.** A merged technical fix may address many cards only
+   when they are all listed in the attempt's `case_ids`. Do not create a second
+   attempt solely because the guide presents the same root cause twice.
+
+When a selected subset leaves guide cases outstanding, carry those exact IDs in
+the workstream handoff and implementation report. An implemented subset is
+useful progress, but is never a completed guide or an implicit resolution of
+the omitted cases.
 
 ## PARALLEL EXECUTION
 
@@ -134,6 +190,22 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
 2. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
 3. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
 4. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
+5. Before appending `integration_recorded`, create an immutable integration
+   `run_recorded` and an `integration_receipt` artifact at the exact result ref
+   set. The integration event must carry its matching
+   `integration_proof_run_id`, `integration_proof_artifact_id`, and
+   `integration_proof_digest`, all affected `case_ids`, and (for every attached
+   attempt) its exact implemented `result_ref_set` plus the latest
+   `progress_evidence_digest`. Then append the event with `operation: merge` or
+   `cherry_pick`, exact `expected_head_set`, `result_ref_set`, and affected
+   attempts/cases. If the expected head no longer matches, append no integration
+   event: record the competing heads and use `reconciliation_recorded` first.
+   Manual hotfix, rebase, revert, rollback, and override are also named events
+   with a reason; they must never disappear behind a rewritten branch.
+6. A lost competing head is never recreated. Use the explicit
+   `single_head_recovery` reconciliation mode only with the surviving parent
+   snapshot, unavailable-head provenance, and an immutable recovery proof; it
+   cannot alter refs or close cases.
 
 ### Worktree loss incident reporting
 
@@ -290,7 +362,7 @@ Progress: 5/7 done | Round 1: 5/5 | Round 2: 0/2
 ```
 
 Status symbols:
-- ✅ implemented, tests pass
+- ✅ implemented, tests pass — **not verified, merged, deployed, or live-verified unless a distinct V4 event proves that state**
 - 🔄 in progress
 - ⏳ waiting
 - ❌ failed
@@ -319,7 +391,9 @@ Update CLAUDE.md with what this implementation round produced. This is NOT optio
 - **Root causes found** — if multiple cards shared a root cause, document the problem and fix pattern in Project Intelligence > Gotchas (e.g., "No shared validation layer existed — created src/middleware/validate.ts. All endpoint validation goes through it.")
 - **Patterns extracted** — shared mechanisms (3+ occurrence rule) go in Key Conventions so future code uses them instead of reimplementing
 - **Known Issues & Tech Debt** — close the loop:
-  - **Remove** items that were fixed by implemented cards
+  - **Keep** items addressed by implemented cards active/unverified; remove an
+    item only after an exact V4 `impl-verify` event records
+    `verified_resolved`
   - **Add** 2-occurrence patterns not yet extracted (warnings) as low priority
   - **Add** failed cards (❌) as new issues if they represent real problems that need future attention
 
@@ -339,12 +413,45 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 5. Commit: `chore: bump version to {new version} [post-impl]`
 6. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
 
-### Implementation report
+### Implementation report and V4 postflight
 
-Save as `docs/impl-guides/{guide-name}-impl-report.md`:
+Before writing the report, collect the source-guide reference, actual change
+commit(s), commands and outcomes used for verification, and the explicit
+merge/push/deploy boundary. Do not infer a live result from a passing test or a
+commit. If a ref is not immutable yet, say `worktree/uncommitted` rather than
+inventing a SHA.
+
+Create a new immutable report artifact on every run:
+`docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`. Do not overwrite
+the prior report. Record an implementation `run_recorded` event, the report
+artifact's digest/ref set, each exact attempt, and all integration/reconciliation
+events before writing any summary.
+
+Then run the shared linter and resolver postflight. A passing linter proves graph
+integrity only; it does not make the attempt verified or released.
+
+```markdown
+# V4 lineage
+- **Project:** {project_id} / {project_key}
+- **Guide / attempt:** {guide_artifact_id} / {attempt_id}; attempt cases {case_ids}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
+- **Base / expected / result refs:** {exact ref sets}
+- **Graph frontier:** {event_id and digest}
+- **Work state:** {implemented | partial | blocked}; **integration state:** {candidate | merged | ...}
+- **Integration proof:** {integration_proof_run_id} / {integration_proof_artifact_id} at {integration_proof_digest}, or `none` with reason
+- **Evidence/release boundary:** unverified; {not merged / merged but not deployed / not deployed}; never infer live state.
+```
+
+Save the report body as:
 
 ```markdown
 # Implementation Report — {guide name}
+
+## Semantic retrieval
+- **Semantic summary:** {one dense sentence: what changed, why, strongest verification evidence, and the merge/push/deploy boundary}
+- **Delivery state:** {implemented | partial | blocked}. Do not call this report `verified`, `merged`, or `deployed` unless that distinct evidence is independently established; normally the fresh verification result belongs to `impl-verify`.
+- **Provenance:** guide `{path}@{ref or worktree}`; changes `{commit(s) or worktree}`; verification `{exact commands and outcomes}`.
+- **Live/deployment boundary:** {not merged / merged but not pushed / not deployed / live URL and proof}
+- **Retrieval terms:** {3–8 meaningful phrases: system, change/card, outcome, decision/boundary, evidence term; never filenames or generic tags}
 
 ## Summary
 - **Source guide:** {path}
@@ -389,6 +496,10 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 - Run `/redo-code-review` if this was a major implementation round
 ```
 
+The `## Semantic retrieval` block is not a second report: it is the compact
+index entry for the artifact itself. Keep every claim traceable to the Results
+table, command output, or exact ref below.
+
 ### Summary to user
 
 ```
@@ -398,10 +509,15 @@ Implementation complete: X/Y cards done
   Architectural changes: N shared mechanisms introduced
   Warnings: N patterns to watch
   Tests: N passing (+M new)
-  Report: docs/impl-guides/{name}-impl-report.md
-  Next: /impl-verify to check compliance
+  Report: docs/impl-guides/{name}-impl-report-{artifact_id}.md
+  Next: /impl-verify with the exact guide, attempt, cases, and verified ref to check compliance
 ```
 
 ## NEXT STEP
 
-Suggest to the user: `/impl-verify` in a **new session** to verify DoD compliance with fresh eyes. If the implementation was large, also suggest `/redo-code-review` after verification to measure progress against the original audit.
+Suggest `/impl-verify` in a **new session** with the exact guide artifact,
+attempt IDs, case IDs, verified candidate ref set, and graph frontier. It is the
+only skill that may turn an exact passing verification into
+`verified_resolved`. If the implementation was large, also suggest
+`/redo-code-review` after verification to measure progress against the original
+audit.

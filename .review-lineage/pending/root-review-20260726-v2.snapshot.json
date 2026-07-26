@@ -1,0 +1,615 @@
+{
+  "component": "toolkit",
+  "entries": [
+    {
+      "digest": "sha256:f284dc3a2fb251bf92c184f3a177c02d770079a316bbe165f0da8994c8d3c75a",
+      "mode": "regular",
+      "path": ".claude/settings.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:07d7b91b6febb13ff1f11bab8aff77ba6cc2b1431f77bb142518cd51f0d0b330",
+      "mode": "regular",
+      "path": ".gitignore",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0d22523ead124f3c4cfa5b2592f8ad5c243670f7c42b22be16746265dea60ed2",
+      "mode": "regular",
+      "path": "AGENTS.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:eb2faa28b4591f3351c5724ec97d924c0d8e548f41af56fbc03407add10c7a96",
+      "mode": "regular",
+      "path": "CHANGELOG.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:48ebb5e70cb21f71455328fd9d8f836966cba587bf38f182ec84f6b592863063",
+      "mode": "regular",
+      "path": "CLAUDE.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:396f26616374d4711a5b7e6c0f79eb00f905e26706f3184a597bb39633b6beca",
+      "mode": "regular",
+      "path": "README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7416c589f313b45477bd47decc990d48f9407f560a759633210bf359a61aa36b",
+      "mode": "regular",
+      "path": "brain-memory/SKILL.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f5a5fcc31a16b39c05fd382213c6c1cd936f544c67a5792ae83f5a347578d532",
+      "mode": "regular",
+      "path": "brain-memory/codex-setup/PROMPT.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a019437df8fc09bc4f4d8933e3b706fd828953a482b344f97c61a0cc630f1468",
+      "mode": "executable",
+      "path": "brain-memory/codex-setup/install.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5a541965358d1211a057ba8b8e494fe0bb3ed2eba472fcb193e5bc7118e7cf48",
+      "mode": "executable",
+      "path": "brain-memory/codex-setup/uninstall.sh",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "brain-memory/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:5aba2941fd21c4045d61aaa238d788f441583ab47cc7413ad09dbad3716798f5",
+      "mode": "regular",
+      "path": "brain-memory/setup/PROMPT-OTHER-MACHINE.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ab8305c6f31050cc266e2e94fba34f99aee88f5f42a99ef9769d1fc590871b16",
+      "mode": "regular",
+      "path": "brain-memory/setup/README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e0b9b6cd43523f2f616b39755ec97ab45792c4ed9d1f1b5341bd9aee3d115fb3",
+      "mode": "executable",
+      "path": "brain-memory/setup/doctor.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:42d4450f9f379b8229ff62bb0394db30e7e2b7d331f3f7a5a9144789554f1c49",
+      "mode": "regular",
+      "path": "brain-memory/setup/fixtures/retrieval-eval.example.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:018b655e2bd3bef231256abb0e44332c6f9c4d610ef565a2d81d4ca9cb3a7aa1",
+      "mode": "executable",
+      "path": "brain-memory/setup/retrieval-eval.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:75827472b2a614ef8272e426bed87e3a98203ae0792d87b35022f189f0cfe012",
+      "mode": "executable",
+      "path": "brain-memory/setup/setup.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:30fce44812005fab52598e1257b6a43d3f7cd28ad6dc118346b9d9252f0eb83e",
+      "mode": "executable",
+      "path": "brain-memory/setup/templates/claude-session-start.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:de6d379d735fd287623f2af2944b19b9b20cc54872a125281a96e899d494b1e5",
+      "mode": "executable",
+      "path": "brain-memory/setup/templates/codex-session-start.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f184bede9254ea52f26d15562400f132c6474e64c0ee998bc850f3221180a322",
+      "mode": "executable",
+      "path": "brain-memory/setup/uninstall.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e2f24967f0cf61dd5607bb714f3c277c6321cd5ec257498195831a10cba1fe2a",
+      "mode": "regular",
+      "path": "conversion-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "conversion-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:0ee116a37218e24842860ac7381bd1198f588ca99baeaf65ef8e52cac34bc010",
+      "mode": "regular",
+      "path": "extended-code-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "extended-code-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:16d203f0337ff9a08f1647841a1fe4b38fe247d575b3e70a0b34d4a9bbe0aad1",
+      "mode": "regular",
+      "path": "impl-guide/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "impl-guide/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:9057aa10be426a91272de3f363658500288469de618e08a84aee69d632387fe3",
+      "mode": "regular",
+      "path": "impl-verify/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "impl-verify/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:99f7a2ad46df14640768806f94912077f003c157455c36ec4b1e550ed235eb3b",
+      "mode": "executable",
+      "path": "install.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7842aeafb257750de6c26f0aede96f1a252cc38d9287d642fc5cc75de8c9542b",
+      "mode": "regular",
+      "path": "kickstart/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "kickstart/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:a74d2334b3442b4ae9c92254a8ef48b7186d493791715b36bfe39c35265dc268",
+      "mode": "regular",
+      "path": "latest-changes-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "latest-changes-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:ef4934db5068afdd0a7f20e41f9d76982eb79564149c6aacd6fe29c8069b3c34",
+      "mode": "regular",
+      "path": "learn-project/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "learn-project/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:a71b7409f4562922f6aa58606b8153a65bc2913f6d7b8b78a47b99ca308fbde2",
+      "mode": "regular",
+      "path": "lineage/__init__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3d2438ae92f4746e9ffaa1f837b1fe803f6281091d1f31f8c95643716f257d9a",
+      "mode": "regular",
+      "path": "lineage/__main__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:aab6de2461c5d627446d9f046ebca572e6d7d11de64792bcbfe742ed43abe5fd",
+      "mode": "regular",
+      "path": "lineage/cli.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5079304ddfedee2672d837a7afd5c869b3121581613bf58a3ddb196286bf7e8c",
+      "mode": "regular",
+      "path": "lineage/ingress.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:480ff3dd13cc688943275f88a9e851fe310ef84f9f6f13d9561b5d44eee0ee1d",
+      "mode": "regular",
+      "path": "lineage/linter.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:85a1d531ed5cc10113f7cd5f73ee8309f5eed7504e37e9263e1507c2d0e535df",
+      "mode": "regular",
+      "path": "lineage/model.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:64a6e3e6b15228d8b4a272b3bab7fecee21e2534aea0eedf0b155c451f5a2b23",
+      "mode": "regular",
+      "path": "lineage/resolver.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b94b1e555881eba78017b8f450c3ad3470c43e27b5c9f5b8b4234cf34df5661e",
+      "mode": "regular",
+      "path": "lineage/snapshot.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f46f93593d2006bf6f3e3c9dfcaac7df18eb312cc687da0b3b3719990491fbf8",
+      "mode": "regular",
+      "path": "merge-reviews/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "merge-reviews/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:d3784f1c847d2bc7f367f87e4d983b5845670ad26611f3b405967a1d2b76262d",
+      "mode": "regular",
+      "path": "product-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "product-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:994d8f571ca3da28bdf39622bed1c07fe8e42ef5246c050e7831ef8f4227859e",
+      "mode": "regular",
+      "path": "redo-code-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "redo-code-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:5964a8c82d51c9a142227aa748dd4c6780acc55a6f0de848dfde843d9c776fc4",
+      "mode": "regular",
+      "path": "references/baseline-allowlist.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c82faaa84e8b9990ec72eeda7b484b6842f1736b39d19cd84d5ad036a3bbe7e6",
+      "mode": "regular",
+      "path": "references/claude-md-template.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:996a7277c4b776b3f465f092965d19c18fc7751303f1d9fb85c422ad6bab98ce",
+      "mode": "regular",
+      "path": "references/goal-loop.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:675adff9807f77cd02c004199a4857dbf93bf159b9f6d53dc9a0f08b58d94c87",
+      "mode": "regular",
+      "path": "references/lineage-v4.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9103d9f33d7932a95cd99772db9c773098767d4991aaff159ce37d48ba432885",
+      "mode": "regular",
+      "path": "references/lineage-v4.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cf3ee66b9192224c905f895e294690d4b17b9abfd755bcd7ad19a73bf8f4c26a",
+      "mode": "regular",
+      "path": "references/memory-schema.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:046ccfc7019af50c822398cc446327711886315d0682be875feebeed84e05a3c",
+      "mode": "regular",
+      "path": "references/post-report-apply.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:29e7b57494088bb8efcee3020aa55308cb9f04f83fcf06b79174890b6a04f397",
+      "mode": "regular",
+      "path": "references/quality-feedback-loop.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5a4b4f6fd324a9206792d0e33d9fe3b059d36853e250ed349d0beea128f97906",
+      "mode": "regular",
+      "path": "references/review-areas.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e8e96601fc5ef569373bf69d01b82e6e775af30930b103e978a65122b44fd324",
+      "mode": "regular",
+      "path": "references/suggested-updates-template.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8bd9e7df81d90681a224aa931217ef4e8c8bef26076cb1868516fe38fea698bd",
+      "mode": "regular",
+      "path": "session-wrap-up/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "session-wrap-up/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:29ddc213dd87b2293839e06d5d6289d8c8dbcc30f6273deb248cd1e57d51ad91",
+      "mode": "regular",
+      "path": "start-impl/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "start-impl/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:1e19dd89dcf8a87f46175f204d5fc00bb4fd7ee3677f74bfc493a658ace4a30e",
+      "mode": "regular",
+      "path": "tests/__init__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2158a27cb619e7508fb39173851b54844c401c299d2dcbcbb6a721c7a166ad2b",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4e513c9755ebe2d8ccf1b5e341f63ded8c221d212bc8c3f297ff371c7afb2ba5",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/case-outcomes.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d151a8464f7008fb2bc9d7afcb90d738a45d6e6a88e8b676ec7c8151a338d4ba",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/case-relations.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f55062668f9ad404e80b61e0f91687f1887af6f3293e1ef396bd74d1a3938dbc",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/flaky-retry.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b525936c7717001493496a27ecfa207002e27a98abf1bda4160add575e5e6284",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/graph-cycle.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ab2b8cfc589687254d701bc79493fbee47bad28907322110daebd30fd9c031b4",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/latest-selector.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e28596f17c5e39a0ad6a7bb33e8be1f78cd2dcaaff95f7c69041c098b26a8fd0",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/legacy-root.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0f31a24f07c612ca814f65f0cd80cfe92d0534f5d76ce14b5123e3cb0b0657df",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/manual-events.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a92d93a7b7d046bc88b2fb4d709aa8f4cb635efd80b1783067d21abb6486fdd2",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/many-findings-one-verify.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2a50ded2ff30324cd1b51830ad5d8bac0054e08b819576e6c3e22fb7968069a0",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/missing-ref.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:22c0404016cb8a857bf1d1292b2121f72210b60eccb7a3655fb5ada69d441c20",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/multirepo.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:34811ea8dbd0ee593a47d91c361c53260c27a4aadda7e33bf76b9f43c0a6e100",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/nonconclusive-verifies.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cc76ff4aa0ab3dfcb3a10fb973e3b6285f620db51833ca6e132d09ca4eecbbd6",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/one-fix-many-findings.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4be6ee76ec81d413e9127931b5efc52f2d0660e139de5a8b1ac6c3fd25a91bdf",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/parallel-heads.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:25641b38208f3384bbc5e34851ad348565904e0bde53afc63b256d5ec4a7b4eb",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/recurrence-v1-fix-v2-fix-v3.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4e677d490cdb876182bae6dc31642c2028333c99f74eff23a14f7b39061af904",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/revert-after-verify.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a230657b101914c37f8ec953fb482994a8f0c5585546e53f00dcae0b98b77045",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/state-separation.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ada3374ba12c87840621c33250e310e488ef761f41762953bb2c61476d6dd24b",
+      "mode": "regular",
+      "path": "tests/lineage_test_support.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:62c5ce7ff300f5f9d0c72933832f24b86e634a770f3eb52b773bee5cb2909c7e",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_attempt_verify_reconcile.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b8af4515da05033f28afa69dda6d41b28742d21a299f3e87f30aeae06ac26f1b",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_bootstrap.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e4186f3528db0f9e528df590463dc5458eb6c6f404868e11f7c14f1bb94e37ca",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_code_product_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0c8effef1e3b6629ff34653669b0212906e6ee9613e8ca744f41f0026339c7b8",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_conversion_ux_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b2a72c00d829058fed88b199214d4a7a7955308e03fc4b1b6e2219672baec5b5",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_e2e.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a39d01952efafb1ea0ad5678cda42bd5824ede2778d692bde2a011b0fb09cb93",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_hardening.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:40966096a0fe97725409018cb2df26bc1606de190c9a09e3ca7db05c9e604be7",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_merge.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2b502151f9c82d891c127305b63a4516b042b44f3a49e7d05dd67b42ff2f6890",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_review_ingress.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:dd4c7e0344567e9235ac4ad82152c4327a58b1de56300a10f28f5c6aa2f178d2",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_scenarios.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:dd597c7239ca2acae3c83e412c868e78c12b60e74a47d8df694274e855742d8d",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_validation.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ba53f74d2fa8e870b74aec1b046a45a763d5206fb1a84f0aa83f19577696e910",
+      "mode": "executable",
+      "path": "uninstall.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7505ef38da9ecb7b6a0ee5bb08738551cbd908264ced2828cb20f35fce8d2572",
+      "mode": "regular",
+      "path": "ux-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "ux-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:530b4d397c96a38239631095f8109e0753e2bd7d8e2705a867586b4351365050",
+      "mode": "regular",
+      "path": "vault-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "vault-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:74ee4d121463989183f9a9b848577eb2434f3f5d095de2a4b197bf29ffa2399b",
+      "mode": "regular",
+      "path": "version.txt",
+      "type": "file"
+    }
+  ],
+  "exclusions": [
+    ".git",
+    ".review-lineage",
+    "docs/audits",
+    "docs/impl-guides"
+  ],
+  "ref_set": [
+    {
+      "component": "toolkit",
+      "content_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+      "head": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5",
+      "repo_id": "repo_claude_skills",
+      "tree": "tree:sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+    }
+  ],
+  "ref_set_digest": "sha256:007fbb1d930c5c18e395a1638d8c43d7f1604e18a304da48b8c9fb3c94b36752",
+  "repository": {
+    "repo_id": "repo_claude_skills",
+    "repo_key": "github.com/mkoslacz/claude-skills"
+  },
+  "schema": "review-lineage/v4-snapshot",
+  "snapshot_digest": "sha256:8a1d389e8339ea8bffcf1e3420bec6bb0195874f93774703dafd580451ab09d5"
+}

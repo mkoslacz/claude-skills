@@ -1,0 +1,6 @@
+{
+  "scenario": "legacy-root",
+  "event_trace": ["legacy-case-opened"],
+  "case_id": "case-legacy-auth",
+  "expected": {"history_incomplete": true, "lint_status": "complete", "warning": "HISTORY_INCOMPLETE"}
+}

@@ -8,7 +8,8 @@ description: >
   Invoke when the user says: "impl verify", "check implementation", "verify",
   "is everything implemented", "verify the plan", "check implementation",
   "is the plan done", "implementation audit", "implementation check".
-  Argument: path to impl-guide OR automatic detection of the latest one.
+  Argument: an explicitly selected impl-guide path; a V4 continuation never
+  auto-detects `latest`.
 ---
 
 # Implementation Verification
@@ -25,23 +26,76 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 
 This skill accepts an optional argument — the path to the impl-guide:
 - `docs/impl-guides/code-review-report-v3-impl-guide.md`
-- If no argument — find the latest `*-impl-guide.md` file in `docs/impl-guides/`
+- A V4 continuation requires the exact guide artifact ID/digest, attempt ID(s),
+  case IDs, verified ref set, and graph frontier. A directory listing may expose
+  candidates for a graphless legacy root but may never select the authoritative
+  guide or attempt.
 - If no guide exists at all — inform the user and suggest `/impl-guide`
 
-Additionally, automatically load related source reports:
-- If the guide was created from a code review — load the latest `docs/audits/code-review-report-v*.md`
-- If the guide was created from a product review — load the latest `docs/audits/product-review-report-v*.md`
-- If both exist — load both
+Additionally, load only the exact source artifacts recorded by the guide and
+its planning run. A graphless legacy root may show candidates to obtain an
+explicit path, but it must never auto-load the newest matching audit.
 
 ## PROCEDURE
 
 ### Step 1: Gather materials
+
+#### V4 preflight — the only closure gate
+
+Read `references/lineage-v4.md` (relative to this skill), then prepare one
+explicit resolver request with:
+
+- `flow: impl-verify`, `project_id`, `project_key`, and `expected_graph_heads`;
+- exact `guide_artifact_id` / digest / producing `guide_run_id`, `attempt_ids`, and covered `case_ids` (which may be a subset of the guide);
+- one exact `verified_ref_set` for every affected repo/component;
+- a new immutable `verification_run_id` and `verify_artifact_id`, with
+  `verification_phase: prepare`.
+
+Run `python3 references/lineage-v4.py resolve --root . --request preflight.json`
+and `... lint --root .`. Only `complete` authorizes verification. If the result
+is `ambiguous`, `stale`, `unavailable`, or `invalid`, print a BLOCKED report with
+the exact reason. Do not inspect a newer-looking guide, use a symbolic branch,
+or infer an attempt from an implementation report.
+
+If both read-only checks expose
+`MISSING_REF:integration.integration_proof_run_id`, this is not repairable
+continuity. Before reading the guide, source report, code, or tests, do not
+create verification events/reports, invoke `impl-verify-record`, reconstruct a
+proof, or set `verified_resolved`. Run the read-only
+`legacy-bootstrap-preflight` from `references/lineage-v4.md` against a current
+verified snapshot. A recognized `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is
+intentionally still BLOCKED: only a separately confirmed archive → fresh-root
+cutover may follow, and the old guide/attempt can neither resume nor be
+verified. The successor begins with a fresh root review and a new guide.
+
+This skill is the **only** V4 writer allowed to emit `verified_resolved`, and
+only after its own evidence passes on that exact guide + attempt + integrated
+ref set. A local test, implementation report, merge, deployment, or live URL
+cannot substitute for that transition.
 
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
+6. Record provenance for the final report: the source guide/ref, implementation report/ref when present, exact verification commands and outcomes, and the live/deployment boundary. A verification result must never be presented as a deployment proof.
+7. Create a `run_recorded` verification event and a new immutable verification
+   artifact whose run is exactly `verification_run_id`; do not overwrite a prior
+   `*-verify-report.md`.
+8. Append one exact `observation_recorded` per covered case for that same
+   verification artifact/run/ref, then append `verification_recorded` only via
+   `python3 references/lineage-v4.py impl-verify-record --root . --event
+   verification-event.json --expect <exact-frontier>`. The generic `append`
+   command refuses closure events and this dedicated writer stamps the
+   `impl-verify` producer. The closure payload must repeat
+   `verification_run_id` and its verification artifact digest. Then run `lint`
+   and a `verification_phase: recorded` resolver request on the final graph
+   frontier. Save or display the result only if both are `complete`.
+
+A verification run can cover a selected subset, but its report must list the
+resolver's `outstanding_case_ids`. `outcome: partial` is required whenever the
+same closure resolves some covered cases and leaves others unresolved; it never
+turns omitted guide cases into a success.
 
 ### Step 2: Per-card verification
 
@@ -75,6 +129,10 @@ For each point in the Definition of Done:
 - Is the request/response format consistent with the contract
 - Is input validation in place
 - Are error responses consistent with the rest of the API
+
+For every case, append an `observation_recorded` event linked to this exact
+verification artifact/run/ref set. A verify run may observe many cases; keep
+those separate observations even when one attempt fixed them together.
 
 ### Step 3: Holistic consistency audit
 
@@ -127,10 +185,27 @@ Quick check of new code specifically:
 
 ## REPORT FORMAT
 
-Save as `docs/impl-guides/{guide-name}-verify-report.md` and display in chat.
+Save as `docs/impl-guides/{guide-name}-verify-report-{artifact_id}.md` and
+display in chat. This creates a new immutable revision, not an overwrite.
 
 ```markdown
 # Implementation Verification Report
+
+## V4 lineage
+- **Project:** `{project_id}` / `{project_key}`
+- **Guide / attempts / cases:** `{guide_artifact_id}` / `{attempt_ids}` / `{case_ids}`; guide scope `{guide_case_ids}`; outstanding `{outstanding_case_ids}`
+- **Verification run / artifact:** `{verification_run_id}` / `{verify_artifact_id}` at `{verify_artifact_digest}`
+- **Verified ref set:** `{repo/component → head/tree/content digest}`
+- **Graph frontier:** `{event_id}` before and after the verify events
+- **Authority:** only this report's passed `verification_recorded` event may set
+  listed cases to `verified_resolved`; it is not merge, deploy, or live proof.
+
+## Semantic retrieval
+- **Semantic summary:** {one dense sentence: what was verified, why, strongest evidence, and the live/deployment boundary}
+- **Delivery state:** {verified | partial | blocked}. `verified` means this report's checks passed; it does not mean merged, pushed, or deployed.
+- **Provenance:** guide `{path}@{ref or worktree}`; implementation report `{path}@{ref or worktree}`; verification `{exact commands and outcomes}`.
+- **Live/deployment boundary:** {not checked / no deployment made / live URL and independent proof}
+- **Retrieval terms:** {3–8 meaningful phrases: system, cards, verification outcome, decision/boundary, evidence term; never filenames or generic tags}
 
 ## Verification moment
 - **Date:** YYYY-MM-DD HH:MM:SS
@@ -237,8 +312,25 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 - ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
 - ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
 
+## V4 case outcomes
+
+| Case | Observation | Evidence state | Case outcome | Reason / exact proof |
+|------|-------------|----------------|--------------|----------------------|
+| {case_id} | open / persists / regressed / not_observed | unverified / verified / failed / flaky / environmental / inconclusive | verified_resolved / open / regressed | {artifact/run/ref/command} |
+
+Emit `verification_recorded` only after all case observations are present. Its
+aggregate outcome is `passed` only when every covered case is `resolved`,
+`partial` when resolved and unresolved results are mixed, `failed` when all are
+unresolved, and the matching transient outcome only when every result has that
+same transient state. A `partial` event resolves only the cases explicitly
+marked `resolved`; `unresolved` maps to canonical case evidence `failed`, while
+`flaky`, `environmental`, and `inconclusive` leave their cases open. A legacy
+case with `history_incomplete` also needs explicit `legacy_reconciled: true`
+before closure. Record a revert separately; never erase this verification
+evidence.
+
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: ✅ cards addressing Known Issue → RESOLVED, ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only a V4 `verified_resolved` case with this exact verification evidence → RESOLVED; ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
 
 ### Pattern Clarifications
 [For each pattern violation — where CLAUDE.md was ambiguous enough to cause misimplementation:]
@@ -258,14 +350,19 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 ## Next step
 
 To generate a fix plan from these findings, run:
-`/impl-guide docs/impl-guides/{name}-verify-report.md`
+`/impl-guide docs/impl-guides/{name}-verify-report-{artifact_id}.md` with this
+exact verification artifact, active case IDs, and graph frontier.
 ```
+
+The `## Semantic retrieval` block makes the verification artifact directly
+findable in a semantic corpus. It is not permission to infer a release state
+from tests, a commit, or a green dashboard.
 
 ---
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: ✅ cards → RESOLVED and remove, ❌ cards and regressions → ADD. Also apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: only an exact V4 `verified_resolved` case → RESOLVED and remove; ❌ cards and regressions → ADD. Also apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
 
 ---
 
@@ -277,10 +374,17 @@ To generate a fix plan from these findings, run:
 - **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
 - **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
 - **The verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
+- **No implicit continuity.** Do not call a finding new or resolved solely from
+  wording, version number, directory order, semantic search, or a missing line
+  in a report; use case IDs and immutable observations.
 
 ## NEXT STEP
 
 Suggest based on the completion score:
-- **100% complete, no findings:** `/redo-code-review` in a **new session** to confirm overall improvement, then `/session-wrap-up` to close the iteration.
-- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report.md` in a **new session** to generate fix cards from the findings, then `/start-impl` to execute them.
+- **100% complete, no findings:** `/redo-code-review` in a **new session** with
+  this exact verification artifact / case scope to independently measure overall
+  improvement, then `/session-wrap-up` to record a compact receipt.
+- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report-{artifact_id}.md`
+  in a **new session** with its exact artifact/run/ref/case references to
+  generate a new immutable fix plan, then `/start-impl` on that exact guide.
 - **Requires significant work:** same as above, but flag to the user that another full iteration is needed.

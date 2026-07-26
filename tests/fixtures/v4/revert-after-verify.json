@@ -1,0 +1,6 @@
+{
+  "scenario": "revert-after-verify",
+  "event_trace": ["implemented", "merged", "verified-resolved", "revert"],
+  "case_id": "case-csp-header",
+  "expected": {"outcome": "reverted", "evidence_state": "verified", "integration_state": "reverted"}
+}

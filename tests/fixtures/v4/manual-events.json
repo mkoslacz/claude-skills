@@ -1,0 +1,6 @@
+{
+  "scenario": "manual-events",
+  "event_trace": ["manual-hotfix", "cherry-pick", "rebase", "override", "revert", "rollback"],
+  "case_id": "case-manual-path",
+  "expected": {"operations": 6, "outcome": "reverted", "integration_state": "rolled-back"}
+}

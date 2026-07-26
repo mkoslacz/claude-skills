@@ -1,0 +1,5 @@
+{
+  "scenario": "case-relations",
+  "event_trace": ["split", "merge", "duplicate"],
+  "expected": {"split": "split", "merge": "merged", "duplicate": "duplicate"}
+}

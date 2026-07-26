@@ -24,6 +24,7 @@ The skills themselves are Markdown. The optional `brain-memory/setup/` bootstrap
   SKILL.md
   references -> ../references
 references/                         # shared review, memory and quality material
+lineage/                            # dependency-free V4 resolver + append-only graph implementation
 docs/audits/                        # versioned review reports
 docs/impl-guides/                   # implementation and verification reports
 brain-memory/setup/                 # portable shared-memory bootstrap
@@ -53,7 +54,9 @@ Every skill has `SKILL.md` and a `references -> ../references` symlink. Keep sha
 
 - Resolve the vault path only from `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json` (`vault_root`). Never copy a path from another machine.
 - At relevant session start, read `<vault_root>/AI/__manifest.md`, then the working agreement and owner profile. Search `AI/Sessions/` before starting from zero.
-- Write a new append-only `AI/Sessions/YYYY-MM-DD-HHMM-codex-<slug>.md` only for durable results: decisions, artifacts, non-obvious facts, useful failures, or user preferences. First distil and route every durable item to its canonical source, then record that routing in the note.
+- Write a new append-only `AI/Sessions/YYYY-MM-DD-HHMM-codex-<slug>.md` only for durable results: decisions, artifacts whose context is not recoverable from the artifact itself, non-obvious facts, useful failures, or user preferences. First distil and route every durable item to its canonical source, then record its routing, delivery state and evidence in the note.
+- Codex and Claude Code write that qualifying V3 receipt directly to the configured local vault. OpenClaw, `openclaw_memory`, admission slots, and bot-host availability are never prerequisites; `Bot/Inbox` is not a receipt fallback.
+- Do not mirror OpenClaw worker streams or final reports into `AI/`. The canonical MCP may expose only final `docs/impl-guides` and `docs/audits` through returned opaque `artifact://docs/...` handles; call `read_memory_source` with that handle, never a workspace path. The builtin index's raw stream is gateway-filtered; use verified QMD only if strict index-level exclusion is required.
 - Do not write to `Drafts/`, `Quicknotes/` or `Dashboards/`. `Bot/Inbox/` is the deliberate path to dispatch OpenClaw.
 - Local vault access and MCP connectivity are separate. When MCP is unavailable, report `host-key-unverified` or `network-unverified` and continue with the local vault.
 
@@ -76,16 +79,18 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 - Keep skill instructions in English; the user-facing second-machine prompt is Polish.
 - Read existing skills and shared references before adding a skill.
 - New skills require YAML frontmatter, a precise procedure, an output format, a `references` symlink, README/CLAUDE updates, a version bump and changelog entry when appropriate.
-- Review reports live in `docs/audits/`; implementation artifacts live in `docs/impl-guides/`; names use versioned `v{N}` suffixes.
+- Review reports live in `docs/audits/`; implementation artifacts live in `docs/impl-guides/`; reruns use a new immutable artifact ID/digest rather than overwriting a prior report.
+- Continued review → plan → implementation → verification flows use `references/lineage-v4.md` and the shared local resolver/linter. The repo-local event graph is authority; semantic search, `latest`, a branch name, and an `artifact://docs/...` retrieval handle are not.
 - `CLAUDE.md` and `AGENTS.md` hold portable project knowledge. Personal user preferences belong in operational memory, not repository documentation.
 - Run `./install.sh` after changing a skill. Do not replace external symlinks or unrelated configuration.
 
 ## Current state
 
-- Version: `1.9.0`.
+- Version: `1.12.1`.
 - 15 skills; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas.
-- Eight shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`.
-- `brain-memory` was added in `fc99660`: it includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a conscious distil→route→record session contract with an opt-in read-only quality check.
+- Nine shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`, `lineage-v4`.
+- `brain-memory` includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a V3 conscious distil→route→prove→record contract. It keeps compact semantic summaries, delivery state and role-labelled provenance separate, validates only new records after a cutover, and can exercise real MCP retrieval from a local fixture without polluting the vault index.
+- V4 adds a dependency-free, repo-local append-only case graph with immutable artifact/run/case/observation/attempt relations, explicit presentation-only merged-review projections, CAS/reconciliation, separate work/evidence/integration/release/case states, and offline fixtures. Merge inputs are explicit receipts, never `latest`; only impl-verify can set `verified_resolved`; the vault keeps only a V3 pointer receipt. A recognized pre-hardening ledger is archived byte-for-byte through an explicit fresh-root cutover; it is never repaired with synthetic proof/events or continued through its old guide/attempt.
 - Known limitation: a new Codex hook waits for manual trust. MCP health depends on DNS/Tailscale/SSH and is deliberately not inferred from a local vault being present.
 
 ## Critical project intelligence

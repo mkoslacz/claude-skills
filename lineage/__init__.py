@@ -1,0 +1,61 @@
+"""Repository-local, append-only review-lineage V4 primitives."""
+
+from .model import (
+    GENESIS,
+    Graph,
+    GraphError,
+    LedgerError,
+    StaleGraphHead,
+    append_event,
+    append_verification_event,
+    load_graph,
+    recover_initialization,
+    register_finalized_artifact,
+    verify_finalized_artifact,
+)
+from .resolver import resolve
+from .snapshot import SnapshotError, create_snapshot, verify_snapshot
+from .ingress import (
+    ingest_merged_review,
+    ingest_review,
+    merge_review_preflight,
+    review_case_fingerprint,
+    root_review_preflight,
+)
+from .legacy_bootstrap import (
+    LEGACY_PROFILE,
+    bootstrap_legacy_ledger,
+    inspect_legacy_ledger,
+    legacy_bootstrap_preflight,
+    recover_legacy_bootstrap,
+    verify_legacy_archive,
+)
+
+__all__ = [
+    "GENESIS",
+    "Graph",
+    "GraphError",
+    "LedgerError",
+    "StaleGraphHead",
+    "append_event",
+    "append_verification_event",
+    "load_graph",
+    "recover_initialization",
+    "register_finalized_artifact",
+    "verify_finalized_artifact",
+    "resolve",
+    "SnapshotError",
+    "create_snapshot",
+    "verify_snapshot",
+    "ingest_review",
+    "ingest_merged_review",
+    "merge_review_preflight",
+    "review_case_fingerprint",
+    "root_review_preflight",
+    "LEGACY_PROFILE",
+    "bootstrap_legacy_ledger",
+    "inspect_legacy_ledger",
+    "legacy_bootstrap_preflight",
+    "recover_legacy_bootstrap",
+    "verify_legacy_archive",
+]

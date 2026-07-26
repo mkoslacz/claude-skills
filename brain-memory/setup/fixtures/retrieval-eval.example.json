@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "client": "codex",
+  "mcp_name": "openclaw_memory",
+  "max_results": 20,
+  "cases": [
+    {
+      "id": "impl-memory-audit-history",
+      "kind": "history",
+      "status": "required",
+      "queries": [
+        "audyt semantycznej pamięci implementation guide reportów OpenClaw"
+      ],
+      "acceptable_paths": [
+        "AI/Sessions/2026-07-24-1550-codex-audyt-semantycznej-pamieci-impl.md"
+      ],
+      "anchors_all": [
+        "## Co ustalono",
+        "## Lekcje wielokrotnego użycia"
+      ],
+      "min_query_passes": 1,
+      "forbidden_terms": []
+    },
+    {
+      "id": "canonical-main-learning",
+      "kind": "learning",
+      "status": "required",
+      "queries": [
+        "executor main canonical index MCP lesson OpenClaw memory"
+      ],
+      "acceptable_paths": [
+        "AI/Sessions/2026-07-24-1637-codex-konfiguracja-mcp-openclaw-memory.md"
+      ],
+      "anchors_all": [
+        "## Lekcje wielokrotnego użycia",
+        "OPENCLAW_MCP_CANONICAL_AGENT=main"
+      ],
+      "min_query_passes": 1,
+      "forbidden_terms": [
+        "StrictHostKeyChecking=accept-new"
+      ]
+    },
+    {
+      "id": "decision-why-intelligence-graph",
+      "kind": "decision_why",
+      "status": "required",
+      "queries": [
+        "intelligence graph before Business Pulse decision SourceEvent denominator guide"
+      ],
+      "acceptable_paths": [
+        "AI/Sessions/2026-07-24-1515-codex-revised-intelligence-graph-impl-guide.md"
+      ],
+      "anchors_all": [
+        "## Decyzje",
+        "DEC-2026-07-24-intelligence-graph-before-pulse",
+        "Dlaczego / dowód"
+      ],
+      "min_query_passes": 1,
+      "forbidden_terms": []
+    },
+    {
+      "id": "scoped-rebuild-report-direct",
+      "kind": "decision_why",
+      "status": "required",
+      "queries": [
+        "Why does the scoped rebuild require a fresh green receipt and separate owner approval?"
+      ],
+      "acceptable_paths": [
+        "docs/impl-guides/vault-review-report-v10-impl-guide-impl-report.md"
+      ],
+      "anchors_all": [
+        "## Important contract changes",
+        "## Remaining operator prerequisites and residual risk"
+      ],
+      "min_query_passes": 1,
+      "forbidden_terms": []
+    }
+  ]
+}

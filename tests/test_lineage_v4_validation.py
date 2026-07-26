@@ -1,0 +1,358 @@
+"""Invariant, resolver, concurrency, and negative-path tests for V4."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import unittest
+
+from lineage import GraphError, StaleGraphHead
+from lineage.cli import main as cli_main
+from lineage.linter import lint
+from lineage.model import append_event
+from lineage.resolver import resolve
+
+from tests.lineage_test_support import LedgerHarness, digest, fixture, git_ref, ref_set
+
+
+class LineageV4ValidationTests(unittest.TestCase):
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def test_parallel_worktree_heads_are_ambiguous_until_explicit_reconciliation(self) -> None:
+        vector = fixture("parallel-heads.json")
+        h = self.harness()
+        refs = h.base_refs
+
+        stale_frontier = h.heads
+        h.open_case("case-cas-probe")
+        with self.assertRaises(StaleGraphHead):
+            append_event(
+                h.root,
+                h.raw_event(
+                    "evt-cas-stale-write",
+                    "case_opened",
+                    {
+                        "case_id": "case-cas-stale",
+                        "fingerprint": digest("case-cas-stale"),
+                        "title": "must not be appended",
+                        "history_incomplete": False,
+                    },
+                ),
+                stale_frontier,
+            )
+
+        h.open_case("case-parallel")
+        guide = h.guide("guide-parallel", refs, case_ids=["case-parallel"])
+        common_parent = h.heads
+        attempt_payload = lambda attempt_id, hypothesis: {
+            "attempt_id": attempt_id,
+            "guide_artifact_id": guide,
+            "case_ids": ["case-parallel"],
+            "hypothesis_id": hypothesis,
+            "hypothesis_digest": digest(hypothesis),
+            "root_cause_digest": digest("root-cause-parallel"),
+            "base_ref_set": refs,
+            "head_ref_set": refs,
+            "expected_head_set": refs,
+        }
+        branch_a = h.unchecked(
+            "evt-parallel-attempt-a",
+            "attempt_started",
+            attempt_payload("attempt-parallel-a", "hypothesis-a"),
+            parents=common_parent,
+            scope=h.scope(refs),
+        )
+        branch_b = h.unchecked(
+            "evt-parallel-attempt-b",
+            "attempt_started",
+            attempt_payload("attempt-parallel-b", "hypothesis-b"),
+            parents=common_parent,
+            scope=h.scope(refs),
+        )
+        before = lint(h.root)
+        expected = vector["expected"]
+        self.assertEqual(expected["before_reconciliation"], before["status"])
+        self.assertTrue(expected["stale_cas"])
+        gate = resolve(
+            h.root,
+            h.request(
+                "start-impl",
+                ["case-parallel"],
+                guide_artifact_id=guide,
+                attempt_id="attempt-new-on-parallel-frontier",
+                mode="create",
+                expected_head_set=refs,
+            ),
+        )
+        self.assertEqual("ambiguous", gate["status"])
+        self.assertIn("PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION", gate["reasons"])
+
+        h.append(
+            "evt-reconcile-parallel",
+            "reconciliation_recorded",
+            {
+                "parallel_head_sets": [refs, refs],
+                "result_ref_set": refs,
+                "reason": "explicit owner-approved reconciliation of independent worktrees",
+            },
+            expected_heads=[branch_a["event_id"], branch_b["event_id"]],
+            scope=h.scope(refs),
+        )
+        after = lint(h.root)
+        self.assertEqual(expected["after_reconciliation"], after["status"])
+
+    def test_resolver_returns_complete_stale_unavailable_and_rejects_latest(self) -> None:
+        vector = fixture("latest-selector.json")
+        h = self.harness()
+        case_id = "case-resolver"
+        refs_a = h.base_refs
+        refs_b = ref_set(h.primary_repo_id, h.primary_component, "resolver-new-head")
+        h.open_case(case_id)
+        _, review = h.observe("resolver-review", case_id, refs_a, "open")
+        complete_request = h.request(
+            "impl-guide",
+            [case_id],
+            source_artifact_id=review,
+            source_ref_set=refs_a,
+        )
+        self.assertEqual("complete", resolve(h.root, complete_request)["status"])
+
+        h.integrate(
+            "resolver-manual-hotfix",
+            operation="manual_hotfix",
+            expected_refs=refs_a,
+            result_refs=refs_b,
+            case_ids=[case_id],
+            reason="test the code-head staleness gate",
+        )
+        self.assertEqual("stale", resolve(h.root, complete_request)["status"])
+        unavailable = resolve(
+            h.root,
+            h.request(
+                "impl-guide",
+                [case_id],
+                source_artifact_id="artifact-missing",
+                source_ref_set=refs_b,
+            ),
+        )
+        self.assertEqual("unavailable", unavailable["status"])
+        latest = resolve(
+            h.root,
+            h.request(
+                "impl-guide",
+                [case_id],
+                source_artifact_id="latest",
+                source_ref_set=refs_b,
+            ),
+        )
+        self.assertEqual(vector["expected"]["resolver_status"], latest["status"])
+        self.assertTrue(latest["reasons"][0].startswith(vector["expected"]["error_prefix"]))
+
+    def test_case_relation_cycle_is_detected_from_unchecked_merged_history(self) -> None:
+        vector = fixture("graph-cycle.json")
+        h = self.harness()
+        h.open_case("case-cycle-a")
+        h.open_case("case-cycle-b")
+        h.append(
+            "evt-cycle-a-to-b",
+            "case_related",
+            {
+                "relation": "duplicate_of",
+                "source_case_id": "case-cycle-a",
+                "target_case_ids": ["case-cycle-b"],
+            },
+        )
+        h.unchecked(
+            "evt-cycle-b-to-a",
+            "case_related",
+            {
+                "relation": "duplicate_of",
+                "source_case_id": "case-cycle-b",
+                "target_case_ids": ["case-cycle-a"],
+            },
+            parents=h.heads,
+        )
+        result = lint(h.root)
+        self.assertEqual(vector["expected"]["lint_status"], result["status"])
+        self.assertEqual([vector["expected"]["error"]], result["errors"])
+
+    def test_missing_referenced_artifact_is_an_integrity_failure(self) -> None:
+        vector = fixture("missing-ref.json")
+        h = self.harness()
+        h.append(
+            "evt-run-missing-base-probe",
+            "run_recorded",
+            {
+                "run_id": "run-missing-base-probe",
+                "run_type": "review",
+                "ref_set": h.base_refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(h.base_refs),
+        )
+        h.unchecked(
+            "evt-artifact-with-missing-base",
+            "artifact_registered",
+            {
+                "artifact_id": "artifact-missing-base",
+                "artifact_type": "review",
+                "document_ref": f"repo:acme/review-lineage@{git_ref('missing-base')}:docs/missing.md",
+                "content_digest": digest("artifact-missing-base"),
+                "ref_set": h.base_refs,
+                "run_id": "run-missing-base-probe",
+                "based_on": ["artifact-absent"],
+            },
+            parents=h.heads,
+            scope=h.scope(h.base_refs),
+        )
+        result = lint(h.root)
+        self.assertEqual(vector["expected"]["lint_status"], result["status"])
+        self.assertEqual([vector["expected"]["error"]], result["errors"])
+
+    def test_only_verification_can_close_a_case_and_it_needs_an_implemented_attempt(self) -> None:
+        h = self.harness()
+        case_id = "case-verify-authority"
+        h.open_case(case_id)
+        with self.assertRaisesRegex(GraphError, "VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER"):
+            h.append(
+                "evt-illegal-generic-verification",
+                "verification_recorded",
+                {},
+            )
+        with self.assertRaisesRegex(GraphError, "INVALID_CASE_OUTCOME"):
+            h.append(
+                "evt-illegal-verified-outcome",
+                "case_outcome_recorded",
+                {"outcome": "verified_resolved", "case_ids": [case_id]},
+            )
+        guide = h.guide("guide-verify-authority", h.base_refs, case_ids=[case_id])
+        h.start_attempt("attempt-verify-authority", guide, [case_id], h.base_refs)
+        verify_gate = resolve(
+            h.root,
+            h.request(
+                "impl-verify",
+                [case_id],
+                guide_artifact_id=guide,
+                attempt_ids=["attempt-verify-authority"],
+                verified_ref_set=h.base_refs,
+            ),
+        )
+        self.assertEqual("stale", verify_gate["status"])
+        self.assertIn("ATTEMPT_NOT_IMPLEMENTED:attempt-verify-authority", verify_gate["reasons"])
+        h.progress_attempt("attempt-verify-authority", h.base_refs)
+        with self.assertRaisesRegex(GraphError, "VERIFICATION_WRITER_MISMATCH"):
+            h.verify(
+                "verify-wrong-emitter",
+                guide_artifact_id=guide,
+                attempt_ids=["attempt-verify-authority"],
+                refs=h.base_refs,
+                outcome="passed",
+                emitted_by="start-impl",
+                case_results=[{"case_id": case_id, "result": "resolved"}],
+            )
+
+    def test_dedicated_impl_verify_writer_stamps_the_only_supported_closure_event(self) -> None:
+        h = self.harness()
+        case_id = "case-cli-verify-writer"
+        h.open_case(case_id)
+        guide = h.guide("guide-cli-verify-writer", h.base_refs, case_ids=[case_id])
+        h.start_attempt("attempt-cli-verify-writer", guide, [case_id], h.base_refs)
+        h.progress_attempt("attempt-cli-verify-writer", h.base_refs)
+        verify_run, verify_artifact = h.run_and_artifact(
+            "verify-cli-writer",
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=h.base_refs,
+        )
+        h.append(
+            "evt-observation-cli-verify-writer",
+            "observation_recorded",
+            {
+                "observation_id": "observation-cli-verify-writer",
+                "artifact_id": verify_artifact,
+                "run_id": verify_run,
+                "case_id": case_id,
+                "status": "not_observed",
+                "ref_set": h.base_refs,
+            },
+            scope=h.scope(h.base_refs),
+        )
+        event_file = h.root / "verification-event.json"
+        event_file.write_text(
+            json.dumps(
+                h.raw_event(
+                    "evt-cli-verify-writer",
+                    "verification_recorded",
+                    {
+                        "verify_artifact_id": verify_artifact,
+                        "verification_run_id": verify_run,
+                        "guide_artifact_id": guide,
+                        "attempt_ids": ["attempt-cli-verify-writer"],
+                        "verified_ref_set": h.base_refs,
+                        "outcome": "passed",
+                        "case_results": [{"case_id": case_id, "result": "resolved"}],
+                    },
+                    scope=h.scope(h.base_refs),
+                )
+            ),
+            encoding="utf-8",
+        )
+        frontier = ",".join(h.heads)
+        generic_output = io.StringIO()
+        with contextlib.redirect_stdout(generic_output):
+            self.assertEqual(
+                13,
+                cli_main(["append", "--root", str(h.root), "--event", str(event_file), "--expect", frontier]),
+            )
+        self.assertIn("VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER", generic_output.getvalue())
+
+        writer_output = io.StringIO()
+        with contextlib.redirect_stdout(writer_output):
+            self.assertEqual(
+                0,
+                cli_main(
+                    ["impl-verify-record", "--root", str(h.root), "--event", str(event_file), "--expect", frontier]
+                ),
+            )
+        self.assertIn('"status": "complete"', writer_output.getvalue())
+        writer_event = next(
+            event
+            for event in h.graph.events.values()
+            if event["event_id"] == "evt-cli-verify-writer"
+        )
+        self.assertEqual("impl-verify", writer_event["payload"]["emitted_by"])
+        self.assertEqual("verified_resolved", h.graph.cases[case_id]["outcome"])
+
+    def test_artifact_handle_is_not_a_global_identifier(self) -> None:
+        h = self.harness()
+        with self.assertRaisesRegex(GraphError, "ARTIFACT_HANDLE_NOT_ID"):
+            h.append(
+                "evt-artifact-handle-as-id",
+                "artifact_registered",
+                {
+                    "artifact_id": "artifact-forbidden-handle",
+                    "artifact_type": "review",
+                    "document_ref": "artifact://docs/audits/not-a-global-id",
+                    "content_digest": digest("forbidden-handle"),
+                    "ref_set": h.base_refs,
+                    "based_on": [],
+                },
+                scope=h.scope(h.base_refs),
+            )
+
+    def test_cli_lint_is_offline_and_returns_machine_readable_complete(self) -> None:
+        h = self.harness()
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            exit_code = cli_main(["lint", "--root", str(h.root)])
+        self.assertEqual(0, exit_code)
+        self.assertIn('"status": "complete"', captured.getvalue())
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

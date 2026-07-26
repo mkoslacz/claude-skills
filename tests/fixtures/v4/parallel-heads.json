@@ -1,0 +1,5 @@
+{
+  "scenario": "parallel-heads",
+  "event_trace": ["common-guide", "attempt-a-at-h0", "attempt-b-at-h0", "explicit-reconciliation"],
+  "expected": {"before_reconciliation": "ambiguous", "stale_cas": true, "after_reconciliation": "complete"}
+}

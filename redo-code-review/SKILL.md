@@ -22,13 +22,24 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 1: Find the previous audit
 
-1. Check `docs/audits/` — find `code-review-report-v*.md` with the highest version number.
-2. Read it in FULL. Extract:
+1. For a V4 continuation, require the exact previous review artifact ID, its
+   immutable digest, producing run ID/ref set, selected case IDs, and graph frontier. A directory
+   scan may list candidates only for a graphless legacy root; it must not select
+   a highest version, newer file, or semantic-search hit as authority.
+2. Run `references/lineage-v4.py resolve` with `flow: redo-code-review`, then
+   run `lint`. Continue only on `complete`; otherwise report the exact
+   `ambiguous`, `stale`, `unavailable`, or `invalid` gate as BLOCKED.
+   If the gate exposes the recognized pre-hardening integration-proof shape,
+   do not re-review it as a continuation or reconstruct proof. Use the
+   separate read-only legacy bootstrap preflight and archive → fresh-root
+   protocol in `references/lineage-v4.md`; only a new snapshot-verified root
+   review can become the next audit authority.
+3. Read the exact previous audit artifact in FULL. Extract:
    - Number of findings per severity (critical, medium, low)
    - List of findings with their ID, area, and severity
-   - Commit SHA from which it was generated
+   - Immutable ref set from which it was generated
    - Audit statistics
-3. If no previous audit exists — inform the user and suggest running `/extended-code-review` instead.
+4. If no previous audit exists — inform the user and suggest running `/extended-code-review` instead.
 
 ### Step 2: Read project context
 
@@ -54,9 +65,10 @@ If quality scripts exist — follow the Fallback Hierarchy in `references/qualit
 2. Sort all findings by severity (critical → medium → low).
 3. Proceed to Step 5 (comparison) with the merged finding list.
 
-### Step 4b: Cross-reference with verify report (if exists)
+### Step 4b: Cross-reference with an explicit verification artifact (if provided)
 
-Check `docs/impl-guides/` for `*-verify-report.md` files generated since the previous audit. If a verify report exists:
+When the V4 resolver request names a verification artifact/run, read that exact
+artifact. Do not scan for a newer verification report. If it exists:
 1. Read its findings table.
 2. For each verify-report finding, check whether the v{N} audit independently detected it.
 3. Any verify-report finding NOT captured by the audit agents → add it as a finding (status: PERSISTS or NEW depending on origin).
@@ -74,11 +86,16 @@ For each finding in the new audit, determine its status using the **full taxonom
 - **IMPROVED** — existed before but severity decreased or scope reduced
 
 **Findings from v{N-1} that disappeared:**
-- **FIXED** — the problem was resolved
+- **NOT OBSERVED** — this audit did not reproduce the problem. It is not proof
+  of a fix by itself.
+- **VERIFIED RESOLVED** — only when the V4 graph has exact `impl-verify`
+  evidence for the original case and ref set.
 - **REMOVED WITH CODE** — the file/function was deleted (does not count as a fix)
 
-**Findings that were FIXED in v{N-1} but came back:**
-- **REGRESSION** — a finding that was marked FIXED in the previous audit has reappeared. This is distinct from WORSENED (which means a finding was never fixed and got worse). Regression means the fix process failed — either the fix was reverted, the same defect class was reintroduced in new code, or the fix was incomplete. This is a serious signal.
+**Findings that were VERIFIED RESOLVED in a prior graph event but came back:**
+- **REGRESSION** — record a new observation linked to the original `case_id` and
+  set `regressed`; do not mint a report-local replacement. This is distinct from
+  WORSENED (which means a finding was never resolved).
 
 **New findings not in v{N-1}:**
 - **NEW (in new code)** — finding in code written/modified since the previous audit (git diff confirms the location was changed). This measures whether new development introduces problems.
@@ -89,7 +106,11 @@ For each finding in the new audit, determine its status using the **full taxonom
 
 ### Step 6: Generate the report
 
-Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
+Create a review run and a new immutable audit artifact, e.g.
+`docs/audits/code-review-report-v{N+1}-{artifact_id}.md`, and display it to the
+user. Never overwrite a prior audit revision. Record one observation per case;
+use `case_related` for split/merge/duplicate decisions. This skill may record a
+regression but may not emit `verified_resolved`.
 
 ---
 
@@ -125,11 +146,12 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
 | Status                | Count | Findings                          |
 |-----------------------|-------|-----------------------------------|
-| Fixed                 | N     | #1 (desc), #5 (desc), ...        |
+| Verified resolved     | N     | exact V4 evidence, not audit absence |
+| Not observed          | N     | absent in this audit; verify still required |
 | Improved              | N     | #9: medium->low (desc), ...      |
 | Persists              | N     | #3 (desc), #7 (desc), ...        |
 | Worsened              | N     | #4: low->medium (desc), ...      |
-| Regression            | N     | #X was FIXED in v{N-1}, came back |
+| Regression            | N     | original case was verified_resolved, then returned |
 | New (in new code)     | N     | #12 (desc) — in code changed since v{N-1} |
 | New (in old code)     | N     | #14 (desc) — deeper audit found in unchanged code |
 | Removed w/code        | N     | #6 (file deleted), ...           |
@@ -161,13 +183,14 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 |---|------|----------|--------|----------|---------|----------------|
 | 1 | ...  | Critical | {status from taxonomy} | file:line | ... | ... |
 
-Status values: Fixed, Improved, Persists, Worsened, Regression, New (new code), New (old code), Removed w/code, Adopted
+Status values: Verified resolved, Not observed, Improved, Persists, Worsened,
+Regression, New (new code), New (old code), Removed w/code, Adopted
 
-## Fixed since v{N-1}
+## Verified resolved since v{N-1}
 
-| # (prev) | Area | Was | What was fixed |
-|-----------|------|-----|----------------|
-| #1        | ...  | ... | ...            |
+| Case ID | Area | Was | Exact verification evidence |
+|---------|------|-----|-----------------------------|
+| case_... | ... | ... | verify artifact/run/ref |
 
 ## Details per area
 [full details as in extended-code-review — all 24 areas]
@@ -185,7 +208,7 @@ What does not hurt now but will in 3-6 months.
 [as in extended-code-review + delta metrics]
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: FIXED findings → RESOLVED, PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only V4 `verified_resolved` findings → RESOLVED; PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
 
 ### Conventions That Worked
 [Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective.]
@@ -208,7 +231,7 @@ What does not hurt now but will in 3-6 months.
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: FIXED → RESOLVED and remove, PERSISTS at ≥ medium across 2+ iterations → ADD. Also apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, only a V4 `verified_resolved` case → RESOLVED and remove; PERSISTS at ≥ medium across 2+ iterations → ADD. Also apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
 
 ---
 
@@ -217,10 +240,16 @@ What does not hurt now but will in 3-6 months.
 - **Be honest** — if new code introduced new problems, say so.
 - **Acknowledge progress** — if something was fixed, highlight it. Motivation matters.
 - **Do not inflate** — file deleted != "fix". It's "removed with code."
-- **Stable IDs** — match findings by location and description, not by number (numbers shift).
+- **Stable IDs** — a V4 `case_id` is authoritative. Location and description may
+  help propose a match, but ambiguity must remain explicit rather than creating
+  a false lineage.
 - **Distinguish new-in-new from new-in-old** — use `git diff {prev-SHA}..HEAD -- {file}` to determine if the finding location was modified since the last audit. If the file/function was changed → "New (new code)". If unchanged → "New (old code)". This matters: new-in-new means the implementation round introduced defects; new-in-old means the audit got deeper. Both are valid findings but they tell different stories.
-- **Cross-check verify reports** — findings from impl-verify that the audit agents missed are real gaps in the audit. Flag them explicitly so the audit process improves over time.
-- **Regression is the worst status** — a finding that was FIXED and came back signals a broken fix process. Highlight regressions prominently even if they're low severity.
+- **Cross-check verification evidence** — findings from the explicitly named
+  impl-verify artifact that audit agents missed are real gaps. Flag them so the
+  audit process improves over time.
+- **Regression is the worst status** — a case that was `verified_resolved` and
+  came back signals a broken fix process. Highlight regressions prominently even
+  if they're low severity.
 
 ## NEXT STEP
 

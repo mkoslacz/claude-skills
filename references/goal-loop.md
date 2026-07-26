@@ -1,6 +1,6 @@
 # Goal Loop — `/goal` handoff package
 
-Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode runs, impl-guide produces a package you hand to Claude Code's built-in `/goal` command so it drives the implement → verify → re-plan loop autonomously until a verifiable end state.
+Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode runs, impl-guide produces a package you hand to Claude Code's built-in `/goal` command so it drives the implement → verify → re-plan loop autonomously until a verifiable end state. Every continuation is governed by `references/lineage-v4.md`: the repo-local append-only case graph, not a report name or semantic-search result, is the genealogy authority.
 
 `/goal` IS the orchestrator. The toolkit only generates its input — there is no orchestrator skill.
 
@@ -29,11 +29,11 @@ If the goal is loose (work is fine to describe loosely — the **success criteri
 
 ## Outputs (two files + one string)
 
-1. **The first impl-guide** — normal impl-guide output (cards, workstreams, execution plan). This file **churns**: each loop iteration regenerates it from the latest verify-report.
-2. **The stable goal-doc** — `docs/impl-guides/{report-or-goal-name}-goal.md`. Persists across all iterations; the condition points at it. Holds the acceptance criteria, playbook, and guardrails. Template below.
+1. **The first impl-guide** — normal immutable guide artifact (cards, workstreams, execution plan), with exact source/case/ref IDs.
+2. **The goal logical key plus an immutable goal-doc revision** — `goal_id` stays stable in the V4 graph, while every changed goal document is a new artifact such as `docs/impl-guides/{name}-goal-{artifact_id}.md`. Do not append a mutable iteration ledger to a prior document.
 3. **The paste-ready condition string** — display in chat for the user to paste after `/goal`. Template below.
 
-Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports — it must not re-extract criteria; they already live, immutable, in the goal-doc.
+Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide runs in **normal mode** (no flag) on the exact verification artifact/run returned by the previous turn — never a report discovered as newest. Business criteria stay attached to the stable `goal_id`; a changed goal is a new immutable revision with a supersession edge.
 
 ## Goal-doc template
 
@@ -42,7 +42,9 @@ Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside 
 
 **Toolkit version:** {version from version.txt}
 **Generated:** {YYYY-MM-DD HH:MM:SS}
-**First guide:** {path to the iteration-0 impl-guide}
+**Goal ID:** {goal_id}
+**First guide:** {guide artifact ID, immutable path/digest, exact ref set}
+**V4 project/frontier:** {project_id/project_key, graph event ID and digest}
 
 ## Goal
 {One sentence: the business outcome we are converging toward.}
@@ -57,12 +59,14 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 | BC-2 | ... | ... |
 
 ## Loop playbook (what each turn does)
-1. `/start-impl` on the current guide.
-2. `/impl-verify` — record completion %, open findings (crit/med/low).
-3. **Business-verify** — check every BC above (run the app if runnable; otherwise a
+1. Resolve the graph with the exact guide artifact, case IDs, attempt ID, expected graph/code heads. If it is not `complete`, print `BLOCKED` with the resolver reason and stop.
+2. `/start-impl` on that exact guide; append/resume one exact attempt and record integration/reconciliation events. It may mark work `implemented`, never a case resolved.
+3. `/impl-verify` with the exact guide + attempt + verified ref; record a new verification run/artifact and case observations. Only its passed event may set `verified_resolved`.
+4. **Business-verify** — check every BC above (run the app if runnable; otherwise a
    behavioral check via integration/inspection). Print a BC pass/fail table.
-4. If open findings or unmet BC remain → `/impl-guide` (normal mode) on the latest
-   `*-verify-report.md` to generate the next iteration's cards. Then continue.
+5. If active cases or unmet BC remain → `/impl-guide` (normal mode) on the exact
+   verify artifact/run/case refs from step 3 to generate the next immutable plan.
+   Then continue.
 
 ## Surface every turn (so the evaluator can judge)
 - Iteration number.
@@ -76,9 +80,11 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 - Stall: stop if weighted open findings did not strictly decrease for {K} consecutive iterations (default 2).
 - Regression: a previously-passing test now failing, or a new critical finding introduced this iteration → stop.
 - No-progress: `/start-impl` implemented 0 cards → stop.
+- Same-hypothesis retry: the same case/head/RCA failed twice → stop until a new
+  hypothesis or root-cause evidence is recorded.
 - Integrity: never delete or weaken tests; test count must not drop between iterations.
 
-## Iteration ledger (Claude appends one row per turn)
+## Iteration projection (Claude prints one row per turn; V4 graph stores history)
 | Iter | Cards ✅/❌ | Completion | Open crit/med/low | Weighted | BC met | Regressions | Decision |
 |------|-----------|------------|-------------------|----------|--------|-------------|----------|
 ```
@@ -88,17 +94,25 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 Fill the placeholders, keep it under 4000 chars, display in a fenced block so the user can copy it verbatim.
 
 ```text
-Prowadź pętlę implementacyjną z {GOAL-DOC PATH}. Każda tura = jedna iteracja:
-/start-impl na bieżącym guide, potem /impl-verify, potem zweryfikuj kryteria
+Prowadź pętlę implementacyjną z {GOAL-DOC ARTIFACT ID + PATH}. Każda tura = jedna iteracja:
+najpierw odczytaj z poprzedniej tury dokładne V4 IDs/refy (project, graph frontier,
+guide, cases, attempt, verify/run, immutable head set) i uruchom resolver. Jeśli
+nie zwróci `complete`, wypisz BLOCKED z powodem i zakończ turę — nie wybieraj
+najnowszego raportu ani `HEAD`. Potem /start-impl na dokładnym guide, następnie
+/impl-verify na dokładnym guide + attempcie + verified refie, potem zweryfikuj kryteria
 biznesowe {BC-1..BC-n} z tego goal-doc (uruchom aplikację jeśli się da, inaczej
 sprawdź behawioralnie). Wypisz w odpowiedzi: numer iteracji, dashboard impl-verify
 (completion %, findings crit/med/low), ważoną liczbę otwartych findings
 (3*crit+2*med+low), tabelę pass/fail dla BC oraz liczbę testów. Jeśli zostają
-findings lub niespełnione BC — odpal /impl-guide (tryb normalny) na najnowszym
-*-verify-report.md, by wygenerować karty następnej iteracji, i kontynuuj. Nigdy
+findings lub niespełnione BC — odpal /impl-guide (tryb normalny) na dokładnym
+verify artifact/run/case refs z tej tury, by wygenerować karty następnej iteracji,
+i kontynuuj. Po drugim niepowodzeniu tego samego case'a nowy attempt wymaga nowej
+hipotezy/RCA; nie rób trzeciego identycznego fixa. Nigdy
 nie usuwaj ani nie osłabiaj testów; liczba testów nie może spaść między iteracjami.
-WARUNEK SPEŁNIONY gdy ALBO (sukces) completion=100% z 0 findings krytycznych ORAZ
-wszystkie {BC-1..BC-n} zielone jak wyżej, ALBO (stop) minęło {N} iteracji, lub
+WARUNEK SPEŁNIONY gdy ALBO (sukces) completion=100% z 0 aktywnych findings
+krytycznych ORAZ wszystkie scoped V4 cases mają exact `verified_resolved` albo
+jawne owner-approved `accepted-risk`/`deferred` ORAZ wszystkie {BC-1..BC-n}
+zielone jak wyżej, ALBO (stop) minęło {N} iteracji, lub
 ważona liczba findings nie spadła przez {K} iteracje z rzędu, lub /start-impl
 wdrożył 0 kart — w przypadku stop wypisz podsumowanie BLOCKED z tym, co nierozwiązane.
 ```

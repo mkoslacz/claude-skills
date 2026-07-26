@@ -5,6 +5,67 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.1] - 2026-07-26
+
+### Fixed
+
+- Codex and Claude Code now have an explicit direct-local V3 receipt boundary: a configured `AI/Sessions/` vault write never waits for OpenClaw, `openclaw_memory`, an admission slot, or bot-host availability. The portable pointer/hooks and the OpenClaw workspace policy distinguish that receipt from the bot's content pipeline.
+- Added an offline local-only bootstrap/receipt regression test covering `--skip-mcp`, both hooks, a valid V3 session note, and the read-only session linter without SSH or OpenClaw.
+
+## [1.12.0] - 2026-07-26
+
+### Added
+
+- A fail-closed legacy V4 bootstrap protocol for the recognized pre-hardening integration/progress schema: read-only admission, pinned raw-byte event inventory, explicit confirmation, durable recovery journal, byte-preserving archive, archive-only receipt, and a clean snapshot-based active root.
+- CLI commands and offline cutover/recovery tests for legacy preflight, bootstrap, archive verification, interrupted activation, stale inventory, tampering, and a subsequent real root-review ingress.
+
+### Changed
+
+- `start-impl`, `impl-verify`, `impl-guide`, `redo-code-review`, `merge-reviews`, and the four root-review producers now distinguish a schema-incompatible legacy ledger from a normal continuation. They block it, never retrofit integration proof or reuse its guide/attempt, and direct operators to archive → fresh root → fresh review.
+
+### Fixed
+
+- A project that used the earlier V4 writer no longer remains permanently stranded after a hardening upgrade, while ordinary `lint` and `resolve` stay strict and no legacy state can acquire new V4 authority.
+
+## [1.11.0] - 2026-07-26
+
+### Added
+
+- V4 review-lineage: a dependency-free, repo-local, content-addressed append-only event graph under `.review-lineage/v4/events/`. It models immutable artifacts and runs separately from stable cases, per-artifact observations, and many-to-many repair attempts; it deliberately has no report-level lineage root or mutable registry.
+- Shared Python resolver/linter and offline fixtures for immutable refs, graph integrity, optimistic CAS/reconciliation, split/merge/duplicate cases, legacy roots, retries with a new hypothesis/RCA, parallel heads, reverts, multi-case attempts, and the V1 → fix → V2 → fix → V3 recurrence path.
+- `references/lineage-v4.md`, the single contract for V4 storage, state axes, commands, graph receipts, multi-repository ref sets, and skill preflight/postflight behavior.
+
+### Changed
+
+- `impl-guide`, `start-impl`, `impl-verify`, `redo-code-review`, `session-wrap-up`, and `/goal` now require exact project/artifact/run/case/attempt references for continued flows. Directory ordering, semantic search, symbolic refs, `latest`, and `artifact://docs/...` handles cannot authorize continuity.
+- Guides, implementation reports, verification reports, audit revisions, and goal documents now receive immutable artifact IDs/digests rather than overwriting an earlier run. Only `impl-verify` may emit `verified_resolved`; implemented, verified, merged, deployed, live-verified, accepted-risk, deferred, reverted, and regressed remain distinct facts.
+- V3 brain-memory receipts may point to a V4 graph frontier and proof boundary, but never copy event graphs or reports into `AI/` and never change the existing bounded MCP/SSH setup.
+
+### Fixed
+
+- V4 root ingress now has deterministic snapshot/final-byte admission, and review producers can emit detached receipts without treating a graphless bootstrap artifact as continuation authority.
+- `merge-reviews` now uses explicit source artifact ID/digest/run/ref receipts and an atomic presentation-only `review_merged` event. It preserves every source observation and canonical case ID, rejects `latest` selection/tampering/stale refs, and never mutates case or verification state.
+- Subset attempts, proof-bound integration, mixed partial verification, retry provenance, regression, and single-head recovery are covered by offline E2E fixtures; only the dedicated `impl-verify` writer can close a case.
+
+## [1.10.0] - 2026-07-24
+
+### Added
+
+- brain-memory session contract v3: each new durable record carries a compact semantic summary, explicit record and delivery state, separate input sources / outputs / role-labelled proof, and an implementation provenance table. This makes a plan, an implementation, a test result and a deployment distinct both to humans and semantic retrieval.
+- `retrieval-eval.py` and `doctor.sh --retrieval-quality`: a read-only regression check drives the exact Codex `openclaw_memory` configuration, verifies index health and evaluates non-obvious history/learning queries against an external local fixture. Persistent results live in XDG state, never in the indexed vault.
+- The canonical `openclaw_memory` bridge can opt in only to final `docs/impl-guides` and `docs/audits`, returning opaque `artifact://docs/...` handles that remain bounded at search and read time. Its setup migrates only exact older managed commands, and retrieval evaluation now proves a direct implementation-report hit rather than preserving it as a known gap.
+
+### Changed
+
+- brain-memory hooks, global pointers and operator guidance now ask for delivery evidence and an explicit live/deployment boundary; semantic MCP guidance targets the canonical shared `main` index.
+- Session-quality validation understands the declared V2/V3 contract and an explicit cutover, so append-only historical notes are not falsely rejected by requirements introduced later.
+- brain-memory now distinguishes a small `AI/` cross-agent index from an optional, narrow semantic corpus of final impl reports/audits. It prohibits redirecting OpenClaw's high-churn execution memory or copying report bodies into `AI/`.
+- Canonical retrieval fetches extra candidates before gateway filtering so builtin OpenClaw worker-memory hits cannot needlessly consume the bounded shared result set; strict index-level exclusion remains an explicit verified-QMD migration.
+
+### Fixed
+
+- A session that links a report or a worktree without an immutable ref can no longer pass the V3 implementation-quality contract as if it proved a delivered change.
+
 ## [1.9.0] - 2026-07-20
 
 ### Added

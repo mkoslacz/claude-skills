@@ -14,8 +14,16 @@ STAMP="$(date '+%Y%m%d-%H%M%S')"
 MCP_NAME="openclaw_memory"
 MCP_HOST="macbook-bot-mateusz"
 MCP_USER="botmateusz"
-MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=executor /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main OPENCLAW_MCP_CANONICAL_AGENT=main OPENCLAW_MCP_ARTIFACT_CORPORA=impl-guides,audits OPENCLAW_MCP_TIMEOUT_SEC=150 /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+# Exact commands emitted by earlier brain-memory releases. They are a narrow
+# migration allowlist, not a pattern: any other MCP remains user-owned and the
+# bootstrap refuses to replace it.
+MCP_LEGACY_REMOTE_COMMANDS=(
+  "OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main OPENCLAW_MCP_CANONICAL_AGENT=main OPENCLAW_MCP_TIMEOUT_SEC=150 /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+  "OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=executor OPENCLAW_MCP_TIMEOUT_SEC=150 /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+)
 MCP_REMOTE_SCRIPT="/Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
+MCP_CODEX_TOOL_TIMEOUT_SEC="180"
 
 usage() {
   cat <<'EOF'
@@ -134,7 +142,7 @@ backup_once() {
 owned_script_or_absent() {
   local path="$1"
   [ ! -e "$path" ] && return 0
-  grep -Eq '^# brain-memory-managed: v[12]$' "$path" || die "$path już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go."
+  grep -Eq '^# brain-memory-managed: v[123]$' "$path" || die "$path już istnieje, ale nie jest skryptem brain-memory. Nie nadpisuję go."
 }
 
 write_config() {
@@ -177,7 +185,9 @@ pointer_block() {
 
 Lokalna ścieżka vaultu jest w \`$CONFIG_FILE\` (\`vault_root\`). Gdy zadanie dotyczy Mateusza, jego firmy, ludzi albo wcześniejszych ustaleń, najpierw przeczytaj \`<vault_root>/AI/__manifest.md\`, \`AI/Working-Agreement.md\` i \`AI/Owner-Profile.md\`; przed zaczynaniem od zera przeszukaj \`AI/Sessions/\`.
 
-Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj go do wyszukiwania znaczeniowego po całym vaulcie; gdy nie jest, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Po trwałym wyniku — decyzji, artefakcie, trwałym fakcie, preferencji/korekcie Mateusza albo ważnym ślepym zaułku — świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Zapisz jedną notatkę według \`AI/Sessions/__manifest.md\` z \`## Routing pamięci\`; nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+Jeżeli MCP \`openclaw_memory\` jest dostępny, użyj kanonicznego indeksu \`main\` do wyszukiwania znaczeniowego po całym vaulcie i finalnych artefaktach; przekazuj do odczytu wyłącznie zwrócone uchwyty \`artifact://docs/...\`, nigdy ścieżkę workspace. Gdy MCP nie jest dostępny, kontynuuj na lokalnym vaulcie i zgłoś jego stan osobno. Po trwałym wyniku — decyzji, trwałym fakcie, preferencji/korekcie Mateusza, ważnym ślepym zaułku albo artefakcie **wyłącznie wtedy**, gdy potrzebny jest kontekst nieodzyskiwalny z artefaktu (powód, ref, dowód, granica live/deploy lub lekcja) — świadomie destyluj i zrutuj wiedzę przed zapisem: preferencję do \`AI/Working-Agreement.md\`, trwały fakt do \`AI/Owner-Profile.md\` lub \`AI/Environment.md\`, bieżącą decyzję/zobowiązanie do \`AI/Current-State.md\` albo projektu, a lekcję do właściwej procedury. Dla guide’a/reportu/wdrożenia zapisz stan dostawy, dowody z refem lub commitem i granicę live/deploy. Utwórz jedną notatkę według \`AI/Sessions/__manifest.md\` tylko jako zwięzły most między sesjami z \`## Routing pamięci\`; nie kopiuj treści artefaktu ani streamu, nie zapisuj automatycznie transkryptu ani nie uznawaj pojedynczej obserwacji za preferencję. Nie pisz do \`Drafts/\`, \`Quicknotes/\` ani \`Dashboards/\`.
+
+Dla Codexa i Claude Code kwalifikujący się wpis V3 zapisujesz **bezpośrednio lokalnie** w \`<vault_root>/AI/Sessions/\`: OpenClaw, \`openclaw_memory\`, host bota ani slot admission nie są warunkiem tego zapisu. Nie wysyłaj receiptu do \`Bot/Inbox\`, nie czekaj na pipeline i nie twórz zastępczego dispatchu. Reguły pipeline’u dotyczą wyłącznie aktora OpenClaw; gdy lokalny vault nie jest dostępny do zapisu, zgłoś dokładnie ten stan.
 
 Ta sekcja jest zarządzana przez \`brain-memory/setup/setup.sh\` dla $tool. Zmieniaj ją przez ponowne uruchomienie setupu, nie ręcznie.
 <!-- brain-memory:end -->
@@ -364,9 +374,8 @@ codex_binary() {
   fi
 }
 
-existing_codex_mcp_is_expected() {
-  local bin="$1" output
-  output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
+codex_mcp_output_has_expected_transport() {
+  local output="$1"
   printf '%s' "$output" | grep -Fq 'command: ssh' &&
     printf '%s' "$output" | grep -Fq 'BatchMode=yes' &&
     printf '%s' "$output" | grep -Fq 'StrictHostKeyChecking=yes' &&
@@ -375,14 +384,145 @@ existing_codex_mcp_is_expected() {
     printf '%s' "$output" | grep -Fq "$MCP_REMOTE_COMMAND"
 }
 
+codex_mcp_output_has_legacy_managed_transport() {
+  local output="$1" remote
+  printf '%s' "$output" | grep -Fq 'command: ssh' &&
+    printf '%s' "$output" | grep -Fq 'BatchMode=yes' &&
+    printf '%s' "$output" | grep -Fq 'StrictHostKeyChecking=yes' &&
+    printf '%s' "$output" | grep -Fq 'ConnectTimeout=10' &&
+    printf '%s' "$output" | grep -Fq "$MCP_USER@$MCP_HOST" || return 1
+  for remote in "${MCP_LEGACY_REMOTE_COMMANDS[@]}"; do
+    printf '%s' "$output" | grep -Fq "$remote" && return 0
+  done
+  return 1
+}
+
+codex_mcp_output_has_expected_timeout() {
+  local output="$1"
+  printf '%s' "$output" | grep -Fq "tool_timeout_sec: $MCP_CODEX_TOOL_TIMEOUT_SEC"
+}
+
+existing_codex_mcp_has_expected_transport() {
+  local bin="$1" output
+  output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
+  codex_mcp_output_has_expected_transport "$output"
+}
+
+existing_codex_mcp_is_expected() {
+  local bin="$1" output
+  output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
+  codex_mcp_output_has_expected_transport "$output" &&
+    codex_mcp_output_has_expected_timeout "$output"
+}
+
+set_codex_mcp_tool_timeout() {
+  local with_backup="${1:-true}" config tmp mode
+  config="$CODEX_DIR/config.toml"
+  [ -f "$config" ] || die "Brak $config po konfiguracji MCP Codexa."
+  temp_near "$CODEX_DIR"
+  tmp="$TEMP_PATH"
+  awk -v timeout="$MCP_CODEX_TOOL_TIMEOUT_SEC" '
+    $0 == "[mcp_servers.openclaw_memory]" {
+      if (in_section || section_count > 0) bad = 1
+      in_section = 1
+      section_count++
+      print
+      next
+    }
+    /^\[/ {
+      if (in_section) {
+        if (!saw_timeout) print "tool_timeout_sec = " timeout
+        in_section = 0
+      }
+      print
+      next
+    }
+    {
+      if (in_section && $0 ~ /^[[:space:]]*tool_timeout_sec[[:space:]]*=/) {
+        if (saw_timeout) bad = 1
+        saw_timeout = 1
+        print "tool_timeout_sec = " timeout
+        next
+      }
+      print
+    }
+    END {
+      if (in_section && !saw_timeout) print "tool_timeout_sec = " timeout
+      if (section_count != 1 || bad) exit 44
+    }
+  ' "$config" > "$tmp" || die "Nie udało się bezpiecznie ustawić limitu MCP w $config."
+  if cmp -s "$config" "$tmp"; then
+    rm -f -- "$tmp"
+    return
+  fi
+  [ "$with_backup" = true ] && backup_once "$config"
+  mode="$(stat -f '%Lp' "$config" 2>/dev/null || printf '%s' 600)"
+  chmod "$mode" "$tmp"
+  mv "$tmp" "$config"
+  note "Ustawiono limit narzędzia MCP Codexa: ${MCP_CODEX_TOOL_TIMEOUT_SEC}s"
+}
+
+set_codex_mcp_remote_command() {
+  local config tmp mode replacement
+  config="$CODEX_DIR/config.toml"
+  [ -f "$config" ] || die "Brak $config po konfiguracji MCP Codexa."
+  replacement="args = [\"-o\", \"BatchMode=yes\", \"-o\", \"StrictHostKeyChecking=yes\", \"-o\", \"ConnectTimeout=10\", \"$MCP_USER@$MCP_HOST\", \"$MCP_REMOTE_COMMAND\"]"
+  temp_near "$CODEX_DIR"
+  tmp="$TEMP_PATH"
+  awk -v replacement="$replacement" '
+    $0 == "[mcp_servers.openclaw_memory]" {
+      if (in_section || section_count > 0) bad = 1
+      in_section = 1
+      section_count++
+      print
+      next
+    }
+    /^\[/ { in_section = 0; print; next }
+    {
+      if (in_section && $0 ~ /^[[:space:]]*args[[:space:]]*=/) {
+        if (saw_args) bad = 1
+        saw_args = 1
+        print replacement
+        next
+      }
+      print
+    }
+    END { if (section_count != 1 || !saw_args || bad) exit 44 }
+  ' "$config" > "$tmp" || die "Nie udało się bezpiecznie zaktualizować transportu MCP w $config."
+  backup_once "$config"
+  mode="$(stat -f '%Lp' "$config" 2>/dev/null || printf '%s' 600)"
+  chmod "$mode" "$tmp"
+  mv "$tmp" "$config"
+  note "Zaktualizowano zarządzany transport MCP Codexa: $MCP_NAME"
+}
+
 install_codex_mcp() {
   [ "$SKIP_MCP" = true ] && { note "Pomijam MCP Codexa (--skip-mcp)."; return; }
   local bin
   bin="${CODEX_BIN:-$(codex_binary)}"
   [ -n "$bin" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
   if "$bin" mcp get "$MCP_NAME" >/dev/null 2>&1; then
-    existing_codex_mcp_is_expected "$bin" || die "Codex ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
-    note "MCP Codexa '$MCP_NAME' już jest zgodny."
+    if existing_codex_mcp_is_expected "$bin"; then
+      note "MCP Codexa '$MCP_NAME' już jest zgodny."
+      return
+    fi
+    if ! existing_codex_mcp_has_expected_transport "$bin"; then
+      if ! codex_mcp_output_has_legacy_managed_transport "$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"; then
+        die "Codex ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
+      fi
+      if [ "$APPLY" = false ]; then
+        plan "aktualizacja rozpoznanego, starszego transportu MCP Codexa '$MCP_NAME'"
+        return
+      fi
+      set_codex_mcp_remote_command
+    fi
+    if [ "$APPLY" = false ]; then
+      plan "ustawienie limitu narzędzia MCP Codexa '$MCP_NAME' na ${MCP_CODEX_TOOL_TIMEOUT_SEC}s"
+      return
+    fi
+    set_codex_mcp_tool_timeout true
+    existing_codex_mcp_is_expected "$bin" || die "MCP Codexa nie przeszedł walidacji limitu po aktualizacji."
+    note "Zaktualizowano limit MCP Codexa: $MCP_NAME"
     return
   fi
   if [ "$APPLY" = false ]; then
@@ -393,6 +533,7 @@ install_codex_mcp() {
   "$bin" mcp add "$MCP_NAME" -- \
     ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
     "$MCP_USER@$MCP_HOST" "$MCP_REMOTE_COMMAND" || die "Nie udało się dodać MCP Codexa. Przywróć backup konfiguracji wskazany wyżej."
+  set_codex_mcp_tool_timeout false
   existing_codex_mcp_is_expected "$bin" || die "MCP Codexa nie przeszedł walidacji po dodaniu."
   note "Dodano MCP Codexa: $MCP_NAME"
 }
@@ -415,13 +556,67 @@ existing_claude_mcp_is_expected() {
   ' "$file" >/dev/null 2>&1
 }
 
+existing_claude_mcp_is_legacy_managed() {
+  local file="$TARGET_HOME/.claude.json" remote
+  [ -f "$file" ] || return 1
+  for remote in "${MCP_LEGACY_REMOTE_COMMANDS[@]}"; do
+    if jq -e --arg host "$MCP_USER@$MCP_HOST" --arg remote "$remote" '
+      .mcpServers.openclaw_memory? as $m |
+      ($m | type == "object") and
+      $m.type == "stdio" and
+      $m.command == "ssh" and
+      ($m.args == [
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "ConnectTimeout=10",
+        $host,
+        $remote
+      ])
+    ' "$file" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+set_claude_mcp_remote_command() {
+  local file="$TARGET_HOME/.claude.json" tmp mode
+  temp_near "$TARGET_HOME"
+  tmp="$TEMP_PATH"
+  jq --arg host "$MCP_USER@$MCP_HOST" --arg remote "$MCP_REMOTE_COMMAND" '
+    .mcpServers.openclaw_memory.args = [
+      "-o", "BatchMode=yes",
+      "-o", "StrictHostKeyChecking=yes",
+      "-o", "ConnectTimeout=10",
+      $host,
+      $remote
+    ]
+  ' "$file" > "$tmp" || die "Nie udało się zaktualizować transportu MCP w $file."
+  backup_once "$file"
+  mode="$(stat -f '%Lp' "$file" 2>/dev/null || printf '%s' 600)"
+  chmod "$mode" "$tmp"
+  mv "$tmp" "$file"
+  note "Zaktualizowano zarządzany transport MCP Claude'a: $MCP_NAME"
+}
+
 install_claude_mcp() {
   [ "$SKIP_MCP" = true ] && { note "Pomijam MCP Claude'a (--skip-mcp)."; return; }
   command -v claude >/dev/null 2>&1 || die "Nie znaleziono Claude Code."
   local file="$TARGET_HOME/.claude.json"
   if [ -f "$file" ] && jq -e '.mcpServers.openclaw_memory? != null' "$file" >/dev/null 2>&1; then
-    existing_claude_mcp_is_expected || die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
-    note "MCP Claude'a '$MCP_NAME' już jest zgodny."
+    if existing_claude_mcp_is_expected; then
+      note "MCP Claude'a '$MCP_NAME' już jest zgodny."
+      return
+    fi
+    if ! existing_claude_mcp_is_legacy_managed; then
+      die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
+    fi
+    if [ "$APPLY" = false ]; then
+      plan "aktualizacja rozpoznanego, starszego transportu MCP Claude'a '$MCP_NAME'"
+      return
+    fi
+    set_claude_mcp_remote_command
+    existing_claude_mcp_is_expected || die "MCP Claude'a nie przeszedł walidacji po aktualizacji."
     return
   fi
   if [ "$APPLY" = false ]; then

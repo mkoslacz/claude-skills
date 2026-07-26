@@ -1,0 +1,15 @@
+{
+  "event_digest": "sha256:7fd644a2c69dd3b46180fc5923b47780f5c270ec357e08572fe7a2441d503f7d",
+  "event_id": "evt_project_5a29ccca7b8533b0",
+  "event_type": "project_registered",
+  "expected_graph_heads": [],
+  "parents": [],
+  "payload": {},
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-26T16:58:34Z",
+  "schema": "review-lineage/v4",
+  "scope": []
+}

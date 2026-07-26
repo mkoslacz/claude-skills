@@ -1,0 +1,692 @@
+"""Shared, atomic ingress for root and repeat review producers.
+
+Review skills are deliberately not allowed to invent graph provenance from a
+filename.  They finalize the report, capture/verify a canonical source
+snapshot, then call this module with producer-local keys and normalized
+fingerprints.  The resulting ``review_ingested`` event is one atomic receipt
+which materializes the review run, artifact, cases and observations together.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any, Iterable
+
+from .linter import lint
+from .model import (
+    GENESIS,
+    Graph,
+    GraphError,
+    LedgerError,
+    append_event,
+    canonical_json,
+    graph_heads,
+    init_ledger,
+    load_graph,
+    normalize_heads,
+    ref_sets_equal,
+    require_id,
+    require_string,
+    sha256,
+    validate_digest,
+    validate_document_ref,
+    validate_ref_set,
+)
+from .snapshot import SnapshotError, file_digest, verify_snapshot
+
+
+def review_case_fingerprint(producer: str, normalized_finding: Any) -> str:
+    """Create a stable producer-scoped fingerprint without report row numbers."""
+
+    if not isinstance(producer, str) or not producer.strip():
+        raise GraphError("INVALID_REVIEW_PRODUCER")
+    return sha256({"producer": producer.strip().lower(), "finding": normalized_finding})
+
+
+def _stable_id(prefix: str, value: str) -> str:
+    return prefix + hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
+
+
+def _scope(ref_set: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return [{"repo_id": item["repo_id"], "component": item["component"]} for item in ref_set]
+
+
+def _existing_by_fingerprint(graph: Graph, fingerprint: str) -> list[str]:
+    return sorted(case_id for case_id, case in graph.cases.items() if case["fingerprint"] == fingerprint)
+
+
+def _prepare_case_operations(
+    graph: Graph,
+    *,
+    artifact_id: str,
+    run_id: str,
+    ref_set: list[dict[str, Any]],
+    findings: Iterable[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    raw_findings = list(findings)
+    if not all(isinstance(item, dict) for item in raw_findings):
+        raise GraphError("INVALID_REVIEW_FINDINGS")
+    operations: list[dict[str, Any]] = []
+    mapping: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    provisional: dict[str, str] = {}
+    for finding in sorted(raw_findings, key=lambda item: str(item.get("producer_key", ""))):
+        producer_key = require_string(finding.get("producer_key"), "review.finding.producer_key")
+        if producer_key in seen_keys:
+            raise GraphError("DUPLICATE_REVIEW_PRODUCER_KEY")
+        seen_keys.add(producer_key)
+        fingerprint = validate_digest(finding.get("fingerprint"), "review.finding.fingerprint")
+        title = require_string(finding.get("title"), "review.finding.title")
+        related_case_ids = finding.get("related_case_ids", [])
+        if not isinstance(related_case_ids, list):
+            raise GraphError("INVALID_RELATED_CASE_TARGET")
+        normalized_related = sorted({require_id(item, "review.finding.related_case_id") for item in related_case_ids})
+        if len(normalized_related) != len(related_case_ids):
+            raise GraphError("DUPLICATE_RELATED_CASE_TARGET")
+        existing = _existing_by_fingerprint(graph, fingerprint)
+        if fingerprint in provisional:
+            existing = [provisional[fingerprint]]
+        if len(existing) > 1:
+            raise GraphError("AMBIGUOUS_CASE_FINGERPRINT")
+        case_payload: dict[str, Any] | None = None
+        if existing:
+            if normalized_related:
+                raise GraphError("EXACT_MATCH_CANNOT_DECLARE_RELATED_CASE")
+            case_id = existing[0]
+            case = graph.cases.get(case_id)
+            if case is not None and case["outcome"] == "verified_resolved":
+                match = "regression"
+            else:
+                match = "exact"
+        else:
+            for related_case_id in normalized_related:
+                if related_case_id not in graph.cases:
+                    raise GraphError(f"MISSING_REF:case:{related_case_id}")
+            case_id = _stable_id("case_", fingerprint)
+            # A deterministic ID collision with a distinct fingerprint is a
+            # trust-boundary failure, not a reason to silently select a case.
+            prior = graph.cases.get(case_id)
+            if prior is not None and prior["fingerprint"] != fingerprint:
+                raise GraphError("CASE_ID_FINGERPRINT_COLLISION")
+            match = "related" if normalized_related else "new"
+            case_payload = {
+                "case_id": case_id,
+                "fingerprint": fingerprint,
+                "title": title,
+                "history_incomplete": False,
+            }
+            provisional[fingerprint] = case_id
+        observation_id = _stable_id("obs_", artifact_id + "\x00" + producer_key)
+        operation: dict[str, Any] = {
+            "producer_key": producer_key,
+            "case_id": case_id,
+            "fingerprint": fingerprint,
+            "match": match,
+            "observation": {
+                "observation_id": observation_id,
+                "artifact_id": artifact_id,
+                "run_id": run_id,
+                "case_id": case_id,
+                "status": "regressed" if match == "regression" else "open",
+                "ref_set": ref_set,
+            },
+        }
+        if case_payload is not None:
+            operation["case"] = case_payload
+        if normalized_related:
+            operation["related_case_ids"] = normalized_related
+        operations.append(operation)
+        mapping.append({"producer_key": producer_key, "case_id": case_id, "match": match, "observation_id": observation_id})
+    return operations, mapping
+
+
+def _validate_snapshot_identity(
+    root: Path | str,
+    snapshot_manifest: dict[str, Any],
+    *,
+    repo_id: str,
+    repo_key: str,
+) -> list[dict[str, Any]]:
+    verified = verify_snapshot(root, snapshot_manifest)
+    if verified["status"] != "complete":
+        raise GraphError("SOURCE_SNAPSHOT_STALE")
+    repository = snapshot_manifest.get("repository")
+    if not isinstance(repository, dict) or repository.get("repo_id") != repo_id or repository.get("repo_key") != repo_key:
+        raise GraphError("SOURCE_SNAPSHOT_REPOSITORY_MISMATCH")
+    ref_set = validate_ref_set(snapshot_manifest.get("ref_set"), "snapshot.ref_set")
+    if snapshot_manifest.get("ref_set_digest") != sha256(ref_set):
+        raise GraphError("SOURCE_SNAPSHOT_REF_SET_DIGEST_MISMATCH")
+    return ref_set
+
+
+def root_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[str, Any]:
+    """Read-only admission gate for a root review before it creates a ledger."""
+
+    if not isinstance(request, dict):
+        return {"status": "invalid", "reasons": ["INVALID_REQUEST"], "warnings": []}
+    if request.get("source_available") is False:
+        return {"status": "unavailable", "reasons": ["SOURCE_UNAVAILABLE"], "warnings": []}
+    try:
+        project_id = require_id(request.get("project_id"), "project_id")
+        project_key = require_string(request.get("project_key"), "project_key")
+        repo_id = require_id(request.get("repo_id"), "repo_id")
+        repo_key = require_string(request.get("repo_key"), "repo_key")
+        ref_set = validate_ref_set(request.get("source_ref_set"), "source_ref_set")
+        run_id = require_id(request.get("review_run_id"), "review_run_id")
+        artifact_id = require_id(request.get("artifact_id"), "artifact_id")
+        validate_document_ref(request.get("document_ref"), "document_ref")
+        expected_heads = normalize_heads(request.get("expected_graph_heads"))
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
+    if not expected_heads:
+        return {"status": "unavailable", "reasons": ["MISSING_REF:expected_graph_heads"], "warnings": []}
+    try:
+        heads = graph_heads(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    if heads == (GENESIS,):
+        if expected_heads != (GENESIS,):
+            return {"status": "stale", "reasons": ["ROOT_REVIEW_EXPECTS_EXISTING_GRAPH"], "warnings": []}
+        return {
+            "status": "complete",
+            "reasons": [],
+            "warnings": [],
+            "action": "initialize_and_ingest_review",
+            "project_id": project_id,
+            "project_key": project_key,
+            "repo_id": repo_id,
+            "repo_key": repo_key,
+            "review_run_id": run_id,
+            "artifact_id": artifact_id,
+            "source_ref_set": ref_set,
+        }
+    try:
+        graph = load_graph(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    integrity = lint(root)
+    if integrity["status"] != "complete":
+        return {
+            "status": integrity["status"],
+            "reasons": ["ROOT_REVIEW_REQUIRES_COMPLETE_GRAPH", *integrity.get("errors", [])],
+            "warnings": integrity.get("warnings", []),
+        }
+    if (
+        graph.project is None
+        or graph.project.get("project_id") != project_id
+        or graph.project.get("project_key") != project_key
+    ):
+        return {"status": "unavailable", "reasons": ["PROJECT_MISMATCH"], "warnings": []}
+    if expected_heads != graph.heads:
+        return {"status": "stale", "reasons": ["STALE_GRAPH_HEAD"], "warnings": []}
+    if len(graph.heads) != 1:
+        return {
+            "status": "ambiguous",
+            "reasons": ["PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION"],
+            "warnings": [],
+            "graph_heads": list(graph.heads),
+        }
+    if not ref_sets_equal(ref_set, list(graph.current_refs.values())):
+        return {"status": "stale", "reasons": ["STALE_CODE_HEAD:source_ref_set"], "warnings": []}
+    if run_id in graph.runs or artifact_id in graph.artifacts:
+        return {"status": "ambiguous", "reasons": ["ROOT_REVIEW_OUTPUT_ID_ALREADY_EXISTS"], "warnings": []}
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "action": "ingest_review",
+        "project_id": project_id,
+        "project_key": project_key,
+        "repo_id": repo_id,
+        "repo_key": repo_key,
+        "review_run_id": run_id,
+        "artifact_id": artifact_id,
+        "source_ref_set": ref_set,
+    }
+
+
+def ingest_review(
+    root: Path | str,
+    *,
+    snapshot_manifest: dict[str, Any] | None,
+    artifact_file: Path | str,
+    project_id: str,
+    project_key: str,
+    repo_id: str,
+    repo_key: str,
+    review_run_id: str,
+    artifact_id: str,
+    document_ref: str,
+    findings: Iterable[dict[str, Any]],
+    expected_graph_heads: Iterable[str] | str | None = GENESIS,
+    source_available: bool = True,
+) -> dict[str, Any]:
+    """Create a legal source artifact or return a safe blocked explanation.
+
+    ``source_available=False`` deliberately appends nothing.  It keeps a
+    conversion/UX report useful to humans while making it impossible to treat
+    it as V4 planning authority without a repository snapshot or independently
+    verified external build identity.
+    """
+
+    if not source_available:
+        return {"status": "unavailable", "reasons": ["SOURCE_UNAVAILABLE"], "warnings": [], "appended": False}
+    if snapshot_manifest is None:
+        return {"status": "unavailable", "reasons": ["SOURCE_SNAPSHOT_REQUIRED"], "warnings": [], "appended": False}
+    try:
+        normalized_findings = list(findings)
+        normalized_expected_heads = list(normalize_heads(expected_graph_heads))
+    except (TypeError, GraphError) as exc:
+        return {"status": "invalid", "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"], "warnings": [], "appended": False}
+    try:
+        ref_set = _validate_snapshot_identity(root, snapshot_manifest, repo_id=repo_id, repo_key=repo_key)
+        artifact_digest = file_digest(artifact_file)
+    except SnapshotError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
+    request = {
+        "project_id": project_id,
+        "project_key": project_key,
+        "repo_id": repo_id,
+        "repo_key": repo_key,
+        "source_ref_set": ref_set,
+        "review_run_id": review_run_id,
+        "artifact_id": artifact_id,
+        "document_ref": document_ref,
+        "expected_graph_heads": normalized_expected_heads,
+    }
+    preflight = root_review_preflight(root, request)
+    if preflight["status"] != "complete":
+        return {**preflight, "appended": False}
+    try:
+        current_heads = graph_heads(root)
+        if current_heads == (GENESIS,):
+            init_ledger(
+                root,
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                initial_ref_set=ref_set,
+            )
+        graph = load_graph(root)
+        operations, mapping = _prepare_case_operations(
+            graph,
+            artifact_id=artifact_id,
+            run_id=review_run_id,
+            ref_set=ref_set,
+            findings=normalized_findings,
+        )
+        event = {
+            "event_id": _stable_id("evt_", review_run_id + "\x00" + artifact_id),
+            "event_type": "review_ingested",
+            "project": {"project_id": project_id, "project_key": project_key},
+            "scope": _scope(ref_set),
+            "payload": {
+                "run": {
+                    "run_id": review_run_id,
+                    "run_type": "review",
+                    "ref_set": ref_set,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+                "artifact": {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "review",
+                    "document_ref": document_ref,
+                    "content_digest": artifact_digest,
+                    "ref_set": ref_set,
+                    "run_id": review_run_id,
+                    "based_on": [],
+                },
+                "case_operations": operations,
+            },
+        }
+        appended = append_event(root, event, graph.heads)
+        postflight = lint(root)
+        if postflight["status"] != "complete":
+            raise LedgerError("REVIEW_INGRESS_POSTFLIGHT_FAILED")
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "appended": True,
+        "review_run_id": review_run_id,
+        "artifact_id": artifact_id,
+        "artifact_digest": artifact_digest,
+        "source_ref_set": ref_set,
+        "case_mapping": mapping,
+        "graph_heads": list(load_graph(root).heads),
+        "event_id": appended["event_id"],
+        "event_digest": appended["event_digest"],
+    }
+
+
+def _merge_status_for_error(exc: GraphError) -> str:
+    message = str(exc)
+    if message.startswith("MISSING_REF:"):
+        return "unavailable"
+    if "MISMATCH" in message or message.startswith("STALE_"):
+        return "stale"
+    return "invalid"
+
+
+def _prepare_merge_sources(
+    graph: Graph,
+    raw_sources: Any,
+    *,
+    source_ref_set: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate explicit source receipts and return a canonical source set."""
+
+    if not isinstance(raw_sources, list) or len(raw_sources) < 2:
+        raise GraphError("MISSING_REF:source_artifacts")
+    prepared: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in raw_sources:
+        if not isinstance(raw, dict):
+            raise GraphError("INVALID_MERGE_SOURCE_RECEIPT")
+        artifact_id = require_id(raw.get("artifact_id"), "source_artifact.artifact_id")
+        if artifact_id in seen:
+            raise GraphError("DUPLICATE_MERGE_SOURCE_ARTIFACT")
+        seen.add(artifact_id)
+        artifact = graph.artifacts.get(artifact_id)
+        if artifact is None:
+            raise GraphError(f"MISSING_REF:artifact:{artifact_id}")
+        if artifact["artifact_type"] != "review":
+            raise GraphError("MERGE_SOURCE_ARTIFACT_TYPE_MISMATCH")
+        artifact_digest = validate_digest(raw.get("artifact_digest"), "source_artifact.artifact_digest")
+        if artifact_digest != artifact["content_digest"]:
+            raise GraphError("ARTIFACT_DIGEST_MISMATCH:source_artifact")
+        source_run_id = require_id(raw.get("source_run_id"), "source_artifact.source_run_id")
+        if source_run_id != artifact.get("run_id"):
+            raise GraphError("ARTIFACT_RUN_MISMATCH:source_artifact")
+        source_run = graph.runs.get(source_run_id)
+        if source_run is None:
+            raise GraphError(f"MISSING_REF:run:{source_run_id}")
+        if source_run["run_type"] != "review":
+            raise GraphError("MERGE_SOURCE_RUN_TYPE_MISMATCH")
+        artifact_ref_set = artifact["ref_set"]
+        supplied_ref_set = validate_ref_set(raw.get("source_ref_set"), "source_artifact.source_ref_set")
+        if not ref_sets_equal(supplied_ref_set, artifact_ref_set):
+            raise GraphError("SOURCE_ARTIFACT_REF_MISMATCH")
+        if not ref_sets_equal(supplied_ref_set, source_run["ref_set"]):
+            raise GraphError("SOURCE_RUN_REF_MISMATCH")
+        if not ref_sets_equal(supplied_ref_set, source_ref_set):
+            raise GraphError("SOURCE_REF_SET_MISMATCH")
+        prepared.append(
+            {
+                "artifact_id": artifact_id,
+                "content_digest": artifact_digest,
+                "run_id": source_run_id,
+                "ref_set": supplied_ref_set,
+            }
+        )
+    return sorted(prepared, key=lambda item: item["artifact_id"])
+
+
+def _prepare_merge_presentation_rows(
+    graph: Graph,
+    raw_rows: Any,
+    *,
+    source_artifact_ids: set[str],
+) -> list[dict[str, Any]]:
+    """Keep presentation grouping total and traceable, never semantic."""
+
+    if not isinstance(raw_rows, list):
+        raise GraphError("INVALID_MERGE_PRESENTATION_ROWS")
+    expected = {
+        (artifact_id, observation_id)
+        for artifact_id in source_artifact_ids
+        for observation_id, observation in graph.observations.items()
+        if observation["artifact_id"] == artifact_id
+    }
+    used: set[tuple[str, str]] = set()
+    keys: set[str] = set()
+    prepared: list[dict[str, Any]] = []
+    for raw_row in raw_rows:
+        if not isinstance(raw_row, dict):
+            raise GraphError("INVALID_MERGE_PRESENTATION_ROW")
+        presentation_key = require_string(raw_row.get("presentation_key"), "presentation_row.presentation_key")
+        if presentation_key in keys:
+            raise GraphError("DUPLICATE_MERGE_PRESENTATION_KEY")
+        keys.add(presentation_key)
+        raw_observations = raw_row.get("source_observations")
+        if not isinstance(raw_observations, list) or not raw_observations:
+            raise GraphError("MISSING_REF:presentation_row.source_observations")
+        observations: list[dict[str, str]] = []
+        for raw_observation in raw_observations:
+            if not isinstance(raw_observation, dict):
+                raise GraphError("INVALID_MERGE_SOURCE_OBSERVATION")
+            source_artifact_id = require_id(
+                raw_observation.get("source_artifact_id"), "source_observation.source_artifact_id"
+            )
+            if source_artifact_id not in source_artifact_ids:
+                raise GraphError("MERGE_SOURCE_OBSERVATION_OUTSIDE_SOURCE_SET")
+            observation_id = require_id(raw_observation.get("observation_id"), "source_observation.observation_id")
+            case_id = require_id(raw_observation.get("case_id"), "source_observation.case_id")
+            observation = graph.observations.get(observation_id)
+            if observation is None:
+                raise GraphError(f"MISSING_REF:observation:{observation_id}")
+            if observation["artifact_id"] != source_artifact_id or observation["case_id"] != case_id:
+                raise GraphError("MERGE_SOURCE_OBSERVATION_MISMATCH")
+            source_key = (source_artifact_id, observation_id)
+            if source_key in used:
+                raise GraphError("DUPLICATE_MERGE_SOURCE_OBSERVATION")
+            used.add(source_key)
+            observations.append(
+                {
+                    "source_artifact_id": source_artifact_id,
+                    "case_id": case_id,
+                    "observation_id": observation_id,
+                }
+            )
+        prepared.append(
+            {
+                "presentation_key": presentation_key,
+                "source_observations": sorted(
+                    observations, key=lambda item: (item["source_artifact_id"], item["observation_id"])
+                ),
+            }
+        )
+    if used != expected:
+        raise GraphError("MERGE_SOURCE_OBSERVATION_COVERAGE_MISMATCH")
+    return sorted(prepared, key=lambda item: item["presentation_key"])
+
+
+def merge_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[str, Any]:
+    """Read-only gate for a detached, explicit multi-source review merge."""
+
+    if not isinstance(request, dict):
+        return {"status": "invalid", "reasons": ["INVALID_REQUEST"], "warnings": []}
+    if request.get("source_available") is False:
+        return {"status": "unavailable", "reasons": ["SOURCE_UNAVAILABLE"], "warnings": []}
+    try:
+        project_id = require_id(request.get("project_id"), "project_id")
+        project_key = require_string(request.get("project_key"), "project_key")
+        merge_run_id = require_id(request.get("merge_run_id"), "merge_run_id")
+        artifact_id = require_id(request.get("artifact_id"), "artifact_id")
+        document_ref = validate_document_ref(request.get("document_ref"), "document_ref")
+        source_ref_set = validate_ref_set(request.get("source_ref_set"), "source_ref_set")
+        expected_heads = normalize_heads(request.get("expected_graph_heads"))
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
+    if not expected_heads:
+        return {"status": "unavailable", "reasons": ["MISSING_REF:expected_graph_heads"], "warnings": []}
+    try:
+        actual_heads = graph_heads(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    if actual_heads == (GENESIS,):
+        return {"status": "unavailable", "reasons": ["MERGE_REQUIRES_SOURCE_GRAPH"], "warnings": []}
+    try:
+        graph = load_graph(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    integrity = lint(root)
+    if integrity["status"] != "complete":
+        return {
+            "status": integrity["status"],
+            "reasons": ["MERGE_REQUIRES_COMPLETE_GRAPH", *integrity.get("errors", [])],
+            "warnings": integrity.get("warnings", []),
+        }
+    if graph.project is None or graph.project.get("project_id") != project_id or graph.project.get("project_key") != project_key:
+        return {"status": "unavailable", "reasons": ["PROJECT_MISMATCH"], "warnings": []}
+    if expected_heads != graph.heads:
+        return {
+            "status": "stale",
+            "reasons": ["STALE_GRAPH_HEAD"],
+            "warnings": [],
+            "actual_graph_heads": list(graph.heads),
+        }
+    if len(graph.heads) != 1:
+        return {
+            "status": "ambiguous",
+            "reasons": ["PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION"],
+            "warnings": [],
+            "graph_heads": list(graph.heads),
+        }
+    if not ref_sets_equal(source_ref_set, list(graph.current_refs.values())):
+        return {"status": "stale", "reasons": ["STALE_CODE_HEAD:source_ref_set"], "warnings": []}
+    if merge_run_id in graph.runs or artifact_id in graph.artifacts:
+        return {"status": "ambiguous", "reasons": ["MERGE_OUTPUT_ID_ALREADY_EXISTS"], "warnings": []}
+    try:
+        source_receipts = _prepare_merge_sources(
+            graph, request.get("source_artifacts"), source_ref_set=source_ref_set
+        )
+        presentation_rows = _prepare_merge_presentation_rows(
+            graph,
+            request.get("presentation_rows"),
+            source_artifact_ids={item["artifact_id"] for item in source_receipts},
+        )
+    except GraphError as exc:
+        return {"status": _merge_status_for_error(exc), "reasons": [str(exc)], "warnings": []}
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "action": "ingest_merged_review",
+        "project_id": project_id,
+        "project_key": project_key,
+        "merge_run_id": merge_run_id,
+        "artifact_id": artifact_id,
+        "document_ref": document_ref,
+        "source_ref_set": source_ref_set,
+        "source_receipts": source_receipts,
+        "presentation_rows": presentation_rows,
+        "source_artifact_ids": [item["artifact_id"] for item in source_receipts],
+        "graph_heads": list(graph.heads),
+    }
+
+
+def ingest_merged_review(
+    root: Path | str,
+    *,
+    artifact_file: Path | str,
+    project_id: str,
+    project_key: str,
+    merge_run_id: str,
+    artifact_id: str,
+    document_ref: str,
+    source_ref_set: list[dict[str, Any]],
+    source_artifacts: Iterable[dict[str, Any]],
+    presentation_rows: Iterable[dict[str, Any]],
+    expected_graph_heads: Iterable[str] | str | None,
+    source_available: bool = True,
+) -> dict[str, Any]:
+    """Append one atomic, presentation-only merge receipt after finalization."""
+
+    try:
+        normalized_sources = list(source_artifacts)
+        normalized_rows = list(presentation_rows)
+        normalized_expected_heads = list(normalize_heads(expected_graph_heads))
+    except (TypeError, GraphError) as exc:
+        return {
+            "status": "invalid",
+            "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_MERGED_REVIEW_REQUEST"],
+            "warnings": [],
+            "appended": False,
+        }
+    request = {
+        "flow": "merge-reviews",
+        "project_id": project_id,
+        "project_key": project_key,
+        "merge_run_id": merge_run_id,
+        "artifact_id": artifact_id,
+        "document_ref": document_ref,
+        "source_ref_set": source_ref_set,
+        "source_artifacts": normalized_sources,
+        "presentation_rows": normalized_rows,
+        "expected_graph_heads": normalized_expected_heads,
+        "source_available": source_available,
+    }
+    preflight = merge_review_preflight(root, request)
+    if preflight["status"] != "complete":
+        return {**preflight, "appended": False}
+    try:
+        artifact_digest = file_digest(artifact_file)
+        graph = load_graph(root)
+        event = {
+            "event_id": _stable_id("evt_", merge_run_id + "\x00" + artifact_id),
+            "event_type": "review_merged",
+            "project": {"project_id": project_id, "project_key": project_key},
+            "scope": _scope(preflight["source_ref_set"]),
+            "payload": {
+                "run": {
+                    "run_id": merge_run_id,
+                    "run_type": "merge",
+                    "ref_set": preflight["source_ref_set"],
+                    "input_artifact_ids": preflight["source_artifact_ids"],
+                    "status": "completed",
+                },
+                "artifact": {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "merged_review",
+                    "document_ref": document_ref,
+                    "content_digest": artifact_digest,
+                    "ref_set": preflight["source_ref_set"],
+                    "run_id": merge_run_id,
+                    "based_on": preflight["source_artifact_ids"],
+                    "source_artifact_ids": preflight["source_artifact_ids"],
+                },
+                "source_receipts": preflight["source_receipts"],
+                "presentation_rows": preflight["presentation_rows"],
+            },
+        }
+        appended = append_event(root, event, graph.heads)
+        postflight = lint(root)
+        if postflight["status"] != "complete":
+            raise LedgerError("MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED")
+    except SnapshotError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except GraphError as exc:
+        return {"status": _merge_status_for_error(exc), "reasons": [str(exc)], "warnings": [], "appended": False}
+    graph = load_graph(root)
+    projection = {
+        key: value
+        for (merged_artifact_id, key), value in graph.merge_projections.items()
+        if merged_artifact_id == artifact_id
+    }
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "appended": True,
+        "merge_run_id": merge_run_id,
+        "artifact_id": artifact_id,
+        "artifact_digest": artifact_digest,
+        "source_ref_set": preflight["source_ref_set"],
+        "source_artifact_ids": preflight["source_artifact_ids"],
+        "presentation_projection": projection,
+        "graph_heads": list(graph.heads),
+        "event_id": appended["event_id"],
+        "event_digest": appended["event_digest"],
+    }

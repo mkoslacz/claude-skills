@@ -1,0 +1,6 @@
+{
+  "scenario": "state-separation",
+  "event_trace": ["implemented", "merged", "verified", "deployed", "live-verified"],
+  "case_id": "case-rate-limit",
+  "expected": {"work_state": "implemented", "evidence_state": "verified", "integration_state": "merged", "release_state": "live-verified"}
+}

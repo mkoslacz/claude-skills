@@ -1,0 +1,5 @@
+{
+  "scenario": "graph-cycle",
+  "event_trace": ["case-a-duplicate-of-b", "case-b-duplicate-of-a"],
+  "expected": {"lint_status": "invalid", "error": "GRAPH_CYCLE:case"}
+}

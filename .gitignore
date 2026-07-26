@@ -1,2 +1,7 @@
 *.skill
 .DS_Store
+__pycache__/
+
+# V4 graph locks are host-local coordination state, never history.
+.review-lineage/**/.append.lock
+.review-lineage/.legacy-bootstrap.lock

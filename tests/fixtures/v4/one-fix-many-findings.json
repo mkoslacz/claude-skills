@@ -1,0 +1,6 @@
+{
+  "scenario": "one-fix-many-findings",
+  "event_trace": ["guide", "attempt-shared"],
+  "case_ids": ["case-input-validation", "case-error-contract"],
+  "expected": {"attempts": 1, "case_edges_per_attempt": 2}
+}

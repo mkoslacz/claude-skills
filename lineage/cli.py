@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Command-line entrypoint for the shared V4 resolver and linter."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .linter import lint
+from .model import (
+    GENESIS,
+    GraphError,
+    LedgerError,
+    StaleGraphHead,
+    append_event,
+    append_verification_event,
+    init_ledger,
+    recover_initialization,
+    register_finalized_artifact,
+    verify_finalized_artifact,
+)
+from .resolver import resolve
+from .snapshot import SnapshotError, create_snapshot, verify_snapshot
+from .ingress import ingest_merged_review, ingest_review
+from .legacy_bootstrap import (
+    bootstrap_legacy_ledger,
+    legacy_bootstrap_preflight,
+    recover_legacy_bootstrap,
+    verify_legacy_archive,
+)
+
+
+EXIT_BY_STATUS = {"complete": 0, "ambiguous": 10, "stale": 11, "unavailable": 12, "invalid": 13}
+
+
+def load_json(path: str) -> Any:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"INVALID_JSON:{path}") from exc
+
+
+def emit(value: Any) -> None:
+    print(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2))
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description="Review-lineage V4 append-only graph")
+    subparsers = result.add_subparsers(dest="command", required=True)
+
+    init = subparsers.add_parser("init", help="create project/repository root events")
+    init.add_argument("--root", required=True)
+    init.add_argument("--project-id", required=True)
+    init.add_argument("--project-key", required=True)
+    init.add_argument("--initiative-id")
+    init.add_argument("--repo-id", required=True)
+    init.add_argument("--repo-key", required=True)
+    init.add_argument("--initial-ref-set", required=True, help="JSON file with immutable ref_set")
+
+    recover_init = subparsers.add_parser("recover-init", help="finish an interrupted initialization batch")
+    recover_init.add_argument("--root", required=True)
+
+    snapshot = subparsers.add_parser("snapshot", help="write a canonical dirty-worktree snapshot manifest")
+    snapshot.add_argument("--root", required=True)
+    snapshot.add_argument("--repo-id", required=True)
+    snapshot.add_argument("--repo-key", required=True)
+    snapshot.add_argument("--component", required=True)
+    snapshot.add_argument("--output", required=True)
+    snapshot.add_argument("--exclude", action="append", default=None, help="relative directory to exclude; repeatable")
+
+    verify_snapshot_parser = subparsers.add_parser("verify-snapshot", help="verify a canonical snapshot manifest")
+    verify_snapshot_parser.add_argument("--root", required=True)
+    verify_snapshot_parser.add_argument("--manifest", required=True)
+
+    append = subparsers.add_parser("append", help="append one event under an exact CAS frontier")
+    append.add_argument("--root", required=True)
+    append.add_argument("--event", required=True, help="JSON event without parents/event_digest")
+    append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+
+    artifact_append = subparsers.add_parser(
+        "register-artifact", help="append an artifact event only after raw final-byte digest verification"
+    )
+    artifact_append.add_argument("--root", required=True)
+    artifact_append.add_argument("--event", required=True, help="artifact_registered JSON without parents/event_digest")
+    artifact_append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+    artifact_append.add_argument("--artifact-file", required=True, help="local finalized bytes; never persisted in the event")
+
+    artifact_verify = subparsers.add_parser("verify-artifact", help="detect mutation of a registered artifact")
+    artifact_verify.add_argument("--root", required=True)
+    artifact_verify.add_argument("--artifact-id", required=True)
+    artifact_verify.add_argument("--artifact-file", required=True)
+
+    ingress = subparsers.add_parser("ingest-review", help="atomically ingest one finalized root or re-review source")
+    ingress.add_argument("--root", required=True)
+    ingress.add_argument("--snapshot", required=True, help="canonical snapshot manifest JSON")
+    ingress.add_argument("--request", required=True, help="review ingress JSON: IDs, document_ref and findings")
+    ingress.add_argument("--artifact-file", required=True, help="finalized review bytes; path is not persisted")
+
+    merged_ingress = subparsers.add_parser(
+        "ingest-merged-review",
+        help="atomically ingest one finalized, explicit multi-source review merge",
+    )
+    merged_ingress.add_argument("--root", required=True)
+    merged_ingress.add_argument(
+        "--request",
+        required=True,
+        help="merge ingress JSON: source receipts, rows, IDs, refs and exact graph frontier",
+    )
+    merged_ingress.add_argument("--artifact-file", required=True, help="finalized merged-review bytes; path is not persisted")
+
+    legacy_preflight = subparsers.add_parser(
+        "legacy-bootstrap-preflight",
+        help="read-only admission for archiving a recognized incompatible V4 ledger",
+    )
+    legacy_preflight.add_argument("--root", required=True)
+    legacy_preflight.add_argument("--snapshot", required=True, help="current canonical snapshot manifest JSON")
+    legacy_preflight.add_argument("--request", required=True, help="fresh-root identity and legacy profile JSON")
+
+    legacy_bootstrap = subparsers.add_parser(
+        "bootstrap-legacy-ledger",
+        help="archive a recognized legacy V4 ledger and activate a fresh root",
+    )
+    legacy_bootstrap.add_argument("--root", required=True)
+    legacy_bootstrap.add_argument("--snapshot", required=True, help="current canonical snapshot manifest JSON")
+    legacy_bootstrap.add_argument("--request", required=True, help="pinned legacy inventory and fresh-root identity JSON")
+    legacy_bootstrap.add_argument(
+        "--confirm-fresh-root",
+        action="store_true",
+        help="required: old guide/attempt/proof authority will not continue",
+    )
+
+    recover_legacy = subparsers.add_parser(
+        "recover-legacy-bootstrap",
+        help="finish only the exact legacy cutover recorded in its recovery journal",
+    )
+    recover_legacy.add_argument("--root", required=True)
+
+    verify_legacy = subparsers.add_parser(
+        "verify-legacy-archive",
+        help="verify archived legacy event bytes and the archive-only receipt",
+    )
+    verify_legacy.add_argument("--root", required=True)
+    verify_legacy.add_argument("--archive-id", required=True)
+
+    verify_append = subparsers.add_parser(
+        "impl-verify-record",
+        help="append the verification-only closure event from impl-verify",
+    )
+    verify_append.add_argument("--root", required=True)
+    verify_append.add_argument("--event", required=True, help="verification_recorded JSON without parents/event_digest")
+    verify_append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+
+    resolve_parser = subparsers.add_parser("resolve", help="resolve one explicit flow request")
+    resolve_parser.add_argument("--root", required=True)
+    resolve_parser.add_argument("--request", required=True)
+
+    lint_parser = subparsers.add_parser("lint", help="read-only integrity check")
+    lint_parser.add_argument("--root", required=True)
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "init":
+            project_event, repo_event = init_ledger(
+                args.root,
+                project_id=args.project_id,
+                project_key=args.project_key,
+                initiative_id=args.initiative_id,
+                repo_id=args.repo_id,
+                repo_key=args.repo_key,
+                initial_ref_set=load_json(args.initial_ref_set),
+            )
+            emit({"status": "complete", "project_event": project_event, "repository_event": repo_event})
+            return 0
+        if args.command == "recover-init":
+            recovered = recover_initialization(args.root)
+            emit({"status": "complete", "recovered": recovered is not None, "events": recovered})
+            return 0
+        if args.command == "snapshot":
+            manifest = create_snapshot(
+                args.root,
+                repo_id=args.repo_id,
+                repo_key=args.repo_key,
+                component=args.component,
+                exclusions=args.exclude,
+            )
+            Path(args.output).write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            emit({"status": "complete", "manifest": str(Path(args.output)), "snapshot_digest": manifest["snapshot_digest"], "ref_set": manifest["ref_set"]})
+            return 0
+        if args.command == "verify-snapshot":
+            result = verify_snapshot(args.root, load_json(args.manifest))
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "append":
+            event = append_event(args.root, load_json(args.event), args.expect)
+            emit({"status": "complete", "event": event})
+            return 0
+        if args.command == "register-artifact":
+            event = register_finalized_artifact(
+                args.root, load_json(args.event), args.expect, args.artifact_file
+            )
+            emit({"status": "complete", "event": event})
+            return 0
+        if args.command == "verify-artifact":
+            result = verify_finalized_artifact(args.root, args.artifact_id, args.artifact_file)
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "ingest-review":
+            request = load_json(args.request)
+            if not isinstance(request, dict):
+                raise ValueError("INVALID_REVIEW_INGRESS_REQUEST")
+            result = ingest_review(
+                args.root,
+                snapshot_manifest=load_json(args.snapshot),
+                artifact_file=args.artifact_file,
+                project_id=request.get("project_id"),
+                project_key=request.get("project_key"),
+                repo_id=request.get("repo_id"),
+                repo_key=request.get("repo_key"),
+                review_run_id=request.get("review_run_id"),
+                artifact_id=request.get("artifact_id"),
+                document_ref=request.get("document_ref"),
+                findings=request.get("findings", []),
+                expected_graph_heads=request.get("expected_graph_heads", "GENESIS"),
+                source_available=request.get("source_available", True),
+            )
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "ingest-merged-review":
+            request = load_json(args.request)
+            if not isinstance(request, dict):
+                raise ValueError("INVALID_MERGED_REVIEW_INGRESS_REQUEST")
+            result = ingest_merged_review(
+                args.root,
+                artifact_file=args.artifact_file,
+                project_id=request.get("project_id"),
+                project_key=request.get("project_key"),
+                merge_run_id=request.get("merge_run_id"),
+                artifact_id=request.get("artifact_id"),
+                document_ref=request.get("document_ref"),
+                source_ref_set=request.get("source_ref_set"),
+                source_artifacts=request.get("source_artifacts", []),
+                presentation_rows=request.get("presentation_rows", []),
+                expected_graph_heads=request.get("expected_graph_heads"),
+                source_available=request.get("source_available", True),
+            )
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "legacy-bootstrap-preflight":
+            request = load_json(args.request)
+            result = legacy_bootstrap_preflight(
+                args.root,
+                snapshot_manifest=load_json(args.snapshot),
+                request=request,
+            )
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "bootstrap-legacy-ledger":
+            request = load_json(args.request)
+            result = bootstrap_legacy_ledger(
+                args.root,
+                snapshot_manifest=load_json(args.snapshot),
+                request=request,
+                confirmed_fresh_root=args.confirm_fresh_root,
+            )
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "recover-legacy-bootstrap":
+            result = recover_legacy_bootstrap(args.root)
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "verify-legacy-archive":
+            result = verify_legacy_archive(args.root, args.archive_id)
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "impl-verify-record":
+            event = append_verification_event(args.root, load_json(args.event), args.expect)
+            emit({"status": "complete", "event": event})
+            return 0
+        if args.command == "resolve":
+            result = resolve(args.root, load_json(args.request))
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        result = lint(args.root)
+        emit(result)
+        return EXIT_BY_STATUS[result["status"]]
+    except StaleGraphHead as exc:
+        emit({"status": "stale", "reasons": [str(exc)], "warnings": []})
+        return EXIT_BY_STATUS["stale"]
+    except LedgerError as exc:
+        emit({"status": "unavailable", "reasons": [str(exc)], "warnings": []})
+        return EXIT_BY_STATUS["unavailable"]
+    except (GraphError, SnapshotError, ValueError) as exc:
+        emit({"status": "invalid", "reasons": [str(exc)], "warnings": []})
+        return EXIT_BY_STATUS["invalid"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

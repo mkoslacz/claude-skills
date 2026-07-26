@@ -178,6 +178,29 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
 
 **The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes.
 
+### Local writer boundary
+
+**Codex and Claude Code write a qualifying V3 receipt directly to the configured local `<vault_root>/AI/Sessions/`; OpenClaw, `openclaw_memory`, admission slots, and bot-host availability are never prerequisites for that write.** Write the routed `AI/` updates and one append-only receipt through the local filesystem. Do not send it to `Bot/Inbox`, emit an OpenClaw output contract, wait for an admission slot, or create a synthetic dispatch/receipt.
+
+An OpenClaw-only vault-pipeline rule applies to the OpenClaw actor and its watcher/Telegram work, not to this Codex/Claude wrap-up. If a higher-priority policy explicitly prohibits this client from writing the configured local vault, report that exact local restriction; do not misreport an OpenClaw pipeline-capacity condition and do not claim a record exists.
+
+### V4 review-lineage receipt boundary
+
+When the project used `references/lineage-v4.md`, first run its read-only
+`lint` and resolve the exact final graph frontier. The repository-local
+append-only event graph remains the source of truth. In the V3 session note,
+write only a compact pointer containing:
+
+- `project_id` / `project_key`, graph frontier event ID and digest;
+- exact artifact/run/case/attempt IDs relevant to the delivery;
+- immutable repo/component ref set plus the strongest verification evidence;
+- the distinct work, integration, evidence, release, and case-outcome boundary.
+
+Never copy event JSON, a graph projection, report body, `artifact://docs/...`
+handle, or a mutable registry into `AI/`. `artifact://docs/...` remains an MCP
+retrieval handle, not a global V4 ID. Do not alter MCP, `extraPaths`, SSH, or
+vault permissions during receipt writing.
+
 **Procedure — distil, route, then record. In that order.**
 
 1. **Distil.** Decide what from this session is durable, in the user's terms. Not a transcript, not a list of tool calls, not a changelog — the toolkit already has `CHANGELOG.md` for that.

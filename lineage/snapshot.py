@@ -1,0 +1,221 @@
+"""Canonical, host-agnostic repository snapshot manifests for V4.
+
+The graph must be able to name a dirty worktree without falling back to a
+branch name or an absolute path.  This module deliberately snapshots bytes,
+the executable bit, symlink targets and the complete in-scope path set.  It
+does not interpret ``.gitignore``: an ignored source file is still part of the
+actual worktree unless the caller explicitly excludes it in the manifest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+from typing import Any, Iterable
+
+
+SNAPSHOT_SCHEMA = "review-lineage/v4-snapshot"
+DEFAULT_EXCLUSIONS = (".git", ".review-lineage")
+
+
+class SnapshotError(ValueError):
+    """A snapshot manifest is malformed or no longer describes its tree."""
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _sha256_bytes(value: bytes) -> str:
+    return "sha256:" + hashlib.sha256(value).hexdigest()
+
+
+def _tree_digest(value: bytes) -> str:
+    return "tree:sha256:" + hashlib.sha256(value).hexdigest()
+
+
+def file_digest(path: Path | str) -> str:
+    """Return the immutable raw-byte digest of a finalized artifact file."""
+
+    try:
+        return _sha256_bytes(Path(path).read_bytes())
+    except OSError as exc:
+        raise SnapshotError(f"ARTIFACT_UNREADABLE:{Path(path).name}") from exc
+
+
+def _normalise_component(component: str) -> str:
+    if not isinstance(component, str) or not component or component in {".", ".."}:
+        raise SnapshotError("INVALID_COMPONENT")
+    candidate = PurePosixPath(component)
+    if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
+        raise SnapshotError("INVALID_COMPONENT")
+    return candidate.as_posix()
+
+
+def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
+    values = DEFAULT_EXCLUSIONS if exclusions is None else tuple(exclusions)
+    normalised: list[str] = []
+    for raw in values:
+        if not isinstance(raw, str) or not raw:
+            raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
+        candidate = PurePosixPath(raw.removesuffix("/"))
+        if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
+            raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
+        normalised.append(candidate.as_posix())
+    return sorted(set(normalised))
+
+
+def _is_excluded(relative: PurePosixPath, exclusions: set[str]) -> bool:
+    return any(relative == PurePosixPath(excluded) or PurePosixPath(excluded) in relative.parents for excluded in exclusions)
+
+
+def _entry(root: Path, relative: PurePosixPath) -> dict[str, str]:
+    candidate = root.joinpath(*relative.parts)
+    try:
+        stat = candidate.lstat()
+    except OSError as exc:
+        raise SnapshotError(f"SNAPSHOT_UNREADABLE:{relative.as_posix()}") from exc
+    mode = stat.st_mode
+    if os.path.islink(candidate):
+        try:
+            target = os.readlink(candidate)
+        except OSError as exc:
+            raise SnapshotError(f"SNAPSHOT_UNREADABLE:{relative.as_posix()}") from exc
+        return {"path": relative.as_posix(), "type": "symlink", "target": target, "mode": "symlink"}
+    if not os.path.isfile(candidate):
+        raise SnapshotError(f"SNAPSHOT_UNSUPPORTED_TYPE:{relative.as_posix()}")
+    return {
+        "path": relative.as_posix(),
+        "type": "file",
+        "digest": file_digest(candidate),
+        "mode": "executable" if mode & 0o111 else "regular",
+    }
+
+
+def _entries(root: Path, exclusions: list[str]) -> list[dict[str, str]]:
+    excluded = set(exclusions)
+    collected: list[dict[str, str]] = []
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        relative_current = PurePosixPath(current_path.relative_to(root).as_posix()) if current_path != root else None
+        directories[:] = sorted(
+            directory
+            for directory in directories
+            if not _is_excluded(
+                PurePosixPath(directory)
+                if relative_current is None
+                else relative_current / directory,
+                excluded,
+            )
+        )
+        for name in sorted(files):
+            relative = PurePosixPath(name) if relative_current is None else relative_current / name
+            if not _is_excluded(relative, excluded):
+                collected.append(_entry(root, relative))
+        # os.walk lists symlinked directories in ``directories``.  They are
+        # entries in the snapshot, not recursion targets.
+        symlink_directories = [directory for directory in directories if os.path.islink(current_path / directory)]
+        for name in symlink_directories:
+            directories.remove(name)
+            relative = PurePosixPath(name) if relative_current is None else relative_current / name
+            collected.append(_entry(root, relative))
+    return sorted(collected, key=lambda item: item["path"])
+
+
+def _core(repository: dict[str, str], component: str, exclusions: list[str], entries: list[dict[str, str]]) -> dict[str, Any]:
+    return {
+        "schema": SNAPSHOT_SCHEMA,
+        "repository": repository,
+        "component": component,
+        "exclusions": exclusions,
+        "entries": entries,
+    }
+
+
+def create_snapshot(
+    root: Path | str,
+    *,
+    repo_id: str,
+    repo_key: str,
+    component: str,
+    exclusions: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """Create a deterministic manifest for the exact tree visible to a review."""
+
+    root_path = Path(root).resolve()
+    if not root_path.is_dir():
+        raise SnapshotError("SNAPSHOT_ROOT_UNAVAILABLE")
+    if not isinstance(repo_id, str) or not repo_id:
+        raise SnapshotError("INVALID_REPOSITORY_ID")
+    if not isinstance(repo_key, str) or not repo_key:
+        raise SnapshotError("INVALID_REPOSITORY_KEY")
+    normalised_component = _normalise_component(component)
+    normalised_exclusions = _normalise_exclusions(exclusions)
+    repository = {"repo_id": repo_id, "repo_key": repo_key}
+    core = _core(repository, normalised_component, normalised_exclusions, _entries(root_path, normalised_exclusions))
+    core_bytes = _canonical_json(core)
+    snapshot_digest = _sha256_bytes(core_bytes)
+    ref_set = [
+        {
+            "repo_id": repo_id,
+            "component": normalised_component,
+            "head": snapshot_digest,
+            "tree": _tree_digest(core_bytes),
+            "content_digest": snapshot_digest,
+        }
+    ]
+    return {
+        **core,
+        "snapshot_digest": snapshot_digest,
+        "ref_set": ref_set,
+        "ref_set_digest": _sha256_bytes(_canonical_json(ref_set)),
+    }
+
+
+def verify_snapshot(root: Path | str, manifest: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild and compare a manifest, returning precise non-sensitive reasons."""
+
+    if not isinstance(manifest, dict) or manifest.get("schema") != SNAPSHOT_SCHEMA:
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    repository = manifest.get("repository")
+    if not isinstance(repository, dict):
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    current = create_snapshot(
+        root,
+        repo_id=repository.get("repo_id"),
+        repo_key=repository.get("repo_key"),
+        component=manifest.get("component"),
+        exclusions=manifest.get("exclusions"),
+    )
+    expected_entries = manifest.get("entries")
+    if not isinstance(expected_entries, list):
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    if manifest.get("snapshot_digest") != _sha256_bytes(_canonical_json(_core(
+        repository,
+        manifest.get("component"),
+        manifest.get("exclusions"),
+        expected_entries,
+    ))):
+        raise SnapshotError("SNAPSHOT_MANIFEST_DIGEST_MISMATCH")
+    if manifest.get("ref_set_digest") != _sha256_bytes(_canonical_json(manifest.get("ref_set"))):
+        raise SnapshotError("SNAPSHOT_REF_SET_DIGEST_MISMATCH")
+    expected_by_path = {item.get("path"): item for item in expected_entries if isinstance(item, dict)}
+    actual_by_path = {item["path"]: item for item in current["entries"]}
+    missing = sorted(set(expected_by_path) - set(actual_by_path))
+    extra = sorted(set(actual_by_path) - set(expected_by_path))
+    changed = sorted(
+        path for path in set(expected_by_path) & set(actual_by_path) if expected_by_path[path] != actual_by_path[path]
+    )
+    if missing or extra or changed:
+        return {"status": "invalid", "reasons": [
+            *(f"SNAPSHOT_MISSING:{path}" for path in missing),
+            *(f"SNAPSHOT_EXTRA:{path}" for path in extra),
+            *(f"SNAPSHOT_CHANGED:{path}" for path in changed),
+        ]}
+    if current["snapshot_digest"] != manifest.get("snapshot_digest"):
+        return {"status": "invalid", "reasons": ["SNAPSHOT_DIGEST_MISMATCH"]}
+    if current["ref_set"] != manifest.get("ref_set"):
+        return {"status": "invalid", "reasons": ["SNAPSHOT_REF_SET_MISMATCH"]}
+    return {"status": "complete", "snapshot_digest": current["snapshot_digest"], "ref_set": current["ref_set"]}
