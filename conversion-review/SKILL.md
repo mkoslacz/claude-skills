@@ -18,7 +18,10 @@ description: >
   Optional arguments (any order): comma-separated area numbers (e.g., "/conversion-review 11,16,22"),
   a base URL of the environment to audit, and a scope brief
   (e.g., "/conversion-review https://staging.example.com P0 is a paid booking, PL+HU, no analytics access").
-  Defaults to all 28 areas. Re-running when a previous report exists produces a delta report.
+  Defaults to all 28 areas. Works on a live product, a staging build or a clickable design prototype —
+  it classifies the artifact itself and switches what counts as a finding accordingly.
+  Regulatory exposure is not scored here: it leaves as non-blocking side-notes for /legal-review.
+  Re-running when a previous report exists produces a delta report.
 ---
 
 # Conversion Review
@@ -36,21 +39,37 @@ Two priority levels drive everything:
 
 **Every P1 finding names its risk to P0.** An AOV lever that costs completed purchases is a loss, not a win.
 
+**Every finding in this report is measured in money moving through the funnel — nothing else scores.** Regulatory exposure does not rank here, does not raise a severity, and never blocks a row: it is emitted as a **non-blocking legal side-note** (see below) and handed to `/legal-review`. The reason is mechanical rather than philosophical. A regulatory citation is the cheapest finding this skill can produce — it needs no traffic data, no reach and no money mechanism — so any ranking that lets legal compete with conversion will fill up with legal the moment the analytics access is missing, which is most of the time. Conversion work then loses to compliance work inside a report nobody commissioned for compliance.
+
 ## BOUNDARY WITH SIBLING SKILLS
 
 - **`/ux-review`** owns error and empty-state craft, loading and feedback craft, microcopy, form-field craft, overlay operability, information density, and attention hierarchy anchored to each screen's job — on every screen, including internal tools with no funnel — plus typography, contrast, responsiveness, design-system consistency and site-wide accessibility. Do **not** re-report those here. This skill keeps, **for named funnel steps only**, the measured pixel share of the first viewport, the count of offers visible above the fold, and anything whose finding carries a money mechanism (area 10). Raise a UX defect in this report only when the finding carries a **named money mechanism** and can be sized against a KPI; "the user cannot understand or operate this" without a money mechanism is `/ux-review`'s. Every row that does qualify names its funnel step.
 - **`/product-review`** owns "what features are missing" and "why users choose a competitor". This skill owns "why the existing funnel does not convert". A missing feature belongs here only when its absence is the leak (e.g., no guest checkout, no availability alert on a dead end).
+- **`/legal-review`** owns regulatory exposure entirely — consumer law, dark patterns, price indication, consent and ePrivacy, accessibility as an obligation, platform rules. This skill keeps the **checks** whose subject is also a conversion mechanic (a fake counter, a bundled consent, an unbacked reference price, a badge over a mixed policy) because each of them costs money in a way this report can size — but it reports only the money and emits the regulatory half as a side-note. Never cite an instrument in a finding row, never let a legal argument raise a severity, never write a must-fix block. Where the same behaviour appears in both reports, each carries `[also LEG-nn]` / `[also CONV-nn]` so `/merge-reviews` collapses them into one row.
 - **`/extended-code-review`** owns code quality. Here, code is read only as **evidence** — to prove a mechanic is fake, a cache is stale, a consent is bundled, or a price reference is unbacked.
 
 ---
 
 ## PREPARATION
 
+### Step 0 — Classify the artifact before anything else
+
+**This is a separate axis from the evidence mode, and getting it wrong wrecks the run.** The evidence mode says how much *data* you have; artifact maturity says what the *thing* is. A skill written for a live shop, pointed at a design prototype, produces a report about everything the prototype has not built yet — which is everything — and the design decisions it came to review are never examined.
+
+- **LIVE** — real customers are using it. Everything below applies as written.
+- **STAGING** — a complete implementation not yet carrying real traffic. All areas apply, Cluster A is audited as *readiness* rather than measured performance, and every reach figure is assumed.
+- **PROTOTYPE** — a design artifact: a clickable mockup, a static HTML prototype, a partially wired front end with no backend, an unreleased redesign. **This mode changes what counts as a finding** — see PROTOTYPE MODE below.
+
+**Decide it by checking, not by asking** (then confirm in the permission message): does a backend persist an order · is there a payment integration · does the tracking layer send anywhere real · is there real inventory or is the data seeded · does the README/repo describe itself as a redesign, prototype, mockup or sandbox · is the deployment a static host. **Two or more negatives → PROTOTYPE.** Record which signals decided it, in the header. In PROTOTYPE the evidence mode is HEURISTIC by construction — say that once and do not repeat it per finding.
+
+---
+
 1. **Resolve four things before reading anything.** (a) The **audited product** — base URL and environment. (b) The **target surface** — web, native app, or both (see below). (c) The **implementation repo** — the repo whose code will change; there may be none (a live site you have no source for). (d) The **save location** for the report. If the audited product is not the current working directory, ask before proceeding; default save location is `./docs/audits/` in the current directory, stated in the header.
 2. **Derive the KPI tree yourself — do not wait to be told what matters.** Open the product and read the code, then work out what this business actually optimises. Evidence, in order of weight:
    - **The live product:** what the primary CTA on each surface commits the user to, what the flow ends in, what the confirmation page celebrates, what the product asks the user to do when they will not buy today (alert, wishlist, newsletter, account).
    - **The code:** the order/booking model and its states, what the pricing and commission logic optimises, which events the tracking layer already marks as goals or conversions, what the CRM/marketing integration targets, whether revenue is commission, margin, subscription, deposit or lead-based.
    - **The instrumentation and dashboards:** the goal/conversion configuration in the analytics property, named funnels, alerting thresholds. *(requires analytics access)*
+   In PROTOTYPE mode there is no order model and no tracking layer to read, so derive the tree from the **business the design is for** — the live product it replaces, the research and audit material in the repo, the call-to-action the design itself commits to — and mark it derived-from-design. A tree invented without either source is the one thing that makes every subsequent ranking arbitrary, so if neither exists, ask before proceeding.
    Output a short ranked tree: **one P0 event** (with the marketplace question answered explicitly — request or confirmed booking), the **micro-conversions** on the path to it, and the **P1 KPIs in order** with the mechanism by which each one makes money. Present it for correction in the same message as the permission questions, and if you get no answer proceed on your own derivation, marked as an inference in the header. Where the code and the UI disagree about what is being optimised — the checkout optimises for add-ons while the business says bookings — that disagreement is itself a finding.
 3. **Infer the rest of the scope.** From CLAUDE.md, README, the code (where available), the i18n catalogue and the routing config, derive the product class (**travel/accommodation marketplace · seller marketplace · single-vendor retail · digital service**), the markets/locales and currencies, and the funnel steps. Every inference goes in the report header, marked as an assumption. A scope brief passed as an argument overrides inference.
 4. **Ask the permission questions in one message, then wait.** These are permissions, not preferences — do not proceed on assumption:
@@ -161,6 +180,28 @@ fresh snapshot and live/build evidence.
 
 ---
 
+## PROTOTYPE MODE
+
+Read this only when step 0 resolved to PROTOTYPE. It overrides the rules it names and leaves the rest of the skill intact.
+
+**1. The question changes.** In LIVE mode: *where does money leak out of this funnel*. Here: **of the decisions this design has already made, which ones will cost money once they are built — and which correct ones would a later cleanup destroy?** It is *not* "what is missing from the prototype". A prototype is missing everything by construction; a report that lists absences has reviewed the artifact's maturity instead of its design, and it is worthless to the only reader it has — the person deciding what to change before implementation starts.
+
+**2. The absence rule.** An absence is a **finding** only where the design's own thesis requires it: a homepage whose stated thesis is "the homepage is the listing" and which shows no listing has contradicted itself, and that is a finding. The same homepage having no live pricing has not. Everything else is a **handoff gap** — something the prototype does not resolve, which the implementing team will therefore resolve by default, usually badly and invisibly. Handoff gaps are real output, but they are recorded in their own table with their own `HAND-nn` IDs and they never enter the Findings table.
+
+**3. Scaffolding is out of scope and the header says so.** Static form fields, seeded data, placeholder counters, half-wired filters, absent analytics, no payment integration, no transactional email, no backend: this is the medium, not the design. One exception, and it is important — **scaffolding that hides a design decision from review is itself a handoff gap.** A checkout mocked up with the fields already filled means nobody has yet reviewed the empty state, which is the state every real user starts in; that gap is worth more than most findings.
+
+**4. Cluster A is not audited as findings.** There is no instrumentation to audit, so auditing it produces five guaranteed absences that will sit at the top of the report and set its frame. Replace the whole cluster with one paragraph naming the events the *designed* flow will need and the dimensions they must carry, and file it as a handoff gap — an event contract is a genuine design deliverable and is an order of magnitude cheaper to specify now than to retrofit. Reach becomes `not applicable — no traffic exists`, and the ordering rule falls through to funnel position.
+
+**5. The mandatory walkthrough set is replaced.** Markets, consent states, authenticated sessions and payment steps usually do not exist. Walk instead: **(a)** the primary designed path end to end at the prototype's own viewport; **(b)** the same path with a demand shape this market really sends — a family, a group, more than one unit or room, a long stay, a company booking — because that is where a design's data model shows whether it has one; **(c)** every designed non-ideal state that is actually built (empty result, unavailable, error, dead end); **(d)** the price-tracking table across at least 3 complete paths, which works perfectly on a prototype and finds more than any other single artefact. Anything the prototype does not implement goes to NOT CHECKED — never to findings.
+
+**6. Say what the design gets right, and say it first.** In LIVE mode this is politeness. Here it is load-bearing: the artifact exists to be implemented, and the most expensive failure mode of a design review is a deliberate, correct decision being quietly removed during the build because nobody recorded that it was deliberate. Every item lands verbatim in **Funnel Invariants to Protect**.
+
+**7. Evidence, and the ceiling it imposes.** `[OBSERVED]` still means reproduced in the running artifact and `[CODE]` still means read in the prototype's own source — both are fully available here. The **mechanism** half, though, is almost always `[HYPOTHESIS]` or `[RESEARCH]`, because no traffic exists to settle it. By the demotion rule that caps nearly every row at `medium` and `TEST`/`INVESTIGATE`. **This is the correct shape of a pre-launch report and must not be inflated back up.** What a design review buys is *what to change while changing it is cheap*, not a severity ladder — and the first `critical` in a prototype report is the moment the reader stops believing the other four rows.
+
+**8. What a PROTOTYPE report must not do.** Do not audit the demo data's arithmetic; do not report the absence of a market, a locale or a viewport the prototype never claimed; do not count the same missing backend once per area; do not raise a finding whose fix is "build the product". If removing the row would not change a single decision the design team makes this week, it is not a row.
+
+---
+
 ## SAFETY PROTOCOL
 
 This skill usually drives a **live commercial system**. All of these are hard rules.
@@ -187,15 +228,23 @@ Findings are worth exactly what their evidence is worth. Every row carries **exa
 | `[CODE]` | Verified in source. Requires file path + symbol. |
 | `[CLIENT-CODE]` | Verified in the deployed client bundle or DOM (view-source, JS chunk text from `read_network_requests`, DOM inspection) when source is not accessible. Requires the bundle/selector and the quoted construct. |
 | `[DATA]` | From the client's own analytics, database or experiment archive. Requires the query/report/experiment id and the window. |
-| `[REGULATORY]` | Named EU or national instrument, by article. |
 | `[PLATFORM]` | Documented rule of Google/Apple/a payment provider. |
 | `[RESEARCH]` | Widely replicated usability finding — described as a **type of evidence**, never as an invented number. |
 | `[HYPOTHESIS]` | Auditor judgement. Legitimate, but it converts the row into TEST or INVESTIGATE. |
 
+There is deliberately **no regulatory tag**. An instrument establishes what is permitted, never what something costs, so it cannot support a row in this report. Regulatory observations leave through the legal side-notes block and are cited there — see `/legal-review`.
+
+**Every row carries two evidence positions, not one: the observation and the mechanism.** They are different claims and they fail differently.
+
+- The **observation** is what you saw or read — a measured pixel offset, a stale TTL, a hardcoded string, a missing event. It takes the tag in the table above.
+- The **mechanism** is the causal claim that this costs money — *the user does X because of it, and X is worth Y*. It takes its own tag by the same rules.
+- Write the row's tag as `observation/mechanism` when they differ: `[OBSERVED]/[HYPOTHESIS]` is the most common and the most honest combination in a report with no analytics. A perfectly measured number attached to an invented consequence is the failure mode this rule exists to stop — the measurement lends its credibility to the guess, and the row gets ranked as if both halves were evidenced.
+- **A row whose mechanism is `[HYPOTHESIS]` may not be `critical`, may not be Class `Blocker`, and is `TEST` or `INVESTIGATE`** — regardless of how solid the observation is. If that demotion makes the row look unimportant, the honest response is to go and settle the mechanism, not to re-tag it.
+
 Rules that override any instinct to be impressive:
 
 - **Quantify the hole, never the patch.** "1,240 sessions/week reach payment selection, 38% leave without a payment attempt" is allowed. "This fix will add 12% conversion" is never allowed. The only uplift numbers permitted are ones measured in *this* product's own analytics or its own past experiments.
-- **No statistics from the internet.** If you cannot cite the instrument, the platform doc or the client's data, phrase it as `[RESEARCH]` mechanism or drop to `[HYPOTHESIS]`.
+- **No statistics from the internet.** If you cannot cite the platform doc or the client's own data, phrase it as a `[RESEARCH]` mechanism or drop to `[HYPOTHESIS]`.
 - **The browser raises the question, the code answers it.** Whether a counter is fake, a cache is stale, a consent is bundled or a reference price is backed — settle it in the source where source is available, in the deployed bundle, DOM or network payloads where it is not, and mark it `[HYPOTHESIS]` + INVESTIGATE when neither can settle it.
 - **If you cannot write the mechanism sentence** — *what the user experiences and why it costs the conversion* — it is not a finding. Delete the row.
 
@@ -205,7 +254,7 @@ Rules that override any instinct to be impressive:
 
 The audit is a set of **deliberate, recorded walkthroughs**. Start the environment with `preview_start` or drive the given URL with the browser tools; keep network logging on (`read_network_requests`) — it is how tags, prices and availability calls are actually verified.
 
-**Budget: 3 mandatory walkthroughs plus the price-tracking table in one session.** A protocol nobody completes produces a header claiming coverage that never happened, so the mandatory set is deliberately small:
+**Budget: 3 mandatory walkthroughs plus the price-tracking table in one session.** A protocol nobody completes produces a header claiming coverage that never happened, so the mandatory set is deliberately small. **In PROTOTYPE mode this set is replaced** — see PROTOTYPE MODE rule 5; do not report a mandated walkthrough as a gap when the artifact has nothing for it to walk.
 
 1. Primary market · mobile 375×812 · guest · **reject-all** consent · happy path up to the rendered payment form.
 2. One secondary market · mobile · same path — this is where untranslated legal strings and stale templates live.
@@ -236,6 +285,8 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 ### Cluster A — Measurement and activation enablers (areas 1-5)
 
 > These do not move conversion by themselves. They decide whether anything else in this report can be sized, sequenced or verified. Instrumentation gaps are P0 findings in their own right, and findings that depend on them carry `blocked-by`. **Complete this cluster before assigning reach to anything else** — if instrumentation is missing, every other reach figure becomes an assumption.
+>
+> **PROTOTYPE mode overrides this cluster entirely** — see PROTOTYPE MODE rule 4. There is nothing to instrument yet, so the cluster produces one handoff paragraph and no findings. Running it as written on a prototype fills the top of the report with five guaranteed absences and frames the whole audit as a maturity complaint.
 
 #### 1. Funnel map and event instrumentation completeness
 
@@ -280,10 +331,12 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 
 #### 4. Consent architecture, consent-click budget and measurement loss
 
-*How much of the funnel is missing or modelled — and is the consent layer lawful and non-obstructive?*
+*How much of the funnel is missing or modelled — and how many interactions does the consent layer cost before anyone can buy?*
 
-- Load in a clean EEA-locale profile and record every tag, pixel and cookie firing **before** any consent interaction. Pre-consent non-essential tags are both a legal and a data-quality finding.
-- Measure both banner controls in the DOM: reject must take the same click count and comparable size, contrast and position as accept. No cookie wall, no pre-ticked non-essential toggles, no legitimate-interest substitute for refused advertising consent.
+> The lawfulness of this layer is `/legal-review`'s and is not scored here. What is scored here is what the layer costs: sessions lost at the banner, clicks spent before the first funnel action, and the share of the funnel that becomes modelled rather than observed — which is the number that decides whether any other finding in this report can be sized at all.
+
+- Load in a clean EEA-locale profile and record every tag, pixel and cookie firing **before** any consent interaction. Pre-consent non-essential tags are a data-quality finding here (they make the consent state unusable as an analysis dimension) and a legal side-note.
+- Measure both banner controls in the DOM: reject must take the same click count and comparable size, contrast and position as accept. Record the four numbers — asymmetry is what makes the acceptance rate, and therefore the size of the modelled blind spot, an artefact of the banner design rather than of user preference. A cookie wall, pre-ticked non-essential toggles or a legitimate-interest tab standing in for refused advertising consent are recorded and handed to `/legal-review`.
 - Verify a reject genuinely degrades outgoing payloads (identifiers dropped), and record whether consent mode is Basic or Advanced — this determines how much of the reported funnel is modelled rather than observed.
 - Obtain the consent acceptance rate per market and device; state the resulting blind spot in the header. *(requires analytics or CMP reporting)*
 - Verify server-side tagging (server container, first-party CNAME) still honours the consent choice.
@@ -299,7 +352,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 - Verify a variant/experiment dimension reaches analytics and the purchase event; otherwise results cannot be audited.
 - Compute the traffic reality: from this site's own weekly conversions at the relevant step, state the minimum detectable effect reachable in ~4 weeks. Where a step yields dozens of conversions per variant per week, say plainly that testing is unavailable and the decision is SHIP. *(requires analytics)*
 - **Read the archive before you propose anything.** Ask for every experiment run in the last 12-24 months with its variant, primary metric, outcome and sample — explicitly including the abandoned and inconclusive ones, which are the most informative and the least written up. It is one of the two permitted sources of an uplift number in this report — the other is this product's own analytics — cited with its window and sample. It stops you recommending a variant the team already shipped and rolled back, and the pattern of what they choose to test says what they believe about their users — check that belief against Cluster A. Any finding whose fix contradicts a past result says so in its detail block and states what is different now (traffic, market, surface, a defect fixed since). Where no archive exists, that absence is the finding: a team that cannot answer "what have we already tried" will re-run its own losses. *(requires the experiment platform or the team's own log — a spreadsheet counts)*
-- Apply the ship-vs-test rule to every finding (see the Decision column): defects, regulatory gaps and unpowerable traffic → SHIP; genuine trade-offs or expensive-to-reverse changes → TEST.
+- Apply the ship-vs-test rule to every finding (see the Decision column): defects and unpowerable traffic → SHIP; genuine trade-offs or expensive-to-reverse changes → TEST.
 - Check process hazards: sample-ratio mismatch check, pre-declared primary metric, duration covering whole weeks, no stopping at first significance.
 - Require guardrails on every proposed test — at minimum P0 conversion, plus AOV, refund/cancellation rate, acceptance rate, authorization rate, INP, support contacts, unsubscribes.
 - Anything touching checkout or payment needs a flagged rollout with a verified kill switch. If the team has never shipped an experiment, the output is a first-experiment plan, not a testing roadmap.
@@ -329,7 +382,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 - Verify filter, sort and pagination state lives in the URL and survives refresh, sharing and back-navigation from a detail page.
 - Verify applied filters render as removable chips with a clear-all, the result count updates visibly, and zero-yield options are disabled or count-annotated.
 - Determine whether filters run against **live availability** or static attributes — attribute-only filtering produces results that die on the detail page. Verify with an availability-dependent filter.
-- Read the ranking implementation and state what the default sort optimises. Undisclosed commission-, bid- or margin-weighted ranking is a LEGAL finding (marketplace ranking transparency).
+- Read the ranking implementation and state what the default sort optimises. Where it weights commission, bid or margin rather than fit, size the cost: the top positions carry most of the opens, so a sort optimised against the user's stated intent spends the site's best inventory of attention on offers that convert worse — measure open rate and open-to-booking rate by position before accepting the current sort as neutral. Disclosure of the ranking parameters is a legal side-note.
 - Verify result cards carry what is needed to shortlist without opening: price for the searched dates/quantity with an explicit total-vs-per-unit label, rating with count, cancellation/return signal, filter-matching attributes.
 - Time the availability/pricing call itself — usually the slowest and most abandoned step. The browser tools give you one unthrottled sample from `read_network_requests`: report it as such, and check whether the site's own RUM measures this call at all. Test the date picker at 375px: range selection in one flow, visible check-in/out labels, confirm control not covered by the keyboard or a sticky footer.
 
@@ -365,16 +418,22 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 
 #### 10. Viewport economics and attention hierarchy
 
-> Cross-cutting: apply to every funnel step. Boundary with `/ux-review`: they own information density and attention hierarchy anchored to each screen's job, on every screen; this area keeps, for named funnel steps only, the measured pixel share of the first viewport, the count of offers visible above the fold, and anything whose finding carries a money mechanism. The only question in this area is what the pixels the user sees first buy for the next funnel step — every finding names that step. Several bullets below (sticky chrome, ballast, the attention-hierarchy ranking, one dominant next action) exist in `/ux-review` too: here they are the **measured, per-step** version and are reported only with a money mechanism. Where both skills have run, the general verdict is theirs and is not restated here.
+> Cross-cutting: apply to every funnel step. Boundary with `/ux-review`: they own information density and attention hierarchy anchored to each screen's job, on every screen; this area keeps, for named funnel steps only, the measured pixel share of the first viewport, the count of offers visible above the fold, and anything whose finding carries a money mechanism. **Ceding the interpretive frame with the verdict is what breaks this area** — a pixel share with no statement of what the fold was supposed to buy is a number that will be read as a leak whatever it says, so this area derives its own narrow frame (the next micro-conversion, below) and keeps it. The only question in this area is what the pixels the user sees first buy for the next funnel step — every finding names that step. Several bullets below (sticky chrome, ballast, the attention-hierarchy ranking, one dominant next action) exist in `/ux-review` too: here they are the **measured, per-step** version and are reported only with a money mechanism. Where both skills have run, the general verdict is theirs and is not restated here.
 
-*Does the first viewport of each step spend its space on what the user needs to decide — or on chrome, ballast and undifferentiated detail?*
+*Does the first viewport of each step spend its space on what the user needs to take the **next funnel step** — or on chrome, ballast and undifferentiated detail?*
 
-- **Measure the fold, do not eyeball it.** For each funnel template at 375×812, record what share of the first viewport is chrome (header, nav, search bar, promo strip, app banner, consent bar, breadcrumbs) versus decisional content, and **how many offers or list items are at least partly visible**. An inventory-driven results page that shows one item above the fold is a P0 finding: the user cannot perceive that there is a choice at all.
+**Write down what each step's first viewport is for, before you measure it.** One line per funnel step: *the next step is X; the control or information that produces X is Y.* This is not `/ux-review`'s Screen Job Map and it does not replace it — theirs is about the user's job on the screen, this is strictly about the next micro-conversion. Without it, "the fold is wasted" has no referent, and the measurement will simply rank whatever the layout already emphasises. Two examples that behave completely differently and are constantly confused:
+
+- **A results or listing step** exists to make the user open an offer. Its fold is spent well on offers and badly on anything else.
+- **An entry step whose next micro-conversion is a search** exists to capture intent. Its fold is spent well on the search control and on whatever makes the user trust it enough to use it. Offers above the fold on such a step are a *bonus*, not a requirement, and their absence is not a finding on its own — it is a finding only where the design's own thesis is that this step *is* the listing, or where the search control does not dominate the viewport it was given.
+
+- **A control that starts a micro-conversion is decisional content, not chrome.** The hero search, the date picker, the destination or category selector, the primary "start" CTA: each of them *is* the next funnel step, and counting them as chrome inverts the finding on every travel, marketplace and configurator entry page in existence. Chrome is what carries the user nowhere from here: header, nav, breadcrumbs, promo strip, app-install banner, consent bar, brand storytelling, footer intrusion. A search bar on a *results* page, where the next step is opening an offer rather than searching again, is chrome; the same component on the entry page is the CTA. Classify by the step's next micro-conversion, never by the component's name.
+- **Measure the fold, do not eyeball it.** For each funnel template at 375×812, record the share of the first viewport spent on chrome, on decisional content, and on the control that produces the next step — three numbers, not two — plus **how many offers or list items are at least partly visible**. On a step whose next micro-conversion is opening an offer, one item above the fold is a P0 finding: the user cannot perceive that there is a choice at all. On a step whose next micro-conversion is something else, that count is context, and reporting it as a leak requires the mechanism first.
 - **Sticky chrome is a recurring tax.** Measure the height of persistent headers/footers during scroll on results and checkout. Chrome that keeps consuming the viewport costs on every screen of every session.
-- **One dominant next action per screen, visible without scrolling** — on *every* funnel step: landing, list, detail, cart, each checkout step, and the empty/error/zero-result states. Where the next step needs data the user has not given, that input *is* the CTA and the same rule applies to it.
+- **One dominant next action per screen, visible without scrolling** — on *every* funnel step: landing, list, detail, cart, each checkout step, and the empty/error/zero-result states. Where the next step needs data the user has not given, **that input is the CTA** and the whole of this area applies to it: it is measured as decisional content, it must dominate, and a competing element that outweighs it is the finding — not the absence of something else.
 - **Attention hierarchy vs real decision drivers.** Derive the category's actual decision drivers first (total price, availability, rating and review count, cancellation or return terms, delivery or check-in date, promotion) and verify the visual weight ranking matches them. Flag every surface where secondary detail — internal taxonomy, SKU or property codes, badge clutter, boilerplate — competes on equal footing with price and availability.
 - **Ballast belongs out of the way.** SEO copy blocks, legal appendices, brand storytelling, long FAQ and link farms on funnel pages must be collapsed, placed below the decision area, or moved off the funnel path entirely. The exception is pre-contractual information the law requires at that step (total price, terms, obligation-to-pay wording — see areas 13, 16 and 20): that stays where the law puts it. Everything else is ballast and is measured by how far it pushes the offer down.
-- **Density is measured here, not judged here.** The general verdict on dead space and undifferentiated walls is `/ux-review`'s. This area keeps the two numbers per funnel step: how many offers or list items are at least partly visible in the first viewport, and the measured chrome-versus-decisional-content share.
+- **Density is measured here, not judged here.** The general verdict on dead space and undifferentiated walls is `/ux-review`'s. This area keeps the numbers per funnel step — offers or list items at least partly visible in the first viewport, the chrome share, the decisional share, and the share held by the control that produces the next step — each reported next to the step's stated next micro-conversion, never on its own.
 - **Repeat at desktop 1280×800 and at 200% zoom / 320px width.** The fold budget differs per viewport and the defects cluster on the smaller ones. Record the measurement, not an impression; if the optional fold-measurement pass was not budgeted, this repeat goes to NOT CHECKED rather than being estimated.
 
 #### 11. Detail page as a decision-support surface
@@ -400,7 +459,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 - **Verify what the cache is keyed on, not only how long it lives.** For every cached funnel response record the cache key and the `Vary` / `Cache-Control` headers, and confirm that market, locale, currency, consent state, authentication and any member or personalised price are either part of the key or excluded from the cache entirely. Compare `age` / `x-cache` / CDN debug headers on the same URL from a fresh profile in each walked market and diff the rendered price and currency against an uncached request — on staging/local where available, since these probes fall outside the production request budget. *(the authenticated and member-price keying requires a handed-over session or the CDN/cache configuration)* Check too that geo or locale routing cannot pin a user to a market they did not choose, and that an error, empty result set or sold-out response cannot be stored and served after the underlying state recovers — a cached zero-result page for a high-demand query is invisible to every walkthrough that does not hit that edge node.
 - Verify an explicit revalidation against the source of truth on entering checkout and again before payment authorisation, with the result **diffed against what the user was shown** rather than silently overwritten.
 - Force the failure (mock the availability API or change a test calendar, staging only) and observe the user-facing result: dead end, or context-preserving recovery.
-- Check price-delta handling: a lower price applies automatically; a higher price shows old total, new total and delta and requires explicit user action. Silent upward re-pricing is a LEGAL finding.
+- Check price-delta handling: a lower price applies automatically; a higher price shows old total, new total and delta and requires explicit user action. Silent upward re-pricing is the most expensive event in the funnel — it is discovered at the moment of commitment, when the user's only alternatives are leaving or paying more than they agreed to, and the abandonment it causes is indistinguishable in analytics from ordinary payment-step drop-off. Legal side-note as well.
 - Confirm results and the detail-page calendar read the same source at the same freshness; hunt the mismatch by diffing both API responses.
 - Check per-supplier last-successful-sync monitoring, and whether stale or failed-sync inventory is still ranked and served as bookable.
 - **Time is an operational input, not a display detail.** For every date-driven value establish the timezone it is *computed* in and compare it with the one it is *shown* in: availability and same-day cutoffs, check-in/check-out and delivery cutoffs, hold and reservation TTLs, cancellation deadlines (wording → area 13) and campaign start/end (→ area 22). Probe the boundaries rather than the middle: today's and tomorrow's availability late in the local evening, a stay or delivery window crossing a DST change (the night count and the total must not move by one), month-end and 29 February ranges. *(boundary probes require staging/local or a time-shiftable environment — they are outside the production request budget; on production settle the computation from the API payload timestamps and mark the rest INVESTIGATE)* Settle the computation in the code or in the API payload's timestamps, never from the rendered string — a cutoff evaluated in UTC or in the supplier's timezone makes a market unbookable for hours of every day, throws nothing, and shows up only as revenue that was never there.
@@ -412,11 +471,11 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 - Enumerate the category's top objections (total cost, cancellation/return, delivery or arrival certainty, payment safety, is it as pictured, who do I contact) and locate the exact on-screen element answering each **on the decision screen**. Missing answers are findings. For objections this screen genuinely cannot answer, name the channel that can (host/seller Q&A, chat, phone, callback), its real median response time against the free-cancellation deadline and the typical booking window, and whether the answer is written back onto the offer. A channel proposed without a named unanswered objection is the banned generic trust fix.
 - Verify the cancellation deadline is an absolute local date and time, and return terms (window, who pays, method, refund timing) are text on the offer page and in the checkout summary — not only behind a modal, accordion or linked T&C.
 - Verify delivery/arrival is a concrete date derived from real cutoff and fulfilment data, shown on detail, cart and checkout, with per-line dates for mixed or backordered carts.
-- Trace every "free cancellation", "free returns", "price match" or guarantee badge to the underlying policy field. An unconditional badge over mixed policies is a LEGAL misleading-practice finding.
+- Trace every "free cancellation", "free returns", "price match" or guarantee badge to the underlying policy field. An unconditional badge over a mixed set of options wins the purchase and pays for it afterwards, in refund disputes, cancellations and support contacts — costs that land **after** the purchase event has been counted, so they never appear as a funnel loss and instead show up as an unexplained reversal rate (area 27). Legal side-note as well.
 - Verify payment-terms copy matches the payment code exactly (authorisation vs capture, deposit split amounts, second-charge date).
 - Diff the terms text shown at selection, at the recap, on the confirmation page and in the confirmation email — divergence between them is a common, high-cost trust defect. *(the confirmation page and email require a completed test order or user-supplied artifacts)*
 - Verify comparable options (refundable vs non-refundable, prepay vs pay-later) are shown side by side with the price difference stated, not defaulted silently.
-- Travel: accommodation on specific dates is **exempt** from the 14-day withdrawal right — flag both wrongly promising it and presenting the commercial policy as a statutory right. Check package/linked-arrangement duties where transport or other services are combined.
+- Travel: what the user is actually asking at this screen is "can I get my money back, and until when". Verify that question is answered once, in one place, with one date — and that the answer the screen gives is the answer the backend enforces. Whether the policy is commercial or statutory, and how it must be described, is `/legal-review`'s; a mismatch between the two answers is a conversion finding here, because it is discovered at cancellation time and returns as a dispute rather than as a drop-off.
 
 #### 14. Social proof and review authenticity
 
@@ -425,8 +484,8 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 *Is the proof real, recent, specific to this item and visible at the decision point — and can the code prove it?*
 
 - Verify reviews show count, distribution, dates and reviewer identity level; an average with no count or dates is weak proof. Record the newest review date on a sample of active items.
-- Inspect the reviews query and default sort for rating thresholds or moderation flags that suppress negatives, and confirm the visible set matches the set the average is computed from. Suppression is a per-se prohibited practice (LEGAL).
-- If the UI claims "verified" or "from real guests", find the code path linking a review to a completed, non-cancelled order or stay. Absence is a LEGAL finding.
+- Inspect the reviews query and default sort for rating thresholds or moderation flags that suppress negatives, and confirm the visible set matches the set the average is computed from. Suppression does not remove the disappointment, it relocates it: the user decides against a signal the stay or the product will not match, and the cost returns as cancellations, returns and reversal reason codes (area 27) rather than as a lower conversion rate. Legal side-note as well.
+- If the UI claims "verified" or "from real guests", find the code path linking a review to a completed, non-cancelled order or stay. An unbacked claim is buying conversions the product cannot keep — it has to come off the page the first time anyone challenges it, taking its conversion with it — so treat it as borrowed rather than earned. Legal side-note as well.
 - Grep for fabricated proof: hardcoded counters, testimonial/seed arrays, stock avatars, live-activity widgets driven by `Math.random`, `setInterval` or static lists. These are findings AGAINST — recommend removal.
 - Verify the site publishes how reviews are obtained and processed, including whether incentivised reviews are included.
 - Verify proof is attributed to the right unit (item/room-type vs property vs chain) and that third-party scores name and link their source.
@@ -434,21 +493,21 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 
 #### 15. Claim substantiation, defaults and dark patterns
 
-*Is every urgency, scarcity, "recommended" and default claim backed by real data — and would it survive a regulator screenshotting the page?*
+*Is every urgency, scarcity, "recommended" and default claim backed by real data — and would it survive the same user coming back tomorrow and looking at it twice?*
 
-- Inventory every urgency/scarcity/social-pressure element and trace each rendered value to its source in code. `Math.random`, hardcoded constants, session seeding or time-of-day derivation are findings AGAINST with a LEGAL flag.
+- Inventory every urgency/scarcity/social-pressure element and trace each rendered value to its source in code. `Math.random`, hardcoded constants, session seeding or time-of-day derivation are findings AGAINST, and the money argument is not squeamishness: a fake signal is spent once and teaches every returning and repeat user to discount **every** scarcity message the product shows, including the true ones. It borrows conversion from the cohort that already knows the site — the cheapest and highest-converting traffic there is. Legal side-note as well.
 - Reload in a fresh incognito session and observe countdowns: a timer that resets, or expires without the price changing, is a banned practice. Any hold timer must map to a real backend TTL that reserves something.
 - Verify scarcity counters reflect the real bookable allotment for the current selection — not total capacity or a global counter — and that claims are scope-qualified ("on our site", "at this rate", "for these dates").
-- List every pre-selected default (shipping, insurance, flexible rate, add-on, donation, marketing checkbox); each must be the neutral or cheapest option. Pre-ticked paid extras are prohibited — check the DOM default **and** the submitted payload, since an unticked box can still send a truthy default.
+- List every pre-selected default (shipping, insurance, flexible rate, add-on, donation, marketing checkbox); each must be the neutral or cheapest option. A pre-ticked paid extra is a finding AGAINST whatever it does to AOV (area 24) — check the DOM default **and** the submitted payload, since an unticked box can still send a truthy default.
 - Verify opt-out is symmetric with opt-in (same click count, comparable size and contrast); flag confirmshaming copy and greyed or hidden decline controls.
-- Verify "recommended", "most popular", "best value" labels and unfalsifiable superlatives ("best prices", "100% safe") derive from real data or a stated mechanism. Unbacked guarantees are a LEGAL finding. Check for personalised or dynamic pricing in code and verify the required disclosure is rendered.
+- Verify "recommended", "most popular", "best value" labels and unfalsifiable superlatives ("best prices", "100% safe") derive from real data or a stated mechanism. An unbacked price guarantee is an invitation to leave and check: it sends the comparison shopper — who was about to buy — to a competitor's tab to test the claim, which is the most expensive lateral exit on the decision screen. Check for personalised or dynamic pricing in code; its disclosure is a legal side-note, but its effect on a returning user who sees a different price than last week is a conversion finding here.
 - Where an existing manipulative mechanic drives real revenue, write the finding as a **migration path to an honest equivalent** (real remaining allotment, a real dated deadline), not as bare removal.
 
 #### 16. Total price transparency and drip pricing
 
 *Does the user see the full amount they will actually pay before investing effort — and does it stay stable to the payment step?*
 
-- Read the price-tracking table and flag every increase after the first impression, naming the step and the delta. For each, determine from the pricing module whether the added component was mandatory and unavoidable — if so, it belonged in the headline price (LEGAL).
+- Read the price-tracking table and flag every increase after the first impression, naming the step and the delta. For each, determine from the pricing module whether the added component was mandatory and unavoidable — an unavoidable charge withheld from the headline price does not win the click, it defers the refusal to the step where the user has already spent the most effort, which is where abandonment is most expensive and least recoverable. Legal side-note as well.
 - Grep the pricing module for fee components (service, cleaning, booking, resort, handling, surcharge) and check which are excluded from the value rendered on listing tiles.
 - Verify taxes genuinely payable on site are a labelled line with a concrete amount and "payable at the property" wording, per market (PL opłata miejscowa/uzdrowiskowa, HU IFA, RO local tourist tax where levied, CZ poplatek z pobytu). Distinguish guest-payable-on-site taxes from provider-side levies embedded in the rate (e.g. HU turizmusfejlesztési hozzájárulás) — the second must never be rendered as a payable line.
 - Verify per-person vs per-stay and per-night vs total are unambiguous, and the total for the actual selection is visible on the same screen as the CTA **before any personal data is entered**.
@@ -466,7 +525,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 
 - **Count the cost to convert.** For each walked path, record taps, screens, typed characters, decisions and page loads from entry to the rendered payment form; count the remaining steps to commit from the code, an operator-driven session or supplied artifacts, and label them as such. Report the number per path; it is the metric every finding in this area moves. A step that adds cost without adding information is a finding on its own.
 - **Preselect at every branch.** Variant, room type, quantity, occupancy, shipping method, payment method, suggested dates: the most likely option is preselected, stated in words ("selected: standard rate — change"), and the user continues with one action. An undifferentiated matrix of near-identical options with nothing chosen is a finding — it converts a decision the product could make into work the user must do.
-- **The preselection is never the more expensive option and never a paid extra.** The rule is *most likely, and neutral or cheapest*; anything else is a dark pattern and, for paid extras and consents, unlawful (area 15). Where the likeliest option is also the pricier one, present both side by side with the difference stated rather than defaulting. Cancellation-bearing choices — refundable vs non-refundable, prepay vs pay-later, rate plan — are never preselected: they are shown side by side with the delta (areas 13 and 24).
+- **The preselection is never the more expensive option and never a paid extra.** The rule is *most likely, and neutral or cheapest*; anything else is a dark pattern (area 15) and, for paid extras and consents, a legal side-note as well. Where the likeliest option is also the pricier one, present both side by side with the difference stated rather than defaulting. Cancellation-bearing choices — refundable vs non-refundable, prepay vs pay-later, rate plan — are never preselected: they are shown side by side with the delta (areas 13 and 24).
 - **Route deeper, not sideways.** Result cards, ad and CRM landings, recommendation modules, app deep links and "back to results" all link to the deepest still-valid state (offer + dates/variant + occupancy/quantity), never to a generic page that restarts selection. Reconstruct each entry surface's URL — ad, feed and CRM links by copying their parameters, never by clicking the live ad (safety rule 7) — and record where it actually lands.
 - **Ask nothing you already know.** Verify that logged-in profile data (name, email, phone, address, traveller/guest details, invoice or company data, saved payment method), the search context (dates, occupancy, quantity, market), and the previous order are prefilled — visibly labelled as prefilled and editable. Re-asking a signed-in user for data the account already holds is a P0 friction finding, and so is losing the search context between steps.
 - **The known-user path must be short.** Passwordless, social or one-tap sign-in; "continue where you left off"; recognition of a returning device. A returning user should never have to re-enter their way back to a state the product already had.
@@ -506,7 +565,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 
 *At the moment of committing, does the user know exactly what the click causes — in every market's language?*
 
-- Verify the final submit control carries unambiguous **obligation-to-pay** wording resolved from the localised catalogue per market, with no hardcoded default. "Continue", "Confirm", "Finish" are non-compliant. Check running A/B tests and flags touching that control.
+- Verify the final submit control carries unambiguous **obligation-to-pay** wording resolved from the localised catalogue per market, with no hardcoded default. "Continue", "Confirm" and "Finish" fail the only test that matters at this step — the user cannot tell whether the click charges them — and the hesitation that produces is the last and most expensive one in the funnel. The wording as a legal obligation is `/legal-review`'s; the clarity is this skill's. Check running A/B tests and flags touching that control.
 - Verify the recap immediately above the button states the main characteristics, the full total incl. all charges, the term, and (travel) property, unit, rate plan, dates, occupancy and cancellation terms.
 - Verify three sentences sit adjacent to the commit button — what is charged now, whether and until when it is refundable, what happens next — derived from actual order data, not boilerplate.
 - Verify request-to-book, pending-acceptance or non-instant states are disclosed **before** payment details are entered, with expected response time and decline handling.
@@ -538,14 +597,14 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 - Test the failure matrix (invalid, expired, ineligible, below minimum, already used, wrong market) and capture each literal error: it must say why it failed and what would make it valid. *(requires test codes from the client)*
 - Verify a code in a marketing URL auto-applies and persists, that entry is trimmed, case-insensitive and paste-friendly, and that stacking rules are stated before the second attempt.
 - Verify an applied discount survives login, cart edits, back-navigation and session timeout, that recalculation does not wipe entered form data, and that it appears as an explicit line in the summary — and in the confirmation page and email *(requires a completed test order or supplied artifacts)*.
-- Enumerate every surface rendering a reference price or discount badge (tiles, filters, detail, rate table, cart, email, ads and shopping feeds) — compliance is **per surface**.
-- Verify the reference price is the trader's own lowest price in the preceding 30 days, rendered visibly in the same viewport in the correct market language, and recompute the advertised percentage against it. State per market whether the obligation covers services as well as goods — that decides whether a strikethrough on a booking is in scope at all; where it turns on national transposition, write the observation and mark "verify with counsel".
+- Enumerate every surface rendering a reference price or discount badge (tiles, filters, detail, rate table, cart, email, ads and shopping feeds) — the check is **per surface**, and the feed is the one that keeps rendering an expired discount into paid channels long after the site stopped.
+- Verify the reference price is the trader's own lowest price in the preceding 30 days and recompute the advertised percentage against it. Where it is not — most often because the "was" price is derived from the discount rather than from history — the badge is not persuading anyone twice: a permanent strikethrough is read as the real price by returning users, so the mechanic costs margin on every order while moving nothing. The regulatory consequence, including whether the obligation covers services in each market, is a legal side-note.
 - Trace the reference in code (`oldPrice`, `compareAtPrice`, `listPrice`, `msrp`, `wasPrice`) to a price-history store, and inspect the writer job for per-unit-per-market-per-currency rows, ≥30-day retention, and correct behaviour when the item was discounted for the whole window.
 - Verify short-history items either omit the reference or state the actual shorter period; flag permanent "sale" states. Verify eligibility conditions are stated at the point of the offer, expired campaigns stop rendering everywhere, and site prices match shopping-feed prices.
 
 #### 23. Purchase-path accessibility as a conversion blocker
 
-> Scope: **only** the purchase path, and only as a completion blocker. General contrast, typography and semantics belong to `/ux-review`. Report an item here only when it stops or degrades a specific funnel step — and name the step. The European Accessibility Act (Directive (EU) 2019/882) has applied to consumer e-commerce services since 28 June 2025, so a completion blocker here is also a LEGAL finding; note the microenterprise exemption and mark "verify with counsel" on national transposition specifics. A purchase-path contrast, zoom or keyboard row is reported as an **EAA re-prioritisation of a `/ux-review` finding**, not as an independent finding — say so in the row's detail block so `/merge-reviews` has something to key on.
+> Scope: **only** the purchase path, and only as a completion blocker. General contrast, typography and semantics belong to `/ux-review`; accessibility as a legal obligation — scope, exemptions, the statement, the standard — belongs to `/legal-review`. Report an item here only when it stops or degrades a specific funnel step, and name the step. The money argument stands on its own and does not need the statute: a user who cannot complete the path does not convert, ever, at any traffic cost, and the segment is invisible in the drop-off data because it never produces a distinguishable signal. A purchase-path contrast, zoom or keyboard row is reported as a **conversion re-prioritisation of a `/ux-review` finding**, not as an independent finding — say so in the row's detail block so `/merge-reviews` has something to key on, and add a legal side-note pointing at `/legal-review`.
 
 *Can the full purchase path be completed without a mouse?*
 
@@ -568,7 +627,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 *Do the AOV mechanics add value without inserting steps between intent and payment — and is every paid extra opt-in?*
 
 - Map every upsell/cross-sell/add-on surface and its funnel position. Flag any interstitial between add-to-cart and payment, and any modal that must be dismissed to continue.
-- Verify no paid extra is pre-selected in code, config, DOM or the submitted payload, on every walked market and viewport (LEGAL — express consent required), and that the decline path is neutral and equally prominent.
+- Verify no paid extra is pre-selected in code, config, DOM or the submitted payload, on every walked market and viewport, and that the decline path is neutral and equally prominent. The attach revenue a pre-tick produces is not free AOV: it is paid for at the commit step, where a total the user did not assemble is the most common reason to re-open the summary and leave, and again after purchase in refunds and contacts. State both sides with the exchange rate. Legal side-note as well.
 - Verify each extra is removable in one action without resetting the step or losing data, and that the recomputed total with per-extra lines appears before payment.
 - Verify add-on relevance is rule-driven and filtered by product, date, market and eligibility rather than a static list shown to everyone.
 - Identify extras that need not be decided before payment, and check whether they are offered post-purchase and in transactional email instead.
@@ -587,12 +646,12 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 
 - Verify cart/booking/search state survives reload, browser restart and (for logged-in users) a device switch; inspect the storage mechanism in code rather than assuming.
 - Verify a returning visitor is offered their last search, cart or viewed items rather than a generic homepage, and that recovery links from email restore the exact state (dates, occupancy, rate, extras, variant, quantity, applied code).
-- Inspect network traffic on checkout and lead forms for field-level capture before submit — mailing an identifier the user never submitted is a LEGAL finding.
+- Inspect network traffic on checkout and lead forms for field-level capture before submit. Mailing an identifier the user typed but never submitted is the fastest way to generate spam complaints, and complaints are scored against the **sending domain** — so this practice degrades the deliverability of the transactional route that carries the resume-payment links and order-state messages this report depends on elsewhere. It trades a recoverable abandonment for an unrecoverable one. Legal side-note as well.
 - Verify abandonment messaging has an identifiable lawful basis, honours suppression lists and unsubscribes, is cancelled by a completed purchase or an emptied cart, and has bounded, readable delay and frequency caps.
 - Inventory every popup, overlay, sticky bar and push prompt with its trigger read from code or the tag manager. **None may fire on cart, checkout, payment or an active booking flow.**
 - Verify frequency capping persists across pageviews and sessions. Overlay operability — close affordance, scroll lock, Escape and backdrop dismissal, full-screen entry overlays on mobile — is `/ux-review`'s.
 - Before recommending anything that depends on a message arriving, verify the channel delivers: SPF, DKIM and DMARC aligned for every sending domain (transactional and ESP-hosted alike), the domain absent from the main blocklists, and a test send landing in the inbox rather than spam or Promotions on each walked market's dominant mailbox provider; where SMS carries the confirmation, its sender-ID registration. An undeliverable confirmation or recovery link is a Blocker, and it silently zeroes every alert, abandonment and double-opt-in mechanic proposed elsewhere in this report. *(the inbox-placement test requires a test mailbox; the DNS and blocklist checks do not)*
-- **Separate funnel-carrying messages from marketing before judging either.** Resume-payment links, request acceptances and declines, alerts the user explicitly asked for and order-state changes are the funnel, not campaigns: verify they are sent on a transactional route and are **not** suppressed by a marketing unsubscribe, a consent flag, a frequency cap or a global suppression list, and that each names a channel fallback (a push-only reminder reaches nobody who denied the permission, an email-only one nobody whose address has bounced). A resume-payment link dropped by the marketing platform's suppression rules is an invisible P0 leak — the order is already won and the message that turns it into money never arrives, so it looks like ordinary abandonment. Then check the opposite failure: a campaign dressed as transactional to escape consent is a LEGAL finding. *(requires marketing-automation/ESP configuration; never fire a message to a real recipient)*
+- **Separate funnel-carrying messages from marketing before judging either.** Resume-payment links, request acceptances and declines, alerts the user explicitly asked for and order-state changes are the funnel, not campaigns: verify they are sent on a transactional route and are **not** suppressed by a marketing unsubscribe, a consent flag, a frequency cap or a global suppression list, and that each names a channel fallback (a push-only reminder reaches nobody who denied the permission, an email-only one nobody whose address has bounced). A resume-payment link dropped by the marketing platform's suppression rules is an invisible P0 leak — the order is already won and the message that turns it into money never arrives, so it looks like ordinary abandonment. Then check the opposite failure: a campaign dressed as transactional spends the transactional route's reputation on marketing volume, and when that route's inbox placement drops, the first messages to disappear are the ones carrying money — the resume-payment link and the confirmation. Legal side-note as well. *(requires marketing-automation/ESP configuration; never fire a message to a real recipient)*
 - Verify the stated signup incentive is honoured end to end (code arrives, is valid, conditions were stated before signup) and that double opt-in works with unconfirmed addresses excluded. *(requires a test mailbox; subscribing at all requires it to be on the allowed interaction list)*
 - Verify declining marketing never blocks, degrades or re-prompts inside the purchase path. Judge every capture surface on the completion rate of exposed vs unexposed sessions, not on opt-in volume.
 
@@ -608,7 +667,7 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 - Verify review solicitation is triggered by fulfilment, suppressed for cancelled or refunded orders, and that referral rewards, share links and attribution work end to end.
 - Verify repeat-purchase mechanics reuse stored data (reorder/rebook with prior options, saved addresses, travellers, payment) where the product cycle justifies them, and that post-purchase marketing respects the consent actually captured, per channel, with an opt-out in every message.
 - Loyalty: anonymous users see that a member price exists with the saving quantified and a one-step path to unlock; unlocking never forces account creation inside the payment path; the member price applies on login without losing the cart.
-- Verify pricing precedence between member price, campaign price and promo code is explained in the UI. Check how "personalised" codes are actually issued — a code given to every visitor is a general price announcement and falls under the 30-day reference rule (LEGAL).
+- Verify pricing precedence between member price, campaign price and promo code is explained in the UI — an unexplained precedence sends the user to search for the better combination instead of paying. Check how "personalised" codes are actually issued: a code given to every visitor is not personalisation, it is a permanent price cut being paid for twice — once in margin, and once in training every returning user to wait for the code before buying. Legal side-note on the reference-price consequence.
 - Marketplace: a pending supplier confirmation must be unmistakably distinct from a completed purchase, time-bounded, and clear about what happened to the money.
 
 #### 27. Post-conversion lifecycle: payment completion, order state and the gap to fulfilment
@@ -656,33 +715,48 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 | **ID** | `CONV-01` — stable across report versions so deltas are traceable |
 | **Area** | area number, for traceability back to the checklist |
 | **Finding** | one line stating the defect, not the remedy |
-| **Tier** | `LEGAL:blocking` / `LEGAL:material` / `P0` / `P1:<kpi>` / `P2`. P1 names its KPI (`P1:AOV`, `P1:supplier-acceptance`, `P1:auth-rate`, `P1:opt-in`, `P1:retention`, `P1:returns`) |
+| **Tier** | `P0` / `P1:<kpi>` / `P2`. P1 names its KPI (`P1:AOV`, `P1:supplier-acceptance`, `P1:auth-rate`, `P1:opt-in`, `P1:retention`, `P1:returns`). There is no legal tier — see the legal side-notes block |
 | **Severity** | `critical` / `medium` / `low` — derived, see the mapping. This is the column `/impl-guide` and `/merge-reviews` filter on |
 | **Status** | delta runs only: `observed` (qualify as persists / improved / worsened / new), `not_observed_at_ref`, `regression`, or `unresolved`. These are observations, not case outcomes: none means fixed, resolved, accepted-risk, removed, deployed, or live-verified |
 | **Step** | entry / discovery / evaluation / decision / checkout / payment / post-purchase / cross-cutting |
 | **Reach** | measured share reaching the step **and the share of revenue behind it** ("38% of sessions, 1,240/wk — 21% of gross bookings") or High\|Med\|Low **(assumed)** with the assumption in one clause. Where the value split does not exist, say so in the cell |
 | **Class** | `Blocker` (some users literally *cannot* complete) / `Friction` (avoidable effort or re-entry) / `Leak` (lost to doubt, surprise, missing information) / `Polish` (real, but would not change a decision). "Cannot" always outranks "will not". |
-| **Evidence** | exactly one tag from the Evidence Protocol |
+| **Evidence** | `observation/mechanism` tags from the Evidence Protocol — one tag where both halves rest on the same evidence, two where they do not |
 | **Effort** | S/M/L grounded in the codebase, reason in parentheses: "M (checkout step component + 2 locales)" |
-| **Decision** | `SHIP` (defect, regulatory gap, or traffic cannot power a test) / `SHIP+MEASURE` (declared before/after with metric, window, confounders) / `TEST` (genuine trade-off or expensive to reverse — requires a powered sample) / `INVESTIGATE` (state exactly what data would resolve it) |
+| **Decision** | `SHIP` (defect, or traffic cannot power a test) / `SHIP+MEASURE` (declared before/after with metric, window, confounders) / `TEST` (genuine trade-off or expensive to reverse — requires a powered sample) / `INVESTIGATE` (state exactly what data would resolve it) |
 | **Location** | URL(s) plus the most specific implementation anchor available: repo file path + symbol where source is accessible; otherwise the deployed bundle/chunk and function, the DOM selector, or the network endpoint. A row with a URL and no anchor at all is deleted |
 
-**Severity mapping:** `LEGAL:blocking` or `P0`+`Blocker` → **critical**. `LEGAL:material`, `P0`+`Friction`/`Leak`, or `P1`+`Blocker` → **medium**. Everything else → **low**. `Polish` is always low.
+**Severity mapping:** `P0`+`Blocker` → **critical**. `P0`+`Friction`/`Leak`, or `P1`+`Blocker` → **medium**. Everything else → **low**. `Polish` is always low. Then apply the mechanism demotion from the Evidence Protocol: a row whose **mechanism** is `[HYPOTHESIS]` drops one level and can never be critical. The mapping is mechanical — compute it, do not feel it, and the pre-publish self-check re-derives every cell.
 
 **Every P1 finding states its exchange rate against P0, not just a guardrail.** What the lever is worth per converted user (+X AOV, +Y attach, +Z opt-ins at a stated value) and how many completion points it may cost before it is a net loss at the current volume: "+8 PLN average add-on revenue, break-even at 0.9 completion points on this step" is a finding, "watch the P0 guardrail" is not. The same arithmetic applies to any conversion bought with margin — discount depth, free cancellation, pay-later, a free-shipping threshold, an absorbed delivery cost — so state the per-order margin cost and who pays it (us, the supplier, the marketing budget) beside the conversion it buys; a conversion whose contribution margin is negative is a finding AGAINST, whatever it does to the rate. The value side comes from this product's own analytics or experiment archive and is tagged `[DATA]` — never from an estimate of what the fix will earn. Where either side of the trade is not measurable in this product's own data, write it as an explicit inequality with the unknown named and mark the row `INVESTIGATE` rather than dropping the economics.
 
 **Demotion rules (applied before sorting):** `[HYPOTHESIS]` rows may not be Class `Blocker` (max `Friction`) and are always `TEST` or `INVESTIGATE`. Assumed reach never outranks measured reach at the same class, judged on the quantity used for the sort in that class.
 
 **Ordering rule:**
-1. LEGAL rows first, in their own must-fix section, by reach descending on the same quantity the findings table sorts on — never traded off against conversion.
-2. Then by Tier: P0 → P1 → P2. A P1 finding never outranks a P0 finding of the same class.
-3. Within tier by Class: Blocker → Friction → Leak → Polish.
-4. Within class by Reach descending — by **revenue-weighted reach** wherever the value split exists, by session share only where it does not, never mixing the two in one comparison. Where the two orders disagree, rank by revenue and state the session share in the row; where any row in a class lacks the value split, sort that whole class by session share and note it once. Ties broken by Effort ascending.
+1. By Tier: P0 → P1 → P2. A P1 finding never outranks a P0 finding of the same class.
+2. Within tier by Class: Blocker → Friction → Leak → Polish.
+3. Within class by Reach descending — by **revenue-weighted reach** wherever the value split exists, by session share only where it does not, never mixing the two in one comparison. Where the two orders disagree, rank by revenue and state the session share in the row; where any row in a class lacks the value split, sort that whole class by session share and note it once.
+4. Ties broken by Effort ascending.
 5. Any deviation carries a one-line justification in the row.
 
-**Session share is not money.** High-value demand is usually a small share of sessions and a large share of revenue — group and multi-unit bookings, long stays, the top price band, invoice and company buyers, the logged-in repeat cohort. Within one class, a `Friction` on 3% of sessions carrying 20% of revenue outranks a `Friction` on 30% of sessions carrying 8%, and a report that cannot make that distinction keeps recommending work on the cheapest traffic it has.
+**When reach is assumed, rank by funnel position, not by adjective.** In HEURISTIC mode every Reach cell is a guess, so step 3 stops discriminating and the sort silently collapses into whatever order the findings were written in — which is the order the audit happened to visit the screens. Replace it with the one fact that holds without any data: **traffic is monotonically non-increasing along the funnel.** Everyone who reached the payment step passed the results page, so within one Class an earlier step outranks a later one on reach by construction, and the ordering becomes: entry → discovery → evaluation → decision → checkout → payment → post-purchase. Two exceptions, each stated in the row when used: a finding confined to a segment that does not traverse the whole funnel (one market, one payment method, one device) is ranked at its segment's share, not its step's; and a finding on a high-value shape — group and multi-unit orders, long stays, the top price band, invoice and company buyers, the logged-in repeat cohort — is ranked on the revenue behind it and says so. Print the ordering basis once in the header (`revenue-weighted` / `session share` / `funnel position`) so the reader knows which sort they are looking at.
 
-**LEGAL findings carry a conversion direction as well as exposure**, because the two diverge. Drip pricing is conversion-positive and material — fix unconditionally. An obligation-to-pay label is conversion-negative and blocking — argued on risk, and the report says so plainly. **Roadmap instruments** (Digital Fairness Act, revised Package Travel Directive, Digital Omnibus) are named as direction of travel in prose only: no `CONV-` ID, no row in the findings table, no dated card. Where national transposition, individualised pricing or the package boundary governs, write the observation and mark "verify with counsel" instead of asserting a verdict.
+**Session share is not money, and step position is not money either** — both are proxies, and the report says which one it used. High-value demand is usually a small share of sessions and a large share of revenue; within one class, a `Friction` on 3% of sessions carrying 20% of revenue outranks a `Friction` on 30% of sessions carrying 8%. A report that cannot make that distinction keeps recommending work on the cheapest traffic it has.
+
+### Legal side-notes — the devil's advocate, and nothing more
+
+Several checks in this report have a regulatory dimension. It is recorded and it never scores.
+
+A **legal side-note** is one or two sentences appended to a finding's detail block, or listed on its own where no conversion finding carries it. It says: *this behaviour also engages consumer-protection, data-protection or accessibility rules; `/legal-review` is the skill that assesses it.* That is the entire contract, and these are the hard limits:
+
+- **No `CONV-` ID, no row in the Findings table, no severity, no card.** A side-note is never work in this report; `/impl-guide` must not be able to turn one into a ticket.
+- **It never changes a rank.** Not the tier, not the class, not the severity, not the order. A finding is ranked on the money it moves, before and after the side-note is written.
+- **It is never a blocker or a must-fix**, and the phrase "must fix" does not appear next to it. This report has no standing to block a release on a legal question, and asserting one costs it the authority it does have.
+- **No article numbers, no verdicts, no fine figures.** Name the instrument in plain words at most ("this engages the price-indication rules on reference prices"), and hand the citation, the market analysis and the counsel question to `/legal-review`. An invented article is worse than silence.
+- **Where it points the other way, say so.** Some legal-adjacent fixes are conversion-positive (removing a surprise fee, fixing a contradictory deadline) and some are conversion-negative (an obligation-to-pay label, an unbundled consent). Where a side-note's likely remedy would *cost* conversion, write that in one clause — the business is entitled to know that before it hears it from a lawyer, and pretending every compliant design also converts better is how this section loses its credibility.
+- **Roadmap instruments do not appear at all.** Not even as a side-note. If it is not applicable today, it is not this report's business.
+
+If the run produces more side-notes than findings, that is the signal to stop and say so in the executive summary: the product needs `/legal-review`, and this report is the wrong instrument for what is actually wrong.
 
 ---
 
@@ -691,9 +765,11 @@ For each area: rate **OK** | **needs improvement** | **problem**. The rating goe
 1. **Walkthroughs first, findings second — but record as you go.** After each walkthrough append its record (URL, viewport, locale, auth/consent state, events observed, defects suspected, where you stopped) to `{save-dir}/.conversion-review-v{N}-notes.md`. If context runs low, stop walking, write the report from the notes file, and put everything unwalked in NOT CHECKED. A short honest report beats a long inferred one.
 2. **The orchestrator owns the browser.** Parallel agents cannot share one browser session — concurrent navigation, consent and auth state destroy each other's recordings. Delegate only the **browser-free static checks**: the per-market check of the money- and law-bearing strings (20), the price-history writer and reference-price trace (22), the cache-TTL inventory (12), the fake-mechanic grep (15), the event call-site count (1), the marketing-automation forwarding and feed trace (3), the catalogue completeness query (28). Everything requiring a page stays with the orchestrator. With no source access none of these delegations exist — the run is single-threaded and the report says so.
 3. **Session split.** For a product with more than 2 markets or more than 5 funnel steps, run all mandatory walkthroughs plus clusters A+B in session 1, writing every record to the notes file; session 2 covers C+D+E from those notes and re-drives the browser only to confirm a suspected defect. State the split in the header.
-4. **Cluster A completes before reach is assigned.** If instrumentation is missing, every reach figure in the report switches to assumed and says so.
+4. **Cluster A completes before reach is assigned.** If instrumentation is missing, every reach figure in the report switches to assumed and says so. In PROTOTYPE mode the cluster is skipped per PROTOTYPE MODE rule 4 and the ordering falls to funnel position.
 5. **Merge and rank:** deduplicate by (Step, Location) — the same defect found from two area perspectives becomes one row citing both areas. Then apply the demotion rules, then the ordering rule.
-6. **Pre-publish self-check (mandatory).** Delete any row that has: no evidence tag · a `%` with no named source · `[OBSERVED]` without repro steps · no mechanism sentence in its detail block · `TEST` without a powered-sample justification · a Location with no implementation anchor · a P1 whose detail block states no P0 guardrail or no exchange rate · a `SHIP`/`SHIP+MEASURE` row at Effort L with no smallest shippable slice · a `TEST` or `INVESTIGATE` row whose stated belief cannot be false.
+6. **Pre-publish self-check (mandatory).** Delete any row that has: no evidence tag · a `%` with no named source · `[OBSERVED]` without repro steps · no mechanism sentence in its detail block · `TEST` without a powered-sample justification · a Location with no implementation anchor · a P1 whose detail block states no P0 guardrail or no exchange rate · a `SHIP`/`SHIP+MEASURE` row at Effort L with no smallest shippable slice · a `TEST` or `INVESTIGATE` row whose stated belief cannot be false · **an instrument, article, regulator or compliance argument anywhere in the row** · **a mechanism tag missing where the observation and the mechanism rest on different evidence**.
+   Then re-derive, do not re-read: recompute every `Severity` cell from Tier + Class + the mechanism demotion, and re-sort the table from the ordering rule. Both were computed once while writing and both drift while editing; a severity that does not match its own mapping is the tell that the ranking was done by feel, and it is the first thing a sceptical reader checks.
+7. **Then read the report as the person who has to say no to it.** For each row: is the money argument still the load-bearing one if you delete every adjective? Would this row survive if the reader already believed the product was fine? A finding that only works because it sounds serious is the one that discredits the four next to it.
 
 ---
 
@@ -712,7 +788,8 @@ When a previous report `{save-dir}/conversion-review-report-v{N-1}.md` exists, t
    - **Audit accuracy** — count v{N-1} findings that proved wrong or unreproducible on re-audit, and those whose Effort was off by more than one grade. An audit that never records its own misses cannot calibrate the reach figures it ranks on.
 
    *(the "did the metric move" column requires analytics over both windows; without it write `not measurable` and rest the verdict on the re-audit observation)*
-7. **Compare KPIs honestly.** If the evidence mode changed between versions, finding counts are not comparable — say so. Where real data exists for both windows, show the step-level delta with matched lead time and season, and state the confounders (seasonality, campaign mix, price changes, market mix) before attributing anything to the fixes.
+7. **Check whether the artifact grew up.** A `v{N-1}` written in PROTOTYPE mode against a `v{N}` on a live product is not a delta, it is a first audit of a different thing: the previous handoff gaps become auditable areas, the previous statuses mostly do not survive, and Cluster A is now real. Say this in one line at the top rather than producing a change dashboard that compares two different questions. Handoff gaps carry forward by `HAND-nn` with their own statuses — **resolved in design / resolved in implementation / decided by default / still open** — and "decided by default" is the interesting one: it means the team shipped an answer nobody chose, and it is usually now a finding.
+8. **Compare KPIs honestly.** If the evidence mode changed between versions, finding counts are not comparable — say so. Where real data exists for both windows, show the step-level delta with matched lead time and season, and state the confounders (seasonality, campaign mix, price changes, market mix) before attributing anything to the fixes.
 
 ---
 
@@ -735,10 +812,12 @@ When a previous report `{save-dir}/conversion-review-report-v{N-1}.md` exists, t
 ## Audit metadata
 - **Date:** YYYY-MM-DD HH:MM:SS
 - **Environment audited:** {production (read-only) / staging / local} — {base URL}
+- **Artifact maturity:** LIVE | STAGING | PROTOTYPE — {the signals that decided it}
 - **Implementation repo:** {path — or "none, live site only"} — branch {branch}, commit {SHA}, or the audited build id + audit window
 - **Reviewer:** Claude (conversion-review skill)
 - **Toolkit version:** {version from version.txt}
-- **Mode:** DATA-BACKED | PARTIAL | HEURISTIC
+- **Evidence mode:** DATA-BACKED | PARTIAL | HEURISTIC
+- **Out of scope by artifact maturity:** {PROTOTYPE only — the scaffolding this report does not count as defects, named explicitly: seeded data, static fields, absent analytics, no backend, no payment integration, …}
 - **Data window & sources:** {e.g., GA4 2026-06-01..06-30, orders table, search-query log, reversal reason codes, experiment archive} | none
 - **Worst-cell choice:** {the market/template walkthrough 1 targeted, and the data behind that choice}
 - **Denominator:** sessions | users | decision cycles — {stated once, used everywhere}
@@ -795,17 +874,28 @@ Instrumentation gaps are findings in their own right; dependent findings carry `
 [In HEURISTIC mode state that all volumes are assumptions and show the shape only.]
 
 ## Executive summary
-3-5 sentences: the largest leaks by reach stated as measured or assumed loss, the number of
-LEGAL must-fixes, the biggest P1 opportunity and its P0 risk, and the single sequencing
-recommendation. No uplift promises.
+3-5 sentences: the largest leaks by reach stated as measured or assumed loss, the biggest P1
+opportunity and its P0 risk, the single sequencing recommendation, and — where it applies — the
+sentence saying this product needs `/legal-review` more than it needed this report. No uplift
+promises.
 
-## Legal must-fix block
-| ID | Finding | Instrument | Reach | Conversion direction | Markets | Location |
-|----|---------|------------|-------|----------------------|---------|----------|
-[Ranked by reach. Cite the instrument by name always; cite the article only when you can state it
-exactly, otherwise write `article to confirm`. Never invent a number to fill that cell.
-"verify with counsel" where national transposition governs.
-Roadmap instruments named in prose below the table — no IDs, no dates, no cards.]
+## What this design gets right
+[PROTOTYPE mode: mandatory and placed before the findings. LIVE/STAGING: optional. Only decisions
+that are deliberate, non-obvious and easy to destroy — not a compliment list. Each item names the
+decision, where it is visible, and what breaking it would cost. Every line here is copied verbatim
+into Funnel Invariants to Protect, which is the only reason this section earns its space.]
+
+## Legal side-notes — non-blocking, for `/legal-review`
+| Behaviour | Where | Also reported as | Likely direction if remedied |
+|-----------|-------|------------------|------------------------------|
+[No IDs, no severity, no reach, no cards, no ranking. One line each, plain-language instrument
+reference at most. "Also reported as" carries the CONV id where a conversion finding covers the same
+behaviour, or `side-note only`. "Likely direction" says whether the probable remedy helps or costs
+conversion — one clause, no numbers. Nothing in this table is work; it is a handoff to
+`/legal-review`, and this report takes no position on any of it.
+
+Omit the whole section if the run produced no side-notes. If it produced more side-notes than
+findings, say so in the executive summary and recommend `/legal-review` explicitly.]
 
 ## Findings
 | ID | Area | Finding | Tier | Severity | Status | Step | Reach | Class | Evidence | Effort | Decision | Location |
@@ -837,6 +927,20 @@ Roadmap instruments named in prose below the table — no IDs, no dates, no card
 - **Blocked by:** {CONV-xx} | none
 [One block per finding, in table order.]
 
+## Handoff gaps
+[PROTOTYPE and STAGING only — omit entirely in LIVE mode. Not defects: decisions the artifact does
+not make, which the implementing team will otherwise make by default and invisibly. Ranked by what
+they cost to resolve *later* rather than by reach, because that is the only cost that exists yet.]
+
+| ID | Gap | Why it will not resolve itself | Who has to decide | Lead time | Severity |
+|----|-----|--------------------------------|-------------------|-----------|----------|
+| HAND-01 | ... | ... | design / eng / business | S/M/L | low |
+
+[Severity here is `medium` at most and `low` by default: a gap is not an observed defect, and
+letting these compete with findings on severity is exactly how a design review turns into a
+maturity complaint. `/impl-guide` reads the Findings table only — point it here explicitly if the
+gaps are the work you want carded, and say so in the NEXT STEP line.]
+
 ## Wave 1 — the batch that pays for the audit
 
 Up to 6 findings that can be shipped and *seen* inside one measurement window. Selection, in order:
@@ -856,17 +960,27 @@ attribution is unavailable and claiming it would be invented. If no finding sati
 rule, write that sentence explicitly — the first deliverable is then instrumentation, and Wave 1 is
 the Cluster A findings that unblock measurement.
 
+[PROTOTYPE mode: replace this section with **Wave 1 — the batch to fix before implementation
+starts**. Same selection minus everything about measurement windows, which do not exist yet: up to
+6 findings whose fix is cheaper now than after the build, ordered by how much implementation work
+they would otherwise invalidate. State the sequencing constraint (what must be decided before what)
+instead of a measurement window, and name the invariants from *What this design gets right* that
+the batch must not break on its way through.]
+
 ## Strategic recommendations
 Larger changes requiring planning (instrumentation rebuild, checkout restructure, price-history
 store, supply quality programme). Sequenced, with what must land first. Reference IDs; do not
 introduce new findings here.
 
 ## Statistics
-- Findings: X critical, Y medium, Z low — of which LEGAL: N
+- Findings: X critical, Y medium, Z low
 - Tier: P0 N · P1 N · P2 N   |   Class: Blocker N · Friction N · Leak N · Polish N
-- Evidence: [OBSERVED] N · [CODE] N · [CLIENT-CODE] N · [DATA] N · [REGULATORY] N · [PLATFORM] N · [RESEARCH] N · [HYPOTHESIS] N
+- Observation evidence: [OBSERVED] N · [CODE] N · [CLIENT-CODE] N · [DATA] N · [PLATFORM] N · [RESEARCH] N · [HYPOTHESIS] N
+- Mechanism evidence: [DATA] N · [PLATFORM] N · [RESEARCH] N · [HYPOTHESIS] N — *(the share of rows whose cost is measured rather than argued; in HEURISTIC mode this is close to zero and saying so is the point)*
+- Ordering basis: revenue-weighted / session share / funnel position
 - Decisions: SHIP N · SHIP+MEASURE N · TEST N · INVESTIGATE N
 - Walkthroughs completed: N   |   Complete price paths tracked: N
+- Legal side-notes handed off: N   |   Handoff gaps: N *(PROTOTYPE/STAGING only)*
 
 ## Suggested CLAUDE.md Updates
 [Follow `references/suggested-updates-template.md` (relative to this skill) for the shared
@@ -908,10 +1022,11 @@ Insert directly after Audit metadata:
 
 | Metric | v{N-1} | v{N} | Delta | Trend |
 |--------|--------|------|-------|-------|
-| LEGAL findings | X | Y | +/-Z | ↑/↓/→ |
 | Critical / Medium / Low | X | Y | +/-Z | ↑/↓/→ |
 | Blockers | X | Y | +/-Z | ↑/↓/→ |
-| Mode | {mode} | {mode} | — | — |
+| Rows with a measured mechanism | X | Y | +/-Z | ↑/↓/→ |
+| Evidence mode | {mode} | {mode} | — | — |
+| Artifact mode | {mode} | {mode} | — | — |
 
 ### Status flow
 | Status | Count | Findings |
@@ -938,7 +1053,7 @@ fix without stating the confounders.]
 
 **Apply this phase only when the implementation repo was confirmed in PREPARATION and is the repo of the audited product.** Otherwise skip it entirely, say so in chat, and leave the Suggested CLAUDE.md Updates section in the report as a handoff — never edit the CLAUDE.md of an unrelated working directory.
 
-When it applies, **follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill: LEGAL findings at `blocking` or `material`, plus findings at severity **critical** → ADD to Known Issues (LEGAL ones flagged as such). Roadmap instruments are never written to Known Issues. A delta `not_observed_at_ref` is evidence only: do not mark a finding `RESOLVED`, remove it, or write an accepted-risk closure. If the list would exceed the Known Issues cap in `references/claude-md-template.md`, keep the top items by the ordering rule and add one line pointing at the report path for the rest. Only the valid `/impl-verify` lifecycle may set `verified_resolved`; then an explicitly evidenced update may reflect that outcome. Also apply the Conversion Baseline and Funnel Invariants sub-sections — the invariants matter most, because they are what prevents silent regressions.
+When it applies, **follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill: findings at severity **critical** → ADD to Known Issues. Legal side-notes are **never** written to Known Issues — they are not this repo's open work until `/legal-review` has assessed them, and a half-understood regulatory note sitting in a shared CLAUDE.md is read by every future agent as a settled fact. A delta `not_observed_at_ref` is evidence only: do not mark a finding `RESOLVED`, remove it, or write an accepted-risk closure. If the list would exceed the Known Issues cap in `references/claude-md-template.md`, keep the top items by the ordering rule and add one line pointing at the report path for the rest. Only the valid `/impl-verify` lifecycle may set `verified_resolved`; then an explicitly evidenced update may reflect that outcome. Also apply the Conversion Baseline and Funnel Invariants sub-sections — the invariants matter most, because they are what prevents silent regressions.
 
 ---
 
@@ -950,10 +1065,13 @@ The fastest way to destroy this report's credibility is to recommend a growth ha
 - **"Run an A/B test" as the finding.** The finding is the defect; testing is a rollout decision, and low-traffic steps may never reach significance.
 - **Treating AOV levers as free.** Every add-on step is a step users can leave from. Every P1 recommendation states its P0 risk.
 - **Absolutes** like "checkout must be one page" or "no more than 3 clicks", and blanket field removal without checking what fulfilment, payment and law require. If a number is used, state the tradeoff behind it.
+- **Counting the funnel entry as chrome.** A hero search, a date picker or a category selector on the step whose next micro-conversion is *search* is the CTA, not overhead — and "no offers above the fold" on such a step is not a finding without a mechanism. This is the single most common way this report manufactures a leak that is not there, because the measurement is correct and the classification is not.
+- **A perfectly measured number attached to a guessed consequence.** Tag the mechanism separately and take the demotion; the precision of the observation is not evidence for the causal claim.
 - **Generic "increase trust" fixes** (chatbot, live chat, badge, social-proof module). If the recommendation cannot name the doubt it removes and where, it is not a finding.
 - **Personalisation, an ML recommender or dynamic pricing** proposed as the fix for a dead end whose actual cause is a stale cache TTL or a missing revalidation call.
 - **Copying a market leader's UI wholesale.** Copy the information architecture, not the pressure — several of their patterns are under regulatory scrutiny.
-- **Asserting a legal verdict** where national transposition, individualised pricing or the package boundary governs — write the observation, then "verify with counsel". Never present a not-yet-applicable instrument as a current obligation.
+- **Any legal verdict, article number, fine figure or must-fix framing.** Regulatory exposure does not rank in this report and this report has no standing to block a release on it. Write the plain-language side-note and hand it to `/legal-review`.
+- **Letting a compliance argument carry a conversion finding.** If a row needs "and it's also illegal" to look important, its money mechanism is too weak and the row is not ready.
 - **Re-reporting general aesthetics or site-wide accessibility** — `/ux-review` owns those.
 - **Writing a finding without step, KPI, reach and Location.** "Improve trust", "modernise the design", "improve the checkout experience" are not findings.
 
@@ -965,5 +1083,8 @@ Suggest to the user, in a **new session**:
 
 - Only after a **complete detached V4 ingress receipt**, invoke `/impl-guide` with its exact source artifact ID/digest, source run ID, case IDs, ref set and graph heads — never the report path alone. `/impl-guide` has no awareness of the Decision column, so the **detail block carries the contract in prose**: Card type (implement / behind-flag with the experiment design / data-collection), the Definition-of-Done guardrail line, and `Blocked by` for instrumentation dependencies. It filters on the **Severity** column: `… conversion-review-report-v{N}.md critical` for a first pass.
 - A `source-unavailable / non-plannable` report may be read, discussed, or re-audited, but is not an `/impl-guide` or `/merge-reviews` source. Do not substitute a similar report, a current branch, or a live URL for its missing receipt.
+- `/legal-review` — run it when the side-notes table is non-empty, and run it **instead of acting on any of them**. Nothing in the side-notes table is actionable until that skill has assessed it with the jurisdiction matrix in front of it. It needs no receipt from this report: the side-notes are a pointer to go and look, not a source.
+- `/merge-reviews` uses this report's Severity column verbatim and knows not to map its Tiers as if they were product-review priorities — but it still requires the exact source receipt, never the path alone.
+- **PROTOTYPE runs end differently.** The next step is not implementation, it is the design decisions in Wave 1 and the Handoff gaps table — take those to the design team and the implementation lead before any card is written, because every one of them is cheaper to settle now than in code. `/impl-guide` on a prototype report cards the Findings table only; pass the gaps explicitly if you want them planned too. A PROTOTYPE report is normally `source-unavailable / non-plannable` in V4 terms, and that is the correct state: it plans design work, not code.
 - `--goal` mode applies only to the SHIP subset and only against staging or local — never with production as the audited environment (the loop re-drives the app each iteration), and never for TEST/INVESTIGATE rows, whose acceptance depends on a data window the loop cannot wait for.
 - After implementation: `/impl-verify`, then re-run `/conversion-review` in a fresh session for the delta report.

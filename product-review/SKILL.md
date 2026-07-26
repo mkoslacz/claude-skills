@@ -44,6 +44,7 @@ Based on code (not guesses):
 - Primary user (role, context, technical knowledge)
 - Problems it solves — list of use cases the code ACTUALLY supports
 - Pain points — workflows that need a capability the product does not have, so no layout or copy change could fix them. Interaction cost and step count on existing **screens** belong to `/ux-review` (and on a purchase path to `/conversion-review`); in a non-visual interface — CLI, API, SDK — they stay here, because no sibling skill can see it
+- A capability the **law** requires to exist — a withdrawal path, a complaint channel, a data-export or deletion surface, a consent-withdrawal control — is `/legal-review`'s, not a product gap. Note it in one line and hand it over: whether it is owed is a jurisdiction question this skill cannot answer, and proposing it as a feature hides that
 
 ### 3. Gaps in existing features
 

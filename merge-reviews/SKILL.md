@@ -2,7 +2,7 @@
 name: merge-reviews
 description: >
   Consolidates explicitly selected, finalized V4 review receipts — code, product,
-  UX and conversion — into a presentation-only merged report ready for impl-guide.
+  UX, conversion and legal — into a presentation-only merged report ready for impl-guide.
   File discovery may suggest candidates but never selects lineage authority. Invoke when
   the user says: "merge reviews", "merge audits", "combine reviews", "unified
   review", "polacz review", "polacz audyty", "scal review", "scal audyty".
@@ -48,6 +48,7 @@ A directory listing may show candidate reports by these patterns:
 | Product review | `product-review-report-v{N}.md` | `[PR]` |
 | UX review | `ux-review-report-v{N}.md` | `[UX]` |
 | Conversion review | `conversion-review-report-v{N}.md` | `[CONV]` |
+| Legal review | `legal-review-report-v{N}.md` | `[LEG]` |
 
 This is **discovery only**. Never select a candidate because it has the highest
 version, newest timestamp, filename, branch, search ranking, or `latest`
@@ -93,14 +94,15 @@ keep it human-readable, but do not put it in a V4 merge or plan.
 |--------|------|
 | Code review | already critical / medium / low — use verbatim |
 | **UX review** | already critical / medium / low — **use verbatim** |
-| **Conversion review** | already carries a derived `Severity` column — **use it verbatim**. Do NOT map its `Tier` (`P0`/`P1:<kpi>`/`LEGAL:*`): those are tiers, not priorities, and treating a `P0` as a product P0 would silently demote a blocker to medium. Carry `Tier`, `Class` and `Decision` into the Problem cell so the contract survives |
+| **Conversion review** | already carries a derived `Severity` column — **use it verbatim**. Do NOT map its `Tier` (`P0`/`P1:<kpi>`): those are tiers, not priorities, and treating a `P0` as a product P0 would silently demote a blocker to medium. Carry `Tier`, `Class` and `Decision` into the Problem cell so the contract survives |
+| **Legal review** | already carries a derived `Severity` column — **use it verbatim**. Do NOT re-derive it from `Exposure`: the source already applied the confidence demotion, and re-deriving it promotes every unsettled row. Carry `Exposure`, `Confidence`, `Decision` and `Markets` into the Problem cell |
 | Product review | priorities need mapping: P0 → medium, P1 → low, P2 → low |
 
-Critical is reserved for code-review bugs and security issues, ux-review blockers (task blocked, data lost, user stuck), and conversion-review's `LEGAL:blocking` / `P0`+`Blocker` rows.
+Critical is reserved for code-review bugs and security issues, ux-review blockers (task blocked, data lost, user stuck), conversion-review's `P0`+`Blocker` rows, and legal-review's `blocking` exposures at `settled` confidence.
 
 ### Step 3: Build the unified findings table
 
-Collect all actionable items from both sources:
+Collect all actionable items from every source found. **"Actionable" is the filter that matters here**: three of the five report types now emit sections that are deliberately not work — conversion-review's legal side-notes and handoff gaps, legal-review's counsel questions — and every one of them looks like a finding to a collector that goes by table shape.
 
 **From code review:**
 - All findings from the findings table (skip purely informational / OK items)
@@ -119,9 +121,16 @@ Collect all actionable items from both sources:
 - Skip Quick Wins and Strategic Recommendations: both are ID-only pointers to findings already collected
 
 **From conversion review:**
-- Every row of the Findings table, plus every row of the Legal must-fix block
-- Skip Quick Wins and Strategic Recommendations: both are ID-only pointers
+- Every row of the Findings table
+- Skip Wave 1 and Strategic Recommendations: both are ID-only pointers
+- **Do not collect the Legal side-notes table.** It is explicitly non-actionable — no IDs, no severity — and exists to be handed to `/legal-review`. Carding a side-note is exactly the failure that block was written to prevent. Where a legal review was also merged, the side-notes are already represented by its findings; where it was not, name that gap in the Coverage caveats
+- **Handoff gaps (`HAND-nn`)** appear only in PROTOTYPE/STAGING reports. Collect them into their own section, never into Unified Findings — they are decisions to make, not defects to fix, and they must not compete with findings on severity
 - Each finding's detail block carries a contract `/impl-guide` cannot see — card type (implement / behind-flag / data-collection), the Definition-of-Done guardrail line, and `Blocked by`. Copy those into the Problem cell or they are lost
+
+**From legal review:**
+- Every row of the Findings table whose `Decision` is `FIX` or `FIX+COUNSEL` — these are the "Fix now — engineering" list and they are ordinary implementation work
+- **`COUNSEL` and `INVESTIGATE` rows are NOT collected into Unified Findings.** They are questions, not tickets; carding them produces an agent implementing its own guess at a legal answer. Reproduce them in the separate *Open counsel questions* section, unmerged and unranked
+- Copy each collected row's `Confidence`, `Markets` and its `Do not do` line into the Problem cell. The `Do not do` line is the one that stops a fix from making the exposure worse, and it is invisible to `/impl-guide` otherwise
 
 ### Step 4: Group presentation rows; do not mutate cases
 
@@ -137,11 +146,13 @@ For each item, check whether an item from another report targets the same area, 
   ambiguity to document, never permission to delete, relate, retitle, or close
   a case.
 
-**Honour the markers the source reports already produced.** ux-review marks a finding `[also CR-{n}]` when it found a code-review root cause independently; conversion-review marks purchase-path accessibility rows as EAA re-prioritisations of a ux-review finding. They are evidence for a presentation group, not automatic `case_related` events.
+**Honour the markers the source reports already produced.** ux-review marks a finding `[also CR-{n}]` when it found a code-review root cause independently; conversion-review marks purchase-path accessibility rows as re-prioritisations of a ux-review finding; conversion-review and legal-review both carry `[also LEG-nn]` / `[also CONV-nn]` where they found the same behaviour from opposite sides. All are evidence for a presentation group, not automatic `case_related` events.
 
-**Expected overlap zones**, checked explicitly rather than hoped for: attention and space (ux 1 ↔ conv 10), forms and validation (ux 6 ↔ conv 19), non-ideal states (ux 8 ↔ conv 8), loading and perceived speed (ux 9 ↔ conv 9), microcopy and localisation (ux 14 ↔ conv 20), accessibility (ux 13 ↔ conv 23), onboarding and first run (ux 18 ↔ product 9).
+**Expected overlap zones**, checked explicitly rather than hoped for: attention and space (ux 1 ↔ conv 10), forms and validation (ux 6 ↔ conv 19), non-ideal states (ux 8 ↔ conv 8), loading and perceived speed (ux 9 ↔ conv 9), microcopy and localisation (ux 14 ↔ conv 20), accessibility (ux 13 ↔ conv 23 ↔ legal 22), onboarding and first run (ux 18 ↔ product 9), consent (conv 4 ↔ legal 18), reference prices and discounts (conv 22 ↔ legal 11), total price (conv 16 ↔ legal 10), claims and urgency (conv 15 ↔ legal 7), reviews (conv 14 ↔ legal 8), ranking (conv 7 ↔ legal 9), transactional vs marketing messaging (conv 25 ↔ legal 21).
 
-Tag each item with its source: `[CR]`, `[PR]`, `[UX]`, `[CONV]`, joined with `+` for grouped rows (`[UX+CONV]`, `[CR+PR]`). Build `presentation_rows` so every selected source observation occurs exactly once. A source with zero observations is allowed; otherwise missing or duplicated observations block ingress.
+**A conversion↔legal merge keeps both mechanisms and neither framing wins.** The merged Problem cell states the money mechanism *and* the exposure, because they justify the same fix to two different readers and dropping either one costs the card an approver. Severity is the max, as everywhere else.
+
+Tag each item with its source: `[CR]`, `[PR]`, `[UX]`, `[CONV]`, `[LEG]`, joined with `+` for grouped rows (`[UX+CONV]`, `[CONV+LEG]`, `[CR+PR]`). Build `presentation_rows` so every selected source observation occurs exactly once. A source with zero observations is allowed; otherwise missing or duplicated observations block ingress.
 
 **Note:** Grouped items always go into the Unified Findings table — not into Quick Wins or Strategic Recommendations. Those sections contain only non-grouped items from their respective source reports.
 
@@ -151,7 +162,7 @@ Sort the unified findings:
 1. By severity: critical -> medium -> low
 2. Within same severity: grouped rows first (corroboration is stronger evidence), then by area number
 
-Legal findings from a conversion review keep their own section above the table, as in the source report. They are never traded off against anything and never re-sorted by severity.
+Legal-review rows that were collected sort like any other row, by their own `Severity`. The ones that were **not** collected — `COUNSEL`, `INVESTIGATE`, and conversion-review's side-notes — never enter this sort at all; they sit in their own sections and carry no severity, because ranking a question against a ticket is how a question becomes an unauthorised answer.
 
 ### Step 6: Compose the merged report
 
@@ -192,10 +203,6 @@ Use the output format below. The report must be compatible with what `/impl-guid
 
 {2-4 sentences: what each source found in its own terms — technical health, feature health, experience health, revenue leakage. End with the merge outcome: N total items, M merged from overlapping concerns.}
 
-## Legal must-fix
-
-{Only when a conversion review was merged and it had legal findings. Reproduce its block verbatim — instrument, reach, markets, location. Never re-severitized, never traded off.}
-
 ## Unified Findings
 
 | # | Source | ID | Canonical case IDs | Area | Severity | Location | Problem | Recommendation |
@@ -204,7 +211,19 @@ Use the output format below. The report must be compatible with what `/impl-guid
 | 2 | [CR] | — | case_... | ... | medium | ... | ... | ... |
 | 3 | [PR] | — | case_... | ... | low | ... | ... | ... |
 
-{The `ID` column carries the source report's stable identifier where it has one (`UX-nn`, `CONV-nn`). `Canonical case IDs` is mandatory and may contain several IDs: grouping is presentation-only, so `/impl-guide` expands it into one explicit card scope per case (or a shared workstream with all of them), never a synthetic case.}
+{The `ID` column carries the source report's stable identifier where it has one (`UX-nn`, `CONV-nn`, `LEG-nn`). `Canonical case IDs` is mandatory and may contain several IDs: grouping is presentation-only, so `/impl-guide` expands it into one explicit card scope per case (or a shared workstream with all of them), never a synthetic case.}
+## Open counsel questions
+
+{Only when a legal review was merged. Its `COUNSEL` and `INVESTIGATE` rows plus its *Ask counsel*
+table, reproduced unranked and unmerged, with the note that none of them is implementation work
+until answered. If a conversion review contributed legal side-notes and no legal review was merged,
+say so here in one line and recommend `/legal-review` — do not attempt to resolve them.}
+
+## Design decisions to settle
+
+{Only when a conversion review in PROTOTYPE/STAGING mode was merged: its `HAND-nn` handoff gaps,
+verbatim, with their own severities. These are decisions, not defects — they belong to design and
+product before they belong to `/impl-guide`.}
 
 ## Quick Wins
 
@@ -224,7 +243,7 @@ Use the output format below. The report must be compatible with what `/impl-guid
 
 ## Invariants to Protect
 
-{Union of ux-review's "UX Invariants to Protect" and conversion-review's "Funnel Invariants to Protect", de-duplicated. These are the regression checks — they matter more than any single finding, because they are what stops the fixes from being undone silently.}
+{Union of ux-review's "UX Invariants to Protect", conversion-review's "Funnel Invariants to Protect" and legal-review's "Compliance Invariants to Protect", de-duplicated. These are the regression checks — they matter more than any single finding, because they are what stops the fixes from being undone silently. Where a conversion review ran in PROTOTYPE mode, its "What this design gets right" items are already here verbatim; keep them, because they are the ones an implementation destroys by accident.}
 
 ## Merge Notes
 
@@ -246,8 +265,9 @@ Use the output format below. The report must be compatible with what `/impl-guid
 - **Don't invent findings.** Only include items that exist in the source reports. The merge is a consolidation, not a new analysis.
 - **Preserve traceability.** The `Source` and `Canonical case IDs` columns plus `[CR]`/`[PR]`/`[CR+PR]` tags let impl-guide trace every card back to its exact observation.
 - **Severity is the max.** When merging two items, take the higher severity. A product P0 proposal that overlaps with a low-severity code finding becomes medium (or whatever the P0 maps to).
-- **Never re-derive a severity a source report already computed.** ux-review and conversion-review both publish a `Severity` column that their own ordering rules produced. Re-deriving it from a tier, a tag or your own judgement silently overrides their reasoning — only product-review priorities need mapping, because they are the one source with no severity of its own.
-- **A merge is not a review.** It must not emit `case_opened`, `case_related`, observations, attempts, integrations, or verification. Where reports disagree, record both positions in Merge Notes and let the user decide.
+- **Never re-derive a severity a source report already computed.** ux-review, conversion-review and legal-review all publish a `Severity` column that their own ordering rules produced — including demotions for weak evidence or unsettled law. Re-deriving it from a tier, an exposure, a tag or your own judgement silently overrides their reasoning and, in the legal case, promotes exactly the rows that were demoted on purpose. Only product-review priorities need mapping, because it is the one source with no severity of its own.
+- **A question is not a finding.** Anything the source report marked as non-actionable — a legal side-note, a counsel question, a handoff gap — keeps that status through the merge. `/impl-guide` cards whatever reaches Unified Findings, so putting one of these there is equivalent to instructing an agent to guess at it.
+- **A merge is not a review.** It must not emit `case_opened`, `case_related`, observations, attempts, integrations, or verification. Where two reports disagree about the same surface — ux-review calls a control confusing, conversion-review calls it a converting pattern — record both positions in Merge Notes and let the user decide. Do not resolve it yourself and do not drop one side.
 - **Be conservative with grouping.** Only group items that clearly address the same concern. When in doubt, keep them separate — impl-guide can group workstreams later without changing case state.
 - **Proportionality.** If one report has 4 findings and the other has 30 proposals, the merged report will be dominated by one source. That's fine — reflect reality, don't balance artificially.
 

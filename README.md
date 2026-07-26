@@ -1,6 +1,6 @@
 # Claude Code & Codex Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. 15 skills provide persistent project knowledge, structured reviews, guided implementation workflows, and a portable shared operational memory.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. 16 skills provide persistent project knowledge, structured reviews, guided implementation workflows, and a portable shared operational memory.
 
 ## The Problem
 
@@ -38,13 +38,15 @@ Run a new root review before planning again.
 
 **`/ux-review`** — A UI, UX and data-architecture audit of a running application, settled against its source code. It opens with a **first-run pass**: a walk to the product's primary outcome consulting nothing — no README, no source, no in-app help — keeping a consult log where every "I had to look this up" is a finding naming the screen that failed to explain itself. Only then does it read the docs and derive a **Screen Job Map** (what each screen is for, and the information the user needs, ranked) that gives attention and space findings something to be measured against. 18 areas: visual hierarchy and space economy, typography, contrast, spacing, navigation, forms, feedback, non-ideal states and recovery, loading and data freshness, responsiveness, interactive elements, consistency, accessibility, microcopy and localisation, user flows, edge cases, mobile, and self-explanation with a first-run budget — onboarding may exist for consent, permissions and login, but every screen that teaches a *feature* is a finding against the UI that could not explain itself. Code is read only as evidence for something the user experiences: whether a state exists at all, whether an async surface has a placeholder, what sets and clears a badge, whether a gesture is the only path. Measured values are the default evidence; screenshots are for what only the eye can settle. Re-running produces a delta report.
 
-**`/conversion-review`** — A conversion-optimization audit of a running e-commerce product. It first derives the KPI tree itself — from the live product and the code, not from a briefing — then walks the funnel in a browser (mobile first, secondary markets, reject-all consent, failure paths), reading the code as evidence. 28 areas: instrumentation, conversion truth and behavioural-data granularity, marketing-automation capability (profiles, triggers, recommendations), consent architecture and consent-click burden, entry intent, search and dead ends, speed and silent breakage, viewport economics and attention hierarchy, decision support, offer and price integrity, trust and dark patterns, forward momentum (step justification, exit inventory, preselection, prefill, interaction cost), checkout, payment methods and authorization, promo and reference prices, purchase-path accessibility, AOV levers, the pre-conversion ladder for users who will not buy today, post-purchase surface, the post-conversion lifecycle (unpaid-order recovery, status communication, the wait before fulfilment) and marketplace supply. Findings are ranked P0 (purchase/booking) → P1 (AOV, acceptance rate, opt-ins, retention) by a printed lexicographic rule — no invented uplift percentages, no composite score. Re-running produces a delta report.
+**`/conversion-review`** — A conversion-optimization audit of a running e-commerce product. It first derives the KPI tree itself — from the live product and the code, not from a briefing — then walks the funnel in a browser (mobile first, secondary markets, reject-all consent, failure paths), reading the code as evidence. 28 areas: instrumentation, conversion truth and behavioural-data granularity, marketing-automation capability (profiles, triggers, recommendations), consent architecture and consent-click burden, entry intent, search and dead ends, speed and silent breakage, viewport economics and attention hierarchy, decision support, offer and price integrity, trust and dark patterns, forward momentum (step justification, exit inventory, preselection, prefill, interaction cost), checkout, payment methods and authorization, promo and reference prices, purchase-path accessibility, AOV levers, the pre-conversion ladder for users who will not buy today, post-purchase surface, the post-conversion lifecycle (unpaid-order recovery, status communication, the wait before fulfilment) and marketplace supply. Findings are ranked P0 (purchase/booking) → P1 (AOV, acceptance rate, opt-ins, retention) by a printed lexicographic rule — no invented uplift percentages, no composite score. Nothing but money scores: regulatory exposure leaves as non-blocking side-notes for `/legal-review`, because a citation is the cheapest finding an auditor can produce and any ranking that lets it compete fills up with compliance the moment the analytics access is missing. It also classifies the artifact before it starts — a live product, a staging build or a clickable design prototype — and in PROTOTYPE mode it changes what counts as a finding at all: decisions the design has already made and will pay for, not everything a prototype has not built yet, with unresolved decisions recorded separately as handoff gaps. Re-running produces a delta report.
+
+**`/legal-review`** — A consumer-law, data-protection, accessibility and platform-rule audit of a digital commerce product, for EU and CEE markets. **It never returns a verdict and it is not legal advice** — what it produces is the thing counsel never gets and always needs: a jurisdiction-split, evidenced map of what the product actually does, the instrument each behaviour engages, and a question that can be answered yes or no. 24 areas: trader identity, applicability and the document set; misleading and blacklisted practices, dark patterns, claim substantiation, review authenticity, ranking transparency; total price, reference prices, payment surcharges, subscriptions; pre-contractual information and the order button, the withdrawal right and its exemptions, terms versus what the backend enforces, package travel; consent and ePrivacy, lawful basis, data-subject rights as product surfaces, the marketing/transactional boundary; accessibility as an obligation, marketplace duties, app-store and card-scheme rules. Findings carry an exposure level and a confidence level (`settled` / `transposition-dependent` / `open`), and the report splits into two lists on purpose: what engineering can fix this week, and the one-page set of questions for a lawyer. No fine estimates, no invented articles, no drafted clauses.
 
 **`/vault-review`** — A quality audit of an Obsidian knowledge vault populated by an AI agent (like OpenClaw). Scans notes, facts, intelligence, and artifacts across 20 areas, traces every systemic defect back to the bot's configuration files, and produces a repair & development guide for the bot. Runs in the vault; the report lands in the bot workspace's `docs/audits/`, ready for `/impl-guide`.
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
 
-**`/merge-reviews`** — Creates a presentation-only merge of explicit code, product, UX and conversion V4 review receipts. It may list candidates, but never chooses `latest`: every source needs its exact artifact ID/digest/run/ref receipt on one graph frontier. Grouped findings retain all canonical case IDs and source observations; the merge cannot open, relate, resolve, or otherwise change a case.
+**`/merge-reviews`** — Creates a presentation-only merge of explicit code, product, UX, conversion and legal V4 review receipts. It may list candidates, but never chooses `latest`: every source needs its exact artifact ID/digest/run/ref receipt on one graph frontier. Grouped findings retain all canonical case IDs and source observations; the merge cannot open, relate, resolve, or otherwise change a case. It normalizes severity scales without overriding the ones the source reports already computed, and refuses to card anything a source marked non-actionable — a legal side-note, a counsel question, a handoff gap.
 
 ### Planning & Implementation
 
@@ -116,7 +118,33 @@ Session 5:  /conversion-review  (delta: what got fixed, what regressed, how the 
 The review drives the running product in a browser and reads the code to settle what the browser
 only raises. It never completes a real purchase and never enters real payment data — a checkout
 that cannot be exercised in a sandbox is itself a finding. Without analytics access it still
-produces the full finding list, labelled HEURISTIC, with the sizing marked as assumed.
+produces the full finding list, labelled HEURISTIC, with the sizing marked as assumed. If it hands
+back a non-empty legal side-notes table, run `/legal-review` rather than acting on the notes.
+
+### "Is any of this actually allowed?"
+
+```
+Session 1:  /legal-review → review the report
+Session 2:  the "Ask counsel" page → a human lawyer
+Session 3:  /impl-guide docs/audits/legal-review-report-v1.md critical → /session-wrap-up
+Session 4:  /start-impl → /session-wrap-up
+Session 5:  /legal-review  (delta — and it re-checks the law, not only the product)
+```
+
+Run it on its own, or after `/conversion-review` when that review handed back side-notes. The report
+deliberately splits in two: engineering work that can ship immediately, and a one-page set of
+questions only a lawyer can answer. Nothing in the second list becomes a card — an agent
+implementing its own guess at a legal answer is worse than the original defect. It is not legal
+advice, it names no fine figures, and it never invents an article number.
+
+### "This is a design prototype, not a live shop"
+
+Point `/conversion-review` at it anyway. It detects the artifact's maturity from the absence of a
+backend, payment integration and tracking, switches to PROTOTYPE mode, and changes the question from
+*where does money leak* to *which decisions this design has already made will cost money once built*
+— plus what it gets right that a later cleanup would destroy. Everything the prototype has simply
+not built yet is scaffolding and is out of scope; the decisions it leaves open are recorded
+separately as handoff gaps, so the report stays about the design rather than about its maturity.
 
 ### "I want to plan and execute a big refactor"
 
@@ -142,13 +170,13 @@ NEW PROJECT                    EXISTING PROJECT
                 │
            CLAUDE.md ready
                 │
-        ┌───────┴────────────────┬──────────────────┐
-        │               │        │                  │
-/extended-code-review  /product-review  /ux-review  /conversion-review
-        │               │        │                  │
-        └───────┬───────┴────────┴──────────────────┘
+        ┌───────┴────────┬────────────┬──────────────┬───────────────┐
+        │                │            │              │               │
+/extended-code-review  /product-review  /ux-review  /conversion-review  /legal-review
+        │                │            │              │               │
+        └───────┬────────┴────────────┴──────────────┴───────────────┘
                 │
-          /merge-reviews (optional — when both reports exist)
+          /merge-reviews (optional — when two or more reports exist)
                 │
   V4 resolver + linter (exact cases, artifacts, attempts, immutable refs)
                 │
@@ -209,6 +237,7 @@ To remove:
 | Product review | `docs/audits/product-review-report-v{N}.md` |
 | UX review | `docs/audits/ux-review-report-v{N}.md` |
 | Conversion review | `docs/audits/conversion-review-report-v{N}.md` |
+| Legal review | `docs/audits/legal-review-report-v{N}.md` |
 | Vault review | `{bot-workspace}/docs/audits/vault-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Implementation guide | `docs/impl-guides/{report-name}-impl-guide-{artifact_id}.md` |
