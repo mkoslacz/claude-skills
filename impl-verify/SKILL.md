@@ -30,6 +30,9 @@ This skill accepts an optional argument — the path to the impl-guide:
   case IDs, verified ref set, and graph frontier. A directory listing may expose
   candidates for a graphless legacy root but may never select the authoritative
   guide or attempt.
+- An exact local path may also name a sealed pre-cutover guide. It is not an
+  active V4 guide merely because the file still exists: use the detached
+  admission below before reading its body or deriving any V4 identifiers.
 - If no guide exists at all — inform the user and suggest `/impl-guide`
 
 Additionally, load only the exact source artifacts recorded by the guide and
@@ -42,8 +45,8 @@ explicit path, but it must never auto-load the newest matching audit.
 
 #### V4 preflight — the only closure gate
 
-Read `references/lineage-v4.md` (relative to this skill), then prepare one
-explicit resolver request with:
+Read `references/lineage-v4.md` (relative to this skill). For an active V4
+continuation, prepare one explicit resolver request with:
 
 - `flow: impl-verify`, `project_id`, `project_key`, and `expected_graph_heads`;
 - exact `guide_artifact_id` / digest / producing `guide_run_id`, `attempt_ids`, and covered `case_ids` (which may be a subset of the guide);
@@ -52,10 +55,18 @@ explicit resolver request with:
   `verification_phase: prepare`.
 
 Run `python3 references/lineage-v4.py resolve --root . --request preflight.json`
-and `... lint --root .`. Only `complete` authorizes verification. If the result
-is `ambiguous`, `stale`, `unavailable`, or `invalid`, print a BLOCKED report with
-the exact reason. Do not inspect a newer-looking guide, use a symbolic branch,
-or infer an attempt from an implementation report.
+and `... lint --root .`. Only `complete` authorizes a normal V4 verification.
+If the result is `ambiguous`, `stale`, `unavailable`, or `invalid`, print a
+BLOCKED report with the exact reason unless the explicit detached-legacy
+fallback below is admitted. Do not inspect a newer-looking guide, use a
+symbolic branch, or infer an attempt from an implementation report.
+
+If the user supplied an exact guide path but it is absent from the active graph
+after a fresh-root cutover (for example the normal check reports a missing
+guide/case/attempt), do not manufacture a placeholder V4 request or IDs. Run
+the active `lint`, then evaluate only the detached admission below. A generic
+invalid, stale, or ambiguous V4 result is still BLOCKED; the detached command
+itself must independently prove the one recognized archived-guide shape.
 
 If both read-only checks expose
 `MISSING_REF:integration.integration_proof_run_id`, this is not repairable
@@ -65,8 +76,80 @@ proof, or set `verified_resolved`. Run the read-only
 `legacy-bootstrap-preflight` from `references/lineage-v4.md` against a current
 verified snapshot. A recognized `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is
 intentionally still BLOCKED: only a separately confirmed archive → fresh-root
-cutover may follow, and the old guide/attempt can neither resume nor be
-verified. The successor begins with a fresh root review and a new guide.
+cutover may follow, and the old guide/attempt can neither resume nor receive a
+V4 verification. The successor begins with a fresh root review and a new guide.
+
+#### Detached legacy fallback — explicit historical assessment only
+
+After a completed archive → fresh-root cutover, a user may still need the
+ordinary, useful answer “does this explicitly selected old guide match the
+current code and tests?” That assessment is allowed only as a **detached
+legacy verification**, never as V4 continuity or closure.
+
+Use this narrow fallback only when all of these are true:
+
+- the user supplied one exact local guide path; do not discover or choose one;
+- the active V4 `lint` is `complete`, but the normal V4 request is unavailable
+  because its archived guide/cases/attempts are absent from the fresh graph;
+- the repository has already completed a recognized archive → fresh-root
+  cutover; do not use this before or instead of `legacy-bootstrap-preflight`;
+- the current source can be represented by a fresh canonical snapshot.
+
+Before reading the guide body, source report, code, or tests, create that
+snapshot in a temporary directory using the active root's exact repository
+identity/component, then run:
+
+```text
+python3 references/lineage-v4.py snapshot --root . --repo-id <repo-id> --repo-key <repo-key> --component <component> --output <temporary-snapshot.json>
+python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --snapshot <temporary-snapshot.json> --guide-file <the-explicit-guide-path>
+```
+
+Use the snapshot command exactly as shown: this flow accepts only the canonical
+default exclusions (`.git`, `.review-lineage`), never a hand-picked
+`--exclude` list or another component scope.
+
+Pin `--archive-id <archive-id>` when the operator supplied it. Without it, the
+preflight may admit exactly one archive only when its sealed historical guide
+record has the same canonical document path, exact bytes, digest, and Git blob
+as the supplied file. It stops on no match, a changed guide, an unavailable
+blob, archive tampering, identity mismatch, or ambiguity. It also proves that
+the active graph still contains the receipt's fresh-root events. Do not fall
+through for a generic invalid, stale, or ambiguous V4 request.
+
+Only a `complete` result with all of the following exact fields admits the
+detached assessment: `lineage_mode: detached-legacy-verification`,
+`v4_authority: none`, `allowed_v4_writes: []`, and
+`may_set_verified_resolved: false`. It authorizes reading and testing only.
+It does **not** authorize `impl-verify-record`, a V4 run/artifact/observation,
+`verified_resolved`, a `history_incomplete` import, Known Issues closure, or a
+handoff to `/impl-guide` or `/start-impl`.
+
+When admitted, continue with the full per-card and holistic checks below, but:
+
+1. Keep working notes in memory or a temporary directory **outside the
+   repository**. Do not create a report under `docs/` yet, because the
+   canonical snapshot includes that directory.
+2. Reuse the Dashboard, every card's DoD/test/architecture checks, holistic
+   audit, and findings table. Label its delivery state `verified-detached`,
+   `partial-detached`, or `blocked-detached` — never `verified` in the V4
+   sense.
+3. Immediately before writing the report, rerun
+   `verify-snapshot --root . --manifest <temporary-snapshot.json>` and active
+   `lint`. If either is non-complete, label it `blocked-detached` and do not
+   claim that the completed checks describe the current source snapshot.
+4. Only after that postflight, write one new unregistered report named
+   `docs/impl-guides/{guide-name}-legacy-detached-verify-report-{UTC-timestamp}.md`.
+   Start it as `# Detached Legacy Implementation Verification` and include a
+   `## Detached legacy boundary` block with the archive ID/receipt digest,
+   historical guide document ref/digest, current verification snapshot/ref,
+   active graph heads, exact commands/results, and the statement “no V4 events
+   appended; no case was set to verified_resolved; not deploy/live proof”.
+5. Skip V4 steps 7–8, `## V4 case outcomes`, and all V4 Known Issues closure
+   / post-report application. The only legal next authority remains a new
+   current root review → ingress → new V4 guide.
+
+If this preflight is not complete, preserve the BLOCKED result. Do not inspect
+the old guide or create a detached report.
 
 This skill is the **only** V4 writer allowed to emit `verified_resolved`, and
 only after its own evidence passes on that exact guide + attempt + integrated
@@ -79,10 +162,10 @@ cannot substitute for that transition.
 4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
 6. Record provenance for the final report: the source guide/ref, implementation report/ref when present, exact verification commands and outcomes, and the live/deployment boundary. A verification result must never be presented as a deployment proof.
-7. Create a `run_recorded` verification event and a new immutable verification
+7. **Normal V4 only:** Create a `run_recorded` verification event and a new immutable verification
    artifact whose run is exactly `verification_run_id`; do not overwrite a prior
    `*-verify-report.md`.
-8. Append one exact `observation_recorded` per covered case for that same
+8. **Normal V4 only:** Append one exact `observation_recorded` per covered case for that same
    verification artifact/run/ref, then append `verification_recorded` only via
    `python3 references/lineage-v4.py impl-verify-record --root . --event
    verification-event.json --expect <exact-frontier>`. The generic `append`
@@ -130,9 +213,11 @@ For each point in the Definition of Done:
 - Is input validation in place
 - Are error responses consistent with the rest of the API
 
-For every case, append an `observation_recorded` event linked to this exact
-verification artifact/run/ref set. A verify run may observe many cases; keep
-those separate observations even when one attempt fixed them together.
+For every case in a normal V4 verification, append an `observation_recorded`
+event linked to this exact verification artifact/run/ref set. A verify run may
+observe many cases; keep those separate observations even when one attempt
+fixed them together. A detached legacy report records the same human-readable
+per-card evidence in Markdown only and appends nothing to V4.
 
 ### Step 3: Holistic consistency audit
 
@@ -183,10 +268,12 @@ Quick check of new code specifically:
 
 ---
 
-## REPORT FORMAT
+## REPORT FORMAT — NORMAL V4 ONLY
 
 Save as `docs/impl-guides/{guide-name}-verify-report-{artifact_id}.md` and
 display in chat. This creates a new immutable revision, not an overwrite.
+Do not use this V4 template for a detached legacy assessment; use its boundary
+format and deferred-write rule above instead.
 
 ```markdown
 # Implementation Verification Report
@@ -295,7 +382,8 @@ Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 10
 
 ## Findings (sorted by severity)
 
-Findings ready to be passed to `/impl-guide` as input for the next iteration.
+**Normal V4 only:** findings ready to be passed to `/impl-guide` as input for
+the next iteration.
 
 | # | Type | Severity | Source | Location | Problem | Recommendation |
 |---|------|----------|--------|----------|---------|----------------|
@@ -307,7 +395,7 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 
 ## Recommendation
 
-[One of:]
+**Normal V4 only.** [One of:]
 - ✅ **Implementation complete** — all cards implemented, no critical findings. Iteration can be closed.
 - ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
 - ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
@@ -358,11 +446,20 @@ The `## Semantic retrieval` block makes the verification artifact directly
 findable in a semantic corpus. It is not permission to infer a release state
 from tests, a commit, or a green dashboard.
 
+For a detached legacy assessment, do not use the V4 lineage, case-outcome,
+closure, or `/impl-guide` portions of this template. Use the alternative
+boundary and delivery-state rules above, keep the report deliberately
+unregistered, and end with `fresh root review required before V4 planning`.
+
 ---
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
 **Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: only an exact V4 `verified_resolved` case → RESOLVED and remove; ❌ cards and regressions → ADD. Also apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
+
+**Detached legacy exception:** do not run this V4 post-report/closure procedure
+for a detached report. It has no current V4 cases and may not mutate Known
+Issues lifecycle state by implication.
 
 ---
 
@@ -373,14 +470,20 @@ from tests, a commit, or a green dashboard.
 - **Be fair with "differently than plan"** — if the dev/agent chose a better solution than the card suggested, that's OK. Evaluate WHETHER the goal is achieved, not WHETHER the instruction was followed literally.
 - **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
 - **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
-- **The verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
+- **Normal V4 only: the verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
+- **Detached legacy:** its report is terminal historical evidence. Do not pass
+  it to `/impl-guide` or `/start-impl`; begin a current root review instead.
 - **No implicit continuity.** Do not call a finding new or resolved solely from
   wording, version number, directory order, semantic search, or a missing line
   in a report; use case IDs and immutable observations.
 
 ## NEXT STEP
 
-Suggest based on the completion score:
+For a detached legacy report, stop after delivery and state: `fresh root review
+required before V4 planning`. It must never trigger `/impl-guide`,
+`/start-impl`, or V4 case closure.
+
+For a normal V4 report, suggest based on the completion score:
 - **100% complete, no findings:** `/redo-code-review` in a **new session** with
   this exact verification artifact / case scope to independently measure overall
   improvement, then `/session-wrap-up` to record a compact receipt.

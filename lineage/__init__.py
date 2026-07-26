@@ -27,6 +27,7 @@ from .legacy_bootstrap import (
     bootstrap_legacy_ledger,
     inspect_legacy_ledger,
     legacy_bootstrap_preflight,
+    legacy_detached_verify_preflight,
     recover_legacy_bootstrap,
     verify_legacy_archive,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "bootstrap_legacy_ledger",
     "inspect_legacy_ledger",
     "legacy_bootstrap_preflight",
+    "legacy_detached_verify_preflight",
     "recover_legacy_bootstrap",
     "verify_legacy_archive",
 ]

@@ -90,9 +90,47 @@ archival eligibility for authority. Any other invalid ledger remains blocked.
    `verified_resolved` state.
 5. Start again from a real current root review:
    `snapshot -> ingest-review -> impl-guide -> start-impl -> impl-verify`.
-   The archived guide and attempt cannot continue. If a cutover journal remains
-   after interruption, all normal graph operations fail closed; run only
-   `recover-legacy-bootstrap` and inspect/verify its result.
+   The archived guide and attempt cannot continue or receive a V4 verification.
+   If a cutover journal remains after interruption, all normal graph operations
+   fail closed; run only `recover-legacy-bootstrap` and inspect/verify its
+   result.
+
+#### Detached historical implementation assessment
+
+There is one intentionally non-authoritative exception for an **explicitly
+selected** archived guide: an operator may ask whether its cards match current
+code and tests. This is a report-only assessment, not a continuation. It never
+imports historical cases/attempts, repairs an old integration, creates a V4
+run/artifact/observation, sets `verified_resolved`, or turns its report into
+input for `impl-guide` or `start-impl`.
+
+First create and verify a current snapshot, then use the read-only command:
+
+```text
+python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --snapshot current-snapshot.json --guide-file docs/impl-guides/exact-old-guide.md [--archive-id legacy_v4_<inventory-digest-prefix>]
+```
+
+The snapshot must use the active fresh root's exact repository/component scope
+and only the canonical default exclusions (`.git`, `.review-lineage`); a
+hand-picked component or `--exclude` set is rejected.
+
+Without `--archive-id`, the command may select only one candidate whose sealed
+archive record has the same canonical document path, raw-byte digest, and Git
+blob as that exact file. It also verifies the archive receipt, the
+`archive-only`/`not_reconstructed` boundary, active fresh-root event digests,
+project/repository identity, and current snapshot. A missing blob, altered
+guide, archive tampering, identity mismatch, stale snapshot, or ambiguity
+returns a non-zero status and appends nothing.
+
+Only a result with `lineage_mode: detached-legacy-verification`,
+`v4_authority: none`, `allowed_v4_writes: []`, and
+`may_set_verified_resolved: false` permits reading the guide and performing a
+Markdown-only DoD/code/test assessment. Its delivery state is
+`verified-detached`, `partial-detached`, or `blocked-detached`, never V4
+`verified`. The result must record the current snapshot and the separate
+not-deployed/not-live boundary; rerun `verify-snapshot` and active `lint`
+before finalizing that report, or label it `blocked-detached`. A fresh root
+review is still required before the normal V4 pipeline resumes.
 
 Finalize a report or guide before registration. `register-artifact` computes
 the raw-byte digest of a local finalized file and rejects a mismatch; later
@@ -253,6 +291,7 @@ python3 references/lineage-v4.py legacy-bootstrap-preflight --root . --snapshot 
 python3 references/lineage-v4.py bootstrap-legacy-ledger --root . --snapshot current-snapshot.json --request legacy-bootstrap-action.json --confirm-fresh-root
 python3 references/lineage-v4.py recover-legacy-bootstrap --root .
 python3 references/lineage-v4.py verify-legacy-archive --root . --archive-id legacy_v4_<inventory-digest-prefix>
+python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --snapshot current-snapshot.json --guide-file docs/impl-guides/exact-old-guide.md [--archive-id legacy_v4_<inventory-digest-prefix>]
 python3 references/lineage-v4.py impl-verify-record --root . --event verification-event.json --expect evt_exact_frontier
 python3 references/lineage-v4.py resolve --root . --request preflight.json
 python3 references/lineage-v4.py lint    --root .
@@ -353,6 +392,7 @@ authorization to continue.
 | `impl-guide` | source artifact ID + digest + producing run ID/ref, active case IDs, project identity, expected graph head; a `merged_review` also supplies every raw source receipt | planning run + new guide artifact only | Creating an attempt or resolving a case. |
 | `start-impl` | guide ID + digest + producing run ID, selected case subset, new/resumed attempt ID, expected code and graph heads | attempt, explicit work progress, integration proof/receipt, reconciliation events | `verified_resolved`, deployment, or live verification. |
 | `impl-verify` | exact guide ID/digest/run, attempt IDs, selected covered cases, `verification_run_id`, `verify_artifact_id`, verified ref set, expected graph head | verify run/artifact, one matching observation per covered case, `verification_recorded` | Inferring merge/deploy/live state from tests. |
+| `impl-verify` detached legacy assessment | explicit local guide bytes + current snapshot + one verified archive/fresh-root binding; it is not a resolver flow | none | All V4 events, case/attempt import, `verified_resolved`, planning or implementation authority. |
 | `redo-code-review` | explicit prior review artifact ID + digest + run (not highest version), exact audited refs, selected cases | review run/artifact and observations/relations | Calling a case fixed merely because it was not observed; it may record `regressed`. |
 
 For every flow, run:
@@ -368,6 +408,11 @@ creating its fresh output IDs and `verification_phase: recorded` to validate
 the exact emitted verification artifact/run during postflight. The CLI
 returns `complete`, `ambiguous`, `stale`, `unavailable`, or `invalid` with
 machine-readable reasons.
+
+`legacy-detached-verify-preflight` is deliberately outside this resolver table:
+its `complete` means only that a historical Markdown assessment may start. It
+never authorizes a V4 write or changes the meaning of a non-complete normal
+`impl-verify` resolver result.
 
 For a guide based on `merged_review`, the resolver returns an ordered full
 source set: the merged artifact plus every raw review artifact. The planning

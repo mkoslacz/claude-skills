@@ -27,6 +27,7 @@ from .snapshot import SnapshotError, create_snapshot, verify_snapshot
 from .ingress import ingest_merged_review, ingest_review
 from .legacy_bootstrap import (
     bootstrap_legacy_ledger,
+    legacy_detached_verify_preflight,
     legacy_bootstrap_preflight,
     recover_legacy_bootstrap,
     verify_legacy_archive,
@@ -144,6 +145,18 @@ def parser() -> argparse.ArgumentParser:
     )
     verify_legacy.add_argument("--root", required=True)
     verify_legacy.add_argument("--archive-id", required=True)
+
+    detached_verify = subparsers.add_parser(
+        "legacy-detached-verify-preflight",
+        help="read-only admission for a historical guide assessment after a verified fresh-root cutover",
+    )
+    detached_verify.add_argument("--root", required=True)
+    detached_verify.add_argument("--snapshot", required=True, help="current canonical snapshot manifest JSON")
+    detached_verify.add_argument("--guide-file", required=True, help="explicit current guide path; must equal the archived git blob")
+    detached_verify.add_argument(
+        "--archive-id",
+        help="optional pinned archive; omit only when exactly one byte-proven archive guide matches",
+    )
 
     verify_append = subparsers.add_parser(
         "impl-verify-record",
@@ -276,6 +289,15 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_BY_STATUS[result["status"]]
         if args.command == "verify-legacy-archive":
             result = verify_legacy_archive(args.root, args.archive_id)
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "legacy-detached-verify-preflight":
+            result = legacy_detached_verify_preflight(
+                args.root,
+                snapshot_manifest=load_json(args.snapshot),
+                guide_file=args.guide_file,
+                archive_id=args.archive_id,
+            )
             emit(result)
             return EXIT_BY_STATUS[result["status"]]
         if args.command == "impl-verify-record":

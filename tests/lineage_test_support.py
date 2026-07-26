@@ -234,6 +234,8 @@ class LedgerHarness:
         *,
         inputs: list[str] | None = None,
         case_ids: list[str] | None = None,
+        content_digest: str | None = None,
+        document_ref: str | None = None,
     ) -> str:
         source_ids = inputs
         if source_ids is None:
@@ -275,8 +277,9 @@ class LedgerHarness:
             {
                 "artifact_id": artifact_id,
                 "artifact_type": "guide",
-                "document_ref": f"repo:acme/review-lineage@{git_ref('document:' + prefix)}:docs/{prefix}.md",
-                "content_digest": digest(f"artifact:{prefix}"),
+                "document_ref": document_ref
+                or f"repo:acme/review-lineage@{git_ref('document:' + prefix)}:docs/{prefix}.md",
+                "content_digest": content_digest or digest(f"artifact:{prefix}"),
                 "ref_set": refs,
                 "run_id": run_id,
                 "based_on": source_ids,

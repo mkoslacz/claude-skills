@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import copy
+import hashlib
 import io
 import json
 import tempfile
@@ -17,6 +19,7 @@ from lineage import (
     create_snapshot,
     ingest_review,
     legacy_bootstrap_preflight,
+    legacy_detached_verify_preflight,
     load_graph,
     recover_legacy_bootstrap,
     resolve,
@@ -55,7 +58,20 @@ class LegacyBootstrapTests(unittest.TestCase):
         h = self.harness()
         case_id = "case-legacy-bootstrap"
         h.open_case(case_id)
-        guide = h.guide("legacy-bootstrap", h.base_refs, case_ids=[case_id])
+        guide_file = h.root / "legacy-bootstrap-guide.md"
+        guide_bytes = b"# Archived legacy guide\n\n- Verify the real implementation.\n"
+        guide_file.write_bytes(guide_bytes)
+        guide = h.guide(
+            "legacy-bootstrap",
+            h.base_refs,
+            case_ids=[case_id],
+            content_digest="sha256:" + hashlib.sha256(guide_bytes).hexdigest(),
+            document_ref=(
+                f"repo:github.com/acme/web@{h.base_refs[0]['head']}:legacy-bootstrap-guide.md"
+            ),
+        )
+        h.legacy_guide_file = guide_file
+        h.legacy_guide_bytes = guide_bytes
         h.start_attempt("attempt-legacy-bootstrap", guide, [case_id], h.base_refs)
         integration_payload: dict[str, object] = {
             "operation": "manual_hotfix",
@@ -289,6 +305,370 @@ class LegacyBootstrapTests(unittest.TestCase):
         self.assertEqual("complete", fresh["status"])
         self.assertEqual("complete", lint(h.root)["status"])
         self.assertNotIn(old_guide, load_graph(h.root).artifacts)
+
+    def test_byte_pinned_archived_guide_can_only_enter_a_detached_read_only_assessment(self) -> None:
+        h, old_case, old_guide = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        current_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        before = self.bytes_under(h.root / ".review-lineage")
+
+        import lineage.legacy_bootstrap as bootstrap_module
+
+        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
+            detached = legacy_detached_verify_preflight(
+                h.root,
+                snapshot_manifest=current_snapshot,
+                guide_file=h.legacy_guide_file,
+            )
+
+        self.assertEqual("complete", detached["status"])
+        self.assertEqual("detached-legacy-verification", detached["lineage_mode"])
+        self.assertEqual("none", detached["v4_authority"])
+        self.assertFalse(detached["may_set_verified_resolved"])
+        self.assertEqual([], detached["allowed_v4_writes"])
+        self.assertFalse(detached["appended"])
+        self.assertIn("NO_V4_EVENTS_APPENDED", detached["warnings"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+        active = load_graph(h.root)
+        self.assertNotIn(old_guide, active.artifacts)
+        self.assertNotIn(old_case, active.cases)
+        self.assertFalse(any(event["event_type"] == "verification_recorded" for event in active.events.values()))
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_detached_assessment_rejects_changed_guide_or_archive_without_writes(self) -> None:
+        h, _, _ = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        current_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        before = self.bytes_under(h.root / ".review-lineage")
+        h.legacy_guide_file.write_text("# Changed guide\n", encoding="utf-8")
+        changed = legacy_detached_verify_preflight(
+            h.root,
+            snapshot_manifest=current_snapshot,
+            guide_file=h.legacy_guide_file,
+            archive_id=cutover["legacy_archive_id"],
+        )
+        self.assertEqual("invalid", changed["status"])
+        self.assertIn("SNAPSHOT_CHANGED:legacy-bootstrap-guide.md", changed["reasons"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+
+        changed_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        digest_mismatch = legacy_detached_verify_preflight(
+            h.root,
+            snapshot_manifest=changed_snapshot,
+            guide_file=h.legacy_guide_file,
+            archive_id=cutover["legacy_archive_id"],
+        )
+        self.assertEqual("unavailable", digest_mismatch["status"])
+        self.assertIn("LEGACY_GUIDE_DIGEST_MISMATCH", digest_mismatch["reasons"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+
+        # The receipt is part of the archive proof, so even a re-digested
+        # semantic downgrade cannot turn it into a detached authority.
+        archive = h.root / ".review-lineage" / "legacy" / cutover["legacy_archive_id"]
+        receipt_path = archive / "bootstrap-receipt.json"
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["authority"] = "continuable"
+        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+        from lineage.model import sha256
+
+        receipt["receipt_digest"] = sha256(unsigned)
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        # Restore the guide so the archive boundary, rather than source drift,
+        # is the reason for the next read-only rejection.
+        h.legacy_guide_file.write_bytes(h.legacy_guide_bytes)
+        restored_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        archive_before = self.bytes_under(h.root / ".review-lineage")
+        archive_result = legacy_detached_verify_preflight(
+            h.root,
+            snapshot_manifest=restored_snapshot,
+            guide_file=h.legacy_guide_file,
+            archive_id=cutover["legacy_archive_id"],
+        )
+        self.assertEqual("invalid", archive_result["status"])
+        self.assertIn("LEGACY_BOOTSTRAP_RECEIPT_AUTHORITY_INVALID", archive_result["reasons"])
+        self.assertEqual(archive_before, self.bytes_under(h.root / ".review-lineage"))
+
+    def test_detached_preflight_cli_is_read_only_and_contract_docs_keep_the_boundary(self) -> None:
+        h, old_case, old_guide = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        current_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        temporary = tempfile.TemporaryDirectory(prefix="legacy-detached-verify-cli-")
+        self.addCleanup(temporary.cleanup)
+        snapshot_path = Path(temporary.name) / "snapshot.json"
+        snapshot_path.write_text(json.dumps(current_snapshot), encoding="utf-8")
+        before = self.bytes_under(h.root / ".review-lineage")
+        stdout = io.StringIO()
+
+        import lineage.legacy_bootstrap as bootstrap_module
+
+        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(
+                    0,
+                    cli_main(
+                        [
+                            "legacy-detached-verify-preflight",
+                            "--root",
+                            str(h.root),
+                            "--snapshot",
+                            str(snapshot_path),
+                            "--guide-file",
+                            str(h.legacy_guide_file),
+                            "--archive-id",
+                            cutover["legacy_archive_id"],
+                        ]
+                    ),
+                )
+        result = json.loads(stdout.getvalue())
+        self.assertEqual("complete", result["status"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+        active = load_graph(h.root)
+        self.assertNotIn(old_case, active.cases)
+        self.assertNotIn(old_guide, active.artifacts)
+
+        root = Path(__file__).resolve().parents[1]
+        reference = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        verify_skill = (root / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        for text in (reference, verify_skill):
+            self.assertIn("legacy-detached-verify-preflight", text)
+        self.assertIn("allowed_v4_writes: []", verify_skill)
+        self.assertIn("never authorizes a V4 write", reference)
+        self.assertIn("no V4 events", verify_skill)
+        self.assertIn("never V4", reference)
+        self.assertIn("do not manufacture a placeholder V4 request", verify_skill)
+        self.assertIn("Do not create a report under `docs/` yet", verify_skill)
+        self.assertIn("For a detached legacy report, stop", verify_skill)
+
+    def test_detached_assessment_rejects_malformed_receipt_boundary_without_traceback_or_writes(self) -> None:
+        h, _, _ = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        current_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        receipt_path = (
+            h.root / ".review-lineage" / "legacy" / cutover["legacy_archive_id"] / "bootstrap-receipt.json"
+        )
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["not_reconstructed"] = [{}]
+        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+        from lineage.model import sha256
+
+        receipt["receipt_digest"] = sha256(unsigned)
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        before = self.bytes_under(h.root / ".review-lineage")
+
+        result = legacy_detached_verify_preflight(
+            h.root,
+            snapshot_manifest=current_snapshot,
+            guide_file=h.legacy_guide_file,
+            archive_id=cutover["legacy_archive_id"],
+        )
+
+        self.assertEqual("invalid", result["status"])
+        self.assertIn("LEGACY_BOOTSTRAP_RECEIPT_BOUNDARY_INVALID", result["reasons"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+
+    def test_detached_assessment_rejects_noncanonical_snapshot_scope_and_exclusions(self) -> None:
+        h, _, _ = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        before = self.bytes_under(h.root / ".review-lineage")
+        wrong_component = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component="other-component",
+        )
+        scope_result = legacy_detached_verify_preflight(
+            h.root,
+            snapshot_manifest=wrong_component,
+            guide_file=h.legacy_guide_file,
+            archive_id=cutover["legacy_archive_id"],
+        )
+        self.assertEqual("invalid", scope_result["status"])
+        self.assertIn("LEGACY_DETACHED_VERIFY_SNAPSHOT_SCOPE_MISMATCH", scope_result["reasons"])
+
+        excluded_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+            exclusions=[".git", ".review-lineage", "service.py"],
+        )
+        exclusion_result = legacy_detached_verify_preflight(
+            h.root,
+            snapshot_manifest=excluded_snapshot,
+            guide_file=h.legacy_guide_file,
+            archive_id=cutover["legacy_archive_id"],
+        )
+        self.assertEqual("invalid", exclusion_result["status"])
+        self.assertIn("LEGACY_DETACHED_VERIFY_NONCANONICAL_SNAPSHOT_EXCLUSIONS", exclusion_result["reasons"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+
+    def test_historical_guide_requires_its_document_ref_repository_in_ref_set(self) -> None:
+        h, _, _ = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        from lineage.legacy_bootstrap import _historical_guide_for_path, _read_verified_legacy_archive
+
+        _archive, _receipt, records, _inventory, _ledger_digest, _receipt_digest = _read_verified_legacy_archive(
+            h.root, cutover["legacy_archive_id"]
+        )
+        altered_records = copy.deepcopy(records)
+        guide_record = next(
+            record
+            for record in altered_records
+            if record["event"]["event_type"] == "artifact_registered"
+            and record["event"]["payload"].get("artifact_type") == "guide"
+        )
+        guide_record["event"]["payload"]["ref_set"][0]["repo_id"] = "repo-foreign"
+        before = self.bytes_under(h.root / ".review-lineage")
+
+        import lineage.legacy_bootstrap as bootstrap_module
+
+        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
+            with self.assertRaises(GraphError) as captured:
+                _historical_guide_for_path(
+                    altered_records,
+                    relative_path=h.legacy_guide_file.relative_to(h.root).as_posix(),
+                    repository={"repo_id": h.primary_repo_id, "repo_key": "github.com/acme/web"},
+                    guide_bytes=h.legacy_guide_bytes,
+                    root=h.root,
+                )
+
+        self.assertEqual("LEGACY_GUIDE_DOCUMENT_REF_MISMATCH", str(captured.exception))
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+
+    def test_archive_name_must_match_its_pinned_ledger_digest(self) -> None:
+        h, _, _ = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        archive = h.root / ".review-lineage" / "legacy" / cutover["legacy_archive_id"]
+        renamed = archive.with_name("legacy_v4_aaaaaaaaaaaaaaaaaaaaaaaa")
+        archive.rename(renamed)
+        before = self.bytes_under(h.root / ".review-lineage")
+
+        result = verify_legacy_archive(h.root, renamed.name)
+
+        self.assertEqual("invalid", result["status"])
+        self.assertIn("LEGACY_BOOTSTRAP_ARCHIVE_ID_MISMATCH", result["reasons"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
+
+    def test_detached_assessment_rejects_tampered_fresh_root_binding_without_writes(self) -> None:
+        h, _, _ = self.legacy_fixture()
+        snapshot, request = self.snapshot_and_request(h)
+        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        cutover = bootstrap_legacy_ledger(
+            h.root,
+            snapshot_manifest=snapshot,
+            request=self.action_request(preflight, request),
+            confirmed_fresh_root=True,
+        )
+        current_snapshot = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+        archive = h.root / ".review-lineage" / "legacy" / cutover["legacy_archive_id"]
+        receipt_path = archive / "bootstrap-receipt.json"
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["fresh_root"]["events"][0]["event_digest"] = "sha256:" + ("0" * 64)
+        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+        from lineage.model import sha256
+
+        receipt["receipt_digest"] = sha256(unsigned)
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        before = self.bytes_under(h.root / ".review-lineage")
+
+        import lineage.legacy_bootstrap as bootstrap_module
+
+        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
+            result = legacy_detached_verify_preflight(
+                h.root,
+                snapshot_manifest=current_snapshot,
+                guide_file=h.legacy_guide_file,
+                archive_id=cutover["legacy_archive_id"],
+            )
+
+        self.assertEqual("invalid", result["status"])
+        self.assertIn("LEGACY_DETACHED_VERIFY_FRESH_ROOT_NOT_ACTIVE", result["reasons"])
+        self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
 
     def test_partial_or_unpaired_legacy_shapes_never_authorize_a_cutover(self) -> None:
         for label, partial_proof, include_progress in [

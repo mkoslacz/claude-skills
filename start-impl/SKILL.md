@@ -63,6 +63,9 @@ anti-loop contract, not optional metadata.
    `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is intentionally still BLOCKED:
    only a separately confirmed archive → fresh-root cutover may follow, and
    this `/start-impl` invocation never continues the old guide or attempt.
+   An explicit old guide may later receive only `impl-verify`'s detached,
+   report-only historical assessment; that assessment never authorizes
+   `/start-impl`, an attempt, an integration, or any V4 event.
 4. Append `attempt_started` for `mode: create`, or record a resume/progress event
    for `mode: resume`. The attempt binds one explicit hypothesis/RCA and one
    exact code head to one or more cases. Its `base_ref_set`, `head_ref_set`, and

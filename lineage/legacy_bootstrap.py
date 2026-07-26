@@ -17,6 +17,7 @@ import copy
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -35,16 +36,18 @@ from .model import (
     events_path,
     legacy_bootstrap_lock_path,
     legacy_bootstrap_transaction_path,
+    load_graph,
     ref_sets_equal,
     require_id,
     require_string,
     seal_event,
     sha256,
+    validate_document_ref,
     validate_digest,
     validate_envelope,
     validate_ref_set,
 )
-from .snapshot import SnapshotError, verify_snapshot
+from .snapshot import DEFAULT_EXCLUSIONS, SnapshotError, verify_snapshot
 
 
 LEGACY_PROFILE = "v4-pre-hardening-2026-07"
@@ -52,6 +55,42 @@ LEGACY_BOOTSTRAP_SCHEMA = "review-lineage/v4-legacy-bootstrap"
 LEGACY_RECEIPT_SCHEMA = "review-lineage/v4-legacy-bootstrap-receipt"
 LEGACY_DIRECTORY_NAME = "legacy"
 LEGACY_STAGE_PREFIX = ".legacy-bootstrap-stage-"
+LEGACY_DETACHED_VERIFY_MODE = "detached-legacy-verification"
+
+# A detached assessment is deliberately narrower than a V4 continuation.  The
+# receipt must prove that all of these kinds of continuity were abandoned at
+# cutover before an old guide may even be read as historical input.
+_ARCHIVE_ONLY_NOT_RECONSTRUCTED = frozenset(
+    {
+        "integration_proof",
+        "attempt_continuity",
+        "guide_continuity",
+        "verification",
+        "deployment",
+        "live_verification",
+        "verified_resolved",
+    }
+)
+_DETACHED_VERIFY_NOT_RECONSTRUCTED = frozenset(
+    {
+        "guide_continuity",
+        "attempt_continuity",
+        "verification",
+        "verified_resolved",
+    }
+)
+
+
+def _contains_required_boundary(raw: Any, required: frozenset[str]) -> bool:
+    """Accept only a string list; malformed receipts must not escape as TypeError."""
+
+    return isinstance(raw, list) and all(isinstance(item, str) for item in raw) and required.issubset(set(raw))
+
+
+def _ref_scope(ref_set: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """Compare identity/component scope without treating an old head as current."""
+
+    return {(ref["repo_id"], ref["component"]) for ref in ref_set}
 
 _PROOF_FIELDS = (
     "integration_proof_run_id",
@@ -1095,27 +1134,380 @@ def bootstrap_legacy_ledger(
             _release_local_lock(lock)
 
 
+def _read_verified_legacy_archive(
+    root: Path | str, archive_id: str
+) -> tuple[Path, dict[str, Any], list[dict[str, Any]], list[dict[str, str]], str, str]:
+    """Read one archive only after checking its immutable receipt and bytes."""
+
+    archive_id = require_id(archive_id, "archive_id")
+    root_path = Path(root).resolve()
+    archive = _archive_directory(root_path, archive_id)
+    receipt_path = archive / "bootstrap-receipt.json"
+    try:
+        resolved_archive = archive.resolve(strict=True)
+    except OSError as exc:
+        raise LedgerError("LEGACY_ARCHIVE_UNAVAILABLE") from exc
+    if resolved_archive != archive or any(
+        path.is_symlink()
+        for path in (
+            root_path / ".review-lineage",
+            _legacy_root(root_path),
+            archive,
+            archive / "v4",
+            archive / "v4" / "events",
+            receipt_path,
+        )
+    ):
+        raise GraphError("LEGACY_BOOTSTRAP_ARCHIVE_PATH_INVALID")
+    try:
+        receipt_bytes = receipt_path.read_bytes()
+        receipt = json.loads(receipt_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise LedgerError("LEGACY_BOOTSTRAP_RECEIPT_UNREADABLE") from exc
+    if not isinstance(receipt, dict) or receipt.get("schema") != LEGACY_RECEIPT_SCHEMA:
+        raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_INVALID")
+    declared = receipt.get("receipt_digest")
+    unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+    if declared != sha256(unsigned):
+        raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_DIGEST_MISMATCH")
+    if receipt.get("authority") != "archive-only":
+        raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_AUTHORITY_INVALID")
+    if receipt.get("legacy_profile") != LEGACY_PROFILE:
+        raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_PROFILE_INVALID")
+    not_reconstructed = receipt.get("not_reconstructed")
+    if not _contains_required_boundary(not_reconstructed, _ARCHIVE_ONLY_NOT_RECONSTRUCTED):
+        raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_BOUNDARY_INVALID")
+    if receipt.get("next_required_action") != "fresh_snapshot_verified_root_review":
+        raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_NEXT_ACTION_INVALID")
+    records, inventory, ledger_digest = _read_event_records(archive / "v4" / "events")
+    legacy = receipt.get("legacy_archive")
+    if not isinstance(legacy, dict) or legacy.get("ledger_digest") != ledger_digest or legacy.get("event_inventory") != inventory:
+        raise GraphError("LEGACY_BOOTSTRAP_ARCHIVE_MISMATCH")
+    if archive_id != _archive_id(ledger_digest):
+        raise GraphError("LEGACY_BOOTSTRAP_ARCHIVE_ID_MISMATCH")
+    if legacy.get("path") != f".review-lineage/legacy/{archive_id}/v4":
+        raise GraphError("LEGACY_BOOTSTRAP_ARCHIVE_PATH_INVALID")
+    return archive, receipt, records, inventory, ledger_digest, _raw_digest(receipt_bytes)
+
+
+def _detached_boundary_from_receipt(
+    receipt: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, str], list[dict[str, str]], list[dict[str, Any]], str]:
+    """Validate the cutover facts a detached assessment is allowed to rely on."""
+
+    if receipt.get("authority") != "archive-only":
+        raise GraphError("LEGACY_DETACHED_VERIFY_REQUIRES_ARCHIVE_ONLY_RECEIPT")
+    not_reconstructed = receipt.get("not_reconstructed")
+    if not _contains_required_boundary(not_reconstructed, _DETACHED_VERIFY_NOT_RECONSTRUCTED):
+        raise GraphError("LEGACY_DETACHED_VERIFY_BOUNDARY_UNPROVEN")
+    fresh_root = receipt.get("fresh_root")
+    if not isinstance(fresh_root, dict):
+        raise GraphError("LEGACY_DETACHED_VERIFY_FRESH_ROOT_MISSING")
+    project = fresh_root.get("project")
+    repository = fresh_root.get("repository")
+    raw_events = fresh_root.get("events")
+    if not isinstance(project, dict) or not isinstance(repository, dict) or not isinstance(raw_events, list) or not raw_events:
+        raise GraphError("LEGACY_DETACHED_VERIFY_FRESH_ROOT_MISSING")
+    normalized_project = {
+        "project_id": require_id(project.get("project_id"), "legacy_detached.project_id"),
+        "project_key": require_string(project.get("project_key"), "legacy_detached.project_key"),
+    }
+    normalized_repository = {
+        "repo_id": require_id(repository.get("repo_id"), "legacy_detached.repo_id"),
+        "repo_key": require_string(repository.get("repo_key"), "legacy_detached.repo_key"),
+    }
+    source_ref_set = validate_ref_set(fresh_root.get("source_ref_set"), "legacy_detached.fresh_root.source_ref_set")
+    snapshot_digest = validate_digest(fresh_root.get("snapshot_digest"), "legacy_detached.fresh_root.snapshot_digest")
+    if len(source_ref_set) != 1 or snapshot_digest != source_ref_set[0]["content_digest"]:
+        raise GraphError("LEGACY_DETACHED_VERIFY_FRESH_ROOT_REF_MISMATCH")
+    events: list[dict[str, str]] = []
+    for raw in raw_events:
+        if not isinstance(raw, dict):
+            raise GraphError("LEGACY_DETACHED_VERIFY_FRESH_ROOT_MISSING")
+        events.append(
+            {
+                "event_id": require_id(raw.get("event_id"), "legacy_detached.fresh_root.event_id"),
+                "event_digest": validate_digest(raw.get("event_digest"), "legacy_detached.fresh_root.event_digest"),
+            }
+        )
+    if len(events) != 2 or len({event["event_id"] for event in events}) != len(events):
+        raise GraphError("LEGACY_DETACHED_VERIFY_FRESH_ROOT_DUPLICATE_EVENT")
+    return normalized_project, normalized_repository, events, source_ref_set, snapshot_digest
+
+
+def _active_graph_matches_detached_cutover(
+    root: Path | str,
+    *,
+    project: dict[str, str],
+    repository: dict[str, str],
+    fresh_root_events: list[dict[str, str]],
+) -> Any:
+    """Prove that the archive belongs to this still-active fresh root."""
+
+    graph = load_graph(root)
+    if graph.project != project:
+        raise GraphError("LEGACY_DETACHED_VERIFY_PROJECT_IDENTITY_MISMATCH")
+    current_repository = graph.repositories.get(repository["repo_id"])
+    if current_repository is None or current_repository.get("repo_key") != repository["repo_key"]:
+        raise GraphError("LEGACY_DETACHED_VERIFY_REPOSITORY_IDENTITY_MISMATCH")
+    expected_types = ("project_registered", "repository_registered")
+    for expected, expected_type in zip(fresh_root_events, expected_types, strict=True):
+        actual = graph.events.get(expected["event_id"])
+        if (
+            actual is None
+            or actual.get("event_digest") != expected["event_digest"]
+            or actual.get("event_type") != expected_type
+        ):
+            raise GraphError("LEGACY_DETACHED_VERIFY_FRESH_ROOT_NOT_ACTIVE")
+    if graph.events[fresh_root_events[0]["event_id"]]["project"] != project:
+        raise GraphError("LEGACY_DETACHED_VERIFY_PROJECT_IDENTITY_MISMATCH")
+    root_repository = graph.events[fresh_root_events[1]["event_id"]]["payload"]
+    if root_repository.get("repo_id") != repository["repo_id"] or root_repository.get("repo_key") != repository["repo_key"]:
+        raise GraphError("LEGACY_DETACHED_VERIFY_REPOSITORY_IDENTITY_MISMATCH")
+    return graph
+
+
+def _read_explicit_guide_bytes(root: Path | str, guide_file: Path | str) -> tuple[str, bytes]:
+    root_path = Path(root).resolve()
+    supplied = Path(guide_file)
+    if not supplied.is_absolute():
+        supplied = root_path / supplied
+    try:
+        if supplied.is_symlink() or not supplied.is_file():
+            raise LedgerError("LEGACY_GUIDE_FILE_UNREADABLE")
+        resolved = supplied.resolve(strict=True)
+        relative = resolved.relative_to(root_path).as_posix()
+        return relative, resolved.read_bytes()
+    except ValueError as exc:
+        raise GraphError("LEGACY_GUIDE_PATH_OUTSIDE_ROOT") from exc
+    except OSError as exc:
+        raise LedgerError("LEGACY_GUIDE_FILE_UNREADABLE") from exc
+
+
+def _document_ref_parts(document_ref: Any) -> tuple[str, str, str]:
+    """Return the repository key, immutable revision and normalized path."""
+
+    normalized = validate_document_ref(document_ref, "legacy_detached.document_ref")
+    locator, relative_path = normalized.removeprefix("repo:").rsplit(":", 1)
+    repository_key, revision = locator.rsplit("@", 1)
+    return repository_key, revision, relative_path
+
+
+def _read_git_blob(root: Path | str, revision: str, relative_path: str) -> bytes:
+    """Read the exact historic guide bytes without trusting the worktree."""
+
+    if not revision.startswith("git:"):
+        raise GraphError("LEGACY_GUIDE_GIT_BLOB_REQUIRED")
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(Path(root).resolve()), "show", f"{revision.removeprefix('git:')}:{relative_path}"],
+            check=False,
+            capture_output=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LedgerError("LEGACY_GUIDE_GIT_BLOB_UNAVAILABLE") from exc
+    if result.returncode != 0:
+        raise LedgerError("LEGACY_GUIDE_GIT_BLOB_UNAVAILABLE")
+    return result.stdout
+
+
+def _legacy_archive_ids(root: Path | str, archive_id: str | None) -> list[str]:
+    if archive_id is not None:
+        return [require_id(archive_id, "archive_id")]
+    directory = _legacy_root(root)
+    try:
+        candidates = sorted(path.name for path in directory.iterdir() if path.is_dir())
+    except OSError as exc:
+        raise LedgerError("LEGACY_ARCHIVE_UNAVAILABLE") from exc
+    if not candidates:
+        raise LedgerError("LEGACY_ARCHIVE_UNAVAILABLE")
+    return [require_id(candidate, "archive_id") for candidate in candidates]
+
+
+def _historical_guide_for_path(
+    records: list[dict[str, Any]],
+    *,
+    relative_path: str,
+    repository: dict[str, str],
+    guide_bytes: bytes,
+    root: Path | str,
+) -> list[dict[str, Any]]:
+    """Find only byte-proven guide records at the explicitly supplied path."""
+
+    matches: list[dict[str, Any]] = []
+    for record in records:
+        event = record["event"]
+        if event["event_type"] != "artifact_registered":
+            continue
+        payload = event["payload"]
+        if payload.get("artifact_type") != "guide":
+            continue
+        document_repo_key, revision, document_path = _document_ref_parts(payload.get("document_ref"))
+        if document_path != relative_path:
+            continue
+        if document_repo_key != repository["repo_key"]:
+            raise GraphError("LEGACY_GUIDE_DOCUMENT_REPOSITORY_MISMATCH")
+        declared_digest = validate_digest(payload.get("content_digest"), "legacy_detached.guide_digest")
+        if _raw_digest(guide_bytes) != declared_digest:
+            raise LedgerError("LEGACY_GUIDE_DIGEST_MISMATCH")
+        guide_refs = validate_ref_set(payload.get("ref_set"), "legacy_detached.guide_ref_set")
+        if not any(ref["repo_id"] == repository["repo_id"] and ref["head"] == revision for ref in guide_refs):
+            raise GraphError("LEGACY_GUIDE_DOCUMENT_REF_MISMATCH")
+        git_blob = _read_git_blob(root, revision, document_path)
+        if _raw_digest(git_blob) != declared_digest or git_blob != guide_bytes:
+            raise LedgerError("LEGACY_GUIDE_GIT_BLOB_DIGEST_MISMATCH")
+        run_id = require_id(payload.get("run_id"), "legacy_detached.guide_run_id")
+        matching_runs = [
+            candidate["event"]["payload"]
+            for candidate in records
+            if candidate["event"]["event_type"] == "run_recorded"
+            and candidate["event"]["payload"].get("run_id") == run_id
+        ]
+        if len(matching_runs) != 1:
+            raise GraphError("LEGACY_GUIDE_PLANNING_RUN_AMBIGUOUS")
+        run = matching_runs[0]
+        if run.get("run_type") != "planning":
+            raise GraphError("LEGACY_GUIDE_RUN_TYPE_MISMATCH")
+        if not ref_sets_equal(validate_ref_set(run.get("ref_set"), "legacy_detached.guide_run_ref_set"), guide_refs):
+            raise GraphError("LEGACY_GUIDE_RUN_REF_MISMATCH")
+        matches.append(
+            {
+                "archive_event_id": event["event_id"],
+                "document_ref": payload["document_ref"],
+                "content_digest": declared_digest,
+                "historical_ref_set": guide_refs,
+            }
+        )
+    return matches
+
+
+def legacy_detached_verify_preflight(
+    root: Path | str,
+    *,
+    snapshot_manifest: Any,
+    guide_file: Path | str,
+    archive_id: str | None = None,
+) -> dict[str, Any]:
+    """Authorize only a non-V4 assessment of one byte-pinned archived guide.
+
+    This is intentionally separate from :func:`resolve`: it neither resumes a
+    guide nor produces an event.  It proves just enough historical provenance
+    to let ``impl-verify`` inspect code and tests for an explicitly selected
+    legacy guide after an archive → fresh-root cutover.
+    """
+
+    try:
+        relative_path, guide_bytes = _read_explicit_guide_bytes(root, guide_file)
+        if not isinstance(snapshot_manifest, dict):
+            raise GraphError("INVALID_SNAPSHOT_MANIFEST")
+        try:
+            snapshot_verification = verify_snapshot(root, snapshot_manifest)
+        except SnapshotError as exc:
+            raise GraphError(str(exc)) from exc
+        if snapshot_verification["status"] != "complete":
+            return {
+                "status": "invalid",
+                "reasons": list(snapshot_verification.get("reasons", [])),
+                "warnings": [],
+                "appended": False,
+            }
+        if snapshot_manifest.get("exclusions") != sorted(DEFAULT_EXCLUSIONS):
+            raise GraphError("LEGACY_DETACHED_VERIFY_NONCANONICAL_SNAPSHOT_EXCLUSIONS")
+        from .linter import lint
+
+        active_lint = lint(root)
+        if active_lint["status"] != "complete":
+            return {**active_lint, "appended": False}
+        matches: list[dict[str, Any]] = []
+        for candidate_archive_id in _legacy_archive_ids(root, archive_id):
+            archive, receipt, records, _inventory, ledger_digest, receipt_digest = _read_verified_legacy_archive(
+                root, candidate_archive_id
+            )
+            project, repository, fresh_root_events, fresh_root_ref_set, fresh_root_snapshot_digest = _detached_boundary_from_receipt(
+                receipt
+            )
+            graph = _active_graph_matches_detached_cutover(
+                root,
+                project=project,
+                repository=repository,
+                fresh_root_events=fresh_root_events,
+            )
+            snapshot_repository = snapshot_manifest.get("repository")
+            if not isinstance(snapshot_repository, dict) or snapshot_repository != repository:
+                raise GraphError("LEGACY_DETACHED_VERIFY_SNAPSHOT_REPOSITORY_MISMATCH")
+            if _ref_scope(snapshot_verification["ref_set"]) != _ref_scope(fresh_root_ref_set):
+                raise GraphError("LEGACY_DETACHED_VERIFY_SNAPSHOT_SCOPE_MISMATCH")
+            for guide in _historical_guide_for_path(
+                records,
+                relative_path=relative_path,
+                repository=repository,
+                guide_bytes=guide_bytes,
+                root=root,
+            ):
+                if _ref_scope(guide["historical_ref_set"]) != _ref_scope(fresh_root_ref_set):
+                    raise GraphError("LEGACY_DETACHED_VERIFY_GUIDE_SCOPE_MISMATCH")
+                matches.append(
+                    {
+                        "archive_id": candidate_archive_id,
+                        "archive_path": archive.resolve().relative_to(Path(root).resolve()).as_posix(),
+                        "archive_receipt_digest": receipt_digest,
+                        "legacy_ledger_digest": ledger_digest,
+                        "project": project,
+                        "repository": repository,
+                        "fresh_root_snapshot_digest": fresh_root_snapshot_digest,
+                        "fresh_root_ref_set": fresh_root_ref_set,
+                        "active_graph_heads": list(graph.heads),
+                        "active_graph_event_count": len(graph.events),
+                        "historical_guide": guide,
+                    }
+                )
+        if not matches:
+            return {
+                "status": "unavailable",
+                "reasons": ["LEGACY_GUIDE_NOT_IN_VERIFIED_ARCHIVE"],
+                "warnings": ["ARCHIVE_ONLY_NOT_V4_AUTHORITY"],
+                "appended": False,
+            }
+        if len(matches) != 1:
+            return {
+                "status": "ambiguous",
+                "reasons": ["AMBIGUOUS_LEGACY_GUIDE_ARCHIVE"],
+                "warnings": ["ARCHIVE_ONLY_NOT_V4_AUTHORITY"],
+                "appended": False,
+            }
+        selected = matches[0]
+        return {
+            "status": "complete",
+            "reasons": [],
+            "warnings": [
+                "ARCHIVE_ONLY_NOT_V4_AUTHORITY",
+                "DETACHED_LEGACY_VERIFICATION_ONLY",
+                "NO_V4_EVENTS_APPENDED",
+                "NO_VERIFIED_RESOLVED",
+                "FRESH_ROOT_REVIEW_REQUIRED",
+            ],
+            "appended": False,
+            "lineage_mode": LEGACY_DETACHED_VERIFY_MODE,
+            "v4_authority": "none",
+            "allowed_v4_writes": [],
+            "may_set_verified_resolved": False,
+            "requires_fresh_root_review": True,
+            "verification_snapshot_digest": snapshot_verification["snapshot_digest"],
+            "verification_ref_set": snapshot_verification["ref_set"],
+            **selected,
+        }
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
+
+
 def verify_legacy_archive(root: Path | str, archive_id: str) -> dict[str, Any]:
     """Verify the archived event bytes and the non-authoritative receipt."""
 
     try:
-        archive_id = require_id(archive_id, "archive_id")
-        archive = _archive_directory(root, archive_id)
-        receipt_path = archive / "bootstrap-receipt.json"
-        try:
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise LedgerError("LEGACY_BOOTSTRAP_RECEIPT_UNREADABLE") from exc
-        if not isinstance(receipt, dict) or receipt.get("schema") != LEGACY_RECEIPT_SCHEMA:
-            raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_INVALID")
-        declared = receipt.get("receipt_digest")
-        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
-        if declared != sha256(unsigned):
-            raise GraphError("LEGACY_BOOTSTRAP_RECEIPT_DIGEST_MISMATCH")
-        _, inventory, ledger_digest = _read_event_records(archive / "v4" / "events")
-        legacy = receipt.get("legacy_archive")
-        if not isinstance(legacy, dict) or legacy.get("ledger_digest") != ledger_digest or legacy.get("event_inventory") != inventory:
-            raise GraphError("LEGACY_BOOTSTRAP_ARCHIVE_MISMATCH")
+        _archive, _receipt, _records, inventory, ledger_digest, receipt_digest = _read_verified_legacy_archive(root, archive_id)
         return {
             "status": "complete",
             "reasons": [],
@@ -1123,7 +1515,7 @@ def verify_legacy_archive(root: Path | str, archive_id: str) -> dict[str, Any]:
             "archive_id": archive_id,
             "legacy_ledger_digest": ledger_digest,
             "legacy_event_count": len(inventory),
-            "receipt_digest": _raw_digest(receipt_path.read_bytes()),
+            "receipt_digest": receipt_digest,
         }
     except LedgerError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}

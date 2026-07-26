@@ -15,8 +15,10 @@ the required integration proof is deliberately not patched in place: the
 profile-specific read-only bootstrap preflight can authorize an explicit,
 byte-preserving archive and a fresh snapshot-based active root. The archive is
 historical context, not V4 authority; no old guide, attempt, proof, verification
-or `verified_resolved` state continues. Run a new root review before planning
-again.
+or `verified_resolved` state continues. An explicitly selected, byte-pinned old
+guide may receive a detached code/DoD/test assessment through `/impl-verify`,
+but that Markdown report creates no V4 event and cannot plan or implement.
+Run a new root review before planning again.
 
 ## What You Get
 
@@ -50,7 +52,7 @@ again.
 
 **`/start-impl`** — Executes an exact guide as a concrete attempt on an immutable code head. It launches parallel workstreams, records integration/reconciliation events, runs tests, and may mark work implemented — never a finding resolved.
 
-**`/impl-verify`** — Verifies one exact guide + attempt + code ref. It records observations for every case and is the only step permitted to set `verified_resolved`; tests do not imply merge, deploy, or live verification.
+**`/impl-verify`** — Verifies one exact guide + attempt + code ref. It records observations for every case and is the only step permitted to set `verified_resolved`; tests do not imply merge, deploy, or live verification. After a verified legacy archive cutover, an explicitly byte-pinned old guide may instead receive a read-only detached assessment — useful, but never V4 closure or input to planning/implementation.
 
 ### Session Management
 

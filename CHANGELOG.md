@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.2] - 2026-07-26
+
+### Added
+
+- A read-only `legacy-detached-verify-preflight` for an explicitly selected guide after a verified archive → fresh-root cutover. It binds the current snapshot, active fresh-root event digests, archive receipt/event bytes, historical document locator, raw guide digest, and Git blob before allowing a Markdown-only code/DoD/test assessment.
+
+### Fixed
+
+- `/impl-verify` no longer leaves a correctly rebootstraped repository unable to answer whether a byte-pinned historical guide matches current code. The fallback appends no V4 event, never sets `verified_resolved`, and cannot become planning or implementation authority.
+
 ## [1.12.1] - 2026-07-26
 
 ### Fixed

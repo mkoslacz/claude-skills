@@ -71,6 +71,9 @@ state boundaries.
    `legacy-bootstrap-preflight` plus explicit archive → fresh-root cutover in
    `references/lineage-v4.md`. Never turn its old guide, attempt, integration,
    or cases into a planning source or a bulk `history_incomplete` import.
+   The sole post-cutover exception is `impl-verify`'s explicit detached,
+   report-only historical assessment; its Markdown output is never an
+   `impl-guide` source or V4 authority.
 2. For a continuation, prepare a resolver request with `flow: impl-guide`,
    `project_id`, `project_key`, `expected_graph_heads`, `source_artifact_id`,
    `source_artifact_digest`, `source_run_id`, `source_ref_set`, and explicit

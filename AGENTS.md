@@ -86,11 +86,11 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 
 ## Current state
 
-- Version: `1.12.1`.
+- Version: `1.12.2`.
 - 15 skills; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas.
 - Nine shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`, `lineage-v4`.
 - `brain-memory` includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a V3 conscious distil→route→prove→record contract. It keeps compact semantic summaries, delivery state and role-labelled provenance separate, validates only new records after a cutover, and can exercise real MCP retrieval from a local fixture without polluting the vault index.
-- V4 adds a dependency-free, repo-local append-only case graph with immutable artifact/run/case/observation/attempt relations, explicit presentation-only merged-review projections, CAS/reconciliation, separate work/evidence/integration/release/case states, and offline fixtures. Merge inputs are explicit receipts, never `latest`; only impl-verify can set `verified_resolved`; the vault keeps only a V3 pointer receipt. A recognized pre-hardening ledger is archived byte-for-byte through an explicit fresh-root cutover; it is never repaired with synthetic proof/events or continued through its old guide/attempt.
+- V4 adds a dependency-free, repo-local append-only case graph with immutable artifact/run/case/observation/attempt relations, explicit presentation-only merged-review projections, CAS/reconciliation, separate work/evidence/integration/release/case states, and offline fixtures. Merge inputs are explicit receipts, never `latest`; only impl-verify can set `verified_resolved`; the vault keeps only a V3 pointer receipt. A recognized pre-hardening ledger is archived byte-for-byte through an explicit fresh-root cutover; it is never repaired with synthetic proof/events or continued through its old guide/attempt. An explicitly selected guide whose archive record, Git blob, current snapshot, and active fresh root all match may receive only a detached, read-only impl-verify report: no V4 event, closure, planning, or implementation authority.
 - Known limitation: a new Codex hook waits for manual trust. MCP health depends on DNS/Tailscale/SSH and is deliberately not inferred from a local vault being present.
 
 ## Critical project intelligence
