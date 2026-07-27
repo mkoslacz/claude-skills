@@ -1,0 +1,120 @@
+{
+  "event_digest": "sha256:4d3807cc2cc683efbd97d556948097152626078c12af0e09db706931d6a07533",
+  "event_id": "evt_round1_integration",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_round1_integration_receipt"
+  ],
+  "parents": [
+    "evt_round1_integration_receipt"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_v3_wsa_20260727",
+      "attempt_v3_wsb_20260727",
+      "attempt_v3_wsc_20260727",
+      "attempt_v3_wsd_20260727"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_v3_wsa_20260727",
+        "progress_evidence_digest": "sha256:1ae619f2f8fc8af47123b0730cb800365db230a697de79b29fadc5021b447e67",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_v3_wsb_20260727",
+        "progress_evidence_digest": "sha256:1ae619f2f8fc8af47123b0730cb800365db230a697de79b29fadc5021b447e67",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_v3_wsc_20260727",
+        "progress_evidence_digest": "sha256:1ae619f2f8fc8af47123b0730cb800365db230a697de79b29fadc5021b447e67",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_v3_wsd_20260727",
+        "progress_evidence_digest": "sha256:1ae619f2f8fc8af47123b0730cb800365db230a697de79b29fadc5021b447e67",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_2190d1fac61ab01e3754eb7e",
+      "case_800bf52e2ea77617c8e0ac57",
+      "case_8649476f85e85e6bd722eb35",
+      "case_90ded47282637a0fc9000cb4",
+      "case_c68a0318943ba1f644159199",
+      "case_cbc040022b42b4ea238c4a39",
+      "case_dd63e4b49cd1fd1df53548cf",
+      "case_e137031a220fc3c7afc7d366",
+      "case_fc74fd0276d61a22b0baf5e2",
+      "case_fcbca89741168f5c346e6e68"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126",
+        "head": "sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126"
+      }
+    ],
+    "integration_proof_artifact_id": "artifact_round1_integration_receipt_20260727",
+    "integration_proof_digest": "sha256:aec5c3421eac4e4deeab4f565d79cbbb507d1181c9775acc44448e0ca213aa8b",
+    "integration_proof_run_id": "run_round1_integration_20260727",
+    "operation": "cherry_pick",
+    "reason": "Round 1 of artifact_v3_plan_20260727: four attempt commits cherry-picked onto main after the 1.14.0 working tree was checked in to give the picks a real three-way base. One conflict in impl-verify/SKILL.md (1.14.0 step renumbering vs the inserted finalization-order block) resolved keeping both sides. Two unowned test files gained the source_file receipt field IMPL-5 made mandatory. Suite 68 -> 101, all passing; lint complete. case_ids is the exact union of the four attempts' case scopes and records what was worked on, not what was fixed: evidence stays unverified and only /impl-verify may resolve a case.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+        "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T08:00:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

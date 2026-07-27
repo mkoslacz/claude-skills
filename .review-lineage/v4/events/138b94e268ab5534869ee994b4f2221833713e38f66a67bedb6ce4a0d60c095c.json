@@ -1,0 +1,41 @@
+{
+  "event_digest": "sha256:138b94e268ab5534869ee994b4f2221833713e38f66a67bedb6ce4a0d60c095c",
+  "event_id": "evt_round1_integration_receipt",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_round1_integration_run"
+  ],
+  "parents": [
+    "evt_round1_integration_run"
+  ],
+  "payload": {
+    "artifact_id": "artifact_round1_integration_receipt_20260727",
+    "artifact_type": "integration_receipt",
+    "based_on": [],
+    "content_digest": "sha256:aec5c3421eac4e4deeab4f565d79cbbb507d1181c9775acc44448e0ca213aa8b",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439:docs/impl-guides/code-review-report-v3-round1-integration-receipt-20260727.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+        "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+      }
+    ],
+    "run_id": "run_round1_integration_20260727",
+    "source_artifact_ids": []
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T08:00:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
