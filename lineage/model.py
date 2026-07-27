@@ -1192,7 +1192,15 @@ class Graph:
             if latest_progress["work_state"] != "implemented" or latest_progress["evidence_digest"] != source_evidence_digest:
                 raise _error("INTEGRATION_ATTEMPT_EVIDENCE_MISMATCH")
         case_ids = payload.get("case_ids", [])
-        if not isinstance(case_ids, list) or not case_ids:
+        if not isinstance(case_ids, list):
+            raise _error("MISSING_REF:integration.case_ids")
+        # An integration that carries attempts is a repair and must say what it
+        # repaired.  An attemptless one is a movement record: it states only
+        # that code arrived, so requiring a case here would force it to name a
+        # case it did not fix — the misattribution `## CAS, worktrees, and
+        # manual changes` warns against.  Empty is legal exactly when nothing
+        # was repaired.
+        if not case_ids and normalized_attempt_ids:
             raise _error("MISSING_REF:integration.case_ids")
         normalized_cases = [require_id(item, "integration.case_ids") for item in case_ids]
         if len(set(normalized_cases)) != len(normalized_cases):
@@ -1954,14 +1962,29 @@ def initialization_transaction_path(root: Path | str) -> Path:
     return events_path(root).parent / INITIALIZATION_TRANSACTION_FILE
 
 
-def _write_atomic_json(path: Path, value: dict[str, Any]) -> None:
-    """Durably replace one small recovery descriptor without partial JSON."""
+def write_atomic_json(
+    path: Path,
+    value: dict[str, Any],
+    *,
+    error: str = "INITIALIZATION_JOURNAL_UNWRITABLE",
+    mode: int = 0o600,
+) -> None:
+    """Durably replace one JSON document without ever leaving a partial file.
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ``error`` names the failure in the caller's own vocabulary so an unwritable
+    target becomes a structured status rather than a traceback.  ``mode``
+    defaults to owner-only, which is right for a private recovery descriptor;
+    callers writing an ordinary output file pass the mode they want.
+    """
+
     body = (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
     temporary = path.parent / f".{path.name}.{os.getpid()}.{hashlib.sha256(body).hexdigest()[:12]}.tmp"
     try:
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        # Creating the parent belongs inside the guarded block: a target whose
+        # parent is a file fails here, and that failure must be the caller's
+        # structured status rather than a traceback.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(body)
             handle.flush()
@@ -1973,8 +1996,13 @@ def _write_atomic_json(path: Path, value: dict[str, Any]) -> None:
         finally:
             os.close(directory_descriptor)
     except OSError as exc:
-        temporary.unlink(missing_ok=True)
-        raise LedgerError("INITIALIZATION_JOURNAL_UNWRITABLE") from exc
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            # The target directory itself may be the thing that is unusable.
+            # Cleanup failure must not replace the caller's structured error.
+            pass
+        raise LedgerError(error) from exc
 
 
 def _read_initialization_transaction(root: Path | str) -> list[dict[str, Any]] | None:
@@ -2111,18 +2139,74 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
 
 
 def append_event(root: Path | str, event: dict[str, Any], expected_heads: Iterable[str] | str | None) -> dict[str, Any]:
-    """Append a normal V4 event through the shared generic writer.
+    """Append a V4 event through the shared in-process CAS writer.
 
-    A generic writer deliberately has no authority to emit a verification
-    closure.  That transition must enter through :func:`append_verification_event`,
-    which is the narrow adapter used by the ``impl-verify-record`` CLI command.
-    This is a workflow authority boundary, not a claim that an untrusted actor
-    with arbitrary repository write access cannot alter local source files.
+    This function is the one place a sealed event reaches the ledger, and every
+    dedicated writer below delegates to it.  It is deliberately *not* the
+    authority boundary: an in-process caller is already inside the
+    implementation, and :func:`write_unchecked_event` sits beside it for tests
+    that must model a divergent worktree branch.  The boundary operators and
+    skills actually reach is :func:`append_lifecycle_event`, which the ``append``
+    CLI command routes to.
+
+    The one refusal kept here is the verification closure, because it predates
+    that boundary and its error string is part of the published CLI contract.
+    That transition must enter through :func:`append_verification_event`, the
+    narrow adapter used by the ``impl-verify-record`` CLI command.  This is a
+    workflow authority boundary, not a claim that an untrusted actor with
+    arbitrary repository write access cannot alter local source files.
     """
 
     if isinstance(event, dict) and event.get("event_type") == "verification_recorded":
         raise _error("VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER")
     return _append_event(root, event, expected_heads)
+
+
+PROVENANCE_EVENT_WRITERS: dict[str, str] = {
+    "project_registered": "ingest-review",
+    "repository_registered": "ingest-review",
+    "artifact_registered": "register-artifact",
+    "review_ingested": "ingest-review",
+    "review_merged": "ingest-merged-review",
+    "integration_recorded": "record-integration",
+    "verification_recorded": "impl-verify-record",
+}
+
+
+def append_lifecycle_event(
+    root: Path | str, event: dict[str, Any], expected_heads: Iterable[str] | str | None
+) -> dict[str, Any]:
+    """Append an ordinary lifecycle event; refuse every provenance-establishing one.
+
+    **The criterion.** An event type is *provenance-establishing* when both of
+    these hold: it makes something outside the event log authoritative inside it
+    — finalized bytes, a repository identity, a working tree's state, or a
+    verification outcome — **and** there is a check on that outside thing which
+    :meth:`Graph.apply` provably cannot run, because ``apply`` sees only events.
+    Each such type is listed in :data:`PROVENANCE_EVENT_WRITERS` with the
+    command that owns it, and every one of those writers exists to run exactly
+    that missing check immediately before the CAS append.
+
+    Every other type is an *ordinary lifecycle record*: it asserts a relation
+    between things the graph already holds, so ``apply`` decides it in full and
+    a generic append grants no unchecked authority.  ``run_recorded`` is the
+    load-bearing example — run type, status, ref set and input artifacts are all
+    validated against events already admitted — which is why the out-of-pipeline
+    movement route still records its integration run through this writer.
+
+    Two types satisfy the first half of the criterion and not the second, and
+    are deliberately left here rather than handed an empty writer:
+    ``repository_component_registered``, which widens the ref set of a
+    repository a dedicated writer already admitted and has no artifact, digest
+    or manifest bound to it; and ``release_recorded``, whose ``live_evidence``
+    is free text.  Both are unguarded imports on the record, not reclassified.
+    """
+
+    event_type = event.get("event_type") if isinstance(event, dict) else None
+    command = PROVENANCE_EVENT_WRITERS.get(event_type)
+    if command is not None and event_type != "verification_recorded":
+        raise _error(f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}")
+    return append_event(root, event, expected_heads)
 
 
 def append_verification_event(
@@ -2147,6 +2231,46 @@ def append_verification_event(
         raise _error("VERIFICATION_WRITER_MISMATCH")
     payload["emitted_by"] = "impl-verify"
     return _append_event(root, raw, expected_heads)
+
+
+def append_integration_event(
+    root: Path | str,
+    event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    receipt_file: Path | str,
+) -> dict[str, Any]:
+    """Append an integration only after re-reading its receipt's raw bytes.
+
+    ``integration_recorded`` is the event that moves ``current_refs`` onto code
+    the graph did not produce, so its receipt is the only evidence that the
+    movement happened at all.  :meth:`Graph._apply_integration` compares the
+    declared proof digest against the digest recorded when the receipt was
+    registered — two copies of the same claim, both inside the graph.  Nothing
+    re-reads the file, so a receipt edited after registration would integrate
+    under its old digest.
+
+    This writer performs the one check the model cannot: the bytes on disk right
+    now must still hash to what the event declares.  It is the same proof
+    ``verify-artifact`` gives, taken at the moment the code head actually moves.
+    """
+
+    from .snapshot import SnapshotError, file_digest
+
+    if not isinstance(event, dict) or event.get("event_type") != "integration_recorded":
+        raise _error("INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT")
+    payload = event.get("payload")
+    if not isinstance(payload, dict):
+        raise _error("INVALID_PAYLOAD")
+    declared_digest = validate_digest(
+        payload.get("integration_proof_digest"), "integration.integration_proof_digest"
+    )
+    try:
+        actual_digest = file_digest(receipt_file)
+    except SnapshotError as exc:
+        raise LedgerError(str(exc)) from exc
+    if declared_digest != actual_digest:
+        raise _error("INTEGRATION_RECEIPT_BYTES_MISMATCH")
+    return _append_event(root, event, expected_heads)
 
 
 def register_finalized_artifact(
@@ -2389,7 +2513,7 @@ def init_ledger(
                         "events": [expected_project, expected_repository],
                     }
                     transaction["digest"] = sha256({"schema": transaction["schema"], "events": transaction["events"]})
-                    _write_atomic_json(initialization_transaction_path(root), transaction)
+                    write_atomic_json(initialization_transaction_path(root), transaction)
                     recovered = _recover_initialization_locked(root)
                     assert recovered is not None
                     return recovered
