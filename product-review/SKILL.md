@@ -11,7 +11,7 @@ description: >
 
 # Product Review
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Analyze this project from a PRODUCT perspective — not a technical one. Answer: "what should this project do but doesn't yet?" and "what does it do, but incompletely?"
 
@@ -19,10 +19,10 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 
 1. **Understand the project** — read README, CLAUDE.md, package.json / pyproject.toml or equivalent. Understand the PURPOSE, not just the stack. From CLAUDE.md, extract: architecture patterns, module template, key conventions. Use these when evaluating areas 6 (Integrations), 8 (Configurability), and 10 (Product scalability) — assess whether proposed features can be built within the existing architecture or would require architectural changes.
 2. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (user product preferences) and `reference` memories (external tools, boards relevant to analysis).
-3. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`. The branch is display context only, never V4 authority.
+3. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`. The branch is display context only, never graph authority.
 4. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
-5. **Establish V4 source identity before inspecting code** — obtain a real `project_id` / `project_key`, `repo_id` / `repo_key`, and a meaningful non-root `component`. Allocate new opaque `review_run_id` and `artifact_id` values for this run (for example `run_product_review_...` and `art_product_review_...`). Do not derive authority from an absolute path, branch, report version, `latest`, or an `artifact://` handle.
-6. **Capture the V4 admission inputs** — run `python3 references/lineage-v4.py lint --root .` and retain its exact single `graph_heads` value (or `GENESIS` only when the graph is genuinely empty). Capture a canonical source snapshot under `.review-lineage/pending/`. When `docs/audits/` is declared generated report output rather than audited source, pass `--exclude docs/audits` so the new report cannot stale its own source snapshot; that exclusion must appear in the manifest. Never exclude audited source. If it is in-scope source, finalize the report first and capture the resulting tree instead.
+5. **Establish lineage source identity before inspecting code** — obtain a real `project_id` / `project_key`, `repo_id` / `repo_key`, and a meaningful non-root `component`. Allocate new opaque `review_run_id` and `artifact_id` values for this run (for example `run_product_review_...` and `art_product_review_...`). Do not derive authority from an absolute path, branch, report version, `latest`, or an `artifact://` handle.
+6. **Capture the graph admission inputs** — run `python3 references/lineage-v4.py lint --root .` and retain its exact single `graph_heads` value (or `GENESIS` only when the graph is genuinely empty). Capture a canonical source snapshot under `.review-lineage/pending/`. When `docs/audits/` is declared generated report output rather than audited source, pass `--exclude docs/audits` so the new report cannot stale its own source snapshot; that exclusion must appear in the manifest. Never exclude audited source. If it is in-scope source, finalize the report first and capture the resulting tree instead.
    If the check exposes `MISSING_REF:integration.integration_proof_run_id`, stop before making this review a root material. Do not repair the old ledger, reuse its guide/attempt, or call ingress. Complete the separately confirmed legacy archive → fresh-root cutover from `references/lineage-v4.md`, then rerun this review from scratch on a new verified snapshot.
 7. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
 8. **Identify the user** — who is the target user, how they use the project, what their typical workflow looks like.
@@ -131,12 +131,19 @@ Does the project build value over time (data, config, history)? Can the user exp
 
 ---
 
-## V4 REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT
+## REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT
 
-The Markdown report and its V4 source evidence are deliberately separate. A
-filename, report version, branch, path, or header is never planning authority.
-The authority after a successful ingress is the immutable `review_ingested`
-graph event and its detached CLI receipt.
+Run the **routing preflight** in `references/lineage-v4.md` (`## Routing
+preflight`) before this section. A root review usually returns *proceed*: the
+ingress below initializes the graph atomically, so never run `init` or any
+other graph write to prepare for it. Two states do not proceed: an
+incompatible pre-hardening ledger routes to archive → fresh root, and a
+repository with nothing worth reviewing yet answers "nothing to do yet".
+
+The Markdown report and its source evidence in the lineage graph are
+deliberately separate. A filename, report version, branch, path, or header is
+never planning authority. The authority after a successful ingress is the
+immutable `review_ingested` graph event and its detached CLI receipt.
 
 1. **Capture and verify one source snapshot.** Use the identity and snapshot
    prepared above, for example:
@@ -182,8 +189,8 @@ graph event and its detached CLI receipt.
    A feature's `complete`/`partial` inventory label is not evidence that a V4
    case was resolved.
 
-3. **Finalize once.** Render a complete report with the static V4 header below
-   and atomically write its final bytes to
+3. **Finalize once.** Render a complete report with the static source-lineage
+   header below and atomically write its final bytes to
    `docs/audits/product-review-report-v{N}.md`. Do not edit it again to insert
    a digest, frontier, or case IDs. This avoids a self-referential digest.
 
@@ -234,6 +241,11 @@ graph event and its detached CLI receipt.
    `invalid`, preserve the final report and detached failure result, label it
    non-plannable, and resolve the stated condition before a new review; do not
    retry against a different head under the old proposals and gaps.
+   `STALE_CODE_HEAD:source_ref_set` with exactly one graph head is the one such
+   condition with a defined remedy rather than a stop: the code moved outside
+   the pipeline since the last recorded head. Record it via
+   `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then repeat
+   the ingress on the new frontier with the same finalized bytes.
 
 7. **Re-reviews add evidence; they never close it.** A rerun creates a new
    report, run, artifact, and observations while retaining prior evidence. If
@@ -247,9 +259,9 @@ graph event and its detached CLI receipt.
 ## SAVE PROCEDURE
 
 1. Create `docs/audits/` if it does not exist.
-2. Build the complete report, including its static V4 source header, then
+2. Build the complete report, including its static source-lineage header, then
    atomically save its final bytes to `docs/audits/product-review-report-v{N}.md`.
-3. Execute the detached V4 ingress procedure above before calling the report a
+3. Execute the detached ingress procedure above before calling the report a
    planning source. Never rewrite the Markdown after hashing.
 4. Display the full report and its detached receipt status to the user. If
    ingress is not complete, display it as `source-unavailable` / non-plannable.
@@ -270,7 +282,7 @@ graph event and its detached CLI receipt.
 - **Reviewer:** Claude (product-review skill)
 - **Toolkit version:** {version from version.txt}
 
-## V4 source lineage (detached ingress receipt)
+## Source lineage (detached ingress receipt)
 - **Planned review run / artifact IDs:** `{review_run_id}` / `{artifact_id}`
 - **Status at report finalization:** pending detached ingress
 - **Authority after ingress:** only the `review_ingested` graph event and its detached receipt bind the final content digest, canonical ref set, graph frontier, and producer-key → case/observation mapping.
@@ -278,7 +290,7 @@ graph event and its detached CLI receipt.
 
 [If trustworthy source identity or a verified snapshot is unavailable, replace
 this block with `Status: source-unavailable — non-plannable`; allocate no fake
-V4 run/artifact/ref/case identity and do not call ingress.]
+graph run/artifact/ref/case identity and do not call ingress.]
 
 ## Project profile
 - **Type:** [CLI tool / web app / API / library / ...]
@@ -378,4 +390,4 @@ What will hurt if the project grows without these changes.
 
 ## NEXT STEP
 
-If detached ingress and postflight lint are `complete`, suggest `/impl-guide` in a **new session** with the exact source artifact ID, digest, producing review run, source ref set, case IDs, and graph frontier from the receipt — never only this path. Otherwise the report is useful but non-plannable; resolve its explicit V4 block or run a fresh review before planning.
+If detached ingress and postflight lint are `complete`, suggest `/impl-guide` in a **new session** with the exact source artifact ID, digest, producing review run, source ref set, case IDs, and graph frontier from the receipt — never only this path. Otherwise the report is useful but non-plannable; resolve the blocking lineage condition it names, or run a fresh review, before planning.

@@ -5,6 +5,42 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.0] - 2026-07-27
+
+### Added
+
+- **A route for code that moved outside the pipeline**, which was the routing preflight's largest remaining hole and the one an ordinary session hits first. A review *pins* the head it audited and never advances it, and `current_refs` moves only on repository registration, integration or reconciliation (`lineage/model.py:470, :486, :1217, :1269`) — so a hand edit, a directly executed guide or a merged branch leaves the graph behind the working tree, and then every flow fails closed on `STALE_CODE_HEAD`: `redo-code-review`, re-review ingress, `attempt_started` (`:1018`) and `observation_recorded` (`:967`). It presents as a deadlock — review needs a current head, the head needs an integration, the integration needs an attempt, and the attempt needs the head that is already gone. It is not one: what is missing is the record, not the permission. `references/lineage-v4.md` gains `### Out-of-pipeline code movement`, an attemptless `manual_hotfix` that moves the ref and asserts nothing else, plus the routing-table row that reaches it and the test that separates it from the two states sharing its error code — more than one graph head is reconciliation, and any other `stale` is still a stop. All nine graph-touching skills carve out exactly this one result; every other `stale` stays BLOCKED, and the movement record grants no work, evidence, closure or release state
+
+- **A named routing preflight** in `references/lineage-v4.md`, invoked by name — never restated — from all nine graph-touching skills. It answers one question: is this invocation standing on the base its flow requires, and if not, what is the one action that creates it? The default on a missing base is to **bootstrap from the entry point and build up**, then return and do what was originally asked on a real base. Previously every skill refused correctly and then printed nothing about what to do instead, so a session in a fresh repo improvised
+- **A partial start from what the invocation already has**, so entering mid-pipeline is cheap instead of ceremonial. Admission is not analysis: the graph needs a verified snapshot, a finalized artifact and that artifact's findings projected to fingerprints — none of which requires a freshly commissioned audit, because a report already sitting in `docs/audits/` satisfies all three. So `impl-guide` ingests the report it was handed, `start-impl` and `impl-verify` resolve the guide's source report and ingest that, and a new review is commissioned **only** when no report exists anywhere — scoped to the area the request touches, never a reflexive full audit. Ingesting a report the operator already has needs no confirmation; commissioning a new review still does. Four rules keep it honest: the report authors the findings and the pipeline skill is only the trigger, projection uses the producing skill's documented producer-key rule, the artifact must be finalized and unmodified, and **a guide is never case authority** — a guide with no report beneath it gets the scoped review rather than minting cases from cards nobody observed against code. Without this the routing was a signpost pointing at a mountain: every real task routed around the graph, which is why the ledger in this repo held reviews and, after several cycles, zero attempts
+- **Per-skill prerequisite chains**, so bootstrapping is mechanical rather than improvised — `impl-verify` ← an attempt ← `start-impl` ← a guide ← `impl-guide` ← cases ← a root review. The chains end at a snapshot to show where authority comes from, not to hand an agent a step to run: every root review captures and verifies its own snapshot inside its ingress
+- **An anti-helpfulness rule, stated with its evidence**: no skill runs `init`, `snapshot` or any graph write on its own initiative to prepare ground for a review. A root review initializes the graph itself, atomically, inside its ingest (`lineage/ingress.py:304-313`), so pre-initializing breaks the exact review it was meant to help. The rule is the protection — the error codes are only what it looks like once it is already broken
+- **Graphless mode is now defined rather than undefined** — but as a declined-route exception, reachable only after the operator has been shown the bootstrap route and refused it, and stating its cost where it is entered: no cases, no closure, not an input to planning. `start-impl` gains an explicit `### Graphless root run`, closing a contradiction where its INPUT admitted a graphless root while its preflight declared the same state BLOCKED. `impl-verify` is recorded as having no graphless destination at all, because it is the only closure gate
+- **The one state that cannot be routed** — a greenfield repo with nothing to review — is named explicitly and points at `/kickstart`
+- `references/lineage-v4.md` gains `## What "V4" versions`: the number versions this continuity contract and its on-disk event format, nothing else. It is not the toolkit semver, not a report `v{N}`, and there was never a lineage V1, V2 or V3 — the `4` names an internal design generation, not a migration ladder. It also disambiguates the `V3` inside the same document, which is the brain-memory session-note contract
+- `references/memory-schema.md` gains a session-note contract block naming `session_contract`, `AI/Sessions/__manifest.md` and `schema_version`, and stating the non-relationship to the lineage graph's format version
+- extended-code-review's findings table gains a `Match` column (`new` / `exact` / `related` / `regression`) sourced only from the ingress receipt's `case_mapping`; impl-verify's case-outcome table gains an attempts count and a 3-attempt scoping escalation; start-impl's agent briefing gains a known-dead-ends block naming `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`; `references/goal-loop.md` gains a case-exhaustion stop branch, so a single migrating case can no longer run to the iteration cap while the weighted count keeps falling
+
+### Changed
+
+- **Prose no longer uses `V4` as the name of the mechanism.** The thing has a descriptive name — the **review lineage graph** — and roughly 150 occurrences across 17 files now use it. `v4` stays untouched wherever it is a format version or an identifier: the `.review-lineage/v4/` path, the `lineage-v4.md` / `lineage-v4.py` filenames, `v4_*` code identifiers, the dated `v4-pre-hardening-2026-07` profile and `tests/fixtures/v4/`. The four `## REVIEW INGRESS` headings in the review producers were renamed together with the contract assertion that pinned them (`tests/test_lineage_v4_code_product_contract.py`), so the sweep left no mechanism-sense heading behind
+- The version-display rule in all 16 skills now states whose file `version.txt` is — the toolkit's own, never a signal about the target project, its maturity or its graph — and reports a failed resolution once instead of skipping silently
+- `start-impl`'s preflight heading and opening sentence now name the flow they govern (continuations), matching `impl-guide`. No BLOCKED branch was weakened
+- `start-impl` uses `git tag -f` at both save points and sweeps stale `impl-save/*` tags before agents launch, reporting what it cleared; a tag is trustworthy only when the sweep ran
+
+### Fixed
+
+- `references/lineage-v4.md` told agents an additional attempt must differ by `hypothesis_id`, `hypothesis_digest` **or** `root_cause_digest`. The guard compares only the two digests and never `hypothesis_id` (`lineage/model.py:1023-1024`), so a fresh ID over an unchanged hypothesis was still refused — the document sent agents into a loop of rejected retries
+- The anti-helpfulness rule's load-bearing citation was inverted: `ROOT_REVIEW_EXPECTS_EXISTING_GRAPH` (`lineage/ingress.py:188-190`) fires only while heads *are* `GENESIS`, so it cannot be what a premature `init` trips — that path returns `STALE_GRAPH_HEAD` or `PROJECT_MISMATCH`. Corrected, with the honest caveat that a review recomputing its expected heads raises nothing at all
+- `impl-verify`'s quality-scope fallback named a `pre-impl commit SHA` field no skill has ever written and a report glob that matches every run with no rule for choosing among them; it now resolves through the attempt's `base_ref_set` and the report identified by the attempt under verification, and says so explicitly when neither is available
+- `AGENTS.md`'s skills table omitted `legal-review` while the same file claimed 16 skills and discussed it by name
+- extended-code-review's report template carried an unbracketed instruction inside the fenced RESPONSE FORMAT block, which would have been copied verbatim into every delivered audit
+- Two cross-references in `references/lineage-v4.md` pointed at the `## V3 vault receipt boundary` heading after it gained a clarifying suffix
+
+### Notes
+
+- Deferred findings that need a code change are recorded in CLAUDE.md Known Issues rather than improvised here: the delta reports' first-observed column has no source in `case_mapping`, the ingress `Match` verdict cannot reach a *saved* report because the artifact is hashed before the mapping is returned, `merge-reviews` drops `Match` at the merge boundary, and `legal-review` / `vault-review` are review skills that are not graph nodes
+
 ## [1.13.0] - 2026-07-26
 
 ### Added
@@ -60,7 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - V4 review-lineage: a dependency-free, repo-local, content-addressed append-only event graph under `.review-lineage/v4/events/`. It models immutable artifacts and runs separately from stable cases, per-artifact observations, and many-to-many repair attempts; it deliberately has no report-level lineage root or mutable registry.
-- Shared Python resolver/linter and offline fixtures for immutable refs, graph integrity, optimistic CAS/reconciliation, split/merge/duplicate cases, legacy roots, retries with a new hypothesis/RCA, parallel heads, reverts, multi-case attempts, and the V1 → fix → V2 → fix → V3 recurrence path.
+- Shared Python resolver/linter and offline fixtures for immutable refs, graph integrity, optimistic CAS/reconciliation, split/merge/duplicate cases, legacy roots, retries with a new hypothesis/RCA, parallel heads, reverts, multi-case attempts, and the V1 → fix → V2 → fix → V3 recurrence path (report revisions, not lineage generations).
 - `references/lineage-v4.md`, the single contract for V4 storage, state axes, commands, graph receipts, multi-repository ref sets, and skill preflight/postflight behavior.
 
 ### Changed
@@ -86,7 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - brain-memory hooks, global pointers and operator guidance now ask for delivery evidence and an explicit live/deployment boundary; semantic MCP guidance targets the canonical shared `main` index.
-- Session-quality validation understands the declared V2/V3 contract and an explicit cutover, so append-only historical notes are not falsely rejected by requirements introduced later.
+- Session-quality validation understands the declared V2/V3 contract (brain-memory session notes, unrelated to lineage V4) and an explicit cutover, so append-only historical notes are not falsely rejected by requirements introduced later.
 - brain-memory now distinguishes a small `AI/` cross-agent index from an optional, narrow semantic corpus of final impl reports/audits. It prohibits redirecting OpenClaw's high-churn execution memory or copying report bodies into `AI/`.
 - Canonical retrieval fetches extra candidates before gateway filtering so builtin OpenClaw worker-memory hits cannot needlessly consume the bounded shared result set; strict index-level exclusion remains an explicit verified-QMD migration.
 

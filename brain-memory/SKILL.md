@@ -18,7 +18,7 @@ description: >
 
 Shared operational memory for every AI assistant working with Mateusz — Claude Code, Codex, ChatGPT Work (with local vault access), and the OpenClaw agent. One write, everyone reads.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 ## Resolve the local vault first
 
@@ -176,9 +176,9 @@ deployment boundary. Set `record_type` and `delivery_state` explicitly; a guide 
   the relevant procedure and record the promotion; do not let an old plan become
   an eternal “learning”.
 
-### V4 review-lineage receipts stay pointers
+### Review lineage graph receipts stay pointers
 
-When a project uses the repo-local V4 case graph, run its read-only resolver /
+When a project uses the repo-local lineage graph, run its read-only resolver /
 linter before writing the session note. The graph and its immutable artifacts
 remain authoritative. The V3 note may carry only the project key, graph-frontier
 event digest, relevant artifact/run/case/attempt IDs, exact immutable ref set,

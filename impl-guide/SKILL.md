@@ -17,7 +17,7 @@ description: >
 
 # Implementation Guide Generator
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the guide metadata header. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the guide metadata header. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Take the source report and transform EVERY finding/proposal into an unambiguous implementation card for Claude Code, grouped into workstreams for parallel execution.
 
@@ -47,18 +47,31 @@ Optional flag — `--goal` (anywhere in the arguments):
 
 For a **new, graphless root plan** only, a directory listing may show candidate
 reports to the operator. It is discovery, never lineage authority. A continued
-flow must provide one exact source artifact plus its immutable digest and V4
-graph references below. A `merged_review` additionally requires its complete
-raw source receipt set; do not select a report because it is newest, has the
-highest version, or was returned by semantic search. If candidates cannot be
-distinguished by exact provenance, return `ambiguous` and stop rather than
-guessing.
+flow must provide one exact source artifact plus its immutable digest and the
+lineage graph references below. A `merged_review` additionally requires its
+complete raw source receipt set; do not select a report because it is newest,
+has the highest version, or was returned by semantic search. If candidates
+cannot be distinguished by exact provenance, return `ambiguous` and stop rather
+than guessing.
 
-## V4 lineage preflight — mandatory for every continued flow
+## Lineage preflight — mandatory for every continued flow
 
 Read `references/lineage-v4.md` (relative to this skill) before planning a
 continuation. It defines the shared resolver, linter, graph schema, IDs, and
 state boundaries.
+
+Run its **routing preflight** (`## Routing preflight`) first: on a missing base
+the default is to bootstrap from here, out of what this invocation already has.
+When the report you were given is finalized and not yet in the graph, **that
+report is the base** — snapshot and ingest it (`### Partial start from what the
+invocation has`), then plan on the cases it opens. Commission a new review only
+when no report exists, and scope it to what the request touches.
+
+Everything below governs a **continuation**: a plan that claims an existing
+source artifact and cases. A graphless root plan is a different mode, not a
+failed continuation (`## Routing preflight`, *Graphless mode*): entered only
+after the operator declines the route, it binds no case, appends no event, and
+any `/start-impl` on it is a graphless root run too.
 
 1. Locate the target repository's `.review-lineage/v4/events/`. A graphless
    report/guide is discovery or bootstrap material only: it is not authority
@@ -66,14 +79,15 @@ state boundaries.
    events from it. The only legal new root is a finalized, snapshot-verified
    root review through `ingest-review`. Import a historical root only as
    `history_incomplete: true`; do not mass-migrate reports.
-   An incompatible pre-hardening V4 ledger is not this historical-case bridge:
-   preserve it unchanged and use only the read-only
-   `legacy-bootstrap-preflight` plus explicit archive → fresh-root cutover in
-   `references/lineage-v4.md`. Never turn its old guide, attempt, integration,
-   or cases into a planning source or a bulk `history_incomplete` import.
+   A ledger left in the incompatible pre-hardening V4 event-format version is
+   not this historical-case bridge: preserve it unchanged and use only the
+   read-only `legacy-bootstrap-preflight` plus explicit archive → fresh-root
+   cutover in `references/lineage-v4.md`. Never turn its old guide, attempt,
+   integration, or cases into a planning source or a bulk `history_incomplete`
+   import.
    The sole post-cutover exception is `impl-verify`'s explicit detached,
    report-only historical assessment; its Markdown output is never an
-   `impl-guide` source or V4 authority.
+   `impl-guide` source or graph authority.
 2. For a continuation, prepare a resolver request with `flow: impl-guide`,
    `project_id`, `project_key`, `expected_graph_heads`, `source_artifact_id`,
    `source_artifact_digest`, `source_run_id`, `source_ref_set`, and explicit
@@ -85,6 +99,11 @@ state boundaries.
    Continue only when both return `complete`. `ambiguous`, `stale`,
    `unavailable`, or `invalid` is a BLOCKED result with its exact reason — never
    a prompt to use a newer report.
+   One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
+   ref-set field, with exactly one graph head, means the code moved outside the
+   pipeline. Record it via `## Out-of-pipeline code movement` in
+   `references/lineage-v4.md`, then re-run this preflight on the new frontier.
+   Every other stale stays BLOCKED.
 4. Resolve duplicate / merged / split cases explicitly before planning. A case
    that is already `verified_resolved`, `accepted-risk`, or `deferred` is not a
    new card merely because a report describes a similar symptom.
@@ -97,7 +116,7 @@ state boundaries.
 2. List ALL findings/proposals with ID, severity/priority, area, description.
 3. Discard purely informational findings (OK / no action needed).
 4. If a severity filter was provided — discard findings below the threshold. Note the filter in the guide header (e.g., "Severity filter: medium — 💡 low findings excluded").
-5. Map every actionable finding to one explicit V4 `case_id`. A merged-report
+5. Map every actionable finding to one explicit `case_id`. A merged-report
    row with several canonical IDs expands to every listed case (possibly in a
    shared workstream); never collapse it into a synthetic case. Reuse the case
    only when its stable fingerprint and prior observations support it; otherwise
@@ -230,7 +249,7 @@ plan without requiring a duplicated session note.
 - **Severity filter:** {critical | medium | low}
 - **Toolkit version:** {version}
 
-## V4 lineage
+## Lineage
 - **Project:** `{project_id}` / `{project_key}`; initiative `{initiative_id or N/A}`
 - **Planning run / guide artifact:** `{run_id}` / `{artifact_id}`; content `{sha256}`
 - **Based on:** source artifacts `{source_artifact_ids}` at exact `{ref_set}`; graph frontier `{event_id}`. For a merged review, include the merged artifact and every raw source receipt.

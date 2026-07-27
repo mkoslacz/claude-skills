@@ -14,7 +14,7 @@ description: >
 
 # Learn Project
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Deeply learn an existing project and configure Claude's memory (CLAUDE.md) so that future work is consistent with existing conventions and passes code review.
 

@@ -6,18 +6,19 @@ A review-driven development toolkit for [Claude Code](https://docs.anthropic.com
 
 Every coding-agent session starts from zero. It doesn't know your project conventions, hasn't seen the codebase, and will happily reinvent patterns that already exist. You end up re-explaining the same things, catching the same mistakes, and hoping nothing slips through.
 
-These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one. V4 adds a repo-local append-only case graph, so a repeated report is tied to the same logical problem and exact evidence instead of being mistaken for a fresh loop.
+These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one. The review lineage graph adds a repo-local, append-only record of cases, so a repeated report is tied to the same logical problem and exact evidence instead of being mistaken for a fresh loop. `V4` is the version of that graph's on-disk format and of the contract it enforces, not the toolkit version — see [what "V4" versions](references/lineage-v4.md#what-v4-versions).
 
 ### Upgrading a pre-hardening V4 ledger
 
-Valid V4 graphs continue normally. A short-lived earlier V4 shape that lacks
-the required integration proof is deliberately not patched in place: the
-profile-specific read-only bootstrap preflight can authorize an explicit,
-byte-preserving archive and a fresh snapshot-based active root. The archive is
-historical context, not V4 authority; no old guide, attempt, proof, verification
-or `verified_resolved` state continues. An explicitly selected, byte-pinned old
-guide may receive a detached code/DoD/test assessment through `/impl-verify`,
-but that Markdown report creates no V4 event and cannot plan or implement.
+A lineage graph already written in the valid V4 on-disk format version continues
+normally. A short-lived earlier V4 shape that lacks the required integration
+proof is deliberately not patched in place: the profile-specific read-only
+bootstrap preflight can authorize an explicit, byte-preserving archive and a
+fresh snapshot-based active root. The archive is historical context, not graph
+authority; no old guide, attempt, proof, verification or `verified_resolved`
+state continues. An explicitly selected, byte-pinned old guide may receive a
+detached code/DoD/test assessment through `/impl-verify`, but that Markdown
+report creates no graph event and cannot plan or implement.
 Run a new root review before planning again.
 
 ## What You Get
@@ -46,15 +47,15 @@ Run a new root review before planning again.
 
 **`/latest-changes-review`** — A fast review of just your recent changes (uncommitted work + last meaningful commit). No report file — feedback goes straight to chat. Use it anytime for a quick sanity check before committing.
 
-**`/merge-reviews`** — Creates a presentation-only merge of explicit code, product, UX, conversion and legal V4 review receipts. It may list candidates, but never chooses `latest`: every source needs its exact artifact ID/digest/run/ref receipt on one graph frontier. Grouped findings retain all canonical case IDs and source observations; the merge cannot open, relate, resolve, or otherwise change a case. It normalizes severity scales without overriding the ones the source reports already computed, and refuses to card anything a source marked non-actionable — a legal side-note, a counsel question, a handoff gap.
+**`/merge-reviews`** — Creates a presentation-only merge of explicit code, product, UX, conversion and legal review receipts from the lineage graph. It may list candidates, but never chooses `latest`: every source needs its exact artifact ID/digest/run/ref receipt on one graph frontier. Grouped findings retain all canonical case IDs and source observations; the merge cannot open, relate, resolve, or otherwise change a case. It normalizes severity scales without overriding the ones the source reports already computed, and refuses to card anything a source marked non-actionable — a legal side-note, a counsel question, a handoff gap.
 
 ### Planning & Implementation
 
-**`/impl-guide`** — Resolves explicit active cases and turns them into an immutable actionable plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each; it creates a planning run and guide artifact only. Add `--goal` to also emit a V4-bound handoff package for Claude Code's built-in `/goal` command.
+**`/impl-guide`** — Resolves explicit active cases and turns them into an immutable actionable plan. Breaks findings into cards with dependencies, groups them into parallel workstreams, and defines done criteria for each; it creates a planning run and guide artifact only. Add `--goal` to also emit a handoff package bound to the lineage graph, for Claude Code's built-in `/goal` command.
 
 **`/start-impl`** — Executes an exact guide as a concrete attempt on an immutable code head. It launches parallel workstreams, records integration/reconciliation events, runs tests, and may mark work implemented — never a finding resolved.
 
-**`/impl-verify`** — Verifies one exact guide + attempt + code ref. It records observations for every case and is the only step permitted to set `verified_resolved`; tests do not imply merge, deploy, or live verification. After a verified legacy archive cutover, an explicitly byte-pinned old guide may instead receive a read-only detached assessment — useful, but never V4 closure or input to planning/implementation.
+**`/impl-verify`** — Verifies one exact guide + attempt + code ref. It records observations for every case and is the only step permitted to set `verified_resolved`; tests do not imply merge, deploy, or live verification. After a verified legacy archive cutover, an explicitly byte-pinned old guide may instead receive a read-only detached assessment — useful, but never graph closure or input to planning/implementation.
 
 ### Session Management
 
@@ -85,7 +86,7 @@ Session 6:  /impl-verify → /session-wrap-up
 Session 7+: /redo-code-review → ... (repeat cycle)
 ```
 
-Each skill gets its own session. They consume significant context (deep codebase scans, 24-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over. In a V4 continuation, each step also receives the exact project/case/attempt/artifact IDs, immutable refs, and graph frontier; it never relies on whichever report happens to sort last.
+Each skill gets its own session. They consume significant context (deep codebase scans, 24-area audits, parallel agent workstreams), so a fresh session means more room for thorough work. `/impl-verify` runs separately from `/start-impl` on purpose — fresh eyes catch things the implementer's session would gloss over. In a continued flow on the lineage graph, each step also receives the exact project/case/attempt/artifact IDs, immutable refs, and graph frontier; it never relies on whichever report happens to sort last.
 
 ### "Quick sanity check on my changes"
 
@@ -178,7 +179,7 @@ NEW PROJECT                    EXISTING PROJECT
                 │
           /merge-reviews (optional — when two or more reports exist)
                 │
-  V4 resolver + linter (exact cases, artifacts, attempts, immutable refs)
+  lineage graph resolver + linter (exact cases, artifacts, attempts, immutable refs)
                 │
            /impl-guide ──→ /start-impl (one exact attempt)
                 │                    │

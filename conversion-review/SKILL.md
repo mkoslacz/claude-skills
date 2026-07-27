@@ -26,7 +26,7 @@ description: >
 
 # Conversion Review
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Audit a running e-commerce product for **conversion**, not for aesthetics and not for code quality. The question this skill answers is: *where does money leak out of the funnel, and what exactly do we change?*
 
@@ -97,15 +97,22 @@ Two priority levels drive everything:
 
 ---
 
-## V4 REVIEW INGRESS — SOURCE AUTHORITY AND EXTERNAL BOUNDARY
+## REVIEW INGRESS — SOURCE AUTHORITY AND EXTERNAL BOUNDARY
 
-The report remains useful to a person even when it cannot enter the V4 graph.
-It becomes an implementation-planning source **only** through the shared
-root-review ingress after its bytes are final. A filename, current branch,
-live URL, screenshot, signed-in session, release-note claim, or report-local
-`CONV-nn` is never V4 authority.
+Run the **routing preflight** in `references/lineage-v4.md` (`## Routing
+preflight`) before this section. A root review usually returns *proceed*: the
+ingress below initializes the graph atomically, so never run `init` or any
+other graph write to prepare for it. Two states do not proceed: an
+incompatible pre-hardening ledger routes to archive → fresh root, and a
+repository with nothing worth reviewing yet answers "nothing to do yet".
 
-If a read-only V4 check exposes
+The report remains useful to a person even when it cannot enter the lineage
+graph. It becomes an implementation-planning source **only** through the
+shared root-review ingress after its bytes are final. A filename, current
+branch, live URL, screenshot, signed-in session, release-note claim, or
+report-local `CONV-nn` is never graph authority.
+
+If a read-only lineage check exposes
 `MISSING_REF:integration.integration_proof_run_id`, stop before treating this
 run as root material. Do not repair the old graph, reuse its guide/attempt, or
 call ingress. Complete the separately confirmed archive → fresh-root cutover in
@@ -137,10 +144,11 @@ fresh snapshot and live/build evidence.
    or stale, write the normal report but label it
    `source-unavailable / non-plannable`. Do not initialise a ledger, invent a
    repository ref, use `HEAD`/`latest`, or call it an `/impl-guide` input. A
-   screenshot-only or live-only audit therefore has no V4 planning authority.
+   screenshot-only or live-only audit therefore has no planning authority on
+   the graph.
 3. **Use local keys only as producer keys.** `CONV-nn` is stable within this
-   producer and across delta reports, but is never a canonical V4 case ID.
-   For each active finding, use
+   producer and across delta reports, but is never a canonical case ID. For
+   each active finding, use
    `review_case_fingerprint("conversion-review", normalized_finding)` with a
    stable normalized projection such as area, funnel step, canonical
    route/location and mechanism/root-cause summary. Do not include report
@@ -148,7 +156,7 @@ fresh snapshot and live/build evidence.
    ID. Send `{producer_key, fingerprint, title, related_case_ids?}` to the
    shared matcher; an ambiguity stays blocked rather than being deduplicated
    by this skill.
-4. **Finalise once; keep the receipt detached.** Write the static V4 source
+4. **Finalise once; keep the receipt detached.** Write the static source
    boundary header in the report, then finalise the Markdown bytes exactly
    once. Build the ingress request from those bytes and call:
 
@@ -780,8 +788,8 @@ When a previous report `{save-dir}/conversion-review-report-v{N-1}.md` exists, t
 1. **Run in a fresh session.** Re-auditing in the session that implemented the fixes produces biased results. Warn the user if that is the case.
 2. Read the previous report in full: IDs, tiers, classes, reach, statuses, its evidence mode and its audited commit/build.
 3. **Re-audit from scratch** — re-run the walkthroughs and the areas. Do not diff reports. Findings match the previous version by **ID + (Step, URL)** — with the implementation anchor only as a tiebreaker, because a fix moves file paths — never by row number. A persisting finding keeps its `CONV-nn`.
-4. For every prior `CONV-nn`, record a **case-scoped observation**, never a closure: `observed` (qualify as persists / improved / worsened / new), `not_observed_at_ref`, `regression`, or `unresolved`. `not_observed_at_ref` means only that this re-audit did not reproduce the symptom at the exact stated ref/build; it does not mean fixed, resolved, removed, deployed, or live-verified. `regression` is used only when the common matcher relates a repeated finding to a previously `verified_resolved` V4 case; otherwise record `observed` and state the uncertainty. A surface that no longer exists is `not_observed_at_ref` with the reason, not a case deletion. A finding that cannot be revisited is `unresolved` and names the missing evidence.
-5. **The Findings table contains active `observed`/`regression` work only.** Put `not_observed_at_ref` and `unresolved` in the Status flow so `/impl-guide` does not create a card from an absence claim. Keep every earlier report and graph observation immutable. Do not remove the underlying case, and do not mark it `verified_resolved`, `accepted-risk`, or `RESOLVED`; only a valid `/impl-verify` flow can perform V4 closure.
+4. For every prior `CONV-nn`, record a **case-scoped observation**, never a closure: `observed` (qualify as persists / improved / worsened / new), `not_observed_at_ref`, `regression`, or `unresolved`. `not_observed_at_ref` means only that this re-audit did not reproduce the symptom at the exact stated ref/build; it does not mean fixed, resolved, removed, deployed, or live-verified. `regression` is used only when the common matcher relates a repeated finding to a previously `verified_resolved` case; otherwise record `observed` and state the uncertainty. A surface that no longer exists is `not_observed_at_ref` with the reason, not a case deletion. A finding that cannot be revisited is `unresolved` and names the missing evidence.
+5. **The Findings table contains active `observed`/`regression` work only.** Put `not_observed_at_ref` and `unresolved` in the Status flow so `/impl-guide` does not create a card from an absence claim. Keep every earlier report and graph observation immutable. Do not remove the underlying case, and do not mark it `verified_resolved`, `accepted-risk`, or `RESOLVED`; only a valid `/impl-verify` flow can close a case on the graph.
 6. **Account for the last round before adding a new one.** Before writing any new finding, build a ledger of the v{N-1} IDs — shipped or not, and if shipped whether the declared metric moved. Deployment facts require exact evidence beyond implementation-repo history or release notes; where that evidence is absent, record `deployment unverified` and rest the verdict on the re-audit observation.
    - **Shipped, metric did not move** — pick one in writing: the fix did not address the mechanism · the exposed population was smaller than the Reach claimed · the window was confounded · the defect was real but was not the binding constraint at that step. The last two are the usual answers and both change what this report recommends next; re-proposing the same fix is not one of the options.
    - **Never shipped twice** — re-argue a finding with new evidence (typically a reach that was assumed in v{N-1} and is measured now), or record the decision context as `unresolved / deprioritized` in the Status flow. Do not close, remove, or convert it to accepted risk in a review; a table can avoid re-billing the reader without rewriting case history.
@@ -796,8 +804,8 @@ When a previous report `{save-dir}/conversion-review-report-v{N-1}.md` exists, t
 ## SAVE PROCEDURE
 
 1. Create `{save-dir}` as resolved in PREPARATION step 1d (default: `./docs/audits/` in the current working directory) if it does not exist.
-2. Save the complete static report to `{save-dir}/conversion-review-report-v{N}.md`, delete the `.conversion-review-v{N}-notes.md` scratch file, and do not edit that report again. Its V4 boundary header may predeclare sourceability and planned IDs, but never its own digest or a post-ingress case mapping.
-3. If the source boundary is proven, create/verify the canonical snapshot captured before the audit, construct the ingress request from the active findings, call `ingest-review`, then run `lint`. Persist or show the detached JSON receipt only after a `complete` result; it must name the artifact/run IDs, digest, exact ref set, case/observation mapping, graph heads, and event ID/digest. If the result is `ambiguous`, `stale`, `unavailable`, or `invalid`, append nothing else, do not repair it by choosing a newer ref, and label the report non-plannable.
+2. Save the complete static report to `{save-dir}/conversion-review-report-v{N}.md`, delete the `.conversion-review-v{N}-notes.md` scratch file, and do not edit that report again. Its source boundary header may predeclare sourceability and planned IDs, but never its own digest or a post-ingress case mapping.
+3. If the source boundary is proven, create/verify the canonical snapshot captured before the audit, construct the ingress request from the active findings, call `ingest-review`, then run `lint`. Persist or show the detached JSON receipt only after a `complete` result; it must name the artifact/run IDs, digest, exact ref set, case/observation mapping, graph heads, and event ID/digest. If the result is `ambiguous`, `stale`, `unavailable`, or `invalid`, append nothing else, do not repair it by choosing a newer ref, and label the report non-plannable. The one exception is `STALE_CODE_HEAD:source_ref_set` with exactly one graph head: the code moved outside the pipeline, so record it via `## Out-of-pipeline code movement` in `references/lineage-v4.md` and repeat the ingress on the new frontier with the same finalized bytes.
 4. If sourceability is absent, create no graph event. Save a detached local `source-unavailable` receipt with the exact missing boundary (for example `SOURCE_UNAVAILABLE`), state that the report is non-plannable, and keep it out of the report bytes and source snapshot.
 5. Display the report to the user in chat (large reports: header, measurement readiness, legal block, findings table and next steps — point to the file for the per-finding detail), together with the receipt status and the separate integration/deployment/live boundary.
 6. Provide the report path and, only if created, the detached receipt path/graph identities.
@@ -837,11 +845,11 @@ When a previous report `{save-dir}/conversion-review-report-v{N-1}.md` exists, t
 - **NOT CHECKED (blind spots):** {walkthroughs not run, markets skipped, checks whose
   prerequisite was not granted, states not reachable — explicit list}
 
-## V4 source boundary
+## Source boundary
 - **Planning authority:** sourceable pending detached ingress receipt | `source-unavailable / non-plannable` — {exact missing or proven boundary}
 - **Implementation source:** {project/repository/component identity + canonical snapshot/ref set, or `unavailable`}
 - **External build/release identity:** {independently verifiable build/release ID mapped to that snapshot/ref set, or `not applicable` / `unavailable`}
-- **Planned V4 IDs:** review run {run ID} · artifact {artifact ID} · expected graph heads {exact IDs or GENESIS}; `CONV-nn` remains a producer key, never a V4 case ID
+- **Planned graph IDs:** review run {run ID} · artifact {artifact ID} · expected graph heads {exact IDs or GENESIS}; `CONV-nn` remains a producer key, never a case ID
 - **Detached receipt:** generated only after final report bytes and stored outside the report body; its digest, case/observation mapping and graph frontier are receipt/graph data, never self-referential report text
 - **State boundary:** code {state} · evidence {state} · integration {not evidenced / exact proof} · deployment {not evidenced / exact proof} · live/release {not evidenced / exact proof}
 
@@ -901,7 +909,7 @@ findings, say so in the executive summary and recommend `/legal-review` explicit
 | ID | Area | Finding | Tier | Severity | Status | Step | Reach | Class | Evidence | Effort | Decision | Location |
 |----|------|---------|------|----------|--------|------|-------|-------|----------|--------|----------|----------|
 | CONV-01 | 18 | ... | P0 | critical | observed — new | checkout | 38% of sessions, 1,240/wk — 21% of gross bookings | Blocker | [OBSERVED] | M (…) | SHIP | /checkout — src/checkout/Step2.tsx |
-`CONV-nn` is the stable producer key, not a canonical V4 case ID. In a sourceable run, the detached ingress receipt maps each active producer key to its canonical case and observation. The Status column appears only in delta runs; every row here is active observed/regression work.
+`CONV-nn` is the stable producer key, not a canonical case ID. In a sourceable run, the detached ingress receipt maps each active producer key to its canonical case and observation. The Status column appears only in delta runs; every row here is active observed/regression work.
 
 ## Findings detail
 ### CONV-01 — {title}
@@ -1081,10 +1089,10 @@ The mechanics the areas above already flag as findings AGAINST — fake urgency 
 
 Suggest to the user, in a **new session**:
 
-- Only after a **complete detached V4 ingress receipt**, invoke `/impl-guide` with its exact source artifact ID/digest, source run ID, case IDs, ref set and graph heads — never the report path alone. `/impl-guide` has no awareness of the Decision column, so the **detail block carries the contract in prose**: Card type (implement / behind-flag with the experiment design / data-collection), the Definition-of-Done guardrail line, and `Blocked by` for instrumentation dependencies. It filters on the **Severity** column: `… conversion-review-report-v{N}.md critical` for a first pass.
+- Only after a **complete detached ingress receipt**, invoke `/impl-guide` with its exact source artifact ID/digest, source run ID, case IDs, ref set and graph heads — never the report path alone. `/impl-guide` has no awareness of the Decision column, so the **detail block carries the contract in prose**: Card type (implement / behind-flag with the experiment design / data-collection), the Definition-of-Done guardrail line, and `Blocked by` for instrumentation dependencies. It filters on the **Severity** column: `… conversion-review-report-v{N}.md critical` for a first pass.
 - A `source-unavailable / non-plannable` report may be read, discussed, or re-audited, but is not an `/impl-guide` or `/merge-reviews` source. Do not substitute a similar report, a current branch, or a live URL for its missing receipt.
 - `/legal-review` — run it when the side-notes table is non-empty, and run it **instead of acting on any of them**. Nothing in the side-notes table is actionable until that skill has assessed it with the jurisdiction matrix in front of it. It needs no receipt from this report: the side-notes are a pointer to go and look, not a source.
 - `/merge-reviews` uses this report's Severity column verbatim and knows not to map its Tiers as if they were product-review priorities — but it still requires the exact source receipt, never the path alone.
-- **PROTOTYPE runs end differently.** The next step is not implementation, it is the design decisions in Wave 1 and the Handoff gaps table — take those to the design team and the implementation lead before any card is written, because every one of them is cheaper to settle now than in code. `/impl-guide` on a prototype report cards the Findings table only; pass the gaps explicitly if you want them planned too. A PROTOTYPE report is normally `source-unavailable / non-plannable` in V4 terms, and that is the correct state: it plans design work, not code.
+- **PROTOTYPE runs end differently.** The next step is not implementation, it is the design decisions in Wave 1 and the Handoff gaps table — take those to the design team and the implementation lead before any card is written, because every one of them is cheaper to settle now than in code. `/impl-guide` on a prototype report cards the Findings table only; pass the gaps explicitly if you want them planned too. A PROTOTYPE report is normally `source-unavailable / non-plannable` in graph terms, and that is the correct state: it plans design work, not code.
 - `--goal` mode applies only to the SHIP subset and only against staging or local — never with production as the audited environment (the loop re-drives the app each iteration), and never for TEST/INVESTIGATE rows, whose acceptance depends on a data window the loop cannot wait for.
 - After implementation: `/impl-verify`, then re-run `/conversion-review` in a fresh session for the delta report.

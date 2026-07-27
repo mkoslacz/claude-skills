@@ -10,7 +10,7 @@ description: >
 
 # Redo Code Review — Delta Audit
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Perform a full re-audit of the codebase and compare results with the previous iteration.
 
@@ -22,13 +22,25 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 ### Step 1: Find the previous audit
 
-1. For a V4 continuation, require the exact previous review artifact ID, its
-   immutable digest, producing run ID/ref set, selected case IDs, and graph frontier. A directory
-   scan may list candidates only for a graphless legacy root; it must not select
-   a highest version, newer file, or semantic-search hit as authority.
+Run the **routing preflight** in `references/lineage-v4.md` (`## Routing
+preflight`) first. With no graph or no prior review artifact the default is to
+bootstrap from here: propose `/extended-code-review` as the specific root
+review in one confirmation, then return to this delta.
+
+1. For a continued flow on the lineage graph, require the exact previous review
+   artifact ID, its immutable digest, producing run ID/ref set, selected case
+   IDs, and graph frontier. A directory scan may list candidates only for a
+   graphless legacy root; it must not select a highest version, newer file, or
+   semantic-search hit as authority.
 2. Run `references/lineage-v4.py resolve` with `flow: redo-code-review`, then
    run `lint`. Continue only on `complete`; otherwise report the exact
    `ambiguous`, `stale`, `unavailable`, or `invalid` gate as BLOCKED.
+   One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
+   ref-set field, with exactly one graph head, means the code moved outside the
+   pipeline — the ordinary state when anything was changed by hand or by a
+   directly executed guide since the previous audit. Record it via
+   `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then re-run
+   this preflight on the new frontier. Every other stale stays BLOCKED.
    If the gate exposes the recognized pre-hardening integration-proof shape,
    do not re-review it as a continuation or reconstruct proof. Use the
    separate read-only legacy bootstrap preflight and archive → fresh-root
@@ -67,7 +79,7 @@ If quality scripts exist — follow the Fallback Hierarchy in `references/qualit
 
 ### Step 4b: Cross-reference with an explicit verification artifact (if provided)
 
-When the V4 resolver request names a verification artifact/run, read that exact
+When the lineage resolver request names a verification artifact/run, read that exact
 artifact. Do not scan for a newer verification report. If it exists:
 1. Read its findings table.
 2. For each verify-report finding, check whether the v{N} audit independently detected it.
@@ -88,7 +100,7 @@ For each finding in the new audit, determine its status using the **full taxonom
 **Findings from v{N-1} that disappeared:**
 - **NOT OBSERVED** — this audit did not reproduce the problem. It is not proof
   of a fix by itself.
-- **VERIFIED RESOLVED** — only when the V4 graph has exact `impl-verify`
+- **VERIFIED RESOLVED** — only when the lineage graph has exact `impl-verify`
   evidence for the original case and ref set.
 - **REMOVED WITH CODE** — the file/function was deleted (does not count as a fix)
 
@@ -146,7 +158,7 @@ regression but may not emit `verified_resolved`.
 
 | Status                | Count | Findings                          |
 |-----------------------|-------|-----------------------------------|
-| Verified resolved     | N     | exact V4 evidence, not audit absence |
+| Verified resolved     | N     | exact graph evidence, not audit absence |
 | Not observed          | N     | absent in this audit; verify still required |
 | Improved              | N     | #9: medium->low (desc), ...      |
 | Persists              | N     | #3 (desc), #7 (desc), ...        |
@@ -208,7 +220,7 @@ What does not hurt now but will in 3-6 months.
 [as in extended-code-review + delta metrics]
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only V4 `verified_resolved` findings → RESOLVED; PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only findings the lineage graph records as `verified_resolved` → RESOLVED; PERSISTS across 2+ iterations at severity ≥ medium → ADD. Add these delta-specific sub-sections:]
 
 ### Conventions That Worked
 [Patterns in CLAUDE.md where code improved between audits — confirms documentation is effective.]
@@ -231,7 +243,7 @@ What does not hurt now but will in 3-6 months.
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, only a V4 `verified_resolved` case → RESOLVED and remove; PERSISTS at ≥ medium across 2+ iterations → ADD. Also apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, only a case the lineage graph records as `verified_resolved` → RESOLVED and remove; PERSISTS at ≥ medium across 2+ iterations → ADD. Also apply Conventions That Worked / Were Ignored / New Patterns — update Key Conventions accordingly.
 
 ---
 
@@ -240,7 +252,7 @@ What does not hurt now but will in 3-6 months.
 - **Be honest** — if new code introduced new problems, say so.
 - **Acknowledge progress** — if something was fixed, highlight it. Motivation matters.
 - **Do not inflate** — file deleted != "fix". It's "removed with code."
-- **Stable IDs** — a V4 `case_id` is authoritative. Location and description may
+- **Stable IDs** — a `case_id` from the lineage graph is authoritative. Location and description may
   help propose a match, but ambiguity must remain explicit rather than creating
   a false lineage.
 - **Distinguish new-in-new from new-in-old** — use `git diff {prev-SHA}..HEAD -- {file}` to determine if the finding location was modified since the last audit. If the file/function was changed → "New (new code)". If unchanged → "New (old code)". This matters: new-in-new means the implementation round introduced defects; new-in-old means the audit got deeper. Both are valid findings but they tell different stories.

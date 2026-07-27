@@ -1,0 +1,41 @@
+{
+  "event_digest": "sha256:84d4de2f8b4b5c0aae1d4ca13862a75082cffa8afa10065cd0b7d3748d3450bd",
+  "event_id": "evt_movement_claudemd_20260727_receipt",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_movement_claudemd_20260727_run"
+  ],
+  "parents": [
+    "evt_movement_claudemd_20260727_run"
+  ],
+  "payload": {
+    "artifact_id": "artifact_movement_receipt_claudemd_20260727",
+    "artifact_type": "integration_receipt",
+    "based_on": [],
+    "content_digest": "sha256:8f71b7dfdfa2eaeefd0f5bebfcc33f4deb529671e03901e6af4bd557841d93e9",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126:docs/impl-guides/out-of-pipeline-movement-receipt-claude-md-20260727.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126",
+        "head": "sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:21604f700f53cfb34c2de5490f4cedf2005c304681c33b747c8f3ad3fc8b9126"
+      }
+    ],
+    "run_id": "run_movement_claudemd_20260727",
+    "source_artifact_ids": []
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T07:35:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

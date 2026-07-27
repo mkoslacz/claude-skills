@@ -1,18 +1,18 @@
 ---
 name: merge-reviews
 description: >
-  Consolidates explicitly selected, finalized V4 review receipts — code, product,
-  UX, conversion and legal — into a presentation-only merged report ready for impl-guide.
+  Consolidates explicitly selected, finalized review receipts from the lineage graph — code,
+  product, UX, conversion and legal — into a presentation-only merged report ready for impl-guide.
   File discovery may suggest candidates but never selects lineage authority. Invoke when
   the user says: "merge reviews", "merge audits", "combine reviews", "unified
   review", "polacz review", "polacz audyty", "scal review", "scal audyty".
-  Optional argument: explicit report paths plus their detached V4 source receipts.
+  Optional argument: explicit report paths plus their detached lineage receipts.
   Saves to docs/audits/.
 ---
 
 # Merge Reviews
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Combine explicitly named, finalized review receipts into one consolidated report
 that `/impl-guide` can consume as a traceable multi-source input.
@@ -25,7 +25,8 @@ a canonical case. One merged row may deliberately retain several case IDs.
 
 ## INPUT
 
-For a V4 continuation, require an explicit detached receipt for every source:
+For a continued flow on the lineage graph, require an explicit detached receipt
+for every source:
 
 ```json
 {
@@ -58,14 +59,21 @@ candidates and stop.
 The local report paths are used only to read source text and verify final bytes;
 they are never persisted as graph authority. A conversion/UX review with no
 verified local snapshot or independent build identity is `SOURCE_UNAVAILABLE`:
-keep it human-readable, but do not put it in a V4 merge or plan.
+keep it human-readable, but do not put it into a merge on the lineage graph or
+into a plan.
 
 ## PROCEDURE
 
 ### Step 1: Discover candidates, then bind exact sources
 
+Run the **routing preflight** in `references/lineage-v4.md` (`## Routing
+preflight`) first. With fewer than two finalized review receipts the default is
+to bootstrap from here: propose the specific reviews that would produce the
+missing receipts in one confirmation, then return to this merge. There is no
+graphless merge.
+
 1. List files in `docs/audits/` only to show possible candidates.
-2. Require an explicit detached V4 receipt for each chosen source, including
+2. Require an explicit detached lineage receipt for each chosen source, including
    artifact ID/digest, producing run ID, and the complete source ref set.
 3. Require at least two sources. If any candidate lacks a receipt, source
    snapshot/build identity, or exact compatible ref set, stop with its reason.
@@ -74,9 +82,14 @@ keep it human-readable, but do not put it in a V4 merge or plan.
 5. Run `python3 references/lineage-v4.py resolve --root . --request merge-preflight.json`
    where `flow` is `merge-reviews`, then run `... lint --root .`. Continue only
    if both are `complete`.
-   A recognized pre-hardening V4 integration-proof failure is not a missing
-   source receipt: neither merge nor this skill may repair it. Preserve the old
-   graph and use the dedicated read-only legacy bootstrap preflight in
+   One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
+   ref-set field, with exactly one graph head, means the code moved outside the
+   pipeline. Record it via `## Out-of-pipeline code movement` in
+   `references/lineage-v4.md`, then re-run this preflight on the new frontier.
+   Every other stale stays BLOCKED.
+   A recognized integration-proof failure in a pre-hardening V4-format ledger is
+   not a missing source receipt: neither merge nor this skill may repair it.
+   Preserve the old graph and use the dedicated read-only legacy bootstrap preflight in
    `references/lineage-v4.md`; after an explicit archive → fresh-root cutover,
    rerun individual source reviews and merge only their new explicit receipts.
 

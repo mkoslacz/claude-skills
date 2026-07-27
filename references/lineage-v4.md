@@ -1,4 +1,4 @@
-# Review Lineage V4 — immutable case graph
+# The review lineage graph — an immutable case graph (on-disk format version V4)
 
 This is the single source of truth for the anti-loop contract used by
 `impl-guide`, `start-impl`, `impl-verify`, and `redo-code-review`.
@@ -7,6 +7,34 @@ Its purpose is to stop a pipeline from treating a renamed report, a fresh
 worktree, or a passing local test as proof that an earlier logical problem is
 gone. It is deliberately a **repo-local, append-only graph**, not a report
 chain, semantic-search result, or mutable registry.
+
+## What "V4" versions
+
+The mechanism this document specifies is the **review lineage graph** (short
+forms: *the lineage graph*, *the graph*). Prose calls it that — including its
+authority and any flow it governs. `V4` is a version number on it, not another
+name for it.
+
+`V4` versions this continuity contract and its on-disk event format
+(`.review-lineage/v4/`). It versions nothing else in this repository.
+
+- It is not the toolkit version. That is the semver in `version.txt`, released
+  through `CHANGELOG.md`; a toolkit release never renumbers this contract.
+- It is not a report version. A rerun's `v{N}` filename suffix is a locator,
+  never identity: `## Graph vocabulary` keeps a case stable across report
+  numbers and locations, and there is deliberately no report-level lineage root.
+- There was **no lineage V1, V2 or V3** in this repository. The `4` names an
+  internal design generation, not a migration ladder, so there is nothing to
+  migrate from.
+- The only sub-generation is the dated `v4-pre-hardening-2026-07` profile, an
+  earlier writer shape of this same contract. It is handled by archive and
+  fresh root under `### Incompatible pre-hardening V4 ledgers`, never patched
+  in place.
+- Where this document says `V3` it means the brain-memory session-note contract
+  (`session_contract: 3`, declared in the vault's `AI/Sessions/__manifest.md`
+  outside this repository), never a predecessor of V4. Both places that use it,
+  the vault pointer rule and `## V3 vault receipt boundary (brain-memory
+  session contract)`, say so.
 
 ## Authority and storage
 
@@ -48,6 +76,14 @@ missing, added, differently typed, or mode/target-mutated in-scope entry. An
 absolute workspace path, branch name, hostname, or `.` component is never part
 of the authority.
 
+There is exactly one legal genesis — `lineage/model.py:324` rejects any first
+event other than `project_registered` — and the normal project never invokes it
+directly. The root-review ingest performs it, calling `init_ledger` itself when
+the current heads are `GENESIS` (`lineage/ingress.py:304-313`). The standalone
+`init` command is for the fresh-root cutover and the recovery paths only: no
+skill runs it, and running it before a root review makes the graph stale for
+that review (`## Routing preflight`).
+
 `init` writes a checked two-event bootstrap batch through a durable recovery
 journal. If an interruption leaves that journal, `load`, `lint`, and append
 fail closed with an unavailable result; run only
@@ -57,10 +93,11 @@ event files.
 
 ### Incompatible pre-hardening V4 ledgers
 
-An old V4 ledger can be structurally intact yet invalid under a later contract
-(for example, a historical `integration_recorded` without the now-required
-integration run, receipt artifact, and receipt digest). A descendant event
-cannot make that malformed ancestor true. Do **not** edit old event files,
+An old ledger in on-disk format version V4 can be structurally intact yet
+invalid under a later contract (for example, a historical
+`integration_recorded` without the now-required integration run, receipt
+artifact, and receipt digest). A descendant event cannot make that malformed
+ancestor true. Do **not** edit old event files,
 append a retroactive proof, manufacture a run/receipt, mark a case resolved,
 or pass its guide or attempt to a normal continuation.
 
@@ -84,23 +121,23 @@ archival eligibility for authority. Any other invalid ledger remains blocked.
    drifted code.
 4. Verify the archive. The old `.review-lineage/v4` is moved byte-for-byte to
    `.review-lineage/legacy/<archive-id>/v4`; its sidecar receipt is
-   `archive-only`, never a V4 event. The fresh active graph contains only the
-   current project/repository initialization events and imports no old run,
+   `archive-only`, never a graph event. The fresh active graph contains only
+   the current project/repository initialization events and imports no old run,
    artifact, case, attempt, proof, verification, release, or
    `verified_resolved` state.
 5. Start again from a real current root review:
    `snapshot -> ingest-review -> impl-guide -> start-impl -> impl-verify`.
-   The archived guide and attempt cannot continue or receive a V4 verification.
-   If a cutover journal remains after interruption, all normal graph operations
-   fail closed; run only `recover-legacy-bootstrap` and inspect/verify its
-   result.
+   The archived guide and attempt cannot continue or receive a verification on
+   the graph. If a cutover journal remains after interruption, all normal graph
+   operations fail closed; run only `recover-legacy-bootstrap` and
+   inspect/verify its result.
 
 #### Detached historical implementation assessment
 
 There is one intentionally non-authoritative exception for an **explicitly
 selected** archived guide: an operator may ask whether its cards match current
 code and tests. This is a report-only assessment, not a continuation. It never
-imports historical cases/attempts, repairs an old integration, creates a V4
+imports historical cases/attempts, repairs an old integration, creates a graph
 run/artifact/observation, sets `verified_resolved`, or turns its report into
 input for `impl-guide` or `start-impl`.
 
@@ -130,7 +167,7 @@ Markdown-only DoD/code/test assessment. Its delivery state is
 `verified`. The result must record the current snapshot and the separate
 not-deployed/not-live boundary; rerun `verify-snapshot` and active `lint`
 before finalizing that report, or label it `blocked-detached`. A fresh root
-review is still required before the normal V4 pipeline resumes.
+review is still required before the normal graph flow resumes.
 
 Finalize a report or guide before registration. `register-artifact` computes
 the raw-byte digest of a local finalized file and rejects a mismatch; later
@@ -152,9 +189,260 @@ The graph's identity is portable:
 It is neither a graph ID nor a global artifact ID, and it must not be used as
 `artifact_id`, `run_id`, or a canonical ref.
 
-The Obsidian vault receives only a V3 receipt/pointer after durable work. It
-never gets an event mirror, mutable registry, or copied report body. This
-contract does not change MCP corpora, `extraPaths`, SSH, or permissions.
+The Obsidian vault receives only a brain-memory session-contract V3
+receipt/pointer after durable work. It never gets an event mirror, mutable
+registry, or copied report body. This contract does not change MCP corpora,
+`extraPaths`, SSH, or permissions.
+
+## Routing preflight
+
+Read-only, and run before the flow's own preflight in
+`## Required preflight and postflight`. It answers one question: **is this
+invocation standing on the base its flow requires, and if not, what is the one
+action that creates it?**
+
+**The default on a missing base is to bootstrap from the entry point and build
+up, out of what the invocation already has.** Whatever the operator invoked is
+where the route starts, not a reason to proceed without a base: walk this
+skill's prerequisite chain to the highest missing link, produce that one thing,
+and return to the original request — now on a real base.
+
+**Admission is not analysis, and this ordering is the whole point.** The graph
+needs a verified snapshot, a finalized artifact, and that artifact's findings
+projected to fingerprints. It does not need a freshly commissioned audit. A
+report already sitting in `docs/audits/` satisfies every one of those, so
+**ingest what exists before commissioning anything new.** A skill that answers
+a missing base with "run a full review first" has turned a cheap admission into
+an expensive one and will simply be routed around.
+
+| Detected state | Correct action |
+|---|---|
+| No graph (`GENESIS`), the invoked skill **is** a root review | Proceed. Its ingest initializes the graph atomically. |
+| No graph or no matching case, and a **finalized report exists** for this scope | Ingest that report (`### Partial start from what the invocation has`). It is the same atomic ingest a review performs, so it also initializes the graph. Then continue the original request. |
+| No graph or no matching case, and **no report exists** | Run a review **scoped to what this invocation touches**, not a full audit, and let its ingest be the root. Then continue. |
+| Graph and cases exist | Continue into the flow's own preflight. |
+| Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` on a ref-set field and the graph has exactly one head | The code moved outside the pipeline. Record that movement (`### Out-of-pipeline code movement`), then continue on the new frontier. |
+| Incompatible pre-hardening ledger | Archive → fresh root (`### Incompatible pre-hardening V4 ledgers`). |
+| Nothing to review yet — empty greenfield repo | The one irreducible exception (`### The one state that cannot be routed`). |
+
+Three states resemble a row above without being it:
+
+- A graph plus pre-graph reports and guides in `docs/`: where the graph already
+  carries a case for the request, the graph is authority and those files are
+  history — routing never substitutes them for it. That is a rule about
+  *authority*, not about *admission*: an un-ingested report is not a source you
+  may plan from, and is exactly the material the partial start below admits so
+  that it becomes one.
+- A monorepo where one component has a graph and another does not: the
+  request's `repo_id` / `component` pair decides which base is missing, never
+  the repository root.
+- A review skill invoked where there is nothing worth reviewing yet: answer
+  "nothing to do yet". A ceremonial audit is not a base.
+
+### Partial start from what the invocation has
+
+Every pipeline entry point can start the graph from the material it was already
+given. The chain below is walked downward only until something real is found —
+stop at the first step that exists on disk.
+
+| Invoked with | What it already has | Partial start |
+|---|---|---|
+| `impl-guide <report>` | the report | Snapshot, ingest that report, plan on the cases it opens. |
+| `start-impl <guide>` | a guide, whose metadata names its source report | Resolve that report. If it exists: snapshot, ingest it, register the guide, then open the attempt. |
+| `impl-verify <guide>` | a guide, and the current tree | Same walk as `start-impl`. Verification still needs an attempt — if none exists, say so rather than inventing one. |
+| any of the three, no report anywhere | only a guide | Run a review **scoped to the area that guide touches**. Its ingest is the root. |
+
+Four rules keep this from becoming a hole in the contract:
+
+1. **The report is the author; the pipeline skill is only the trigger.** A
+   pipeline skill performing an ingest may not write findings, invent an
+   observation, or close anything. It admits an artifact somebody else
+   finalized.
+2. **Project with the producing skill's documented rule.** Producer keys and
+   fingerprints come from that report type's own ingress section — never from a
+   scheme improvised at admission time, or two runs of the same report would
+   open two different cases.
+3. **The artifact must be finalized and unmodified.** Ingest hashes the bytes;
+   a report edited to make it admissible is a different artifact and must be
+   registered as one.
+4. **A guide is never case authority.** A guide with no report beneath it gets
+   the scoped review — its cards are not observations, and minting cases from
+   it would reconstruct lineage from an artifact nobody observed against code
+   (`### Bootstrap, snapshots, and finalized bytes`).
+
+The scoped review in the last row is a real review with a narrowed area list,
+not a lighter kind of evidence. Narrow the *scope*; never narrow the snapshot,
+the projection, or the finalized-bytes requirement.
+
+### Out-of-pipeline code movement
+
+`current_refs` is the last code head the graph actually recorded, and only four
+events move it: `repository_registered` (`lineage/model.py:470`),
+`repository_component_registered` (`:486`), `integration_recorded` (`:1217`),
+and `reconciliation_recorded` (`:1269`). A review **pins** the head it audited;
+it never advances it. So any work done outside `start-impl` — a hand edit, a
+guide executed directly, a hotfix, a branch merged in — leaves the graph's head
+behind the working tree.
+
+Every flow then fails closed, because they all require
+`ref_set_matches_current`: `redo-code-review` and re-review ingress on their ref
+set, `attempt_started` at `:1018`, and `observation_recorded` at `:967`. That
+looks like a deadlock — review needs a current head, advancing the head needs an
+integration, an integration needs an attempt, and an attempt needs the head that
+is already gone. **It is not a deadlock, and the state is ordinary.** The graph
+is correctly refusing to describe code it has no record of receiving. What is
+missing is the record, not the permission.
+
+Distinguish it from the two states that share its error, because the remedy
+differs:
+
+- **Exactly one graph head, and a verified snapshot of the working tree differs
+  from `current_refs`** → out-of-pipeline movement. Record it, below.
+- **More than one graph head** → competing worktrees. That is reconciliation
+  (`## CAS, worktrees, and manual changes`), not movement, and this route does
+  not apply.
+- **`stale` for any other reason** — a wrong `expected_graph_heads`, a
+  superseded artifact, an identity mismatch — stays BLOCKED. Only
+  `STALE_CODE_HEAD` on a ref-set field qualifies.
+
+The procedure, run by whichever skill is already executing this routing
+preflight:
+
+1. Take a canonical snapshot of the current tree in the active root's exact
+   repository/component scope and `verify-snapshot` it.
+2. Record an `integration` run and register an `integration_receipt` artifact
+   from real finalized bytes, both at the snapshot's ref set.
+3. Append `integration_recorded` with `operation: manual_hotfix`,
+   `expected_head_set` equal to the graph's current refs, `result_ref_set` equal
+   to the verified snapshot refs, an empty `attempt_ids`, and a `reason` naming
+   what moved the code.
+4. `case_ids` must be non-empty — the model requires it even when nothing was
+   repaired (`lineage/model.py:1197-1198`). Name only cases whose files the
+   movement actually touched, and state in `reason` that this is movement, not
+   repair. The event records that code arrived; it asserts nothing about any
+   case. Only `impl-verify` may resolve one.
+5. `lint`, then re-run the flow's own preflight on the new frontier. Continue
+   only on `complete`.
+
+This costs an append to an append-only ledger, so it falls under **confirm only
+what costs something**: propose it in one line, take one yes, then proceed. It
+is an admission step in exactly the sense the partial start is — it makes the
+graph able to describe reality, and grants no new authority.
+
+It must never stand in for work. It claims no implementation, closes no case,
+and is not an attempt. Where the movement *was* somebody's hand-made repair, the
+honest record is still this event plus a real attempt and verification
+afterwards — never an attempt backdated to a head the graph never held.
+
+### Never prepare the graph for a review
+
+A skill may **admit** an artifact; it never **prepares** the graph for a review
+somebody else will run. Concretely: no skill runs standalone `init`, and none
+snapshots or appends ahead of a review it is not itself performing.
+
+The partial start above is not an exception to this. There the skill performs
+the entire atomic ingest itself — the one legal genesis — rather than laying
+ground for a later one. The snapshot a review captures inside its own ingress
+(`### Root-review ingress`) is part of that review in the same way. What is
+banned is the half-step: moving the graph, then handing it to a review that
+expected to find it untouched.
+
+This is counter-intuitive and is the rule an eager agent breaks by default, so
+it is stated with its evidence. A root review initializes the graph itself, in
+the same operation as its ingest: `lineage/ingress.py:304-313` — when the
+current heads are `GENESIS`, `ingest_review` calls `init_ledger` and then
+appends the review ingest. `init` moves the graph off `GENESIS`, so the review
+that expected an empty graph no longer matches what it finds: admission falls
+through to the identity and frontier checks and returns `stale` with
+`STALE_GRAPH_HEAD` (`lineage/ingress.py:221-222`), or `PROJECT_MISMATCH`
+(`:215-220`) when the pre-registered identity differs. Pre-initializing
+therefore breaks the exact review it was meant to prepare for.
+
+The gate at `lineage/ingress.py:188-190` is the mirror case, not this one: it
+returns `ROOT_REVIEW_EXPECTS_EXISTING_GRAPH` when a caller expected an existing
+graph and found `GENESIS`. Treat neither check as a safety net. A review that
+recomputes `expected_graph_heads` from whatever it happens to find will ingest
+onto a graph it did not create and raise nothing at all — the rule above is the
+protection, and these error codes are only what it looks like once it is
+already broken.
+
+`init` belongs to the fresh-root cutover and the recovery paths
+(`bootstrap-legacy-ledger`, `recover-init`, `recover-legacy-bootstrap`) and
+nowhere else.
+
+### Prerequisite chains
+
+Bootstrapping is mechanical, not improvised. Each skill walks its own chain to
+the highest missing link:
+
+| Invoked skill | Chain, nearest prerequisite first |
+|---|---|
+| `impl-verify` | an attempt ← `start-impl` ← a guide ← `impl-guide` ← cases ← **an ingested report** ← a verified snapshot |
+| `start-impl` | a guide ← `impl-guide` ← cases ← **an ingested report** ← a verified snapshot |
+| `impl-guide` | cases ← **an ingested report** ← a verified snapshot |
+| `merge-reviews` | >=2 finalized review receipts ← the reviews that produce them ← a root review ← a verified snapshot |
+| `redo-code-review` | the prior review artifact ← a root review ← a verified snapshot |
+| a root review — `extended-code-review`, `product-review`, `ux-review`, `conversion-review` | a verified snapshot |
+
+The chains end at a snapshot to show where authority comes from, not to hand an
+agent a step to run: an ingest captures and verifies its own snapshot. Walk the
+chain only to the **highest link that is actually missing** — when a finalized
+report already exists, the missing link is its ingest, not a new review, and
+the walk stops there.
+
+Name the **specific command**: which report or review, with which arguments,
+against which repository and component. "Run a review first" is a category, not
+a route.
+
+**Confirm only what costs something.** Ingesting a report the operator already
+has is part of doing what they asked — do it and say so in one line, do not
+open a decision about it. Commissioning a **new** review is a real cost they
+did not ask for: propose it with a one-line reason and wait for a single yes
+covering the whole bootstrap. Never turn a chain into a questionnaire. Where a
+prerequisite deserves its own session, the route is a handoff naming the exact
+command.
+
+### Graphless mode — a declined route, not a parallel track
+
+Graphless work is defined so the state has an answer, never so it has an
+attraction. It is reachable only after the bootstrap route has been shown to
+the operator and declined, and the skill states its cost in one line where it
+is entered: **no cases, no closure, not an input to planning.**
+
+| Skill | Its graphless destination |
+|---|---|
+| `impl-guide` | a graphless root plan; its flow preflight governs continuations only |
+| `start-impl` | a graphless root run (`start-impl/SKILL.md`, `### Graphless root run`) |
+| `impl-verify` | none — it stays BLOCKED (see below) |
+
+`impl-verify` deliberately has no graphless destination: it is the only closure
+gate, so a run with no attempt to verify has nothing to gate. The detached
+read-only assessment (`#### Detached historical implementation assessment`) is
+a different state, not that destination — it requires a completed archive →
+fresh root and a byte-verified archive, and answers
+`LEGACY_GUIDE_NOT_IN_VERIFIED_ARCHIVE` in an ordinary graphless repository.
+
+No skill drifts into this mode. Arriving there is always a recorded choice.
+
+### The one state that cannot be routed
+
+A greenfield repository with nothing to review yet has no chain that reaches a
+root: no review can observe code that does not exist. Say so, point at
+`/kickstart`, and proceed. This is the only state where proceeding without a
+base is the normal answer rather than a declined route.
+
+### Who runs this
+
+Nine skills touch the graph, and each invokes this procedure by name rather
+than restating it: `impl-guide`, `start-impl`, `impl-verify`,
+`extended-code-review`, `product-review`, `ux-review`, `conversion-review`,
+`redo-code-review`, and `merge-reviews`.
+
+Outside it by design: `latest-changes-review` writes no artifact and is not a
+node; `legal-review` and `vault-review` emit no graph events today;
+`kickstart`, `learn-project`, `session-wrap-up`, and `brain-memory` are neither
+review nor pipeline nodes — `brain-memory` handles only the vault pointer
+receipt (`## V3 vault receipt boundary (brain-memory session contract)`).
 
 ## Graph vocabulary
 
@@ -341,8 +629,10 @@ without that observation coverage is invalid rather than implicit proof.
 
 `flaky`, `environmental`, and `inconclusive` verification retain an open case.
 An additional attempt after a failed/inconclusive one must carry a different
-`hypothesis_id`, `hypothesis_digest`, or `root_cause_digest`; a narrowed retry
-does not bypass this rule by changing case scope or code head.
+`hypothesis_digest` or `root_cause_digest` — the guard compares those two
+digests and never `hypothesis_id`, so a fresh ID over an unchanged hypothesis
+is still refused; a narrowed retry does not bypass this rule by changing case
+scope or code head.
 
 ## Case-scoped attempts, integration proof, and partial verification
 
@@ -392,8 +682,16 @@ authorization to continue.
 | `impl-guide` | source artifact ID + digest + producing run ID/ref, active case IDs, project identity, expected graph head; a `merged_review` also supplies every raw source receipt | planning run + new guide artifact only | Creating an attempt or resolving a case. |
 | `start-impl` | guide ID + digest + producing run ID, selected case subset, new/resumed attempt ID, expected code and graph heads | attempt, explicit work progress, integration proof/receipt, reconciliation events | `verified_resolved`, deployment, or live verification. |
 | `impl-verify` | exact guide ID/digest/run, attempt IDs, selected covered cases, `verification_run_id`, `verify_artifact_id`, verified ref set, expected graph head | verify run/artifact, one matching observation per covered case, `verification_recorded` | Inferring merge/deploy/live state from tests. |
-| `impl-verify` detached legacy assessment | explicit local guide bytes + current snapshot + one verified archive/fresh-root binding; it is not a resolver flow | none | All V4 events, case/attempt import, `verified_resolved`, planning or implementation authority. |
+| `impl-verify` detached legacy assessment | explicit local guide bytes + current snapshot + one verified archive/fresh-root binding; it is not a resolver flow | none | All graph events, case/attempt import, `verified_resolved`, planning or implementation authority. |
 | `redo-code-review` | explicit prior review artifact ID + digest + run (not highest version), exact audited refs, selected cases | review run/artifact and observations/relations | Calling a case fixed merely because it was not observed; it may record `regressed`. |
+
+The `Allowed append` column governs each flow's own work. It does not withhold
+the one routing append every skill shares: an `integration_recorded` movement
+record under `### Out-of-pipeline code movement`, whose scope is a ref set and
+nothing else. It is available to any skill running the routing preflight,
+because a skill that cannot record the head it is standing on cannot run its
+flow at all. It never carries work, evidence, closure, or release state, so it
+does not widen any row's forbidden transition.
 
 For every flow, run:
 
@@ -480,9 +778,10 @@ Use `case_related` rather than deleting or editing an old case:
 The resolver returns `ambiguous` if a continuation names a non-canonical
 duplicate/merged/split case without resolving its intended target.
 
-## V3 vault receipt boundary
+## V3 vault receipt boundary (brain-memory session contract)
 
-At session end, use the session-contract V3 note only as a compact pointer:
+At session end, use the brain-memory session-contract V3 note only as a compact
+pointer:
 
 ```text
 project: prj_catalog / example/catalog

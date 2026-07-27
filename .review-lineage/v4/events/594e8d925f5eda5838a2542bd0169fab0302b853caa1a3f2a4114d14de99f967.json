@@ -1,0 +1,369 @@
+{
+  "event_digest": "sha256:594e8d925f5eda5838a2542bd0169fab0302b853caa1a3f2a4114d14de99f967",
+  "event_id": "evt_40de6420c77a552e7a1643cc",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_movement_20260727_integration"
+  ],
+  "parents": [
+    "evt_movement_20260727_integration"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "artifact_code_review_20260727_v3",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:df3353a9d2c5f440c252e36ac1b1fee3d67198f0a3b937cfc64566c1c52f725c",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba:docs/audits/code-review-report-v3.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+          "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+        }
+      ],
+      "run_id": "run_code_review_20260727_v3"
+    },
+    "case_operations": [
+      {
+        "case_id": "case_fcbca89741168f5c346e6e68",
+        "fingerprint": "sha256:1d20a1414f988aa2b6f2f59c341af1acc2467bd977c5b632b6804e1d4c01bc56",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_fcbca89741168f5c346e6e68",
+          "observation_id": "obs_e63ad739ed5a59e58c0ac4cf",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A01"
+      },
+      {
+        "case_id": "case_c68a0318943ba1f644159199",
+        "fingerprint": "sha256:e7dd33de7888e078bfc6c61b821193d46783bab82a72d115f175fd74388cc0b2",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_c68a0318943ba1f644159199",
+          "observation_id": "obs_7071e96093310aeafe0742fb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A02"
+      },
+      {
+        "case_id": "case_90ded47282637a0fc9000cb4",
+        "fingerprint": "sha256:0b8fd37f208298c1a554021ae1692e4abc550766cb9e4ee6f94ca421ef43362b",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_90ded47282637a0fc9000cb4",
+          "observation_id": "obs_7af9caf66d83d04a23b3673f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A03"
+      },
+      {
+        "case_id": "case_cbc040022b42b4ea238c4a39",
+        "fingerprint": "sha256:0bd29b4e8b1d9a8118d59b593588c433316e9f80a47d8cb7003b88d1c20a73b8",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_cbc040022b42b4ea238c4a39",
+          "observation_id": "obs_427ba3db13b3c0855f1c8e89",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A04"
+      },
+      {
+        "case_id": "case_fc74fd0276d61a22b0baf5e2",
+        "fingerprint": "sha256:3ebf0a1e2591d4bc6a30e7346d24b510510e033c28506008fb8bcaa3b6a0f670",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_fc74fd0276d61a22b0baf5e2",
+          "observation_id": "obs_8dcaa2b0d9118526b49a988e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A05"
+      },
+      {
+        "case_id": "case_2190d1fac61ab01e3754eb7e",
+        "fingerprint": "sha256:0ec23b5a92c37fb478db05c47c1fbec6f71479a5f173c727b36474cc064ff963",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_2190d1fac61ab01e3754eb7e",
+          "observation_id": "obs_0219ce524c4c54d73ed0c773",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A06"
+      },
+      {
+        "case_id": "case_8649476f85e85e6bd722eb35",
+        "fingerprint": "sha256:ca5ce9fb75d59412ab6f44fc89ad704bdd80c0e1f6349e0d009c0b1b2626148c",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_8649476f85e85e6bd722eb35",
+          "observation_id": "obs_9b4f7f286b14b44b1be396d4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A07"
+      },
+      {
+        "case_id": "case_e137031a220fc3c7afc7d366",
+        "fingerprint": "sha256:92b554b74c2d0b52b282e297954fea9711aab82dd45cd2b15af5fb0f2ff1e594",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_e137031a220fc3c7afc7d366",
+          "observation_id": "obs_4b97f1802ee114c7d47d8de4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A08"
+      },
+      {
+        "case_id": "case_800bf52e2ea77617c8e0ac57",
+        "fingerprint": "sha256:798a041b07ac334deafc35ce86f9826a64691940d30303e261e81ea5d9241368",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_800bf52e2ea77617c8e0ac57",
+          "observation_id": "obs_825655ed403bcc678c52730a",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A09"
+      },
+      {
+        "case": {
+          "case_id": "case_373ae0f84de280040b83386e",
+          "fingerprint": "sha256:20864529f57ec4279efbe3215734a6a7333142ac545188b4db11d771d68e2f39",
+          "history_incomplete": false,
+          "title": "Graph data is recorded but exposed by no read-only projection command"
+        },
+        "case_id": "case_373ae0f84de280040b83386e",
+        "fingerprint": "sha256:20864529f57ec4279efbe3215734a6a7333142ac545188b4db11d771d68e2f39",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_373ae0f84de280040b83386e",
+          "observation_id": "obs_f43e793c7eb0ceb16a4985a6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A10"
+      },
+      {
+        "case": {
+          "case_id": "case_0ffc4d4065ef030abdf3e65b",
+          "fingerprint": "sha256:629966ab4bacf3376b639e7d00ab13f0ab53542c318822e06f1997afed28cc8b",
+          "history_incomplete": false,
+          "title": "Routing preflight and out-of-pipeline movement contract carry no test coverage"
+        },
+        "case_id": "case_0ffc4d4065ef030abdf3e65b",
+        "fingerprint": "sha256:629966ab4bacf3376b639e7d00ab13f0ab53542c318822e06f1997afed28cc8b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_0ffc4d4065ef030abdf3e65b",
+          "observation_id": "obs_d8ae68b9005c3b0b056148b7",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A11"
+      },
+      {
+        "case": {
+          "case_id": "case_2646a34f54ab730a65e91c82",
+          "fingerprint": "sha256:fb237b96dabcdd10ecf75d08c3fefa55f579cec8a90d2672bef733195cbf0c43",
+          "history_incomplete": false,
+          "title": "Attemptless integration path is untested although it is the documented movement route"
+        },
+        "case_id": "case_2646a34f54ab730a65e91c82",
+        "fingerprint": "sha256:fb237b96dabcdd10ecf75d08c3fefa55f579cec8a90d2672bef733195cbf0c43",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_2646a34f54ab730a65e91c82",
+          "observation_id": "obs_cbfacabdbc1304a4c884b050",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A12"
+      },
+      {
+        "case": {
+          "case_id": "case_dd63e4b49cd1fd1df53548cf",
+          "fingerprint": "sha256:ee26be92e98ca19dab96939d81738558af4168e5e21c68949bed38b927951914",
+          "history_incomplete": false,
+          "title": "Integration case_ids is required non-empty even for an attemptless movement that repairs nothing"
+        },
+        "case_id": "case_dd63e4b49cd1fd1df53548cf",
+        "fingerprint": "sha256:ee26be92e98ca19dab96939d81738558af4168e5e21c68949bed38b927951914",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_code_review_20260727_v3",
+          "case_id": "case_dd63e4b49cd1fd1df53548cf",
+          "observation_id": "obs_28d9f1afef62c94e1937dc6b",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+            }
+          ],
+          "run_id": "run_code_review_20260727_v3",
+          "status": "open"
+        },
+        "producer_key": "CR-A13"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+          "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+        }
+      ],
+      "run_id": "run_code_review_20260727_v3",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T07:00:12Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

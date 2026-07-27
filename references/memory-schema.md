@@ -118,3 +118,16 @@ This prevents memory from becoming a noise source that degrades context quality 
 - **Review skills** (extended-code-review, redo-code-review, product-review, impl-verify) output a "Suggested Memory Updates" section — limited to user/feedback observations
 - **Review skills** route project decisions and external references to "Suggested CLAUDE.md Updates" instead
 - **All other skills** read memory but don't write it
+
+## Session-Note Contract Versions
+
+The shared brain memory (`<vault_root>/AI/`, written by session-wrap-up Phase 3c and by `/brain-memory`) is a third layer beside the two above: it lives in an Obsidian vault, not under `~/.claude/`, and Codex and OpenClaw read it too. Its session notes carry their own version, `session_contract`, and that is what `V3` means in the memory layer — it is unrelated to the review lineage graph's format version.
+
+- **V3** is the current contract. A qualifying note carries the frontmatter fields listed once in the brain-memory skill ("How to write it") plus a non-empty `## Routing pamięci` table — one row per durable item, its kind, its canonical home or its `session-only` reason, and the action taken. It keeps inputs, outputs and role-labelled proof apart, so a plan, a change, a verification and a deployment stay distinguishable to a reader and to semantic retrieval.
+- **V2 stays machine-legal.** The session log is append-only and is never rewritten, so the read-only linter accepts a vault declaring either contract, and under V3 it treats notes older than the vault's declared cutover as historical rather than failing them. V2 has no record/delivery-state pair, no compact summary field and no role-labelled provenance — in it a plan and a delivered change look the same.
+- **The declaration is not in this repo.** The contract a vault actually runs is `session_contract:` in that vault's own `AI/Sessions/__manifest.md`, resolved at write time. The vault is machine-local and may be absent entirely; when it is, there is no session-note contract to satisfy and the write is skipped — never guessed, never approximated from this file.
+
+Two nearby counters mean something else:
+
+- `schema_version: 1` in `~/.config/brain-memory/config.json` versions that config file, not the notes.
+- Lineage **V4** (`references/lineage-v4.md`) is the on-disk format version of an unrelated subsystem — the repo-local review lineage graph. The two numbers are independent; a V3 note may point at a frontier in that graph, but neither versions the other.

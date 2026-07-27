@@ -12,7 +12,7 @@ description: >
 
 # Session Wrap-Up
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 This skill does one essential thing: makes CLAUDE.md so good that a fresh session can work like an expert on this codebase from the first message. Everything else is secondary.
 
@@ -184,7 +184,7 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
 
 An OpenClaw-only vault-pipeline rule applies to the OpenClaw actor and its watcher/Telegram work, not to this Codex/Claude wrap-up. If a higher-priority policy explicitly prohibits this client from writing the configured local vault, report that exact local restriction; do not misreport an OpenClaw pipeline-capacity condition and do not claim a record exists.
 
-### V4 review-lineage receipt boundary
+### Review lineage graph receipt boundary
 
 When the project used `references/lineage-v4.md`, first run its read-only
 `lint` and resolve the exact final graph frontier. The repository-local
@@ -198,8 +198,8 @@ write only a compact pointer containing:
 
 Never copy event JSON, a graph projection, report body, `artifact://docs/...`
 handle, or a mutable registry into `AI/`. `artifact://docs/...` remains an MCP
-retrieval handle, not a global V4 ID. Do not alter MCP, `extraPaths`, SSH, or
-vault permissions during receipt writing.
+retrieval handle, not a global ID in the lineage graph. Do not alter MCP,
+`extraPaths`, SSH, or vault permissions during receipt writing.
 
 **Procedure — distil, route, then record. In that order.**
 

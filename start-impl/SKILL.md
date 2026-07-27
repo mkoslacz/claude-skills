@@ -8,14 +8,15 @@ description: >
   "execute the plan", "run the guide", "implement the guide", "zacznij implementację",
   "implementuj", "zaimplementuj plan".
   Optional argument: path to impl-guide file. For a graphless root it may be
-  selected explicitly; a V4 continuation never defaults to `latest`.
+  selected explicitly; a continued flow on the lineage graph never defaults
+  to `latest`.
   Optional second argument: comma-separated card IDs to implement (e.g., "/start-impl docs/impl-guides/guide.md IMPL-1,IMPL-3,IMPL-5").
   Defaults to all cards.
 ---
 
 # Start Implementation
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the implementation report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the implementation report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Execute an implementation guide. You are the lead developer — you read the plan, spin up agents for parallel workstreams, and drive the implementation to completion.
 
@@ -23,9 +24,12 @@ Execute an implementation guide. You are the lead developer — you read the pla
 
 Optional argument — path to the impl-guide:
 - `docs/impl-guides/code-review-report-v3-impl-guide.md`
-- For a graphless legacy root, list candidates only to ask for an exact path.
-  For every V4 continuation, require the exact immutable guide artifact ID,
-  content digest, and ref set; never pick a guide because it is newest.
+- For a graphless root, list candidates only to ask for an exact path. That run
+  is a `### Graphless root run` — reachable only after the routing preflight's
+  bootstrap route was declined, and it appends nothing.
+  For every continued flow on the lineage graph, require the exact immutable
+  guide artifact ID, content digest, and ref set; never pick a guide because it
+  is newest.
 - If no guide exists — inform the user and suggest `/impl-guide`
 
 Optional second argument — comma-separated card IDs to implement:
@@ -35,10 +39,23 @@ Optional second argument — comma-separated card IDs to implement:
 
 ## BEFORE YOU START
 
-### V4 preflight — do this before reading or changing code
+### Lineage preflight — mandatory for every continued flow
 
 Read `references/lineage-v4.md` (relative to this skill). This is the shared
-anti-loop contract, not optional metadata.
+anti-loop contract, not optional metadata, and all of it happens before reading
+or changing code.
+
+Run its **routing preflight** (`## Routing preflight`) first: on a missing base
+the default is to bootstrap from here, out of what this invocation already has.
+Resolve the guide's source report from its metadata; when that report exists and
+is not yet in the graph, ingest it and register the guide (`### Partial start
+from what the invocation has`), then open the attempt. Commission a new review
+only when no report exists anywhere, and scope it to the area the guide
+touches.
+
+Everything below governs a **continuation**: a run that claims an existing
+guide, case, and attempt. A graphless root run is a different mode, not a
+failed continuation — see `### Graphless root run` below.
 
 1. Require an exact `project_id` / `project_key`, `guide_artifact_id`, guide
    content digest, producing `guide_run_id`, selected duplicate-free `case_ids`,
@@ -54,6 +71,11 @@ anti-loop contract, not optional metadata.
    substitute a newer guide, use `HEAD`, or choose an attempt from a directory
    listing. Reconcile the graph/head conflict or ask for the missing immutable
    reference first.
+   One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
+   ref-set field, with exactly one graph head, means the code moved outside the
+   pipeline. Record it via `## Out-of-pipeline code movement` in
+   `references/lineage-v4.md`, then re-run this preflight on the new frontier.
+   Every other stale stays BLOCKED.
    If both read-only checks expose
    `MISSING_REF:integration.integration_proof_run_id`, this is not a missing
    continuation reference. Before reading the supplied guide, source report,
@@ -65,7 +87,7 @@ anti-loop contract, not optional metadata.
    this `/start-impl` invocation never continues the old guide or attempt.
    An explicit old guide may later receive only `impl-verify`'s detached,
    report-only historical assessment; that assessment never authorizes
-   `/start-impl`, an attempt, an integration, or any V4 event.
+   `/start-impl`, an attempt, an integration, or any graph event.
 4. Append `attempt_started` for `mode: create`, or record a resume/progress event
    for `mode: resume`. The attempt binds one explicit hypothesis/RCA and one
    exact code head to one or more cases. Its `base_ref_set`, `head_ref_set`, and
@@ -83,16 +105,50 @@ This skill may set only attempt work state (`implemented`, `blocked`, etc.). It
 must never set a case to `verified_resolved`, `accepted-risk`, `deferred`, or
 any release state.
 
+### Graphless root run
+
+This is the declined-route exception of `## Routing preflight`, not a co-equal
+mode: the default on a missing base is to bootstrap from here and build up.
+Enter it only after proposing the specific root review or `/impl-guide` and
+having the operator decline, and say in the output that this is where you are.
+
+A graphless root run may read the explicitly named guide and implement its
+cards. It produces no attempt, appends no event, and binds no case, and its
+result is not verification input — no cases, no closure, not an input to
+planning.
+
+Nothing above is weakened. A run that claims a continuation and supplies
+partial IDs, a missing `attempt_id`, or any `ambiguous` / `stale` /
+`unavailable` / `invalid` resolver result is still **BLOCKED**; this mode is
+for a run that never claimed a continuation, never a downgrade out of a failed
+check. Where the repository has a graph but the named guide is graphless,
+routing still runs first: `## Routing preflight` sends a request no case
+matches back to the review that would observe it. Only once that route is
+declined does this become a graphless root run against that guide, leaving the
+repository's real cases untouched — state which applies before starting.
+
+### Read the plan and establish a baseline
+
 1. **Read the guide in FULL.** Understand every card, the execution plan, workstream dependencies, and the overall scope.
 2. **Read the source report** that the guide was generated from (code review, product review — path is in the guide metadata). You need the original context to understand WHY each finding exists, not just the card's summary.
 3. **Read CLAUDE.md.** Understand project conventions, patterns, testing expectations. All code must fit in.
 4. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, testing expectations).
 5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
 6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
-7. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
-8. **Keep case scope exact.** A merged technical fix may address many cards only
-   when they are all listed in the attempt's `case_ids`. Do not create a second
-   attempt solely because the guide presents the same root cause twice.
+7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree cleanup never removes tags, so anything listed here survived an earlier run that ended before its round-level tag cleanup (Worktree merge protocol, step 3). For each survivor: read `git log -1 --format='%H %ci %s' {tag}` and test `git merge-base --is-ancestor {tag} main`. Delete the ones already on `main` with `git tag -d {tag}` and report every tag you cleared. A survivor whose commit is **not** on `main` is unrecovered work from a crashed run — report it and ask before deleting. Do this before launching any agent; the recovery order below trusts tags only after this sweep.
+8. **Collect prior attempt history for the scoped cases.** The graph records what
+   already failed; nothing shows it to anyone. For every case in the attempt's
+   `case_ids`, read the content-addressed event files under
+   `.review-lineage/v4/events` (`attempt_started`, `attempt_progressed`) and collect,
+   per prior attempt touching that case: `attempt_id`, `hypothesis_id`,
+   `hypothesis_digest`, `root_cause_digest`, `work_state`, `evidence_state`, and how
+   many attempts the case already carries. Reading is read-only — append nothing.
+   This run's own attempt is not history; exclude it. A graphless root has no events:
+   skip this step and launch without the block, silently.
+9. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
+10. **Keep case scope exact.** A merged technical fix may address many cards only
+    when they are all listed in the attempt's `case_ids`. Do not create a second
+    attempt solely because the guide presents the same root cause twice.
 
 When a selected subset leaves guide cases outstanding, carry those exact IDs in
 the workstream handoff and implementation report. An implemented subset is
@@ -111,11 +167,13 @@ For each round in the execution plan:
 2. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Set the `model` parameter from the card's `Model` field (`opus` or `sonnet`). If a workstream has mixed models across cards, use the highest (opus > sonnet). If no `Model` field exists on a card, default to `opus`. Each agent gets:
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
-   - Any card merges you identified in step 6 of "Before you start"
+   - Any card merges you identified in the shared-root-cause scan ("Before you start")
    - Path to CLAUDE.md for project conventions
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
    - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
+   - The **known dead ends** block for its cases (format below) — omit it entirely when those cases carry no prior attempts
+   - The applicable `feedback` anti-pattern memories, pasted inline as text (see below)
    - Instruction to return a **workstream report** when done (format below)
 3. Agents in the same round run **in parallel**.
 4. Wait for ALL agents in the round to complete.
@@ -126,6 +184,40 @@ For each round in the execution plan:
    - If overlap exists — reconcile before next round: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues
 7. Start the next round.
+
+### Known dead ends in the agent briefing
+
+An agent that is not told what already failed proposes it again and is refused at
+the graph boundary. Paste this block into the prompt of every workstream whose
+cases already carry attempts, built from the history collected in "Before you
+start". Cap it at the three most recent attempts per case plus the total count —
+the agent needs the shape of what failed, not the archive.
+
+```
+Known dead ends — {case_id}: {N} prior attempts, yours is attempt {N+1}
+  {attempt_id} — hypothesis {hypothesis_id} ({hypothesis_digest})
+    root cause: {root_cause_digest}
+    ended: work_state {work_state}, evidence_state {evidence_state}
+  [... at most three, most recent first]
+
+Do not re-propose any hypothesis above. `attempt_started` refuses a new attempt
+that repeats a prior attempt's `hypothesis_digest` AND `root_cause_digest` on the
+same `guide_artifact_id` with an overlapping `case_ids` set, when that prior
+attempt ended in work_state `blocked` or `abandoned`, or in evidence_state
+`failed`, `flaky`, `environmental` or `inconclusive`. The error is
+`BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`. A changed hypothesis or a changed root
+cause clears it; a newer code head or a narrower case scope does not.
+```
+
+For a case with no prior attempts, say nothing — no empty block, no note that the
+history is missing. Round 1 of a fresh case is silent by design.
+
+**Memory does not follow an agent into a worktree.** `references/memory-schema.md`
+keys the memory directory to the project path, and a worktree agent runs under a
+different absolute path, so it resolves an empty directory and never sees the
+anti-pattern that would have stopped it. Read the `feedback` memories yourself in
+step 4 of "Before you start" and paste the applicable ones into each agent prompt
+as text. Never hand an agent a memory path instead.
 
 ### Worktree merge protocol
 
@@ -141,8 +233,10 @@ Each agent runs in an isolated worktree (`isolation: "worktree"`). To merge resu
 > 1. Run `git status` — confirm working tree is clean. If commit failed (pre-commit hook), fix and retry.
 > 2. Run `git rev-parse HEAD` — note the commit hash.
 > 3. **Create a tag to protect the commit from cleanup:**
->    `git tag impl-save/{workstream-letter} HEAD`
->    (e.g., `git tag impl-save/A HEAD`)
+>    `git tag -f impl-save/{workstream-letter} HEAD`
+>    (e.g., `git tag -f impl-save/A HEAD`)
+>    `-f` is mandatory: a leftover tag from an interrupted run would otherwise make
+>    this command fail silently and leave the previous run's commit under your name.
 > 4. Include the commit hash in your workstream report under `Commit:`.
 > Do NOT report a commit hash if `git status` shows uncommitted changes.
 
@@ -152,7 +246,7 @@ that `git gc` will eventually delete. A lightweight tag anchors the commit — t
 NOT removed by worktree cleanup — so the orchestrator can always cherry-pick it.
 
 **Orchestrator validation — before merge:** When an agent completes, immediately check its workstream report for a `Commit:` line. Recovery priority order:
-1. **Tag** — `git tag -l "impl-save/*"` — most reliable, survives worktree cleanup.
+1. **Tag** — `git tag -l "impl-save/*"` — most reliable, survives worktree cleanup. Trustworthy only when the stale-tag sweep ran at run start; a tag is a locator, never authority (`references/lineage-v4.md`, graph identity). Without that sweep, confirm the tagged commit's date and parentage belong to this run before cherry-picking it.
 2. **Commit hash** from report — `git cat-file -t <hash>` to verify it still exists.
 3. **worktreeBranch** from agent result — may already be deleted by cleanup.
 4. **worktreePath** from agent result — copy files if worktree dir still exists.
@@ -327,7 +421,7 @@ If multiple cards were merged because of shared root cause — reference all of 
 After committing:
 1. Run `git status` — confirm working tree is clean. If not, fix and recommit.
 2. Run `git rev-parse HEAD` — note the commit hash.
-3. **Tag the commit** to protect it from worktree cleanup: `git tag impl-save/{workstream-letter} HEAD` (e.g., `git tag impl-save/A HEAD`). This is critical — worktree cleanup deletes branches but NOT tags.
+3. **Tag the commit** to protect it from worktree cleanup: `git tag -f impl-save/{workstream-letter} HEAD` (e.g., `git tag -f impl-save/A HEAD`). This is critical — worktree cleanup deletes branches but NOT tags. `-f` overwrites a tag left by an interrupted earlier run instead of failing.
 4. Include the **commit hash** in your workstream report under `Commit:`. This allows the orchestrator to cherry-pick your work.
 
 ### Step 7: If the root cause is massive
@@ -365,7 +459,7 @@ Progress: 5/7 done | Round 1: 5/5 | Round 2: 0/2
 ```
 
 Status symbols:
-- ✅ implemented, tests pass — **not verified, merged, deployed, or live-verified unless a distinct V4 event proves that state**
+- ✅ implemented, tests pass — **not verified, merged, deployed, or live-verified unless a distinct graph event proves that state**
 - 🔄 in progress
 - ⏳ waiting
 - ❌ failed
@@ -395,7 +489,7 @@ Update CLAUDE.md with what this implementation round produced. This is NOT optio
 - **Patterns extracted** — shared mechanisms (3+ occurrence rule) go in Key Conventions so future code uses them instead of reimplementing
 - **Known Issues & Tech Debt** — close the loop:
   - **Keep** items addressed by implemented cards active/unverified; remove an
-    item only after an exact V4 `impl-verify` event records
+    item only after an exact `impl-verify` graph event records
     `verified_resolved`
   - **Add** 2-occurrence patterns not yet extracted (warnings) as low priority
   - **Add** failed cards (❌) as new issues if they represent real problems that need future attention
@@ -416,7 +510,7 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 5. Commit: `chore: bump version to {new version} [post-impl]`
 6. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
 
-### Implementation report and V4 postflight
+### Implementation report and lineage postflight
 
 Before writing the report, collect the source-guide reference, actual change
 commit(s), commands and outcomes used for verification, and the explicit
@@ -434,7 +528,7 @@ Then run the shared linter and resolver postflight. A passing linter proves grap
 integrity only; it does not make the attempt verified or released.
 
 ```markdown
-# V4 lineage
+# Lineage
 - **Project:** {project_id} / {project_key}
 - **Guide / attempt:** {guide_artifact_id} / {attempt_id}; attempt cases {case_ids}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
 - **Base / expected / result refs:** {exact ref sets}

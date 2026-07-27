@@ -1,0 +1,60 @@
+{
+  "event_digest": "sha256:579ebc8210b8c17bd6d95a7502fd4fb2950effe9ac1da6aa4dfec2a5c64f5e27",
+  "event_id": "evt_v3_guide_20260727",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_v3_planning_20260727"
+  ],
+  "parents": [
+    "evt_v3_planning_20260727"
+  ],
+  "payload": {
+    "artifact_id": "artifact_v3_plan_20260727",
+    "artifact_type": "guide",
+    "based_on": [
+      "artifact_code_review_20260727_v3"
+    ],
+    "case_ids": [
+      "case_fcbca89741168f5c346e6e68",
+      "case_c68a0318943ba1f644159199",
+      "case_90ded47282637a0fc9000cb4",
+      "case_cbc040022b42b4ea238c4a39",
+      "case_fc74fd0276d61a22b0baf5e2",
+      "case_2190d1fac61ab01e3754eb7e",
+      "case_8649476f85e85e6bd722eb35",
+      "case_e137031a220fc3c7afc7d366",
+      "case_800bf52e2ea77617c8e0ac57",
+      "case_373ae0f84de280040b83386e",
+      "case_0ffc4d4065ef030abdf3e65b",
+      "case_2646a34f54ab730a65e91c82",
+      "case_dd63e4b49cd1fd1df53548cf"
+    ],
+    "content_digest": "sha256:1de9b28390499d6332ed539182a4daf76b5852cff5656c1838c05fdebe17e70e",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba:docs/impl-guides/code-review-report-v3-impl-guide-artifact_v3_plan_20260727.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+        "head": "sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:535dcf5439cd31e5438b92dbccd43fa47ce8004c9ba9f9d7fc5a800ab0f106ba"
+      }
+    ],
+    "run_id": "run_v3_planning_20260727",
+    "source_artifact_ids": [
+      "artifact_code_review_20260727_v3"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T07:07:31Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

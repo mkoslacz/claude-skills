@@ -17,7 +17,7 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
 
     def assert_common_ingress_contract(self, text: str) -> None:
         for required in (
-            "## V4 REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT",
+            "## REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT",
             "lineage.ingress.ingest_review",
             "ingest-review --root .",
             "--artifact-file",

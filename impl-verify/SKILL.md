@@ -8,13 +8,13 @@ description: >
   Invoke when the user says: "impl verify", "check implementation", "verify",
   "is everything implemented", "verify the plan", "check implementation",
   "is the plan done", "implementation audit", "implementation check".
-  Argument: an explicitly selected impl-guide path; a V4 continuation never
-  auto-detects `latest`.
+  Argument: an explicitly selected impl-guide path; a continued flow on the
+  lineage graph never auto-detects `latest`.
 ---
 
 # Implementation Verification
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Verify whether the implementation matches the plan. Check EVERY card from the impl-guide, then perform a holistic consistency audit of the whole.
 
@@ -26,13 +26,14 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 
 This skill accepts an optional argument — the path to the impl-guide:
 - `docs/impl-guides/code-review-report-v3-impl-guide.md`
-- A V4 continuation requires the exact guide artifact ID/digest, attempt ID(s),
-  case IDs, verified ref set, and graph frontier. A directory listing may expose
-  candidates for a graphless legacy root but may never select the authoritative
-  guide or attempt.
+- A continued flow on the lineage graph requires the exact guide artifact
+  ID/digest, attempt ID(s), case IDs, verified ref set, and graph frontier. A
+  directory listing may expose candidates for a graphless legacy root but may
+  never select the authoritative guide or attempt.
 - An exact local path may also name a sealed pre-cutover guide. It is not an
-  active V4 guide merely because the file still exists: use the detached
-  admission below before reading its body or deriving any V4 identifiers.
+  active guide on the lineage graph merely because the file still exists: use
+  the detached admission below before reading its body or deriving any graph
+  identifiers.
 - If no guide exists at all — inform the user and suggest `/impl-guide`
 
 Additionally, load only the exact source artifacts recorded by the guide and
@@ -43,10 +44,24 @@ explicit path, but it must never auto-load the newest matching audit.
 
 ### Step 1: Gather materials
 
-#### V4 preflight — the only closure gate
+#### Lineage preflight — the only closure gate
 
-Read `references/lineage-v4.md` (relative to this skill). For an active V4
-continuation, prepare one explicit resolver request with:
+Read `references/lineage-v4.md` (relative to this skill).
+Run its **routing preflight** (`## Routing preflight`) first: on a missing base
+the default is to bootstrap from here, out of what this invocation already has —
+walk the chain only to the highest link that is genuinely missing (`### Partial
+start from what the invocation has`). An existing finalized report is ingested
+rather than re-commissioned. Verification itself still needs an attempt: when
+the implementation happened outside the graph there is none, and no ingest
+creates one retroactively — say that plainly instead of verifying something the
+graph never recorded.
+
+Everything below governs a **continuation**: a run that claims an existing
+guide, case, and attempt. The detached legacy assessment is a different mode,
+not a failed continuation — see the detached legacy fallback below.
+
+For an active continuation on the lineage graph, prepare one explicit resolver
+request with:
 
 - `flow: impl-verify`, `project_id`, `project_key`, and `expected_graph_heads`;
 - exact `guide_artifact_id` / digest / producing `guide_run_id`, `attempt_ids`, and covered `case_ids` (which may be a subset of the guide);
@@ -55,18 +70,24 @@ continuation, prepare one explicit resolver request with:
   `verification_phase: prepare`.
 
 Run `python3 references/lineage-v4.py resolve --root . --request preflight.json`
-and `... lint --root .`. Only `complete` authorizes a normal V4 verification.
-If the result is `ambiguous`, `stale`, `unavailable`, or `invalid`, print a
-BLOCKED report with the exact reason unless the explicit detached-legacy
-fallback below is admitted. Do not inspect a newer-looking guide, use a
-symbolic branch, or infer an attempt from an implementation report.
+and `... lint --root .`. Only `complete` authorizes a normal graph-flow
+verification. If the result is `ambiguous`, `stale`, `unavailable`, or
+`invalid`, print a BLOCKED report with the exact reason unless the explicit
+detached-legacy fallback below is admitted. Do not inspect a newer-looking
+guide, use a symbolic branch, or infer an attempt from an implementation report.
+One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a ref-set
+field, with exactly one graph head, means the code moved outside the pipeline.
+Record it via `## Out-of-pipeline code movement` in `references/lineage-v4.md`,
+then re-run this preflight on the new frontier. That route records movement
+only; it neither supplies the missing attempt nor closes anything. Every other
+stale stays BLOCKED.
 
 If the user supplied an exact guide path but it is absent from the active graph
 after a fresh-root cutover (for example the normal check reports a missing
 guide/case/attempt), do not manufacture a placeholder V4 request or IDs. Run
 the active `lint`, then evaluate only the detached admission below. A generic
-invalid, stale, or ambiguous V4 result is still BLOCKED; the detached command
-itself must independently prove the one recognized archived-guide shape.
+invalid, stale, or ambiguous resolver result is still BLOCKED; the detached
+command itself must independently prove the one recognized archived-guide shape.
 
 If both read-only checks expose
 `MISSING_REF:integration.integration_proof_run_id`, this is not repairable
@@ -77,20 +98,22 @@ proof, or set `verified_resolved`. Run the read-only
 verified snapshot. A recognized `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is
 intentionally still BLOCKED: only a separately confirmed archive → fresh-root
 cutover may follow, and the old guide/attempt can neither resume nor receive a
-V4 verification. The successor begins with a fresh root review and a new guide.
+verification on the lineage graph. The successor begins with a fresh root review
+and a new guide.
 
 #### Detached legacy fallback — explicit historical assessment only
 
 After a completed archive → fresh-root cutover, a user may still need the
 ordinary, useful answer “does this explicitly selected old guide match the
 current code and tests?” That assessment is allowed only as a **detached
-legacy verification**, never as V4 continuity or closure.
+legacy verification**, never as continuity or closure on the lineage graph.
 
 Use this narrow fallback only when all of these are true:
 
 - the user supplied one exact local guide path; do not discover or choose one;
-- the active V4 `lint` is `complete`, but the normal V4 request is unavailable
-  because its archived guide/cases/attempts are absent from the fresh graph;
+- the active graph `lint` is `complete`, but the normal graph-flow request is
+  unavailable because its archived guide/cases/attempts are absent from the
+  fresh graph;
 - the repository has already completed a recognized archive → fresh-root
   cutover; do not use this before or instead of `legacy-bootstrap-preflight`;
 - the current source can be represented by a fresh canonical snapshot.
@@ -114,13 +137,13 @@ record has the same canonical document path, exact bytes, digest, and Git blob
 as the supplied file. It stops on no match, a changed guide, an unavailable
 blob, archive tampering, identity mismatch, or ambiguity. It also proves that
 the active graph still contains the receipt's fresh-root events. Do not fall
-through for a generic invalid, stale, or ambiguous V4 request.
+through for a generic invalid, stale, or ambiguous resolver request.
 
 Only a `complete` result with all of the following exact fields admits the
 detached assessment: `lineage_mode: detached-legacy-verification`,
 `v4_authority: none`, `allowed_v4_writes: []`, and
 `may_set_verified_resolved: false`. It authorizes reading and testing only.
-It does **not** authorize `impl-verify-record`, a V4 run/artifact/observation,
+It does **not** authorize `impl-verify-record`, a graph run/artifact/observation,
 `verified_resolved`, a `history_incomplete` import, Known Issues closure, or a
 handoff to `/impl-guide` or `/start-impl`.
 
@@ -131,7 +154,7 @@ When admitted, continue with the full per-card and holistic checks below, but:
    canonical snapshot includes that directory.
 2. Reuse the Dashboard, every card's DoD/test/architecture checks, holistic
    audit, and findings table. Label its delivery state `verified-detached`,
-   `partial-detached`, or `blocked-detached` — never `verified` in the V4
+   `partial-detached`, or `blocked-detached` — never `verified` in the graph
    sense.
 3. Immediately before writing the report, rerun
    `verify-snapshot --root . --manifest <temporary-snapshot.json>` and active
@@ -144,28 +167,30 @@ When admitted, continue with the full per-card and holistic checks below, but:
    historical guide document ref/digest, current verification snapshot/ref,
    active graph heads, exact commands/results, and the statement “no V4 events
    appended; no case was set to verified_resolved; not deploy/live proof”.
-5. Skip V4 steps 7–8, `## V4 case outcomes`, and all V4 Known Issues closure
-   / post-report application. The only legal next authority remains a new
-   current root review → ingress → new V4 guide.
+5. Skip the graph-flow steps 8–9, `## Case outcomes`, and all graph-flow Known
+   Issues closure / post-report application. The only legal next authority
+   remains a new current root review → ingress → a new guide on the lineage
+   graph.
 
 If this preflight is not complete, preserve the BLOCKED result. Do not inspect
 the old guide or create a detached report.
 
-This skill is the **only** V4 writer allowed to emit `verified_resolved`, and
-only after its own evidence passes on that exact guide + attempt + integrated
-ref set. A local test, implementation report, merge, deployment, or live URL
-cannot substitute for that transition.
+This skill is the **only** writer to the lineage graph allowed to emit
+`verified_resolved`, and only after its own evidence passes on that exact
+guide + attempt + integrated ref set. A local test, implementation report,
+merge, deployment, or live URL cannot substitute for that transition.
 
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
-3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
-4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
-5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
-6. Record provenance for the final report: the source guide/ref, implementation report/ref when present, exact verification commands and outcomes, and the live/deployment boundary. A verification result must never be presented as a deployment proof.
-7. **Normal V4 only:** Create a `run_recorded` verification event and a new immutable verification
+3. Read the implementation report resolved through the attempt under verification (`docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`, never a `*-impl-report-*.md` glob) — its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
+4. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
+5. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
+6. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
+7. Record provenance for the final report: the source guide/ref, implementation report/ref when present, exact verification commands and outcomes, and the live/deployment boundary. A verification result must never be presented as a deployment proof.
+8. **Normal graph flow only:** Create a `run_recorded` verification event and a new immutable verification
    artifact whose run is exactly `verification_run_id`; do not overwrite a prior
    `*-verify-report.md`.
-8. **Normal V4 only:** Append one exact `observation_recorded` per covered case for that same
+9. **Normal graph flow only:** Append one exact `observation_recorded` per covered case for that same
    verification artifact/run/ref, then append `verification_recorded` only via
    `python3 references/lineage-v4.py impl-verify-record --root . --event
    verification-event.json --expect <exact-frontier>`. The generic `append`
@@ -213,11 +238,12 @@ For each point in the Definition of Done:
 - Is input validation in place
 - Are error responses consistent with the rest of the API
 
-For every case in a normal V4 verification, append an `observation_recorded`
-event linked to this exact verification artifact/run/ref set. A verify run may
-observe many cases; keep those separate observations even when one attempt
-fixed them together. A detached legacy report records the same human-readable
-per-card evidence in Markdown only and appends nothing to V4.
+For every case in a normal graph-flow verification, append an
+`observation_recorded` event linked to this exact verification artifact/run/ref
+set. A verify run may observe many cases; keep those separate observations even
+when one attempt fixed them together. A detached legacy report records the same
+human-readable per-card evidence in Markdown only and appends nothing to the
+lineage graph.
 
 ### Step 3: Holistic consistency audit
 
@@ -249,7 +275,7 @@ Check whether the implementation missed aspects from SOURCE REPORTS that may not
 #### 3e. Quality metrics
 If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
 
-**Determine scope:** get the list of files changed during implementation from the implementation report (`docs/impl-guides/*-impl-report.md` > Results table > Files changed), or fall back to `git diff {pre-impl-commit}..HEAD --name-only` (the pre-impl commit SHA is in the impl-report metadata).
+**Determine scope:** get the list of files changed during implementation from the implementation report of the attempt under verification — the `implementation_report` artifact written as `docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`, whose `# Lineage` block names that exact attempt (`start-impl/SKILL.md`) — > Results table > Files changed. Every run writes its own immutable report; never take whichever file a `*-impl-report-*.md` glob sorts last. If that report is unavailable, scope from the graph instead: `git diff {base}..{verified} --name-only`, where `{base}` is the attempt's `base_ref_set` head and `{verified}` the `verified_ref_set` head for the repo/component under review — the same anchors the report prints on its `**Base / expected / result refs:**` line. A detached legacy assessment has no attempt and no implementation report; scope it from the guide's own scope of changes. If neither an identified report nor a base ref set is available, note "Implementation scope unavailable" in the dashboard and skip the scoped metrics below — do not fall back to an unscoped diff.
 
 - Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
 - Run coverage scoped to those files. Report branch coverage %.
@@ -268,17 +294,17 @@ Quick check of new code specifically:
 
 ---
 
-## REPORT FORMAT — NORMAL V4 ONLY
+## REPORT FORMAT — NORMAL GRAPH FLOW ONLY
 
 Save as `docs/impl-guides/{guide-name}-verify-report-{artifact_id}.md` and
 display in chat. This creates a new immutable revision, not an overwrite.
-Do not use this V4 template for a detached legacy assessment; use its boundary
-format and deferred-write rule above instead.
+Do not use this graph-flow template for a detached legacy assessment; use its
+boundary format and deferred-write rule above instead.
 
 ```markdown
 # Implementation Verification Report
 
-## V4 lineage
+## Lineage
 - **Project:** `{project_id}` / `{project_key}`
 - **Guide / attempts / cases:** `{guide_artifact_id}` / `{attempt_ids}` / `{case_ids}`; guide scope `{guide_case_ids}`; outstanding `{outstanding_case_ids}`
 - **Verification run / artifact:** `{verification_run_id}` / `{verify_artifact_id}` at `{verify_artifact_digest}`
@@ -382,8 +408,8 @@ Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 10
 
 ## Findings (sorted by severity)
 
-**Normal V4 only:** findings ready to be passed to `/impl-guide` as input for
-the next iteration.
+**Normal graph flow only:** findings ready to be passed to `/impl-guide` as
+input for the next iteration.
 
 | # | Type | Severity | Source | Location | Problem | Recommendation |
 |---|------|----------|--------|----------|---------|----------------|
@@ -395,16 +421,35 @@ the next iteration.
 
 ## Recommendation
 
-**Normal V4 only.** [One of:]
+**Normal graph flow only.** [One of:]
 - ✅ **Implementation complete** — all cards implemented, no critical findings. Iteration can be closed.
 - ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
 - ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
 
-## V4 case outcomes
+## Case outcomes
 
-| Case | Observation | Evidence state | Case outcome | Reason / exact proof |
-|------|-------------|----------------|--------------|----------------------|
-| {case_id} | open / persists / regressed / not_observed | unverified / verified / failed / flaky / environmental / inconclusive | verified_resolved / open / regressed | {artifact/run/ref/command} |
+| Case | Attempts | Observation | Evidence state | Case outcome | Reason / exact proof |
+|------|----------|-------------|----------------|--------------|----------------------|
+| {case_id} | {n} | open / persists / regressed / not_observed | unverified / verified / failed / flaky / environmental / inconclusive | verified_resolved / open / regressed | {artifact/run/ref/command} |
+
+`Attempts` is the number of attempt IDs in that case's `attempts` list in the
+graph projection (`cases[case_id]["attempts"]`, `lineage/model.py`), materialized
+from the `attempt_started` events in `.review-lineage/v4/events/` whose
+`case_ids` include this case. Read it per case ID — never from card numbers,
+report filenames, or how many guides mention the case. A first verification
+reads 1 and escalates nothing.
+
+A case standing at 3 or more attempts without `verified_resolved` is reported as
+a scoping problem, not as another card. List its distinct hypotheses — each
+attempt's `hypothesis_id`, `root_cause_digest`, and resulting `evidence_state` —
+and state that what has failed is the framing of the case, not the individual
+fix. Three is the line because two failures can be one hard problem attacked
+twice; a third distinct hypothesis that also failed means the case is scoped
+wrong, and `lineage/model.py` already rejects a repeat of a failed hypothesis
+(`BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`), so a fourth card would have to invent a
+new hypothesis for a framing already disproved three times. This changes what
+the report recommends, never the case outcome: the case stays open on its
+recorded evidence.
 
 Emit `verification_recorded` only after all case observations are present. Its
 aggregate outcome is `passed` only when every covered case is `resolved`,
@@ -418,7 +463,7 @@ before closure. Record a revert separately; never erase this verification
 evidence.
 
 ## Suggested CLAUDE.md Updates
-[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only a V4 `verified_resolved` case with this exact verification evidence → RESOLVED; ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
+[Follow `references/suggested-updates-template.md` (relative to this skill) for shared sub-sections (Known Issues Updates, PI Additions, Tool & Workflow References). For Known Issues specifically: only a `verified_resolved` case on the lineage graph with this exact verification evidence → RESOLVED; ❌ cards and regressions → ADD. Add these verification-specific sub-sections:]
 
 ### Pattern Clarifications
 [For each pattern violation — where CLAUDE.md was ambiguous enough to cause misimplementation:]
@@ -446,20 +491,20 @@ The `## Semantic retrieval` block makes the verification artifact directly
 findable in a semantic corpus. It is not permission to infer a release state
 from tests, a commit, or a green dashboard.
 
-For a detached legacy assessment, do not use the V4 lineage, case-outcome,
+For a detached legacy assessment, do not use the lineage, case-outcome,
 closure, or `/impl-guide` portions of this template. Use the alternative
 boundary and delivery-state rules above, keep the report deliberately
-unregistered, and end with `fresh root review required before V4 planning`.
+unregistered, and end with `fresh root review required before graph planning`.
 
 ---
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: only an exact V4 `verified_resolved` case → RESOLVED and remove; ❌ cards and regressions → ADD. Also apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill, Known Issues rules: only an exact `verified_resolved` case on the lineage graph → RESOLVED and remove; ❌ cards and regressions → ADD. Also apply Pattern Clarifications and New Patterns to Document — update Key Conventions.
 
-**Detached legacy exception:** do not run this V4 post-report/closure procedure
-for a detached report. It has no current V4 cases and may not mutate Known
-Issues lifecycle state by implication.
+**Detached legacy exception:** do not run this graph-flow post-report/closure
+procedure for a detached report. It has no current cases on the lineage graph
+and may not mutate Known Issues lifecycle state by implication.
 
 ---
 
@@ -470,7 +515,7 @@ Issues lifecycle state by implication.
 - **Be fair with "differently than plan"** — if the dev/agent chose a better solution than the card suggested, that's OK. Evaluate WHETHER the goal is achieved, not WHETHER the instruction was followed literally.
 - **Don't generate false findings** — if the card says "add validation" and validation exists but in a different file than suggested — that's not a finding.
 - **Severity must be realistic** — a missing test for an edge case is ⚠️, not ❌. Missing auth on a public endpoint is ❌.
-- **Normal V4 only: the verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
+- **Normal graph flow only: the verify report is input for impl-guide** — write findings so that `/impl-guide` can turn them into implementation cards without additional context.
 - **Detached legacy:** its report is terminal historical evidence. Do not pass
   it to `/impl-guide` or `/start-impl`; begin a current root review instead.
 - **No implicit continuity.** Do not call a finding new or resolved solely from
@@ -480,10 +525,10 @@ Issues lifecycle state by implication.
 ## NEXT STEP
 
 For a detached legacy report, stop after delivery and state: `fresh root review
-required before V4 planning`. It must never trigger `/impl-guide`,
-`/start-impl`, or V4 case closure.
+required before graph planning`. It must never trigger `/impl-guide`,
+`/start-impl`, or case closure on the lineage graph.
 
-For a normal V4 report, suggest based on the completion score:
+For a normal graph-flow report, suggest based on the completion score:
 - **100% complete, no findings:** `/redo-code-review` in a **new session** with
   this exact verification artifact / case scope to independently measure overall
   improvement, then `/session-wrap-up` to record a compact receipt.

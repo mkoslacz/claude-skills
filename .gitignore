@@ -5,3 +5,6 @@ __pycache__/
 # V4 graph locks are host-local coordination state, never history.
 .review-lineage/**/.append.lock
 .review-lineage/.legacy-bootstrap.lock
+
+# Claude Code agent worktrees are ephemeral harness state, never history.
+.claude/worktrees/

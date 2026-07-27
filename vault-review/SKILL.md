@@ -16,7 +16,7 @@ description: >
 
 # Vault Review
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
 
 Audit a knowledge vault that is co-written by a human and an AI agent. This is NOT a code review of the bot — it evaluates what the bot PRODUCES (notes, facts, intelligence, artifacts) and traces defects back to the bot's configuration. Two deliverables in one report: a quality audit of the vault content, and a repair & development guide for the bot that populates it.
 
