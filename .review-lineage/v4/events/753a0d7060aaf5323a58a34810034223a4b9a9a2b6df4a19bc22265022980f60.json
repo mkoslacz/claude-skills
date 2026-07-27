@@ -1,0 +1,52 @@
+{
+  "event_digest": "sha256:753a0d7060aaf5323a58a34810034223a4b9a9a2b6df4a19bc22265022980f60",
+  "event_id": "evt_v3_verify_guide_r2_20260727",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_v3_verify_guide_20260727"
+  ],
+  "parents": [
+    "evt_v3_verify_guide_20260727"
+  ],
+  "payload": {
+    "artifact_id": "artifact_v3_verify_plan_20260727_r2",
+    "artifact_type": "guide",
+    "based_on": [
+      "artifact_v3_verify_report_20260727"
+    ],
+    "case_ids": [
+      "case_90ded47282637a0fc9000cb4",
+      "case_fc74fd0276d61a22b0baf5e2",
+      "case_8b8803ac6f63ef2cfee25bde",
+      "case_8649476f85e85e6bd722eb35"
+    ],
+    "content_digest": "sha256:1c901b3d02666cb977fc0b0ab88851d9fd924af8c2c4aef6492238c7d4474863",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f:docs/impl-guides/code-review-report-v3-impl-guide-verify-report-artifact_v3_verify_report_20260727-impl-guide-artifact_v3_verify_plan_20260727_r2.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+        "head": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f"
+      }
+    ],
+    "run_id": "run_v3_verify_planning_20260727",
+    "source_artifact_ids": [
+      "artifact_v3_verify_report_20260727"
+    ],
+    "supersedes": "artifact_v3_verify_plan_20260727"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T11:19:08Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

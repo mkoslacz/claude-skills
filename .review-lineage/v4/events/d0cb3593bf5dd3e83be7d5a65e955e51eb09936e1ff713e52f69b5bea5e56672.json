@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:d0cb3593bf5dd3e83be7d5a65e955e51eb09936e1ff713e52f69b5bea5e56672",
+  "event_id": "evt_movement_findings_ingress_artifact_20260727",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_movement_findings_ingress_run_20260727"
+  ],
+  "parents": [
+    "evt_movement_findings_ingress_run_20260727"
+  ],
+  "payload": {
+    "artifact_id": "artifact_movement_receipt_findings_ingress_20260727",
+    "artifact_type": "integration_receipt",
+    "based_on": [],
+    "content_digest": "sha256:8a94ee7e04b80bd8d77dc124ebc5a9615e63768bbaa124f87841f8adcff5e95e",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df:docs/impl-guides/out-of-pipeline-movement-receipt-findings-ingress-20260727.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+        "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+      }
+    ],
+    "run_id": "run_movement_findings_ingress_20260727"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T11:25:50Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

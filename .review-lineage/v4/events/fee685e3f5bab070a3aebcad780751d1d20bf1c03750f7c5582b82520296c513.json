@@ -1,0 +1,675 @@
+{
+  "event_digest": "sha256:fee685e3f5bab070a3aebcad780751d1d20bf1c03750f7c5582b82520296c513",
+  "event_id": "evt_5a7b96c3e19fa0b395bb9704",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_movement_findings_ingress_integration_20260727"
+  ],
+  "parents": [
+    "evt_movement_findings_ingress_integration_20260727"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "artifact_pipeline_review_20260727",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:57f228a002b5371fa920514e31a0b777217ba75f48a4364bd5a5d10ef9ec7fea",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df:docs/audits/pipeline-review-20260727.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+          "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+        }
+      ],
+      "run_id": "run_pipeline_review_20260727"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_9c23882cc1a5a775b6be0c59",
+          "fingerprint": "sha256:1b7245d3e5722623ca9f1fe1d18493c4b22b67e450e2159f55c218ab6b72160a",
+          "history_incomplete": false,
+          "title": "`ingest-findings` admits a registered report's findings only while that report's own ref set still equals `current_refs`, so a mechanism whose stated "
+        },
+        "case_id": "case_9c23882cc1a5a775b6be0c59",
+        "fingerprint": "sha256:1b7245d3e5722623ca9f1fe1d18493c4b22b67e450e2159f55c218ab6b72160a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_9c23882cc1a5a775b6be0c59",
+          "observation_id": "obs_165c91bba9f31b29f44d3bc1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_e4f26f80d681a7f1987a0c82",
+          "fingerprint": "sha256:f8ac5e4b38fa1dde2a9df273ba726a1236524b21280dbba82ea91bb19ffa38e6",
+          "history_incomplete": false,
+          "title": "`impl-guide` emits a hypothesis ID and digest per card, pinned in the guide's immutable bytes, while `start-impl` opens attempts per repair strategy"
+        },
+        "case_id": "case_e4f26f80d681a7f1987a0c82",
+        "fingerprint": "sha256:f8ac5e4b38fa1dde2a9df273ba726a1236524b21280dbba82ea91bb19ffa38e6",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_e4f26f80d681a7f1987a0c82",
+          "observation_id": "obs_3d83121bf8337f1ad4684c4d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_31fe8a442e724b32ef624fbb",
+          "fingerprint": "sha256:637c20285477b7b940c25987c40f5b11329f5bed0b3220e071cef71d10cb024f",
+          "history_incomplete": false,
+          "title": "Exclusive per-workstream file ownership, mandatory round-level integration, and an empty `allowed_transitions` for `implemented` combine so that once "
+        },
+        "case_id": "case_31fe8a442e724b32ef624fbb",
+        "fingerprint": "sha256:637c20285477b7b940c25987c40f5b11329f5bed0b3220e071cef71d10cb024f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_31fe8a442e724b32ef624fbb",
+          "observation_id": "obs_8d58cd5a0dd4dc27cd94820c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-11"
+      },
+      {
+        "case": {
+          "case_id": "case_0534c4affce87fd8ffb6f2fe",
+          "fingerprint": "sha256:8943258c62225bead809aaa90e624f3df3cd255ee5247b6a083113dc1e78e160",
+          "history_incomplete": false,
+          "title": "The integration snapshot is taken inside the per-round merge protocol while `Update CLAUDE.md (mandatory)`, the version bump and `CHANGELOG.md` all co"
+        },
+        "case_id": "case_0534c4affce87fd8ffb6f2fe",
+        "fingerprint": "sha256:8943258c62225bead809aaa90e624f3df3cd255ee5247b6a083113dc1e78e160",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_0534c4affce87fd8ffb6f2fe",
+          "observation_id": "obs_e835ba051133c1d6f8e7a804",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-12"
+      },
+      {
+        "case": {
+          "case_id": "case_05d25a2a7ef6dc63ed06e08f",
+          "fingerprint": "sha256:1b27018ba76b391829c3566b57cee2b50177f317aaedcff1ed7a1cd12c374383",
+          "history_incomplete": false,
+          "title": "Worktree isolation materializes full repository copies under `.claude/worktrees/agent-*`"
+        },
+        "case_id": "case_05d25a2a7ef6dc63ed06e08f",
+        "fingerprint": "sha256:1b27018ba76b391829c3566b57cee2b50177f317aaedcff1ed7a1cd12c374383",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_05d25a2a7ef6dc63ed06e08f",
+          "observation_id": "obs_6ae775fe0b574cbdb56c97b8",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-13"
+      },
+      {
+        "case": {
+          "case_id": "case_13f27e7c06ff5aee3f1ca7e6",
+          "fingerprint": "sha256:d145c5c06faaf5c73a2fb367e0cabc5241f634c65c377ad000f074764127f332",
+          "history_incomplete": false,
+          "title": "The merge protocol assumes `git cherry-pick` runs, but it refuses outright when the working tree is dirty on the paths a pick touches, and `BEFORE YOU"
+        },
+        "case_id": "case_13f27e7c06ff5aee3f1ca7e6",
+        "fingerprint": "sha256:d145c5c06faaf5c73a2fb367e0cabc5241f634c65c377ad000f074764127f332",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_13f27e7c06ff5aee3f1ca7e6",
+          "observation_id": "obs_f294b98526c2cd1ed8ed0f94",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-14"
+      },
+      {
+        "case": {
+          "case_id": "case_c9a9f4d5cf52c63a3196ba75",
+          "fingerprint": "sha256:50050d1edebbd002eb786a36f59620e67648cfb9b4f15d38dfce89f8cb4efc45",
+          "history_incomplete": false,
+          "title": "Agent worktrees can be created from a commit older than current `main` and nothing checks it"
+        },
+        "case_id": "case_c9a9f4d5cf52c63a3196ba75",
+        "fingerprint": "sha256:50050d1edebbd002eb786a36f59620e67648cfb9b4f15d38dfce89f8cb4efc45",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_c9a9f4d5cf52c63a3196ba75",
+          "observation_id": "obs_a7f7b0aec5c042669a1afbe6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-15"
+      },
+      {
+        "case": {
+          "case_id": "case_cabf3a4071215114f860ae4d",
+          "fingerprint": "sha256:f200abd1613a9ec36bc8aa102469db0d08702164b13a6e633ec3d15a9e3d2c8e",
+          "history_incomplete": false,
+          "title": "Step 8 of `BEFORE YOU START` instructs reading the content-addressed event files under `.review-lineage/v4/events` to collect prior attempt history, w"
+        },
+        "case_id": "case_cabf3a4071215114f860ae4d",
+        "fingerprint": "sha256:f200abd1613a9ec36bc8aa102469db0d08702164b13a6e633ec3d15a9e3d2c8e",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_cabf3a4071215114f860ae4d",
+          "observation_id": "obs_547018b09031c457654cc3be",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-16"
+      },
+      {
+        "case": {
+          "case_id": "case_b0433bdebaa03bd2fba94f24",
+          "fingerprint": "sha256:3463a8a963e67e6dd470a705985a0b04c8aa308d3fa2aee1d87d87d65f410976",
+          "history_incomplete": false,
+          "title": "`_apply_integration` requires an integration's `case_ids` to equal exactly the union of the attached attempts' case scopes, and neither the skill nor "
+        },
+        "case_id": "case_b0433bdebaa03bd2fba94f24",
+        "fingerprint": "sha256:3463a8a963e67e6dd470a705985a0b04c8aa308d3fa2aee1d87d87d65f410976",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_b0433bdebaa03bd2fba94f24",
+          "observation_id": "obs_9daef3cd1e97f41fae64831f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-17"
+      },
+      {
+        "case": {
+          "case_id": "case_cc867b945c6465294ec650ba",
+          "fingerprint": "sha256:ee2ba3cbf21877f1e86f8f598bf95f47c7d179f647a964064da7a81ce0974020",
+          "history_incomplete": false,
+          "title": "The implementation report template's Lineage block holds one attempt, one base/expected/result ref triple and one integration proof, so a multi-round "
+        },
+        "case_id": "case_cc867b945c6465294ec650ba",
+        "fingerprint": "sha256:ee2ba3cbf21877f1e86f8f598bf95f47c7d179f647a964064da7a81ce0974020",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_cc867b945c6465294ec650ba",
+          "observation_id": "obs_7f0609fbaff4cd1a0f4c0b80",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-18"
+      },
+      {
+        "case": {
+          "case_id": "case_8638b5049b00dd7932af88ef",
+          "fingerprint": "sha256:fa8fd2ee4cd67c9ddb80b316abd8d4f89c11e4b951e9aeae0bd13d73b7a3229f",
+          "history_incomplete": false,
+          "title": "Agent prompts inherit an instruction to confirm the lineage `lint` returns `complete`, but inside a worktree the ledger is absent or a stale copy, so "
+        },
+        "case_id": "case_8638b5049b00dd7932af88ef",
+        "fingerprint": "sha256:fa8fd2ee4cd67c9ddb80b316abd8d4f89c11e4b951e9aeae0bd13d73b7a3229f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_8638b5049b00dd7932af88ef",
+          "observation_id": "obs_a9fa1a86ef3c1cabfed706cb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-19"
+      },
+      {
+        "case": {
+          "case_id": "case_43fa5aa63968f1b0fad34b0a",
+          "fingerprint": "sha256:6f94530457f99fc4356481aa81904b45b6e75d61396af85661f95268fa9b9a89",
+          "history_incomplete": false,
+          "title": "A planning run observes real defects by executing the pipeline, but `impl-guide` emits only a `guide`, which cannot open cases, so nothing it discover"
+        },
+        "case_id": "case_43fa5aa63968f1b0fad34b0a",
+        "fingerprint": "sha256:6f94530457f99fc4356481aa81904b45b6e75d61396af85661f95268fa9b9a89",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_43fa5aa63968f1b0fad34b0a",
+          "observation_id": "obs_8aa6ad3c1fbace269a34eab0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_2d22be039935b0ce82e73541",
+          "fingerprint": "sha256:265af353bcc5acf2295d72d0dc1cd18a3ac9f83b26dad2e70c04dd92df13ac9f",
+          "history_incomplete": false,
+          "title": "The quality feedback loop step mandates a coverage run, a latency target and profiling, and nothing detects the available tier once, so an orchestrato"
+        },
+        "case_id": "case_2d22be039935b0ce82e73541",
+        "fingerprint": "sha256:265af353bcc5acf2295d72d0dc1cd18a3ac9f83b26dad2e70c04dd92df13ac9f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_2d22be039935b0ce82e73541",
+          "observation_id": "obs_226ed768797d9fb5a4acaf87",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-20"
+      },
+      {
+        "case": {
+          "case_id": "case_04bff217d3ef50c9589d31c9",
+          "fingerprint": "sha256:4d74a9109308ed9989be18ce4ab60f40520b0b9a2386d98f2b4e8860c21fa7c3",
+          "history_incomplete": false,
+          "title": "`attempt_started` requires `expected_head_set` to equal `current_refs` and round integration advances `current_refs`, so a later round's attempts must"
+        },
+        "case_id": "case_04bff217d3ef50c9589d31c9",
+        "fingerprint": "sha256:4d74a9109308ed9989be18ce4ab60f40520b0b9a2386d98f2b4e8860c21fa7c3",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_04bff217d3ef50c9589d31c9",
+          "observation_id": "obs_6a349a8913545edda5a81a79",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-21"
+      },
+      {
+        "case": {
+          "case_id": "case_bf6e6fb6ea6622c19039336c",
+          "fingerprint": "sha256:aa7de4f5437bb3e5a73b895243e70955d4dd58f66eb65712f01c36696c0a9299",
+          "history_incomplete": false,
+          "title": "The implementation report is registered from finalized bytes and is immutable the moment it is bound, so any process observation arriving afterwards r"
+        },
+        "case_id": "case_bf6e6fb6ea6622c19039336c",
+        "fingerprint": "sha256:aa7de4f5437bb3e5a73b895243e70955d4dd58f66eb65712f01c36696c0a9299",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_bf6e6fb6ea6622c19039336c",
+          "observation_id": "obs_c2fe2533cbe2dfc59481c566",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-22"
+      },
+      {
+        "case": {
+          "case_id": "case_6c9bf88a7070d0c09810cc66",
+          "fingerprint": "sha256:680996620aacce11811a9239dcca96e49afeb7156e69a41d68f880f77b092559",
+          "history_incomplete": false,
+          "title": "Carrying a finding forward is satisfiable by prose, while `ingest-findings` can only read a findings table with the four normalized columns"
+        },
+        "case_id": "case_6c9bf88a7070d0c09810cc66",
+        "fingerprint": "sha256:680996620aacce11811a9239dcca96e49afeb7156e69a41d68f880f77b092559",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_6c9bf88a7070d0c09810cc66",
+          "observation_id": "obs_2ca9dff7c0e6f8c070371fc0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_cb2723e4bc74890dd1cce968",
+          "fingerprint": "sha256:4d0883684685ce69ff4da0807551008beb329a1a574e3ec9483897aaaa3030ad",
+          "history_incomplete": false,
+          "title": "The guide filename rule composes badly on a chained source: planning off a verification report of a guide produced a 130-character name containing `im"
+        },
+        "case_id": "case_cb2723e4bc74890dd1cce968",
+        "fingerprint": "sha256:4d0883684685ce69ff4da0807551008beb329a1a574e3ec9483897aaaa3030ad",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_cb2723e4bc74890dd1cce968",
+          "observation_id": "obs_4133e811c8ac0267860e9ce1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_03176fdcbc4bd2ca24179d28",
+          "fingerprint": "sha256:2bd324421c9cba485a624b97c1ff8abb06254776f6904f1dcf06dac9756ff5c1",
+          "history_incomplete": false,
+          "title": "The skill instructs the operator to invoke `/start-impl` with the guide's content digest, a value the guide cannot contain because it is the digest of"
+        },
+        "case_id": "case_03176fdcbc4bd2ca24179d28",
+        "fingerprint": "sha256:2bd324421c9cba485a624b97c1ff8abb06254776f6904f1dcf06dac9756ff5c1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_03176fdcbc4bd2ca24179d28",
+          "observation_id": "obs_bf0948a5b0a428473f7bf5f2",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_912cd9b660292ca51dd47997",
+          "fingerprint": "sha256:defd5746c95352d65cc864a657d761a9cc3c96d322f64c659fcb15ddf433432d",
+          "history_incomplete": false,
+          "title": "`evidence_digest`, `hypothesis_digest` and `root_cause_digest` are required immutable fields whose digested bytes are defined nowhere; the contract de"
+        },
+        "case_id": "case_912cd9b660292ca51dd47997",
+        "fingerprint": "sha256:defd5746c95352d65cc864a657d761a9cc3c96d322f64c659fcb15ddf433432d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_912cd9b660292ca51dd47997",
+          "observation_id": "obs_63759b8a775b2d2b7ec89a65",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_5b52732d4fcdd34c0d8514a9",
+          "fingerprint": "sha256:2bf4b27e664fee454143cf54bbc2fc9d80d8fcae5e7186e3011fab3d946f60ab",
+          "history_incomplete": false,
+          "title": "The skill finalizes and registers the guide with no step that collects what the planning run itself discovered, so a defect found during step 1 can re"
+        },
+        "case_id": "case_5b52732d4fcdd34c0d8514a9",
+        "fingerprint": "sha256:2bf4b27e664fee454143cf54bbc2fc9d80d8fcae5e7186e3011fab3d946f60ab",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_5b52732d4fcdd34c0d8514a9",
+          "observation_id": "obs_8b5c12c46cf58db60f1613ed",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_b8c7aeeac886622583362a14",
+          "fingerprint": "sha256:92e52f45a6f316c4083a6528dff2fb91373a2bd3617e373e7e463850778b9e0c",
+          "history_incomplete": false,
+          "title": "The CAS precondition flag is `--expect` on `append`, `register-artifact` and `record-integration`, while every contract sentence, request field and er"
+        },
+        "case_id": "case_b8c7aeeac886622583362a14",
+        "fingerprint": "sha256:92e52f45a6f316c4083a6528dff2fb91373a2bd3617e373e7e463850778b9e0c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_b8c7aeeac886622583362a14",
+          "observation_id": "obs_9dce64dc56bb0b607500eeb6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-8"
+      },
+      {
+        "case": {
+          "case_id": "case_bcf32984fab665876684660f",
+          "fingerprint": "sha256:80c6da99fc408a1b1e77b0db707cd19240b170baf6b7767c917ffb80464d29f2",
+          "history_incomplete": false,
+          "title": "The skill names a single `attempt_id` throughout and its report template carries one `{attempt_id}` and one base/expected/result triple, but `BLIND_RE"
+        },
+        "case_id": "case_bcf32984fab665876684660f",
+        "fingerprint": "sha256:80c6da99fc408a1b1e77b0db707cd19240b170baf6b7767c917ffb80464d29f2",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_review_20260727",
+          "case_id": "case_bcf32984fab665876684660f",
+          "observation_id": "obs_443fc9af7a03342e958806ca",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+            }
+          ],
+          "run_id": "run_pipeline_review_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_review_20260727:finding-9"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+          "head": "sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:55c312bb14ebf150303b7efa38e303707ce1402a606ae39883a9e3fccbd891df"
+        }
+      ],
+      "run_id": "run_pipeline_review_20260727",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T11:28:50Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
