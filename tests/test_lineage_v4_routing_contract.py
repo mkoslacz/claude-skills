@@ -1646,5 +1646,393 @@ class RoundAttemptLifecycleContractTests(ContractTextAssertions):
         )
 
 
+class SnapshotOrderingContractTests(ContractTextAssertions):
+    """IMPL-12 — the run's last snapshot follows the run's last in-scope write.
+
+    The rule is prose, but the file list it depends on is not: it is derived
+    from `DEFAULT_EXCLUSIONS`, which is code.  So the exact-string pins here are
+    paired with a check that the tuple the prose enumerates is the tuple
+    `lineage/snapshot.py` actually holds — the pairing that stops the skill from
+    listing an exclusion set the snapshotter has since changed.
+    """
+
+    RULE = (
+        "**The last snapshot a run takes must follow every write this run makes "
+        "inside the audited tree.**"
+    )
+    ORDER = (
+        "**So the run's last round is ordered: merge → apply cross-file "
+        "deferrals → final check → update CLAUDE.md → version bump and changelog "
+        "→ round commit → progress → integrate.**"
+    )
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_rule_is_one_named_section(self) -> None:
+        # Raw, not normalized: the merge protocol cites this heading verbatim.
+        self.assertIn("\n### The last snapshot follows the last in-scope write\n", self.raw)
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            self.RULE,
+            "the ordering rule itself is gone",
+        )
+
+    def test_the_consequence_of_breaking_it_is_named(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "the recorded head describing a tree that no longer exists, and the "
+            "next skill opens on `STALE_CODE_HEAD`",
+            "no longer says what a late write costs",
+        )
+
+    def test_the_in_scope_files_are_listed(self) -> None:
+        for path in ("`CLAUDE.md`", "`version.txt`", "`CHANGELOG.md`"):
+            with self.subTest(path=path):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.text,
+                    path,
+                    "an in-scope file dropped out of the list",
+                )
+
+    def test_the_reader_is_told_how_to_derive_their_own_scope(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**The exclusion set is a per-project convention, not a constant**",
+            "the file list reads as universal instead of derived",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "read that union once and treat every path it does not exclude as in scope",
+            "no longer says how to derive the scope in another repository",
+        )
+
+    def test_the_order_is_stated_so_the_rule_holds_by_construction(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            self.ORDER,
+            "the last round's order is no longer spelled out",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "by construction instead of by care",
+            "the ordering reads as advice rather than as structure",
+        )
+
+    def test_the_merge_protocol_pulls_the_writes_before_the_round_commit(self) -> None:
+        # Without this the rule is stated in a section the merge protocol never
+        # reaches, which is exactly the defect: correct prose, wrong order.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**If this is the run's last round, do `## AFTER ALL CARDS`'s "
+            "in-scope writes before this commit**",
+            "the merge protocol no longer pulls the mandatory writes forward",
+        )
+
+    def test_the_rejected_alternative_is_recorded_with_its_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "a movement record asserts that code moved outside the pipeline, and "
+            "this code did not",
+            "the second-snapshot alternative is no longer refused, or not explained",
+        )
+
+    def test_the_enumerated_exclusions_are_the_ones_the_snapshotter_holds(self) -> None:
+        # The half prose cannot carry: the skill names the default exclusions to
+        # derive its file list, so a change to the tuple must break this test
+        # rather than silently leave the skill describing an older audited tree.
+        from lineage.snapshot import DEFAULT_EXCLUSIONS
+
+        self.assertEqual(
+            (".git", ".review-lineage", "__pycache__", ".pytest_cache", ".claude/worktrees"),
+            DEFAULT_EXCLUSIONS,
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and "
+            "`.claude/worktrees` from the defaults, plus `docs/audits` and "
+            "`docs/impl-guides` from the run",
+            "the enumerated union drifted from DEFAULT_EXCLUSIONS",
+        )
+
+    def test_the_run_exclusions_really_leave_the_reports_outside_the_tree(self) -> None:
+        # `docs/impl-guides` must be excludable, or the implementation report
+        # would itself be an in-scope write and the stated order unachievable.
+        from lineage.snapshot import _normalise_exclusions
+
+        union = set(_normalise_exclusions(["docs/audits", "docs/impl-guides"]))
+        self.assertLessEqual(
+            {".git", ".review-lineage", "__pycache__", ".pytest_cache",
+             ".claude/worktrees", "docs/audits", "docs/impl-guides"},
+            union,
+        )
+
+
+class WorktreeTeardownContractTests(ContractTextAssertions):
+    """IMPL-13 — the round procedure removes the worktrees it created."""
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_round_procedure_removes_worktrees(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Remove the round's worktrees.** For each path under "
+            "`.claude/worktrees`, run `git worktree remove --force {path}`, then "
+            "`git worktree prune` once.",
+            "the round procedure no longer removes the worktrees it created",
+        )
+
+    def test_removal_is_ordered_after_the_commits_are_safe(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "removing a worktree deletes its branch too",
+            "no longer says why the removal cannot come earlier",
+        )
+
+    def test_the_exclusion_is_kept_as_defence_in_depth(self) -> None:
+        # The card is explicit that this step must not be sold as the fix for
+        # snapshot poisoning; `DEFAULT_EXCLUSIONS` still owns that.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "that exclusion stays where it is as defence in depth",
+            "the teardown step reads as a replacement for the exclusion",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "this step exists because worktrees otherwise accumulate across rounds",
+            "the reason for the teardown drifted back to snapshot correctness",
+        )
+
+    def test_the_snapshotter_still_excludes_worktrees_itself(self) -> None:
+        from lineage.snapshot import DEFAULT_EXCLUSIONS
+
+        self.assertIn(".claude/worktrees", DEFAULT_EXCLUSIONS)
+
+
+class MergePreconditionContractTests(ContractTextAssertions):
+    """IMPL-14 — what must be true of the tree before agents branch from it.
+
+    Two failures, one cause.  The dirty-tree half is recoverable and merely
+    expensive; the untracked-input half hands an agent a prompt naming a file
+    its worktree does not contain, and is not recoverable from inside the
+    agent.  Both are pinned, because a fix that covers only the named half
+    leaves the worse one unstated.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_precondition_is_a_named_section_in_before_you_start(self) -> None:
+        self.assertIn("\n### The tree the agents branch from\n", self.raw)
+        before, _, after = self.raw.partition("\n## PARALLEL EXECUTION\n")
+        self.assertIn("### The tree the agents branch from", before)
+        self.assertNotIn("### The tree the agents branch from", after)
+
+    def test_the_dirty_tree_half_states_the_refusal(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Uncommitted work on the paths a pick touches blocks the merge.**",
+            "the dirty-tree precondition is gone",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "`git cherry-pick` does not merge into a dirty path — it refuses "
+            "outright",
+            "no longer says that cherry-pick refuses rather than merging",
+        )
+
+    def test_committing_is_named_as_the_operators_decision(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Whether to commit is the operator's decision, not yours**",
+            "the skill now commits someone else's pending work on its own authority",
+        )
+
+    def test_the_untracked_input_half_is_stated(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Untracked files are invisible inside a worktree.**",
+            "the invisible-input half is gone — the half no agent can recover from",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "including, routinely, the impl-guide and the source report this run "
+            "was launched on",
+            "no longer names the inputs this actually happens to",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "`git ls-files --error-unmatch {path}` fails loudly",
+            "the check for an untracked prompt input is gone",
+        )
+
+    def test_the_fallback_carries_its_loss_warning_at_the_point_of_use(self) -> None:
+        # Point of use, not a general caveat elsewhere: the paragraph must
+        # follow the `cp` block it is warning about.
+        _, _, after_cp = self.raw.partition(
+            "cp <worktree_path>/<changed_file> <main_path>/<changed_file>"
+        )
+        self.assertIn("**This fallback is lossy by construction.**", after_cp[:900])
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "it runs no three-way merge",
+            "the fallback no longer says what is lost",
+        )
+
+    def test_the_fallback_is_refused_as_a_way_around_a_refusal(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "never as a way around a cherry-pick that refused",
+            "the fallback is no longer fenced off from the dirty-tree case",
+        )
+
+
+class AgentBaseVerificationContractTests(ContractTextAssertions):
+    """IMPL-15 — the expected base, stated to the agent and checked by the merge.
+
+    The two `git merge-base --is-ancestor` uses in this skill are not
+    interchangeable, and the file now says which is which.  Pinned here so a
+    later edit cannot quietly reintroduce the ancestry test into the sweep.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_agent_briefing_block_is_a_named_section(self) -> None:
+        self.assertIn("\n### The expected base in the agent briefing\n", self.raw)
+
+    def test_the_agent_prompt_list_carries_the_block(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "The **expected base commit** block, with this round's base filled in",
+            "the agent prompt no longer carries the expected base",
+        )
+
+    def test_the_agent_verifies_before_writing(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "git merge-base --is-ancestor {base} HEAD && echo BASE_OK || echo BASE_STALE",
+            "the agent's own verification command is gone",
+        )
+
+    def test_the_non_destructive_recovery_comes_first(self) -> None:
+        # Measured: `git reset --hard` is denied in this harness, and both
+        # recoveries that worked were non-destructive.  Order is the contract.
+        block = self.text.split("If BASE_STALE and you have no commits of your own", 1)[1]
+        ff = block.index("git merge --ff-only {base}")
+        checkout = block.index("git checkout {base}")
+        hard = block.index("git reset --hard")
+        self.assertLess(ff, checkout)
+        self.assertLess(checkout, hard)
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Do not use `git reset --hard`: it discards work silently, and a "
+            "sandboxed agent may have it denied outright.",
+            "the destructive recovery is no longer refused",
+        )
+
+    def test_the_measured_failure_rate_is_kept(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**five were created 24 commits behind** and one was current",
+            "the measurement that justifies this check was dropped",
+        )
+
+    def test_the_orchestrator_checks_each_commit_before_picking_it(self) -> None:
+        # Scoped to the merge protocol on purpose.  The same sentence appears
+        # again as a cross-reference in the agent-briefing section, so an
+        # unscoped `in` check stays green when the instruction itself is
+        # deleted and only the pointer to it survives.
+        _, marker, protocol = self.raw.partition("**How to merge after agents complete:**")
+        self.assertTrue(marker, f"{START_IMPL_PATH}: the merge protocol lost its heading")
+        protocol = protocol.partition("\nPrimary path — cherry-pick")[0]
+        self.assertIn("**Before each pick, verify the commit's base.**", protocol)
+        self.assertIn("git merge-base --is-ancestor <expected-base> <agent-commit>", protocol)
+
+    def test_the_failure_branch_is_named_and_is_not_conflict_resolution(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Do not pick it.**",
+            "the check has no failure branch",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "a wrong-base commit is precisely the case that produces *no* conflicts",
+            "no longer explains why conflict resolution does not cover this",
+        )
+
+    def test_the_sweep_asks_whether_the_work_landed_not_whether_it_is_an_ancestor(self) -> None:
+        # The unplanned occurrence: `git cherry-pick` mints new hashes, so the
+        # ancestry test cannot answer the sweep's question at all.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Do not test this with `git merge-base --is-ancestor {tag} main`.**",
+            "the sweep's ancestry test was reintroduced",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "which mints a **new commit hash** for every commit it replays",
+            "no longer says why the ancestry test cannot work there",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "git cherry main {tag}",
+            "the sweep lost the command that actually answers its question",
+        )
+
+    def test_the_two_ancestry_uses_are_told_apart(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "That is what makes it sound here and unsound in the stale-tag sweep",
+            "the correct and incorrect uses of the same command are no longer distinguished",
+        )
+
+    def test_the_conservative_false_alarm_is_disclosed(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "a commit whose content was edited during conflict resolution has a "
+            "different patch id and reports `+`",
+            "the replacement is presented as exact when it is conservative",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
