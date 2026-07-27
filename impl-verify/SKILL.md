@@ -190,6 +190,14 @@ merge, deployment, or live URL cannot substitute for that transition.
 8. **Normal graph flow only:** Create a `run_recorded` verification event and a new immutable verification
    artifact whose run is exactly `verification_run_id`; do not overwrite a prior
    `*-verify-report.md`.
+   Both events follow `### Artifact finalization order` in
+   `references/lineage-v4.md` (relative to this skill), which is:
+
+   preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+
+   So the verification report is finalized before anything is hashed and then
+   registered from that finalized file, binding its raw bytes. A digest named
+   in the closure payload but never bound to bytes on disk proves nothing.
 9. **Normal graph flow only:** Append one exact `observation_recorded` per covered case for that same
    verification artifact/run/ref, then append `verification_recorded` only via
    `python3 references/lineage-v4.py impl-verify-record --root . --event
