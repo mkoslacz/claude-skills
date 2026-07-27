@@ -627,6 +627,23 @@ admission time — two ingests of the same artifact must open the same case:
   per-card verdict, or recommendation paragraph is not an observation. A card
   verdict is a statement about a plan, and minting a case from one would
   reconstruct lineage from an artifact nobody observed against code.
+- **Carrying a finding forward means writing it as a row in the receiving
+  artifact's own findings table**, under the columns pinned above. Nothing else
+  carries it. A `Next step` paragraph, a recommendation, a bullet list or an
+  appendix is prose this ingress never reads, so the finding reaches no case and
+  the artifact that could have admitted it is already immutable. `PROC-1…15`
+  were lost exactly there — carried in a verification report's closing
+  paragraph, then permanently unadmissible once the head moved past that
+  report's ref set.
+- **Paraphrasing is not carrying.** The fingerprint covers the producer plus
+  those four values, so a reworded location or problem opens a *new* case beside
+  the one it meant to continue. Two producers are two cases by the same
+  arithmetic: a defect first observed by `extended-code-review` and re-observed
+  in an `impl-verify` report cannot fingerprint-match, so the carried row names
+  the original in `related_case_ids` and admits as `related`. A row whose
+  fingerprint already exists may not also declare a relation
+  (`EXACT_MATCH_CANNOT_DECLARE_RELATED_CASE`) — it is that case, not a neighbour
+  of it.
 - **A source with no findings table opens no case.** That is legal and useful —
   it registers the project, repository, run, artifact and the exact tree
   examined — but it grants no planning authority, so `impl-guide` still has
@@ -871,14 +888,75 @@ give an exact `result_ref_set`, use a canonical `evidence_state`, and provide an
 may record failure-class evidence only for blocked/abandoned work; it cannot set
 `verified`.
 
-Every `integration_recorded` event contains all affected `case_ids`, each
-source attempt's exact `result_ref_set` plus its latest
-`progress_evidence_digest`, and a finalized integration proof:
+**What the three digests cover.** `hypothesis_digest`, `root_cause_digest` and
+`evidence_digest` are required and immutable, and a guard that compares digests
+is worthless when two runs digest different bytes for the same claim. Each is
+`lineage.model.sha256` applied to exactly this object and nothing else:
+
+```text
+hypothesis_digest = sha256({"hypothesis": <the attempt's hypothesis statement>})
+root_cause_digest = sha256({"root_cause": <the attempt's root-cause statement>})
+evidence_digest   = sha256({"attempt_id": <this attempt's ID>,
+                            "work_state": <the work state this event records>,
+                            "evidence":   <what was run and what it showed>})
+hypothesis_id     = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
+```
+
+A statement is the sentence as the guide or report prints it with its label and
+markers removed — `**Hypothesis:** ` and the surrounding `**` are not part of
+the digested string — and nothing else changed: no trimming, no case folding, no
+re-wrapping. **`sha256` already applies `canonical_json` to its argument**, so
+passing `canonical_json(…)` into it digests the JSON text a second time and
+yields a value nobody else reproduces. That single extra call is how three
+mutually incompatible conventions came to be written in this repository. Worked
+example, reproducible with `lineage.model.sha256` alone:
+
+```text
+sha256({"hypothesis": "An attempt is one coherent repair strategy."})
+  = sha256:0852b470842e29a69b7c6f277895008374c63ad42ed0b2a52bf8d4ecd980b7fa
+  → hypothesis_id hyp_0852b470842e29a6
+```
+
+Deriving `hypothesis_id` from the digest is deliberate: the guard compares
+digests and never the ID, so a derived ID makes a fresh label over an unchanged
+hypothesis visibly identical instead of deceptively new. A named artifact type
+was considered for these inputs and rejected — the digest must be computable
+from a sentence the guide already prints, and an artifact would make every
+attempt wait on a registered file before it could start.
+
+**The unit is the attempt, not the card.** `hypothesis_digest` and
+`root_cause_digest` describe one coherent repair strategy, which is what an
+attempt is; a guide emitting one per card emits values no attempt can use.
+`evidence_digest` is narrower — one `attempt_progressed` event — because an
+attempt progresses more than once and an integration binds the latest one.
+
+**`case_ids` is deliberately not digested.** The guard fires when two attempts
+on one guide share any case and repeat both digests, so folding the case set
+into the digested object would hand a narrowed retry a fresh digest for an
+unchanged strategy — exactly the bypass `## Independent state axes` forbids.
+
+Every `integration_recorded` event contains its `case_ids`, each source
+attempt's exact `result_ref_set` plus its latest `progress_evidence_digest`, and
+a finalized integration proof:
 `integration_proof_run_id` (an `integration` run),
 `integration_proof_artifact_id` (an `integration_receipt`), and its matching
 `integration_proof_digest`. The receipt's run/artifact refs must equal the
 integration result refs. Missing source, proof, scope, or incompatible head is
 invalid; an integration is never inferred from a commit message.
+
+**`case_ids` is the exact union of the attached attempts' case scopes** — not a
+subset, not a superset, and not a hand-written summary of what the round felt
+like it covered (`INTEGRATION_CASE_SCOPE_MISMATCH`, raised by
+`_apply_integration` in `lineage/model.py`). With `attempt_ids` empty there is
+no union to match and the check does not run; that is the attemptless movement
+record `### Out-of-pipeline code movement` describes, and it leaves `case_ids`
+empty.
+
+**So compute the union first, then write the receipt from it.** A receipt is
+registered from finalized bytes and pinned by digest, so one authored before the
+union was computed states a scope its own event contradicts — in an append-only
+ledger, permanently. This repository already holds such a receipt: a round-2/3
+integration whose prose claims ten cases over an event carrying nine.
 
 **An attempt stays verifiable after a later round moves the head.** A
 round-level integration binds its attempts to the head *it* produced, and
