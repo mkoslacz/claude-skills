@@ -77,6 +77,25 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual([case_a, case_b], sorted(gate["case_ids"]))
         self.assertEqual([], gate["outstanding_if_covered_cases_pass"])
 
+        # The resolver gates the preflight; `_apply_verification` gates the
+        # append. The rule lived in both and only the resolver was exercised,
+        # so a run could pass its preflight and still be refused at the write.
+        # Both now call `heads_carried_into`, and this closes the case for real.
+        h.verify(
+            "verify-rounds",
+            guide_artifact_id=guide,
+            attempt_ids=["attempt-round-one", "attempt-round-two"],
+            refs=refs_c,
+            outcome="passed",
+            case_results=[
+                {"case_id": case_a, "result": "resolved"},
+                {"case_id": case_b, "result": "resolved"},
+            ],
+        )
+        self.assertEqual("verified_resolved", h.graph.cases[case_a]["outcome"])
+        self.assertEqual("verified_resolved", h.graph.cases[case_b]["outcome"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
     def test_a_stale_ref_set_reports_both_sides_so_movement_is_not_guessed(self) -> None:
         # `STALE_CODE_HEAD` covers two states with opposite remedies: the graph
         # is behind the tree (record a movement) or the caller's value is behind

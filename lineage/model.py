@@ -68,6 +68,52 @@ ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
     {"verification_report", "implementation_report", "delta_review", "session_note"}
 )
 
+# Operations that carry earlier work forward. `revert` and `rollback` exist to
+# remove it, and `override` says only that a rule was set aside, so none of the
+# three can support the inference `heads_carried_into` makes.
+CARRY_FORWARD_OPERATIONS = frozenset({"merge", "cherry_pick", "rebase", "manual_hotfix"})
+
+
+def heads_carried_into(
+    head_moves: list[dict[str, Any]], verified_ref_set: list[dict[str, Any]]
+) -> list[list[dict[str, Any]]]:
+    """Recorded head states whose work the verified ref still carries.
+
+    An attempt is bound to the head its own integration produced, and a later
+    round then moves that head on. Every advance is recorded as
+    ``expected_head_set -> result_ref_set``, so walking those edges backwards
+    from the verified ref reads evidence the ledger holds rather than assuming
+    code survived a move nobody witnessed.
+
+    Without it, an attempt integrated in round N became permanently unverifiable
+    the moment round N+1 advanced the head — the shape ``/start-impl`` produces
+    by construction, since it integrates per round and each integration names
+    only that round's attempts.
+
+    This lives beside the projection because both the writer
+    (:meth:`Graph._apply_verification`) and the read-only resolver must decide
+    it identically; two copies of this rule is how the contradiction it repairs
+    got in.
+    """
+
+    reached = [verified_ref_set]
+    growing = True
+    while growing:
+        growing = False
+        for move in head_moves:
+            if move.get("operation") not in CARRY_FORWARD_OPERATIONS:
+                continue
+            target, previous = move.get("to"), move.get("from")
+            if not target or not previous:
+                continue
+            if not any(ref_sets_equal(target, state) for state in reached):
+                continue
+            if any(ref_sets_equal(previous, state) for state in reached):
+                continue
+            reached.append(previous)
+            growing = True
+    return reached
+
 
 class LedgerError(RuntimeError):
     """The ledger cannot be trusted or read."""
@@ -351,6 +397,11 @@ class Graph:
     # Set by the one root ingest that declared it; never cleared, because a
     # later full review does not retroactively make the root a full one.
     root_bootstrap: dict[str, str] | None = None
+    # Every applied head advance, in application order: `from` -> `to` under one
+    # operation. Recorded during projection rather than read from `events`,
+    # because `events` is the whole index and would expose moves this projection
+    # has not applied yet. `heads_carried_into` is the only reader.
+    head_moves: list[dict[str, Any]] = field(default_factory=list)
 
     def _require_project(self, event: dict[str, Any]) -> None:
         project = event["project"]
@@ -1267,6 +1318,7 @@ class Graph:
         }[operation]
         for ref in result:
             self.current_refs[revision_key(ref)] = ref
+        self.head_moves.append({"operation": operation, "from": expected, "to": result})
         for attempt in attempts:
             attempt["integration_state"] = state
             attempt["integrated_ref_sets"].append(result)
@@ -1478,6 +1530,7 @@ class Graph:
             raise _error("VERIFY_RUN_REF_MISMATCH")
         if not ref_set_matches_current(verified_ref_set, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:verify")
+        carried_heads = heads_carried_into(self.head_moves, verified_ref_set)
         for attempt in attempts:
             exact_attempt_ref = attempt["result_ref_set"]
             direct_progress = (
@@ -1493,7 +1546,7 @@ class Graph:
                 and ref_sets_equal(direct_progress["result_ref_set"], verified_ref_set)
             )
             integrated_candidate = any(
-                ref_sets_equal(record["result_ref_set"], verified_ref_set)
+                any(ref_sets_equal(record["result_ref_set"], state) for state in carried_heads)
                 and record["proof_run_id"] in self.runs
                 and record["proof_artifact_id"] in self.artifacts
                 for record in attempt["integration_records"]
@@ -1798,6 +1851,7 @@ def _clone_projection(source: Graph, *, events: dict[str, dict[str, Any]], order
         state_conflict_options=copy.deepcopy(source.state_conflict_options),
         project_registered=source.project_registered,
         root_bootstrap=copy.deepcopy(source.root_bootstrap),
+        head_moves=copy.deepcopy(source.head_moves),
     )
 
 
@@ -1910,6 +1964,11 @@ def _merge_parent_projections(
             raise _error("PARALLEL_ENTITY_CONFLICT:project")
         if merged.root_bootstrap != parent.root_bootstrap:
             raise _error("PARALLEL_ENTITY_CONFLICT:root_bootstrap")
+        # Both branches really did advance their own head; a reconciliation
+        # joins them, so the carry-forward evidence is the union, not a winner.
+        merged.head_moves.extend(
+            move for move in parent.head_moves if move not in merged.head_moves
+        )
         _merge_repositories(merged, parent)
         _merge_unique_records(merged.runs, parent.runs, "run")
         _merge_unique_records(merged.artifacts, parent.artifacts, "artifact")

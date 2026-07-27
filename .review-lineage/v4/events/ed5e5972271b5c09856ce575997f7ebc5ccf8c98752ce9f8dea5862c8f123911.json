@@ -1,0 +1,39 @@
+{
+  "event_digest": "sha256:ed5e5972271b5c09856ce575997f7ebc5ccf8c98752ce9f8dea5862c8f123911",
+  "event_id": "evt_v3_verify_obs_07",
+  "event_type": "observation_recorded",
+  "expected_graph_heads": [
+    "evt_v3_verify_obs_06"
+  ],
+  "parents": [
+    "evt_v3_verify_obs_06"
+  ],
+  "payload": {
+    "artifact_id": "artifact_v3_verify_report_20260727",
+    "case_id": "case_373ae0f84de280040b83386e",
+    "observation_id": "obs_v3_verify_373ae0f84de2",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+        "head": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f"
+      }
+    ],
+    "run_id": "run_v3_verification_20260727",
+    "status": "not_observed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T10:31:26Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
