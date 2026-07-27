@@ -1,12 +1,84 @@
 # The review lineage graph — an immutable case graph (on-disk format version V4)
 
-This is the single source of truth for the anti-loop contract used by
-`impl-guide`, `start-impl`, `impl-verify`, and `redo-code-review`.
+This is the single source of truth for the anti-loop contract used by every
+graph-touching skill.
 
 Its purpose is to stop a pipeline from treating a renamed report, a fresh
 worktree, or a passing local test as proof that an earlier logical problem is
 gone. It is deliberately a **repo-local, append-only graph**, not a report
 chain, semantic-search result, or mutable registry.
+
+## Section index
+
+Read only the section named below — an agent told to check one rule does not
+need to load the other twenty-seven first.
+
+- **What "V4" versions** — is "V4" the toolkit version, a report version, or
+  something else, and what does it not version?
+- **Authority and storage** — where does the graph live on disk, and how is a
+  concurrent write serialized?
+  - **Bootstrap, snapshots, and finalized bytes** — how does the first review
+    turn into a graph, and what makes a snapshot canonical?
+  - **Incompatible pre-hardening V4 ledgers** — an old ledger is digest-valid
+    but written to a schema the current contract rejects; what is the one
+    allowed route off it?
+- **Routing preflight** — given the graph and code state right now, is this
+  invocation standing on the base its flow needs, and if not, what is the one
+  action that creates it?
+  - **Partial start from what the invocation has** — which already-finalized
+    artifact can seed the graph instead of commissioning a new review?
+  - **Out-of-pipeline code movement** — the graph's recorded head is behind the
+    working tree; did the code actually move, or is the request just stale?
+  - **Never prepare the graph for a review** — why can't a skill snapshot or
+    initialize the graph ahead of a review it is not itself running?
+  - **Prerequisite chains** — which missing link, nearest first, has to be
+    produced before the invoked skill can run?
+  - **Graphless mode — a declined route, not a parallel track** — when is
+    working without a graph legitimate, and what does choosing it cost?
+  - **The one state that cannot be routed** — when is proceeding with no base at
+    all the correct answer?
+  - **Who runs this** — which skills invoke this procedure by name, and which
+    are deliberately left outside it?
+- **Graph vocabulary** — for each event type, what does it assert, and what is
+  its cardinality rule?
+  - **A case does not have to come from an audit** — can a capability the code
+    does not have yet open a case, with no repair to observe?
+- **Immutable references** — what exact IDs and ref-set fields does a continued
+  flow have to supply to prove which code it means?
+  - **Root-review ingress** — what single command turns a finalized review plus
+    a verified snapshot into the graph's root?
+  - **Partial-bootstrap ingress** — can a verification, implementation, or
+    session-note report start the graph in place of a review, and what warning
+    follows?
+  - **Explicit review merge ingress** — how do several finalized reviews become
+    one presentation-only merged report without minting new cases?
+- **Event envelope** — what does one event look like on disk, and what is the
+  full CLI command surface?
+  - **Which events the generic writer may emit** — which event types need their
+    own dedicated writer instead of the generic `append`, and what check
+    justifies each one?
+- **Independent state axes** — which separate words track attempt work,
+  integration, evidence, release, and case outcome, and why must none of them
+  collapse into a generic "done"?
+- **Case-scoped attempts, integration proof, and partial verification** — what
+  must an attempt, its progress updates, and its integration each record, and
+  how are the three digests computed?
+- **Required preflight and postflight** — for each flow, what does its resolver
+  call require, what may it append, and what transition is forbidden?
+  - **Artifact document names** — what filename does a generated pipeline
+    document get, and why is the artifact ID the authority rather than the name?
+  - **Artifact finalization order** — in what fixed order must a
+    document-producing flow append its run, register its bytes, and append the
+    events that depend on them?
+- **CAS, worktrees, and manual changes** — two worktrees advanced the graph to
+  different heads; how does reconciliation resolve that, and what may it never
+  manufacture?
+- **Legacy, split, merge, and duplicate** — how does one case from before this
+  graph existed get admitted, and how do cases split, merge, or turn out to be
+  duplicates?
+- **V3 vault receipt boundary (brain-memory session contract)** — what, if
+  anything, may a session write to the Obsidian vault, and what must it never
+  copy in?
 
 ## What "V4" versions
 
