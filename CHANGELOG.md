@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-07-27
+
+### Added
+
+- **Verification-report ingress (`impl-verify`)** — the routing preflight promised a cheap admission and could not deliver one for the state that produces it most often. `impl-verify` observes code by running it, so its findings are the strongest evidence a repository holds; but where there is no attempt to verify — work done outside the pipeline, or a graphless repository being admitted — `verification_recorded` is closed, and rule 2 of the partial start ("producer keys come from that report type's own ingress section") had no section to point at. The gap read as a prohibition, so the only route left was commissioning an audit to re-derive findings that had already been measured on real hardware: exactly the expensive admission the preflight says "will simply be routed around". `ingest_review` never type-checked the authoring skill — `producer` is a caller-supplied string and the artifact is typed `review` by the ingest itself — so the fix is a fixed producer scheme, not new code. Producer key is `<artifact_id>:finding-<n>`, scoped by artifact because a row number is stable only inside one immutable document; the fingerprint normalizes `{type, severity, location, problem}` and deliberately excludes every measured number, so a case survives a re-measurement that changes the number but not the defect. Admissible rows are the findings table only — a per-card verdict is a statement about a plan, not an observation. The ingress opens cases and closes none: a defect the same report calls fixed still opens `open`, because the fix has no attempt and the graph has no record of receiving it. Cost stated where it is paid: debt nobody wrote into a findings table gets no case, and needs a re-review on the now-existing graph rather than a second root
+
 ## [1.15.0] - 2026-07-27
 
 First implementation round executed against the lineage graph itself. All

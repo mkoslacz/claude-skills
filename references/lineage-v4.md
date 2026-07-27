@@ -290,6 +290,15 @@ Four rules keep this from becoming a hole in the contract:
    it would reconstruct lineage from an artifact nobody observed against code
    (`### Bootstrap, snapshots, and finalized bytes`).
 
+A **verification report is a report** for the first row's purposes. Admit it
+through `### Verification-report ingress (impl-verify)`, which fixes its producer
+scheme so rule 2 is satisfied rather than improvised. This is the cheap admission
+the table means: a repository whose only code-observing artifact is a verify
+report has a base already, and commissioning an audit to re-derive findings that
+were measured by execution is the expensive route this preflight exists to
+prevent. Its narrower coverage is a scope statement, not a defect — see the cost
+paragraph in that section.
+
 The scoped review in the last row is a real review with a narrowed area list,
 not a lighter kind of evidence. Narrow the *scope*; never narrow the snapshot,
 the projection, or the finalized-bytes requirement.
@@ -549,6 +558,53 @@ ambiguity. `new`, `exact`, `related`, and `regression` are distinct matching
 outcomes; ambiguity never silently deduplicates. A report with no trustworthy
 snapshot or verified external build identity remains useful to a human but is
 `SOURCE_UNAVAILABLE`, appends nothing, and cannot plan implementation.
+
+### Verification-report ingress (`impl-verify`)
+
+A verification report is the one non-review artifact that records observations
+against code: `impl-verify` runs the tree, so its findings are observed rather
+than read. Where the graph already holds the attempt it verifies, they belong
+to `verification_recorded` and resolve existing cases. Where there is no attempt
+— work done outside the pipeline, or a graphless repository being admitted —
+that route is closed, and the strongest evidence in the repository would
+otherwise be unusable as a base. **That gap is what this ingress fills, and it
+fills only that gap.**
+
+The report is admitted through the same atomic `ingest-review` receipt as a root
+review, with the producer scheme fixed here so it is never improvised at
+admission time:
+
+- **Producer:** `impl-verify`.
+- **Producer key:** `<artifact_id>:finding-<n>`, where `n` is the row number in
+  the report's findings table. A row number is stable only inside one immutable
+  artifact, so the key is scoped by that artifact's ID — never by file name,
+  date, or guide revision.
+- **Normalized finding** passed to `review_case_fingerprint`: the object
+  `{"type", "severity", "location", "problem"}` read from that row, each value
+  trimmed and lowercased. The row number, the recommendation wording, and every
+  measured number stay out of it. A case must survive a re-measurement that
+  changes the number without changing the defect.
+- **Admissible rows: the findings table only.** The dashboard, completion score,
+  per-card verdicts, and recommendation prose are not observations. A card
+  verdict is a statement about a plan, and minting a case from one would
+  reconstruct lineage from an artifact nobody observed against code — the same
+  reason a guide is never case authority.
+- **Boundary:** this ingress **opens** cases and closes none. It is not
+  `verification_recorded`; that event needs an attempt, has its own dedicated
+  writer, and remains the only route to `verified_resolved`. Every case admitted
+  here starts `open`, including one whose defect the same report describes as
+  already fixed in the working tree — the fix has no attempt, so the graph has
+  no record of receiving it.
+
+Two documents are explicitly outside this ingress: a detached historical
+assessment (`#### Detached historical implementation assessment`), whose entire
+point is that it has no authority, and any verification report with no findings
+table — an ingress with no observation appends nothing.
+
+State the cost where it is paid. A verify report observes what its guide's cards
+touched plus what the verifier noticed on the way, so long-standing debt nobody
+ever wrote into a findings table gets **no case** from it. That debt needs a
+review — a re-review on the now-existing graph, not a second root.
 
 ### Explicit review merge ingress
 
