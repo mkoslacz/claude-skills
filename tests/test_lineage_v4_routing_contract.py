@@ -180,6 +180,33 @@ def skill_path(skill: str) -> str:
     return f"{skill}/SKILL.md"
 
 
+def start_impl_report_template(raw: str) -> str:
+    """The fenced report body `start-impl` copies verbatim into every report.
+
+    Bounded by its own markers rather than by a line count, so a section added
+    inside the fence stays inside this slice and a paragraph added beside the
+    fence stays outside it.  Several assertions below are meaningful only
+    against one side or the other, and an unscoped `in` over the whole file
+    cannot tell the two apart.
+    """
+
+    start = raw.index("Save the report body as:")
+    end = raw.index("The `## Semantic retrieval` block is not a second report", start)
+    return raw[start:end]
+
+
+def start_impl_lineage_block(raw: str) -> str:
+    """The fenced `# Lineage` block of the implementation report template.
+
+    Scoped for the same reason: the paragraph after the fence discusses the
+    block's own labels, so every label it names appears twice in the file.
+    """
+
+    start = raw.index("```markdown\n# Lineage\n")
+    end = raw.index("\n```\n", start)
+    return raw[start:end]
+
+
 class ContractTextAssertions(unittest.TestCase):
     """`assertIn` against a whole SKILL.md dumps the file into the failure.
 
@@ -955,6 +982,60 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
             "states the carry rule inside the template instead of beside it",
         )
 
+    def test_start_impl_gives_its_report_a_findings_table(self) -> None:
+        # Positional, not an `in` over the whole file: `## Findings` is also the
+        # section the carry paragraph *names*, so an unscoped check would stay
+        # green with the table deleted and only the pointer left behind.
+        raw = read_repository_file(START_IMPL_PATH)
+        template = start_impl_report_template(raw)
+        self.assert_states(
+            START_IMPL_PATH,
+            normalized(template),
+            "## Findings | # | Type | Severity | Location | Problem | "
+            "Recommendation |",
+            "the implementation report template has no findings table to carry a "
+            "finding in",
+        )
+        self.assertLess(
+            template.index("## Findings"),
+            template.index("## Suggested Memory Updates"),
+            f"{START_IMPL_PATH}: the findings table left its place in the template",
+        )
+
+    def test_start_impl_points_at_the_rule_rather_than_restating_it(self) -> None:
+        skill = normalized(read_repository_file(START_IMPL_PATH))
+        self.assert_states(
+            START_IMPL_PATH,
+            skill,
+            "Every finding this run wants to reach the graph belongs in "
+            "`## Findings` and nowhere else.",
+            "no longer tells the report where a carried finding must land",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            skill,
+            "`### Partial-bootstrap ingress` (`references/lineage-v4.md`)",
+            "no longer names the contract section that owns the rule",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            skill,
+            "`## Warnings`, `## Deviations from plan` and `## Follow-up` state no "
+            "finding of their own.",
+            "no longer disclaims the sections of this report that look like carrying",
+        )
+
+    def test_the_rule_stays_out_of_the_start_impl_template(self) -> None:
+        # Same reason as impl-verify's: the fence is copied verbatim into every
+        # implementation report, so the instruction belongs beside it.
+        raw = read_repository_file(START_IMPL_PATH)
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            normalized(start_impl_report_template(raw)),
+            "Carrying a finding forward means writing it as a row",
+            "states the carry rule inside the template instead of beside it",
+        )
+
 
 class DigestInputContractTests(ContractTextAssertions):
     """IMPL-6 — the three digests, reproduced from the contract's own text.
@@ -1114,6 +1195,36 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
             self.text,
             "**So compute the union first, then write the receipt from it.**",
             "no longer orders the union before the receipt it describes",
+        )
+
+    def test_the_executing_skill_states_the_union_at_its_integration_step(self) -> None:
+        # The contract owns the rule; the skill is where a run actually writes
+        # the receipt, so the sentence has to be at that step and not merely
+        # somewhere in the file.  Scoped to the round's post-merge procedure.
+        raw = read_repository_file(START_IMPL_PATH)
+        _, marker, procedure = raw.partition("**After merging all agents in a round:**")
+        self.assertTrue(marker, f"{START_IMPL_PATH}: the round procedure lost its heading")
+        procedure = normalized(procedure.partition("\n### Worktree loss incident reporting")[0])
+        self.assert_states(
+            START_IMPL_PATH,
+            procedure,
+            "Compute that union before you write anything: `case_ids` must equal "
+            "it exactly — not a subset, not a superset "
+            "(`INTEGRATION_CASE_SCOPE_MISMATCH`)",
+            "the integration step no longer orders the union before the receipt",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            procedure,
+            "`case_ids` equal to the exact union of the attached attempts' case "
+            "scopes",
+            "the integration event's own field list no longer states the union rule",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            procedure,
+            "all affected `case_ids`",
+            "the superseded wording is back — 'all affected' is not the union",
         )
 
     def test_the_rule_the_sentence_describes_is_the_rule_the_code_enforces(self) -> None:
@@ -2031,6 +2142,710 @@ class AgentBaseVerificationContractTests(ContractTextAssertions):
             "a commit whose content was edited during conflict resolution has a "
             "different patch id and reports `+`",
             "the replacement is presented as exact when it is conservative",
+        )
+
+
+class PriorAttemptHistoryContractTests(ContractTextAssertions):
+    """IMPL-16 — the history step reads `project-cases`, not the event files.
+
+    The instruction was correct when written and nothing revisited it when the
+    command arrived, so the pins here are two-sided: the command must be named
+    at the step, and the hand-parsing must be gone from it.  The behavioural
+    half checks that the fields the block interpolates are fields the command
+    actually returns — a rename in `lineage/projection.py` must break the skill
+    that reads it, not sit undetected in prose.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+        _, marker, step = self.raw.partition(
+            "8. **Collect prior attempt history for the scoped cases.**"
+        )
+        self.assertTrue(marker, f"{START_IMPL_PATH}: the history step lost its heading")
+        # Scoped to the step: `.review-lineage` is also named legitimately in the
+        # snapshot-scope section, so an unscoped `not in` could never pass and an
+        # unscoped `in` would keep passing after the step itself was gutted.
+        self.step = normalized(step.partition("\n9. ")[0])
+
+    def test_the_step_calls_the_read_only_projection(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.step,
+            "python3 references/lineage-v4.py project-cases --root . --case-id "
+            "{case_id}",
+            "the history step no longer names the command that answers it",
+        )
+
+    def test_the_step_no_longer_hand_parses_the_event_log(self) -> None:
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            self.step,
+            "read the content-addressed event files",
+            "the hand-parsing instruction came back",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.step,
+            "**Do not read the event files under `.review-lineage/v4/events` "
+            "yourself.**",
+            "the step no longer refuses the hand-parsing it replaced",
+        )
+
+    def test_the_step_names_the_command_as_the_only_read_path(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.step,
+            "`project-cases` is the graph's only read path for per-case history; "
+            "it appends nothing and takes no writer lock",
+            "no longer says why the projection replaces the event files",
+        )
+
+    def test_the_three_answers_that_are_not_history_are_told_apart(self) -> None:
+        for label, fragment in (
+            (
+                "no attempts",
+                "`attempt_count: 0` with `NO_ATTEMPT_RECORDED` in `absent` is a "
+                "real answer",
+            ),
+            ("wrong id", "`unavailable` with `MISSING_REF:case:{id}` means the ID is wrong"),
+            (
+                "graphless",
+                "`unavailable` from a missing ledger is the graphless root: skip "
+                "this step and launch without the block, silently.",
+            ),
+        ):
+            with self.subTest(answer=label):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.step,
+                    fragment,
+                    "an empty answer can be misread as attempt history again",
+                )
+
+    def test_reading_before_the_append_is_what_excludes_this_runs_attempt(self) -> None:
+        # The old step filtered its own attempt out of the parse.  Ordering the
+        # read before `attempt_started` removes the filter instead of restating
+        # it, so the ordering sentence is the thing to pin.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.step,
+            "Run it **before** appending this round's `attempt_started` events "
+            "and everything it returns is prior history by construction",
+            "the step no longer orders the read before the append",
+        )
+
+    def test_the_briefing_block_sources_its_fields_from_the_projection(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "filling every field from the `project-cases` response collected in "
+            "step 8 of \"Read the plan and establish a baseline\" — that response "
+            "is the block's only source.",
+            "the dead-ends block no longer says where its fields come from",
+        )
+
+    def test_every_field_the_block_interpolates_is_one_the_command_returns(self) -> None:
+        # The half prose cannot carry.  `project-cases` is run against a real
+        # ledger and the placeholder names in the block are matched against the
+        # keys it answers with, so a rename in the projection breaks this rather
+        # than silently leaving the skill interpolating a field nobody returns.
+        from lineage.projection import project_cases
+
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        case_id = "case-dead-ends"
+        harness.open_case(case_id)
+        guide = harness.guide("guide-dead-ends", harness.base_refs, case_ids=[case_id])
+        harness.start_attempt("attempt-dead-end", guide, [case_id], harness.base_refs)
+
+        projected = project_cases(harness.root, [case_id])
+        self.assertEqual("complete", projected["status"], projected)
+        case = projected["cases"][0]
+        attempt = case["attempts"][0]
+
+        _, _, block = self.raw.partition("Known dead ends — {case_id}:")
+        block = block.partition("\n```\n")[0]
+        for field in (
+            "attempt_id",
+            "hypothesis_id",
+            "hypothesis_digest",
+            "root_cause_digest",
+            "work_state",
+            "evidence_state",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, attempt, "project-cases stopped returning this field")
+                self.assertIn(
+                    "{" + field + "}",
+                    block,
+                    f"{START_IMPL_PATH}: the block stopped interpolating {field}",
+                )
+        self.assertIn("attempt_count", case, "project-cases stopped returning the total")
+        self.assertIn(
+            "{attempt_count}",
+            block,
+            f"{START_IMPL_PATH}: the block's total is not the projection's field",
+        )
+
+    def test_a_case_with_no_attempts_still_answers_rather_than_omitting(self) -> None:
+        # The silent branch the skill relies on: `attempt_count: 0` plus a
+        # stated reason, never a missing key a reader could take for unknown.
+        from lineage.projection import NO_ATTEMPT_RECORDED, project_cases
+
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        harness.open_case("case-untried")
+
+        case = project_cases(harness.root, ["case-untried"])["cases"][0]
+        self.assertEqual(0, case["attempt_count"])
+        self.assertEqual([], case["attempts"])
+        self.assertIn(NO_ATTEMPT_RECORDED, case["absent"])
+
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "For a case with no prior attempts, say nothing — no empty block, no "
+            "note that the history is missing.",
+            "the skill no longer stays silent on a fresh case",
+        )
+
+
+class RepeatableLineageBlockContractTests(ContractTextAssertions):
+    """IMPL-18 — the Lineage block expresses a multi-round run without improvising.
+
+    The attempt half landed with IMPL-9; what is pinned here is the other two
+    axes.  Every label these tests look for is also discussed in the paragraph
+    that follows the fence, so each assertion is scoped to the fenced block —
+    an unscoped `in` would keep passing with the whole template deleted and
+    only the commentary left.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+        self.block = normalized(start_impl_lineage_block(self.raw))
+
+    def test_the_integration_entry_is_a_list_with_one_entry_per_event(self) -> None:
+        for fragment in (
+            "- **Integrations:** one entry per `integration_recorded` that bound "
+            "an attempt, in the order they were appended:",
+            "- [... one such entry per integration, or `none` with reason if this "
+            "run appended none]",
+        ):
+            with self.subTest(fragment=fragment[:40]):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.block,
+                    fragment,
+                    "the template cannot express more than one integration",
+                )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            self.block,
+            "- **Integration proof:** {integration_proof_run_id}",
+            "the single run-level proof line is back outside the list",
+        )
+
+    def test_each_integration_entry_carries_what_the_event_carries(self) -> None:
+        for label, fragment in (
+            ("operation", "operation {merge | cherry_pick | rebase | revert | rollback | override}"),
+            ("heads", "**Heads:** {expected_head_set} → {result_ref_set}"),
+            (
+                "scope",
+                "**Attempts bound:** {attempt_ids}; **cases:** {case_ids} — the "
+                "exact union of those attempts' scopes",
+            ),
+            (
+                "proof",
+                "**Integration proof:** {integration_proof_run_id} / "
+                "{integration_proof_artifact_id} at {integration_proof_digest}",
+            ),
+        ):
+            with self.subTest(field=label):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.block,
+                    fragment,
+                    "an integration entry lost a field the event carries",
+                )
+
+    def test_the_movement_record_has_its_own_named_slot(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.block,
+            "- **Movement records:** one entry per attemptless `manual_hotfix` "
+            "this run appended, or `none`:",
+            "the movement record has no slot and must be improvised again",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.block,
+            "`attempt_ids` and `case_ids` both empty",
+            "the movement entry no longer shows what makes it attemptless",
+        )
+
+    def test_the_movement_slot_is_kept_when_the_answer_is_none(self) -> None:
+        # The run that wrote this template appended zero movement records.  A
+        # slot that only appears when it is used is a slot the next run invents.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Keep the slot when the answer is `none`: it is what distinguishes a "
+            "run that moved no code from a run that forgot to say.",
+            "the movement slot became conditional on having used it",
+        )
+
+    def test_the_amended_paragraph_explains_both_new_lists(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**The integration list has one entry per event, and the proof triple "
+            "lives inside it.**",
+            "the proof triple's move into the list is unexplained",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**A movement record gets its own list, not a row in the integration "
+            "one.**",
+            "no longer says why a movement is not an integration row",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            self.text,
+            "`**Integration proof:**` stays outside the list because one "
+            "integration binds several attempts.",
+            "the superseded sentence survived the change it describes",
+        )
+
+    def test_the_template_expresses_this_runs_actual_shape(self) -> None:
+        # The DoD is a scale claim, so it is checked as one: fill the template's
+        # repeated entries the way a report would and assert the result needs no
+        # structure the template does not provide.  Eight attempts and three
+        # integrations is what the run that wrote this card actually had.
+        block = start_impl_lineage_block(self.raw)
+        rendered = []
+        for line in block.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("- [...") or stripped.startswith("[..."):
+                # The continuation marker is the only thing standing in for
+                # repetition; a template without one cannot scale at all.
+                rendered.append(("repeat", line))
+            else:
+                rendered.append(("once", line))
+        repeats = [line for kind, line in rendered if kind == "repeat"]
+        self.assertEqual(
+            3,
+            len(repeats),
+            "each of attempts, integrations and movement records needs a "
+            f"repetition marker; found {repeats}",
+        )
+        for axis, count, marker in (
+            ("attempts", 8, "one such entry per attempt"),
+            ("integrations", 3, "one such entry per integration"),
+            ("movement records", 1, "one such entry per movement record"),
+        ):
+            with self.subTest(axis=axis):
+                self.assertTrue(
+                    any(marker in line for line in repeats),
+                    f"{START_IMPL_PATH}: {axis} cannot repeat — no marker for {count} of them",
+                )
+
+    def test_the_measured_improvisation_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "eight attempts, three integrations and four code heads reported "
+            "under one label, as `Round 1 — … Rounds 2–3 — …`",
+            "the measurement that justifies the repeatable block was dropped",
+        )
+
+
+class AgentLedgerScopeContractTests(ContractTextAssertions):
+    """IMPL-19 — the ledger in a worktree is not the ledger, and agents are told so.
+
+    The check that matters is negative: the agent-facing material must run no
+    graph command.  That is asserted over the section the skill copies into
+    every prompt rather than over the file, because the orchestrator's own
+    `lint` is legitimate and lives a few hundred lines away.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def agent_copied_section(self) -> str:
+        # "The full 'How to implement a card' section below (copy it into the
+        # agent prompt)" — this is literally what every agent receives.
+        _, marker, section = self.raw.partition("\n## HOW TO IMPLEMENT A CARD\n")
+        self.assertTrue(marker, f"{START_IMPL_PATH}: the agent-copied section lost its heading")
+        return section.partition("\n## PROGRESS TRACKING\n")[0]
+
+    def test_the_block_is_a_named_section(self) -> None:
+        self.assertIn("\n### The ledger in the agent briefing\n", self.raw)
+
+    def test_the_agent_prompt_list_carries_the_block(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "The **lineage ledger** block (`### The ledger in the agent "
+            "briefing`) — verbatim, in every prompt",
+            "the agent prompt no longer carries the ledger block",
+        )
+
+    def test_the_pasted_block_refuses_the_graph_commands(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "`.review-lineage/` in your worktree is absent or a stale copy. Do "
+            "not run `python3 references/lineage-v4.py lint` / `resolve` / "
+            "`append` / `snapshot` or any other graph command",
+            "the block no longer names the commands an agent must not run",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "do not treat a result from one as meaningful",
+            "an agent may still quote a worktree lint as evidence",
+        )
+
+    def test_reading_the_source_is_kept_available(self) -> None:
+        # Over-broad refusal is the failure mode on the other side: IMPL-16's
+        # own DoD needed the agent to read `lineage/projection.py`.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Reading `lineage/*.py` as source is a different thing and is "
+            "expected: it is how you confirm what a command actually returns.",
+            "the ban widened from running the graph to reading the code",
+        )
+
+    def test_no_agent_facing_instruction_runs_the_lineage_lint(self) -> None:
+        section = self.agent_copied_section()
+        for command in ("lineage-v4.py lint", "lineage-v4.py resolve", "lineage-v4.py append"):
+            with self.subTest(command=command):
+                self.assert_silent_on(
+                    START_IMPL_PATH,
+                    normalized(section),
+                    command,
+                    "the section copied into every agent prompt runs a graph command",
+                )
+
+    def test_the_project_linter_is_told_apart_from_the_graph_lint(self) -> None:
+        # The agent-copied section does say "Run linter"; that is the project's
+        # and must stay.  The disambiguation is what stops it reading as this one.
+        self.assert_states(
+            START_IMPL_PATH,
+            normalized(self.agent_copied_section()),
+            "**Run linter** if the project has one.",
+            "the project linter instruction was removed instead of disambiguated",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**The \"linter\" of `## HOW TO IMPLEMENT A CARD` is the project's "
+            "code linter, not this one.**",
+            "nothing tells the two lint instructions apart",
+        )
+
+    def test_the_orchestrators_own_check_is_declared_unchanged(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "The orchestrator's own checks are unchanged and stay where they are",
+            "the block reads as removing the orchestrator's check too",
+        )
+        # And it really is still there.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "then run the shared `lint`. Continue only on `complete`.",
+            "the orchestrator's preflight lint was removed with the agents'",
+        )
+
+    def test_the_measured_failure_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "two agents reported `lint` → `complete` against a five-event ledger "
+            "while the main checkout held twenty-seven",
+            "the measurement that justifies the block was dropped",
+        )
+
+
+class QualityTierDetectionContractTests(ContractTextAssertions):
+    """IMPL-20 — the tier is detected once and carried, not re-derived per prompt.
+
+    Two consumers read the detected line and neither may detect for itself, so
+    the pins are positional: the detection must be in `BEFORE YOU START`, and
+    the agent-copied step must defer to the prompt rather than re-run the
+    Fallback Hierarchy.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+        self.before_you_start, marker, self.rest = self.raw.partition("\n## PARALLEL EXECUTION\n")
+        self.assertTrue(marker, f"{START_IMPL_PATH}: BEFORE YOU START lost its boundary")
+
+    def test_the_tier_is_detected_in_before_you_start(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            normalized(self.before_you_start),
+            "**Run existing tests and detect the quality tier — once, here.**",
+            "the tier is no longer detected before the first agent launches",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            normalized(self.rest),
+            "**Run existing tests and detect the quality tier — once, here.**",
+            "the detection moved out of, or was duplicated after, BEFORE YOU START",
+        )
+
+    def test_the_detection_defers_to_the_shared_reference(self) -> None:
+        # `references/quality-feedback-loop.md` owns the detection procedure;
+        # copying it here is the duplication this repo's convention forbids.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "following `## How to Detect Quality Scripts` in "
+            "`references/quality-feedback-loop.md`",
+            "the skill re-implements detection instead of pointing at the reference",
+        )
+
+    def test_the_stated_line_has_a_slot_for_every_gate(self) -> None:
+        for gate in ("tests:", "lint:", "coverage:", "mutation:"):
+            with self.subTest(gate=gate):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.text,
+                    f"{gate} {{exact command, or `none`}}",
+                    "a gate has no slot, so its absence cannot be stated",
+                )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "A gate marked `none` is absent by fact, not by omission: do not "
+            "install, configure or invent one to satisfy a step below.",
+            "an absent gate reads as a task again",
+        )
+
+    def test_the_prompt_template_interpolates_the_line(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "The **quality tier** line detected in step 6 of `### Read the plan "
+            "and establish a baseline`, pasted verbatim",
+            "the agent prompt no longer carries the detected tier",
+        )
+
+    def test_the_agent_copied_step_reads_the_line_instead_of_re_detecting(self) -> None:
+        _, marker, section = self.raw.partition("\n### Step 5: Quality feedback loop\n")
+        self.assertTrue(marker, f"{START_IMPL_PATH}: the quality step lost its heading")
+        section = normalized(section.partition("\n### Step 6: Commit\n")[0])
+        self.assert_states(
+            START_IMPL_PATH,
+            section,
+            "**The quality tier line is in your prompt.** It was detected once "
+            "for this project and is not yours to re-detect, raise, or fill in.",
+            "the per-card step detects the tier again",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            section,
+            "**Determine what's available** — follow Fallback Hierarchy",
+            "the per-card step still re-runs the detection that already happened",
+        )
+
+    def test_a_tier_one_project_needs_no_hand_written_exception(self) -> None:
+        # The card's own DoD.  Both consumers must state the tier-1 answer, or
+        # the orchestrator writes it into every prompt by hand again.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "At tier 1 skip this step and step 5, report `Coverage: N/A (tier 1)`, "
+            "and treat that as a complete run rather than a gap.",
+            "tier 1 has no stated answer in the per-card quality step",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "At tier 1 that is the test suite and nothing else, and that is a "
+            "complete final check rather than a degraded one.",
+            "tier 1 has no stated answer in the final check",
+        )
+
+    def test_the_hand_written_cost_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "the exception was written by hand into all seven agent prompts of a "
+            "single round",
+            "the measurement that justifies detecting once was dropped",
+        )
+
+    def test_the_tiers_the_skill_names_are_the_tiers_the_reference_defines(self) -> None:
+        # The half prose cannot carry: the skill summarises the three tiers in
+        # one clause, so a tier renamed or re-scoped in the shared reference must
+        # break this rather than leave the skill describing an older model.
+        reference = normalized(read_repository_file("references/quality-feedback-loop.md"))
+        for heading in (
+            "### Tier 1 — Fundamentals (always set up)",
+            "### Tier 2 — Coverage Feedback (projects with meaningful business logic)",
+            "### Tier 3 — Deep Quality (mature/production projects, optional)",
+        ):
+            with self.subTest(tier=heading[:12]):
+                self.assertIn(heading, reference)
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "tier 1 is tests, lint and build; tier 2 adds coverage; tier 3 adds "
+            "mutation",
+            "the skill's tier summary drifted from the shared reference",
+        )
+
+
+class ProcessFindingCollectionContractTests(ContractTextAssertions):
+    """IMPL-22 — process findings are gathered before the bytes are bound.
+
+    The step is only worth anything where it sits, so every assertion here is
+    positional: before the finalization section, and pointing at the findings
+    table IMPL-3 added rather than at prose.
+    """
+
+    SECTION = "\n### Collect the process findings before you finalize\n"
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_step_exists_and_precedes_finalization(self) -> None:
+        self.assertIn(self.SECTION, self.raw)
+        self.assertLess(
+            self.raw.index(self.SECTION),
+            self.raw.index("\n### Implementation report and lineage postflight\n"),
+            f"{START_IMPL_PATH}: the collection step no longer comes before finalization",
+        )
+
+    def test_the_deadline_is_named_and_is_the_binding_of_the_bytes(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Do this while the report is still editable — which is before it "
+            "exists.**",
+            "the step no longer says when it is too late",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "`register-artifact` digests the finished file, so the report is "
+            "immutable the moment it is bound",
+            "no longer names the mechanism that makes the ordering matter",
+        )
+
+    def test_it_names_what_to_capture(self) -> None:
+        for label, fragment in (
+            ("unreproducible convention", "**A stated convention that could not be reproduced**"),
+            ("undercounted card", "**A card that named one site and had two**"),
+            (
+                "wrong question",
+                "**A skill instruction whose check answers the wrong question**",
+            ),
+            ("lost agent", "**An agent that ended with nothing recoverable**"),
+            ("second defect", "**A fix that introduced a second defect**"),
+            ("invention", "**Anything this run had to invent**"),
+        ):
+            with self.subTest(category=label):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.text,
+                    fragment,
+                    "the step lists no structure, so what to capture is left to taste",
+                )
+
+    def test_the_step_routes_into_the_findings_table(self) -> None:
+        # The wiring both cards exist for: a collection step that does not name
+        # the table produces observations that reach no case.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Then write each one as a row in this report's `## Findings` table, "
+            "under the four columns `**Producer keys and fingerprints**` pins in "
+            "`### Partial-bootstrap ingress` (`references/lineage-v4.md`).",
+            "the collected findings have no stated destination",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "a process finding written into `## Warnings`, `## Deviations from "
+            "plan` or the summary reaches no case",
+            "no longer says which sections look like carrying and are not",
+        )
+
+    def test_the_destination_it_names_exists_in_the_template(self) -> None:
+        # Scoped to the fence: `## Findings` is also the section this step
+        # names, so an unscoped check passes with the table deleted.
+        template = start_impl_report_template(self.raw)
+        self.assertIn("## Findings", template, f"{START_IMPL_PATH}: the step routes nowhere")
+        self.assertIn(
+            "| # | Type | Severity | Location | Problem | Recommendation |",
+            template,
+            f"{START_IMPL_PATH}: the destination table lost the columns the ingress reads",
+        )
+
+    def test_the_columns_it_promises_are_the_ones_the_ingress_reads(self) -> None:
+        # The half prose cannot carry: the four normalized columns are what
+        # `review_case_fingerprint` digests, so a column renamed in the template
+        # silently opens different cases.  The header is read out of the
+        # template — comparing two literals here would assert nothing.
+        contract = normalized(read_repository_file(CONTRACT_PATH))
+        self.assertIn('`{"type", "severity", "location", "problem"}`', contract)
+
+        template = start_impl_report_template(self.raw)
+        table = template.partition("## Findings")[2]
+        header = next(line for line in table.splitlines() if line.startswith("| # |"))
+        columns = {cell.strip().lower() for cell in header.strip("|").split("|")}
+        self.assertLessEqual(
+            {"type", "severity", "location", "problem"},
+            columns,
+            f"{START_IMPL_PATH}: the findings table lost a column the fingerprint digests",
+        )
+
+        # And those really are the values the fingerprint depends on.
+        finding = {"type": "gap", "severity": "medium", "location": "a.py", "problem": "b"}
+        for column in ("type", "severity", "location", "problem"):
+            with self.subTest(column=column):
+                altered = dict(finding, **{column: "changed"})
+                self.assertNotEqual(
+                    review_case_fingerprint("start-impl", finding),
+                    review_case_fingerprint("start-impl", altered),
+                )
+
+    def test_it_does_not_disturb_the_in_scope_write_ordering(self) -> None:
+        # IMPL-12 fixed that order by construction; a step added into AFTER ALL
+        # CARDS has to say why it is not part of it.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Collecting writes no file, so this step sits outside `### The last "
+            "snapshot follows the last in-scope write` and does not move in the "
+            "ordering that section fixes.",
+            "the new step reads as another in-scope write",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            SnapshotOrderingContractTests.ORDER,
+            "the last round's stated order changed when this step was added",
+        )
+
+    def test_the_measured_volume_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "eighteen such observations by the time this section was written",
+            "the measurement that justifies collecting as you go was dropped",
         )
 
 
