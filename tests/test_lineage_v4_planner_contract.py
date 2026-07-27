@@ -1,0 +1,448 @@
+"""Contract coverage for `impl-guide`'s hygiene as a planning *run*.
+
+Four of the five cards behind this file share one root cause: `impl-guide` was
+specified as a pure planner, so every point at which the planning run itself
+produces knowledge or identity — an observation, an artifact name, a content
+digest — was left to improvisation.  The fifth, IMPL-10, is different: two
+skills disagreeing about what a hypothesis belongs to.
+
+Prose is the implementation here, so exact-string assertions are the only
+executable check available for most of it.  Where the document states something
+*computable* — a filename length, a digest formula — these tests recompute it
+from the document instead of asserting that a claim exists.  A stated convention
+whose own author cannot reproduce it is worse than none: that is precisely how
+this repository came to hold three incompatible digest conventions.
+
+Markdown assertions run against whitespace-normalized text
+(:func:`normalized`), because a re-wrapped paragraph is not a contract change.
+Headings, fenced blocks and step numbering are matched raw, and the tests that
+do so say why.
+"""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+from lineage.model import CASE_OPENING_ARTIFACT_TYPES, canonical_json, sha256
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+SKILL_PATH = "impl-guide/SKILL.md"
+
+
+def normalized(text: str) -> str:
+    """Collapse every run of whitespace so a re-wrap is not a contract change."""
+
+    return " ".join(text.split())
+
+
+def read_repository_file(relative_path: str) -> str:
+    return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def fenced_block_after(raw: str, heading: str) -> str:
+    """The first fenced block following `heading`, without its fences.
+
+    Card and header *shapes* are asserted against the template itself rather
+    than against the surrounding prose, so a field that moves out of the
+    template fails even if the prose still mentions it.
+    """
+
+    start = raw.index(heading)
+    fence = re.compile(r"^```[a-z]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
+    match = fence.search(raw, start)
+    if match is None:  # pragma: no cover - only reachable on a broken document
+        raise AssertionError(f"{SKILL_PATH}: no fenced block after {heading!r}")
+    return match.group(1)
+
+
+class SkillTextAssertions(unittest.TestCase):
+    """`assertIn` against a whole SKILL.md dumps the file into the failure.
+
+    These report only what was looked for and where, so a dropped sentence
+    produces a readable failure rather than tens of kilobytes of prose.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(SKILL_PATH)
+        self.text = normalized(self.raw)
+
+    def assert_states(self, fragment: str, explanation: str) -> None:
+        self.assertTrue(
+            fragment in self.text, f"{SKILL_PATH}: {explanation}\nmissing: {fragment}"
+        )
+
+    def assert_silent_on(self, fragment: str, explanation: str) -> None:
+        self.assertFalse(
+            fragment in self.text, f"{SKILL_PATH}: {explanation}\nfound: {fragment}"
+        )
+
+
+class PlanningRunObservationRouteTests(SkillTextAssertions):
+    """IMPL-2 — what a planning run observes has exactly one route onto the graph.
+
+    A `guide` cannot open a case, and that refusal is correct: a plan states
+    intent nobody observed against code.  The behaviour is already covered by
+    `test_lineage_v4_findings_ingress.py`; what was missing was any instruction
+    telling the planning run where its observations go instead.
+    """
+
+    def test_the_receiving_run_is_named(self) -> None:
+        self.assert_states(
+            "**Hand them to a named observing run.** The receiving run is the "
+            "**scoped review the routing preflight already authorizes**",
+            "no longer names the run that receives a planning run's observations",
+        )
+
+    def test_the_required_structure_is_a_findings_table_row(self) -> None:
+        self.assert_states(
+            "Reproduce each Step 6 observation **verbatim as a row in that "
+            "review's findings table**, under `Type | Severity | Location | "
+            "Problem | Recommendation`.",
+            "no longer states the structure the ingress can actually read",
+        )
+
+    def test_prose_is_named_as_the_thing_that_does_not_carry(self) -> None:
+        # The failure this instruction exists to prevent is not "nobody wrote it
+        # down" — it is "somebody wrote it down in a paragraph".
+        self.assert_states(
+            "so an observation left in a `Next step` paragraph, a "
+            "recommendation, or a bullet list reaches no case",
+            "no longer says which shapes silently fail to carry a finding",
+        )
+
+    def test_the_rejected_option_is_recorded_with_its_reason(self) -> None:
+        self.assert_states(
+            "**Rejected: giving the planning run its own observing artifact "
+            "type.**",
+            "no longer records the option that was considered and refused",
+        )
+        self.assert_states(
+            "it would put a run that writes no code into "
+            "`CASE_OPENING_ARTIFACT_TYPES`, and the boundary that a plan is not "
+            "an observation is the one thing this contract cannot afford to blur",
+            "records the rejected option without the reason it was rejected",
+        )
+
+    def test_the_skill_disclaims_changing_the_case_opening_set(self) -> None:
+        self.assert_states(
+            "`lineage/model.py` keeps `CASE_OPENING_ARTIFACT_TYPES` as `review`, "
+            "`verification_report` and `implementation_report`, and this skill "
+            "does not change it.",
+            "no longer states that the case-opening set is left alone",
+        )
+
+    def test_the_case_opening_set_really_is_unchanged(self) -> None:
+        # The executable half of the card's DoD.  The existing negative
+        # assertions in `test_lineage_v4_findings_ingress.py` catch a `guide`
+        # being *admitted*; they would not catch the rejected option being taken
+        # under a new name, which is what this equality catches.
+        self.assertEqual(
+            frozenset({"review", "verification_report", "implementation_report"}),
+            CASE_OPENING_ARTIFACT_TYPES,
+            "a planning artifact type was added to the case-opening set; "
+            "impl-guide/SKILL.md records that option as rejected",
+        )
+
+
+class AttemptGroupHypothesisContractTests(SkillTextAssertions):
+    """IMPL-10 — the hypothesis is a property of the attempt, not of the card.
+
+    `start-impl` opens one attempt per repair strategy and
+    `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` compares digests across attempts
+    sharing any case.  A guide emitting one hypothesis per card therefore emits
+    values no attempt can consume, which is what happened: thirteen per-card
+    digests went unused and the executing run wrote seven of its own.
+    """
+
+    def test_the_card_template_carries_no_hypothesis(self) -> None:
+        card = fenced_block_after(self.raw, "## IMPLEMENTATION CARD FORMAT")
+
+        self.assertIn("**Case ID:** {case_id}", card)
+        self.assertNotIn(
+            "Hypothesis",
+            card,
+            "the card template carries a hypothesis again — attempts are per "
+            "repair strategy, so a per-card hypothesis is unusable by design",
+        )
+
+    def test_the_attempt_group_header_carries_it_instead(self) -> None:
+        header = fenced_block_after(self.raw, "## ATTEMPT GROUP HEADER FORMAT")
+
+        for field in (
+            "**Attempt:** {attempt_id}",
+            "**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}",
+            "**Root cause digest:** {root_cause_digest}",
+            "**Hypothesis:**",
+            "**Root cause:**",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, header)
+
+    def test_the_unit_is_stated_where_the_template_is_defined(self) -> None:
+        self.assert_states(
+            "**The hypothesis belongs to the attempt, not to the card.**",
+            "no longer states which unit a hypothesis belongs to",
+        )
+        self.assert_states(
+            "**A card's case is part of its group's case scope.**",
+            "no longer connects a card's case to its attempt's scope",
+        )
+
+    def test_the_digest_formulas_are_stated(self) -> None:
+        for definition in (
+            'hypothesis_digest = sha256({"hypothesis": <the Hypothesis sentence>})',
+            'root_cause_digest = sha256({"root_cause": <the Root cause sentence>})',
+            'hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]',
+        ):
+            with self.subTest(definition=definition[:32]):
+                self.assert_states(definition, "a digest lost its stated input")
+
+    def test_the_skill_and_the_contract_digest_the_same_object(self) -> None:
+        # IMPL-10's DoD: "the digest convention matches IMPL-6's definition".
+        # Both documents are read and compared on the one thing that has to
+        # agree — the key set of the digested object — so a future edit to
+        # either side that reintroduces a divergence fails here.
+        contract = normalized(read_repository_file("references/lineage-v4.md"))
+        pattern = re.compile(r"hypothesis_digest = sha256\(\{\"(?P<key>[a-z_]+)\":")
+
+        skill_key = pattern.search(self.text)
+        contract_key = pattern.search(contract)
+
+        self.assertIsNotNone(skill_key, f"{SKILL_PATH}: hypothesis_digest formula is gone")
+        self.assertIsNotNone(contract_key, "references/lineage-v4.md: formula is gone")
+        self.assertEqual(
+            contract_key.group("key"),
+            skill_key.group("key"),
+            "impl-guide digests a different object than the contract defines",
+        )
+
+    def test_the_two_traps_are_named(self) -> None:
+        self.assert_states(
+            "**`sha256` already applies `canonical_json`.**",
+            "no longer warns about the double-encoding call that broke every "
+            "prior convention",
+        )
+        self.assert_states(
+            "**`case_ids` is deliberately not digested.**",
+            "no longer records that the case set is excluded on purpose",
+        )
+
+    def test_the_named_traps_really_change_the_value(self) -> None:
+        # Both warnings cost space, so both are worth only what they prevent.
+        statement = "An attempt is one coherent repair strategy."
+
+        self.assertNotEqual(
+            sha256({"hypothesis": statement}),
+            sha256(canonical_json({"hypothesis": statement})),
+            "if these ever match, the double-encoding warning has lost its reason",
+        )
+        self.assertNotEqual(
+            sha256({"case_ids": ["case-a", "case-b"], "hypothesis": statement}),
+            sha256({"case_ids": ["case-a"], "hypothesis": statement}),
+            "if these ever match, excluding case_ids has lost its reason: "
+            "including them would let a narrowed retry past the anti-loop guard",
+        )
+
+
+class GuideNamingRuleTests(SkillTextAssertions):
+    """IMPL-4 — the guide filename must not compose out of its source's filename.
+
+    Length is the symptom.  The defect is that the old rule embedded the whole
+    previous artifact name, so each generation of planning off a planning output
+    carried all of its ancestors.
+    """
+
+    CHAINED_EXAMPLE = re.compile(
+        r"`(?P<old>[A-Za-z0-9_.-]+\.md)` — (?P<old_length>\d+) characters"
+        r".*?"
+        r"`(?P<new>[A-Za-z0-9_.-]+\.md)`, (?P<new_length>\d+) characters",
+        re.DOTALL,
+    )
+
+    def test_the_rule_is_the_slug_plus_the_artifact_id(self) -> None:
+        self.assert_states(
+            "named `{subject-slug}-{artifact_id}.md`",
+            "no longer states the guide naming rule",
+        )
+        self.assert_silent_on(
+            "`{report-name-without-extension}-impl-guide-{artifact_id}.md`",
+            "still names the guide out of its source's filename",
+        )
+
+    def test_the_worked_chained_example_reproduces_from_the_document(self) -> None:
+        match = self.CHAINED_EXAMPLE.search(self.text)
+        self.assertIsNotNone(match, f"{SKILL_PATH}: the chained worked example is gone")
+
+        old, new = match.group("old"), match.group("new")
+
+        self.assertEqual(
+            len(old),
+            int(match.group("old_length")),
+            "the document misstates the length of the name it is arguing against",
+        )
+        self.assertEqual(
+            len(new),
+            int(match.group("new_length")),
+            "the document misstates the length its own rule produces",
+        )
+
+    def test_the_new_rule_does_not_compose_on_the_chained_case(self) -> None:
+        match = self.CHAINED_EXAMPLE.search(self.text)
+        assert match is not None  # asserted by the test above
+        old, new = match.group("old"), match.group("new")
+
+        # The composition symptom, stated as a property rather than a length:
+        # the old name repeats the skill's own name once per generation.
+        self.assertEqual(2, old.count("impl-guide"))
+        self.assertEqual(0, new.count("impl-guide"))
+
+        # The artifact ID is the authority and survives; the source's filename
+        # does not appear at all.
+        self.assertIn("artifact_v3_verify_plan_20260727_r2", new)
+        self.assertNotIn("code-review-report-v3", new)
+
+        # The card's stated target.  Checked last, because it is a consequence
+        # of the property above rather than the rule itself.
+        self.assertLess(len(new), 60, "the chained case is still over the DoD target")
+
+    def test_the_slug_bound_is_argued_rather_than_asserted(self) -> None:
+        self.assert_states(
+            "Three words is the bound because the slug's only job is to make "
+            "two guides in one directory tellable apart at a glance.",
+            "states a bound on the slug without the reason for it",
+        )
+
+    def test_existing_guides_are_not_renamed(self) -> None:
+        self.assert_states(
+            "**Guides already on disk keep the names they have.**",
+            "no longer protects already-registered guides from a rename",
+        )
+        self.assert_states(
+            "renaming a registered artifact would break the `document_ref` "
+            "binding it",
+            "no longer says why a registered guide cannot be renamed",
+        )
+
+
+class GuideDigestSourceTests(SkillTextAssertions):
+    """IMPL-5 — a guide cannot contain the digest of its own bytes.
+
+    Two sites asked it to.  Both are fixed inline; the value exists only in the
+    `artifact_registered` event, which is now printed.
+    """
+
+    def test_the_skill_prints_the_digest_after_registering(self) -> None:
+        self.assert_states(
+            "**Print the guide's content digest**, taken from the "
+            "`artifact_registered` event step 5 appended",
+            "no longer prints the digest the next skill cannot proceed without",
+        )
+
+    def test_next_step_sources_the_digest_from_the_event(self) -> None:
+        self.assert_states(
+            "its content digest **as printed in step 7.7 — read from the "
+            "`artifact_registered` event, never from the guide, which cannot "
+            "contain the digest of its own bytes**",
+            "NEXT STEP asks for the digest without saying where it comes from",
+        )
+
+    def test_the_retrieval_header_no_longer_claims_a_self_digest(self) -> None:
+        header = fenced_block_after(self.raw, "## GUIDE RETRIEVAL HEADER")
+
+        self.assertIn("**Planning run / guide artifact:** `{run_id}` / `{artifact_id}`", header)
+        self.assertNotIn(
+            "content `{sha256}`",
+            header,
+            "the retrieval header asks the guide to carry its own content "
+            "digest again — no value written there could be correct",
+        )
+
+    def test_the_absence_is_explained_rather_than_silent(self) -> None:
+        # A field that merely disappears gets restored by the next author.
+        self.assert_states(
+            "**The guide's own content digest is deliberately absent from this "
+            "block.**",
+            "drops the self-digest without recording why it cannot be there",
+        )
+
+
+class ProcessFindingCollectionTests(SkillTextAssertions):
+    """IMPL-7 — collect what the run learned *before* the bytes are frozen.
+
+    Ordering is the whole card.  The guide is immutable the moment it is bound,
+    so a step that collects process findings after finalization collects them
+    into nothing.
+    """
+
+    COLLECT_STEP = "### Step 6: Collect what this planning run itself observed"
+    SAVE_STEP = "### Step 7: Save and display"
+
+    def test_the_step_exists_before_finalization(self) -> None:
+        self.assertIn(self.COLLECT_STEP, self.raw)
+        self.assertIn(self.SAVE_STEP, self.raw)
+        self.assertLess(
+            self.raw.index(self.COLLECT_STEP),
+            self.raw.index(self.SAVE_STEP),
+            "process findings are collected after the bytes are finalized, "
+            "which is the same as not collecting them",
+        )
+        self.assert_states(
+            "Do this **before** finalization, not after.",
+            "no longer states when the collection happens",
+        )
+
+    def test_the_step_names_what_to_capture(self) -> None:
+        for item in (
+            "**Workarounds** — anything this run had to route around to finish.",
+            "**Invented conventions** — every value, key, name, or format this "
+            "run chose because no skill and no contract stated one.",
+            "**Rules discovered from code** — behaviour learned by reading "
+            "`lineage/` or by running a command, which no document states.",
+            "**Refusals this run had to reason about** — every `BLOCKED`, "
+            "`stale`, `ambiguous`, `unavailable`, or validation error",
+        ):
+            with self.subTest(item=item[:32]):
+                self.assert_states(item, "the collection step lost a category")
+
+    def test_the_step_points_at_the_observation_route(self) -> None:
+        self.assert_states(
+            "see `## WHERE THIS RUN'S OWN OBSERVATIONS GO` below for the one "
+            "they do have",
+            "collects process findings without saying where they go — which "
+            "is where the previous run's findings were lost",
+        )
+
+
+class StepNumberingTests(SkillTextAssertions):
+    """Inserting a step renumbers every reference to the ones after it.
+
+    Cheap guard for a whole class of error: a cross-reference left pointing at
+    a step number that no longer exists reads as correct and silently sends the
+    operator to the wrong procedure.
+    """
+
+    def test_every_referenced_step_number_exists(self) -> None:
+        headings = {int(n) for n in re.findall(r"^### Step (\d+):", self.raw, re.MULTILINE)}
+        referenced = {int(n) for n in re.findall(r"\*\*Step (\d+)\*\*", self.raw)}
+
+        self.assertTrue(headings, f"{SKILL_PATH}: the procedure has no numbered steps")
+        self.assertLessEqual(
+            referenced,
+            headings,
+            "a bolded step reference points at a step that does not exist",
+        )
+
+    def test_the_step_numbers_are_contiguous_from_one(self) -> None:
+        headings = [int(n) for n in re.findall(r"^### Step (\d+):", self.raw, re.MULTILINE)]
+
+        self.assertEqual(
+            list(range(1, len(headings) + 1)),
+            headings,
+            "the procedure's step numbers skip or repeat",
+        )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
