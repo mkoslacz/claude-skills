@@ -49,6 +49,7 @@ GRAPH_TOUCHING_SKILLS = (
     "conversion-review",
     "redo-code-review",
     "merge-reviews",
+    "session-wrap-up",
 )
 
 # Every row of the routing table: the state a skill may detect, and the single
@@ -60,10 +61,13 @@ ROUTING_TABLE_ROWS = (
         "Proceed. Its ingest initializes the graph atomically.",
     ),
     (
-        "No graph or no matching case, and a **finalized report exists** for this scope",
-        "Ingest that report (`### Partial start from what the invocation has`). "
+        "No graph or no matching case, and a **finalized report exists** for this "
+        "scope \u2014 review, verification, implementation, delta, or a session note",
+        "Ingest that report (`### Partial start from what the invocation has`, "
+        "`### Partial-bootstrap ingress`). "
         "It is the same atomic ingest a review performs, so it also initializes "
-        "the graph. Then continue the original request.",
+        "the graph, marking the root when the source is narrower than a review. "
+        "Then continue the original request.",
     ),
     (
         "No graph or no matching case, and **no report exists**",
@@ -125,6 +129,7 @@ CARVE_OUT_BY_SKILL = {
     "product-review": REVIEW_INGRESS_CARVE_OUT,
     "ux-review": RUNNING_APP_CARVE_OUT,
     "conversion-review": RUNNING_APP_CARVE_OUT,
+    "session-wrap-up": PIPELINE_CARVE_OUT,
 }
 
 # Sentences that belong to the reference and nowhere else.  A skill that
@@ -227,11 +232,11 @@ class RoutingPreflightContractTests(ContractTextAssertions):
             "admission no longer prefers an existing report to a new review",
         )
 
-    def test_who_runs_this_names_exactly_the_nine_graph_touching_skills(self) -> None:
+    def test_who_runs_this_names_exactly_the_ten_graph_touching_skills(self) -> None:
         self.assert_states(
             CONTRACT_PATH,
             self.text,
-            "Nine skills touch the graph, and each invokes this procedure by name",
+            "Ten skills touch the graph, and each invokes this procedure by name",
             "the reference no longer states how many skills run this procedure",
         )
         section = normalized(self.raw.split("### Who runs this", 1)[1].split("\n## ", 1)[0])

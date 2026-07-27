@@ -77,10 +77,10 @@ any `/start-impl` on it is a graphless root run too.
    report/guide is discovery or bootstrap material only: it is not authority
    for this continuation and this skill must not initialize a ledger or invent
    events from it. A new root is always a finalized, snapshot-verified artifact
-   admitted through `ingest-review` — a root review, or a verification report
-   under `### Verification-report ingress (impl-verify)` in
-   `references/lineage-v4.md`, which fixes that report type's producer scheme.
-   Import a historical root only as
+   admitted through `ingest-review`: a root review, or one of the narrower
+   sources under `### Partial-bootstrap ingress` in `references/lineage-v4.md`,
+   which fixes each type's producer scheme and marks the root so every later
+   invocation carries the warning. Import a historical root only as
    `history_incomplete: true`; do not mass-migrate reports.
    A ledger left in the incompatible pre-hardening V4 event-format version is
    not this historical-case bridge: preserve it unchanged and use only the

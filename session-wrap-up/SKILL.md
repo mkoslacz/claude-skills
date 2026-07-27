@@ -309,6 +309,34 @@ LLMs tend to write filler that feels productive but wastes space and misleads. A
 
 The test: if you remove a line and a new session would work exactly the same, that line is filler. Remove it.
 
+## Phase 5: Lineage — admit what this session finalized
+
+Runs last, on the final tree, and only where the project uses review lineage.
+Read `references/lineage-v4.md` and run its **routing preflight**
+(`## Routing preflight`). This skill **admits and records; it never plans,
+implements, closes a case, or opens an attempt.**
+
+1. **A graph exists.** This session almost certainly committed something, so the
+   graph's head is behind the tree. One stale result has a route instead of a
+   stop: `STALE_CODE_HEAD` on a ref-set field, with exactly one graph head,
+   means the code moved outside the pipeline. Record it via
+   `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then
+   re-run the preflight. Every other stale stays BLOCKED — report it and stop.
+   Wrap-up time is the worst possible time to repair a ledger.
+2. **No graph, and this session finalized a report.** Admit it through
+   `### Partial-bootstrap ingress`, using the `source_kind` its row in that
+   table names. Do not commission a review in order to end a session.
+3. **No graph and no report.** Admit the session note as `session_note`. It
+   opens no case — it registers the project, repository and the exact tree this
+   session left, so the next skill starts from a base instead of from nothing.
+4. **Say what the graph now warns.** A partial bootstrap makes every later
+   invocation return `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:<source_kind>`.
+   State it in one line, with the recommendation to run a full review and what
+   the partial source could not have seen.
+
+Skip the phase where there is no `.review-lineage/v4/` **and** nothing worth
+admitting — and say so in one line rather than silently.
+
 ## Edge Cases
 
 - **Nothing to commit**: Still update CLAUDE.md — exploration sessions produce learnings.

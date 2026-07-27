@@ -238,7 +238,7 @@ an expensive one and will simply be routed around.
 | Detected state | Correct action |
 |---|---|
 | No graph (`GENESIS`), the invoked skill **is** a root review | Proceed. Its ingest initializes the graph atomically. |
-| No graph or no matching case, and a **finalized report exists** for this scope | Ingest that report (`### Partial start from what the invocation has`). It is the same atomic ingest a review performs, so it also initializes the graph. Then continue the original request. |
+| No graph or no matching case, and a **finalized report exists** for this scope — review, verification, implementation, delta, or a session note | Ingest that report (`### Partial start from what the invocation has`, `### Partial-bootstrap ingress`). It is the same atomic ingest a review performs, so it also initializes the graph, marking the root when the source is narrower than a review. Then continue the original request. |
 | No graph or no matching case, and **no report exists** | Run a review **scoped to what this invocation touches**, not a full audit, and let its ingest be the root. Then continue. |
 | Graph and cases exist | Continue into the flow's own preflight. |
 | Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` on a ref-set field and the graph has exactly one head | The code moved outside the pipeline. Record that movement (`### Out-of-pipeline code movement`), then continue on the new frontier. |
@@ -267,10 +267,12 @@ stop at the first step that exists on disk.
 
 | Invoked with | What it already has | Partial start |
 |---|---|---|
-| `impl-guide <report>` | the report | Snapshot, ingest that report, plan on the cases it opens. |
+| `impl-guide <report>` | the report — a review, verification, implementation or delta report | Snapshot, ingest it, plan on the cases it opens. |
 | `start-impl <guide>` | a guide, whose metadata names its source report | Resolve that report. If it exists: snapshot, ingest it, register the guide, then open the attempt. |
 | `impl-verify <guide>` | a guide, and the current tree | Same walk as `start-impl`. Verification still needs an attempt — if none exists, say so rather than inventing one. |
-| any of the three, no report anywhere | only a guide | Run a review **scoped to the area that guide touches**. Its ingest is the root. |
+| a review or `redo-code-review` | the tree, and for a redo its prior report | A review is its own root. A redo with no graph ingests the prior review report; failing that, its own delta report. |
+| `session-wrap-up` | whatever this session finalized | Ingest the newest finalized report it produced. With none, admit the session note as `session_note`: it opens no case, and registers the identity and exact tree so the next skill has a base. |
+| any of them, nothing admissible anywhere | only a guide, or nothing | Run a review **scoped to the area that guide touches**. Its ingest is the root. |
 
 Four rules keep this from becoming a hole in the contract:
 
@@ -290,14 +292,16 @@ Four rules keep this from becoming a hole in the contract:
    it would reconstruct lineage from an artifact nobody observed against code
    (`### Bootstrap, snapshots, and finalized bytes`).
 
-A **verification report is a report** for the first row's purposes. Admit it
-through `### Verification-report ingress (impl-verify)`, which fixes its producer
-scheme so rule 2 is satisfied rather than improvised. This is the cheap admission
-the table means: a repository whose only code-observing artifact is a verify
-report has a base already, and commissioning an audit to re-derive findings that
-were measured by execution is the expensive route this preflight exists to
-prevent. Its narrower coverage is a scope statement, not a defect — see the cost
-paragraph in that section.
+**"Report" here is not restricted to a review.** A verification report, an
+implementation report, a delta review, or a session note is admissible through
+`### Partial-bootstrap ingress`, which fixes each one's producer scheme so rule 2
+is satisfied rather than improvised, and marks the root so every later
+invocation carries the recommendation to run a full review. That is the cheap
+admission this table means: a repository whose only code-observing artifact is a
+verify report already has a base, and commissioning an audit to re-derive
+findings that were measured by execution is exactly the expensive route this
+preflight exists to prevent. Walk the last row — a new review — only when
+**nothing** admissible exists.
 
 The scoped review in the last row is a real review with a narrowed area list,
 not a lighter kind of evidence. Narrow the *scope*; never narrow the snapshot,
@@ -465,14 +469,20 @@ base is the normal answer rather than a declined route.
 
 ### Who runs this
 
-Nine skills touch the graph, and each invokes this procedure by name rather
+Ten skills touch the graph, and each invokes this procedure by name rather
 than restating it: `impl-guide`, `start-impl`, `impl-verify`,
 `extended-code-review`, `product-review`, `ux-review`, `conversion-review`,
-`redo-code-review`, and `merge-reviews`.
+`redo-code-review`, `merge-reviews`, and `session-wrap-up`.
+
+`session-wrap-up` is the narrowest of them and is here for one reason: it is
+often the last skill to run in a repository that never got a base, and a session
+whose durable output is a finalized report should not end by leaving that report
+un-admitted. It admits, it never plans, and it opens a case only when the
+document it admits has a findings table (`### Partial-bootstrap ingress`).
 
 Outside it by design: `latest-changes-review` writes no artifact and is not a
 node; `legal-review` and `vault-review` emit no graph events today;
-`kickstart`, `learn-project`, `session-wrap-up`, and `brain-memory` are neither
+`kickstart`, `learn-project`, and `brain-memory` are neither
 review nor pipeline nodes — `brain-memory` handles only the vault pointer
 receipt (`## V3 vault receipt boundary (brain-memory session contract)`).
 
@@ -559,52 +569,90 @@ outcomes; ambiguity never silently deduplicates. A report with no trustworthy
 snapshot or verified external build identity remains useful to a human but is
 `SOURCE_UNAVAILABLE`, appends nothing, and cannot plan implementation.
 
-### Verification-report ingress (`impl-verify`)
+### Partial-bootstrap ingress
 
-A verification report is the one non-review artifact that records observations
-against code: `impl-verify` runs the tree, so its findings are observed rather
-than read. Where the graph already holds the attempt it verifies, they belong
-to `verification_recorded` and resolve existing cases. Where there is no attempt
-— work done outside the pipeline, or a graphless repository being admitted —
-that route is closed, and the strongest evidence in the repository would
-otherwise be unusable as a base. **That gap is what this ingress fills, and it
-fills only that gap.**
+Every graph-touching skill can start the graph from the material it already
+holds, not only a review. Without this, the most common real state — a
+repository whose only code-observing artifact is a verification or
+implementation report — had no cheap admission, and the contract's own warning
+came true: a skill that answers a missing base with "run a full review first"
+gets routed around.
 
-The report is admitted through the same atomic `ingest-review` receipt as a root
-review, with the producer scheme fixed here so it is never improvised at
-admission time:
+A partial bootstrap is an ordinary root in every mechanical respect: the same
+atomic `ingest-review` receipt, the same verified snapshot, the same finalized
+bytes, the same case operations. What separates it is a **marker on the root**
+and the warning that marker produces (below).
 
-- **Producer:** `impl-verify`.
+| Source kind | Produced by | Opens cases from | Producer |
+|---|---|---|---|
+| `verification_report` | `impl-verify` | its findings table | `impl-verify` |
+| `implementation_report` | `start-impl` | its known-limitations / deferred table | `start-impl` |
+| `delta_review` | `redo-code-review` | its delta findings table | that review's own producer |
+| `session_note` | `session-wrap-up` | nothing — it has no findings table | `session-wrap-up` |
+
+A review report — including a scoped one — is **not** in this table. Narrowing a
+review's area list is a scope statement, not a lesser kind of evidence, so it
+produces an ordinary full root with no marker and no warning. A guide is not in
+it either, for the reason `### Partial start from what the invocation has` gives:
+a plan states intent nobody observed against code. `ROOT_BOOTSTRAP_SOURCE_KINDS`
+in `lineage/model.py` is the closed enumeration; an unlisted kind is
+`UNKNOWN_ROOT_BOOTSTRAP_SOURCE_KIND` and appends nothing.
+
+**Producer keys and fingerprints.** Fixed here so they are never improvised at
+admission time — two ingests of the same artifact must open the same case:
+
 - **Producer key:** `<artifact_id>:finding-<n>`, where `n` is the row number in
-  the report's findings table. A row number is stable only inside one immutable
-  artifact, so the key is scoped by that artifact's ID — never by file name,
-  date, or guide revision.
+  that document's findings table. A row number is stable only inside one
+  immutable artifact, so the key is scoped by that artifact's ID — never by file
+  name, date, or guide revision.
 - **Normalized finding** passed to `review_case_fingerprint`: the object
   `{"type", "severity", "location", "problem"}` read from that row, each value
   trimmed and lowercased. The row number, the recommendation wording, and every
   measured number stay out of it. A case must survive a re-measurement that
   changes the number without changing the defect.
-- **Admissible rows: the findings table only.** The dashboard, completion score,
-  per-card verdicts, and recommendation prose are not observations. A card
+- **Admissible rows: the findings table only.** A dashboard, completion score,
+  per-card verdict, or recommendation paragraph is not an observation. A card
   verdict is a statement about a plan, and minting a case from one would
-  reconstruct lineage from an artifact nobody observed against code — the same
-  reason a guide is never case authority.
-- **Boundary:** this ingress **opens** cases and closes none. It is not
-  `verification_recorded`; that event needs an attempt, has its own dedicated
-  writer, and remains the only route to `verified_resolved`. Every case admitted
-  here starts `open`, including one whose defect the same report describes as
-  already fixed in the working tree — the fix has no attempt, so the graph has
-  no record of receiving it.
+  reconstruct lineage from an artifact nobody observed against code.
+- **A source with no findings table opens no case.** That is legal and useful —
+  it registers the project, repository, run, artifact and the exact tree
+  examined — but it grants no planning authority, so `impl-guide` still has
+  nothing to plan on until a real observation arrives.
 
-Two documents are explicitly outside this ingress: a detached historical
-assessment (`#### Detached historical implementation assessment`), whose entire
-point is that it has no authority, and any verification report with no findings
-table — an ingress with no observation appends nothing.
+**The marker and its warning.** The ingress request carries
+`bootstrap: {"source_kind": …, "reason": …}`. Both fields are required: the
+warning is read by a person deciding whether to commission the review it
+recommends, and "partial" alone does not tell them what was missing.
 
-State the cost where it is paid. A verify report observes what its guide's cards
-touched plus what the verifier noticed on the way, so long-standing debt nobody
-ever wrote into a findings table gets **no case** from it. That debt needs a
-review — a re-review on the now-existing graph, not a second root.
+- It may be declared **only at `GENESIS`** (`BOOTSTRAP_FLAG_REQUIRES_GENESIS`).
+  It describes how a graph started; a later re-review restating the root's
+  provenance would make the warning worthless.
+- It is never cleared. A full review performed later does not retroactively make
+  the root a full one; it adds its own observations on top.
+- `lint` and every `resolve` flow then return
+  `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:<source_kind>` as a **warning, not an
+  error**. Nothing is blocked: `complete` stays `complete`.
+- **Every skill surfaces it to the operator in one line**, together with the
+  recommendation to run a full review. It reaches them because all of them
+  already run the shared linter and resolver — no skill implements its own
+  check.
+
+**Boundary — what a partial bootstrap never does.** It opens cases and closes
+none. It is not `verification_recorded`; that event needs an attempt, has its
+own dedicated writer, and remains the only route to `verified_resolved`. Every
+case starts `open`, including one whose defect the same report describes as
+already fixed in the working tree — the fix has no attempt, so the graph has no
+record of receiving it.
+
+**State the cost where it is paid.** A partial source observes what its own run
+touched, so long-standing debt nobody ever wrote into a findings table gets
+**no case** from it. That debt needs a review — a re-review on the now-existing
+graph, not a second root. Say this in the same line as the warning rather than
+leaving the operator to discover the gap when a card has nowhere to attach.
+
+A detached historical assessment
+(`#### Detached historical implementation assessment`) is outside this ingress
+entirely: its whole point is that it has no authority.
 
 ### Explicit review merge ingress
 
@@ -838,6 +886,16 @@ For every flow, run:
 ```text
 resolve → append exact immutable event(s) with --expect <frontier> → lint → resolve postflight
 ```
+
+**Warnings are output, not noise.** A `complete` result carrying warnings is an
+authorization plus something the operator must be told, and the skill states it
+in one line rather than dropping it. In particular
+`ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:<source_kind>` — this graph started from
+narrower material than a review of the code, so recommend a full review and name
+what the partial source could not have seen (`### Partial-bootstrap ingress`).
+`HISTORY_INCOMPLETE:<case_ids>` and `GUIDE_CASES_REMAIN_OUTSTANDING:<case_ids>`
+get the same treatment. Suppressing a warning to present a clean result is the
+one thing this contract cannot detect and the operator cannot recover from.
 
 The request contains `project_id`, `project_key`, `expected_graph_heads`, exact
 case/guide/attempt/artifact IDs, artifact digests, run IDs, and the relevant

@@ -25,6 +25,11 @@ def lint(root: Path | str) -> dict[str, Any]:
         return {"status": "invalid", "errors": [str(exc)], "warnings": []}
 
     warnings: list[str] = []
+    if graph.root_bootstrap is not None:
+        # Not an error: the graph is internally consistent, it just started from
+        # narrower material than a review of the code.  Every skill runs this
+        # linter, so this is the one place the recommendation reaches all of them.
+        warnings.append("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + graph.root_bootstrap["source_kind"])
     legacy_cases = sorted(case_id for case_id, case in graph.cases.items() if case["history_incomplete"])
     if legacy_cases:
         warnings.append("HISTORY_INCOMPLETE:" + ",".join(legacy_cases))

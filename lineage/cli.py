@@ -306,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
                 findings=request.get("findings", []),
                 expected_graph_heads=request.get("expected_graph_heads"),
                 source_available=request.get("source_available", True),
+                bootstrap=request.get("bootstrap"),
             )
             emit(result)
             return EXIT_BY_STATUS[result["status"]]

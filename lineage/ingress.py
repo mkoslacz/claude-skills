@@ -36,6 +36,7 @@ from .model import (
     sha256,
     validate_digest,
     validate_ref_set,
+    validate_root_bootstrap,
 )
 from .snapshot import SnapshotError, file_digest, verify_snapshot
 
@@ -273,6 +274,7 @@ def ingest_review(
     findings: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
     source_available: bool = True,
+    bootstrap: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a legal source artifact or return a safe blocked explanation.
 
@@ -295,6 +297,9 @@ def ingest_review(
     try:
         normalized_findings = list(findings)
         normalized_expected_heads = list(normalize_heads(expected_graph_heads))
+        normalized_bootstrap = (
+            validate_root_bootstrap(bootstrap, "bootstrap") if bootstrap is not None else None
+        )
     except (TypeError, GraphError) as exc:
         return {"status": "invalid", "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"], "warnings": [], "appended": False}
     try:
@@ -323,6 +328,17 @@ def ingest_review(
     # event that landed in between be silently accepted.
     admission_heads = tuple(normalized_expected_heads)
     bootstrapping = admission_heads == (GENESIS,)
+    if normalized_bootstrap is not None and not bootstrapping:
+        # The marker describes how a graph *started*.  Accepting it on a later
+        # ingest would let any re-review restate the root's provenance, and the
+        # warning it raises is only trustworthy while nobody can add it after
+        # the fact.
+        return {
+            "status": "invalid",
+            "reasons": ["BOOTSTRAP_FLAG_REQUIRES_GENESIS"],
+            "warnings": [],
+            "appended": False,
+        }
     try:
         if bootstrapping:
             # Validate the whole admission against the graph the bootstrap
@@ -375,6 +391,8 @@ def ingest_review(
                 "case_operations": operations,
             },
         }
+        if normalized_bootstrap is not None:
+            event["payload"]["bootstrap_provenance"] = normalized_bootstrap
         if bootstrapping:
             # Dry-run the receipt on top of the prospective bootstrap so a
             # rejection can never coexist with events on disk.

@@ -57,6 +57,17 @@ EVIDENCE_STATES = frozenset({"unverified", "verified", "failed", "flaky", "envir
 ATTEMPT_WORK_STATES = frozenset({"planned", "in_progress", "implemented", "blocked", "abandoned"})
 VERIFY_OUTCOMES = frozenset({"passed", "partial", "failed", "flaky", "environmental", "inconclusive"})
 
+# A root admitted from something narrower than a review of the code.  The set is
+# closed on purpose: each member is an artifact type that records observations a
+# pipeline skill already holds, so a skill can start the graph from what it has
+# instead of commissioning an audit.  A plan is deliberately absent — a guide
+# states intent nobody observed against code.  A review is absent too, including
+# a scoped one: narrowing a review's area list is a scope statement, not a lesser
+# kind of evidence, so it produces an ordinary full root and no warning.
+ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
+    {"verification_report", "implementation_report", "delta_review", "session_note"}
+)
+
 
 class LedgerError(RuntimeError):
     """The ledger cannot be trusted or read."""
@@ -260,6 +271,26 @@ def validate_digest(value: Any, label: str) -> str:
     return require_immutable_ref(value, label, kind="content")
 
 
+def validate_root_bootstrap(value: Any, label: str) -> dict[str, str]:
+    """Validate the marker that says this root came from partial material.
+
+    Two fields and no more.  ``source_kind`` is closed so a consumer can branch
+    on it, and ``reason`` is required because the warning this produces is read
+    by a person deciding whether to commission the full review it recommends —
+    "partial" alone does not tell them what was missing.
+    """
+
+    if not isinstance(value, dict):
+        raise _error(f"INVALID_ROOT_BOOTSTRAP:{label}")
+    if set(value) != {"source_kind", "reason"}:
+        raise _error(f"INVALID_ROOT_BOOTSTRAP:{label}")
+    source_kind = require_string(value.get("source_kind"), f"{label}.source_kind")
+    if source_kind not in ROOT_BOOTSTRAP_SOURCE_KINDS:
+        raise _error(f"UNKNOWN_ROOT_BOOTSTRAP_SOURCE_KIND:{source_kind}")
+    reason = require_string(value.get("reason"), f"{label}.reason")
+    return {"source_kind": source_kind, "reason": reason.strip()}
+
+
 def normalize_heads(value: Iterable[str] | str | None) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -317,6 +348,9 @@ class Graph:
     # asserted by one causal parent may be selected during reconciliation.
     state_conflict_options: dict[str, set[str]] = field(default_factory=dict)
     project_registered: bool = False
+    # Set by the one root ingest that declared it; never cleared, because a
+    # later full review does not retroactively make the root a full one.
+    root_bootstrap: dict[str, str] | None = None
 
     def _require_project(self, event: dict[str, Any]) -> None:
         project = event["project"]
@@ -656,6 +690,16 @@ class Graph:
         cannot leave a report looking like a legal planning source with only
         half of its evidence graph present.
         """
+
+        # Read before anything is applied: once this event's own artifact is in
+        # the graph, "is there already a review here" can no longer be asked.
+        bootstrap = payload.get("bootstrap_provenance")
+        if bootstrap is not None:
+            if self.root_bootstrap is not None or any(
+                artifact["artifact_type"] in {"review", "merged_review"} for artifact in self.artifacts.values()
+            ):
+                raise _error("BOOTSTRAP_PROVENANCE_ONLY_ON_ROOT_INGEST")
+            self.root_bootstrap = validate_root_bootstrap(bootstrap, "review_ingress.bootstrap_provenance")
 
         run_payload = payload.get("run")
         artifact_payload = payload.get("artifact")
@@ -1753,6 +1797,7 @@ def _clone_projection(source: Graph, *, events: dict[str, dict[str, Any]], order
         errors=list(source.errors),
         state_conflict_options=copy.deepcopy(source.state_conflict_options),
         project_registered=source.project_registered,
+        root_bootstrap=copy.deepcopy(source.root_bootstrap),
     )
 
 
@@ -1863,6 +1908,8 @@ def _merge_parent_projections(
     for parent in parents[1:]:
         if merged.project != parent.project or merged.project_registered != parent.project_registered:
             raise _error("PARALLEL_ENTITY_CONFLICT:project")
+        if merged.root_bootstrap != parent.root_bootstrap:
+            raise _error("PARALLEL_ENTITY_CONFLICT:root_bootstrap")
         _merge_repositories(merged, parent)
         _merge_unique_records(merged.runs, parent.runs, "run")
         _merge_unique_records(merged.artifacts, parent.artifacts, "artifact")

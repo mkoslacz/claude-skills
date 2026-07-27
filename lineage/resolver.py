@@ -600,6 +600,11 @@ def resolve_graph(graph: Graph, request: Any) -> dict[str, Any]:
         case_ids,
         allow_verified_resolved=(flow == "impl-verify" and request.get("verification_phase") == "recorded"),
     )
+    if graph.root_bootstrap is not None:
+        # Carried by every flow, blocking none: a partial root is a legal base,
+        # and the caller is told what it was so it can decide about the review
+        # the marker recommends.
+        warnings = ["ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + graph.root_bootstrap["source_kind"], *warnings]
     if case_status:
         return response(case_status, *reasons, warnings=warnings)
     if flow == "impl-guide":
