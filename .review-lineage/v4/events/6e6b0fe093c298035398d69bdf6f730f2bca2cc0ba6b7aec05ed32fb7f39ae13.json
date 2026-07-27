@@ -1,0 +1,105 @@
+{
+  "event_digest": "sha256:6e6b0fe093c298035398d69bdf6f730f2bca2cc0ba6b7aec05ed32fb7f39ae13",
+  "event_id": "evt_round23_integration",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_round23_integration_receipt"
+  ],
+  "parents": [
+    "evt_round23_integration_receipt"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_v3_wse_20260727",
+      "attempt_v3_wsf_20260727",
+      "attempt_v3_wsg_20260727"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_v3_wse_20260727",
+        "progress_evidence_digest": "sha256:4a8658775eea754383b6f216d18cdf05aba1c49f20c918fb6138d159575c3e17",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+            "head": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_v3_wsf_20260727",
+        "progress_evidence_digest": "sha256:4a8658775eea754383b6f216d18cdf05aba1c49f20c918fb6138d159575c3e17",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+            "head": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_v3_wsg_20260727",
+        "progress_evidence_digest": "sha256:4a8658775eea754383b6f216d18cdf05aba1c49f20c918fb6138d159575c3e17",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+            "head": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_0ffc4d4065ef030abdf3e65b",
+      "case_2190d1fac61ab01e3754eb7e",
+      "case_2646a34f54ab730a65e91c82",
+      "case_373ae0f84de280040b83386e",
+      "case_8649476f85e85e6bd722eb35",
+      "case_cbc040022b42b4ea238c4a39",
+      "case_dd63e4b49cd1fd1df53548cf",
+      "case_fc74fd0276d61a22b0baf5e2",
+      "case_fcbca89741168f5c346e6e68"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+        "head": "sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:12aade7a71be64b93d976eeb85950d5512c39a906e26a3c64611eccc113a3439"
+      }
+    ],
+    "integration_proof_artifact_id": "artifact_round23_integration_receipt_20260727",
+    "integration_proof_digest": "sha256:454011f175e4517f1549e253d26711f981b1f727b12e2aa043bdf821e8ba85a8",
+    "integration_proof_run_id": "run_round23_integration_20260727",
+    "operation": "cherry_pick",
+    "reason": "Rounds 2 and 3 of artifact_v3_plan_20260727. Round 2's two attempt commits cherry-picked without conflict; both agents had received worktrees based on the commit before Round 1 and fast-forwarded themselves before writing. Round 3 is a sequential orchestrator pass applying the reference and skill paragraphs Rounds 1-2 could only report under exclusive file ownership, and correcting one routing-contract assertion that IMPL-6's writer change made false. Version bumped 1.14.0 -> 1.15.0 on the operator's decision. Suite 143, lint complete, snapshot round trip complete. case_ids is the exact union of the three attempts' case scopes and records what was worked on, not what was fixed: evidence stays unverified and only /impl-verify may resolve a case.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+        "head": "sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:0178023d0e031ca98cec2a067054bc583efac5be06899ae4e4b89499cd1b2e58"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T08:55:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
