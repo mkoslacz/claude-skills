@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import inspect
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
-from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint, root_review_preflight
-from lineage.model import graph_heads
+from lineage import (
+    create_snapshot,
+    ingest_merged_review,
+    ingest_review,
+    load_graph,
+    merge_review_preflight,
+    review_case_fingerprint,
+    root_review_preflight,
+)
+from lineage import ingress as ingress_module
+from lineage.model import append_event, events_path, graph_heads, init_ledger
+
+
+def event_files(root: Path) -> list[Path]:
+    directory = events_path(root)
+    return sorted(directory.glob("*.json")) if directory.exists() else []
 
 
 class ReviewIngressTests(unittest.TestCase):
@@ -61,6 +77,26 @@ class ReviewIngressTests(unittest.TestCase):
             expected_graph_heads=expected_graph_heads,
         )
 
+    def competing_case_event(self, root: Path, *, event_id: str, fingerprint: str) -> None:
+        """Append one valid, unrelated event so the caller's frontier is stale."""
+
+        append_event(
+            root,
+            {
+                "event_id": event_id,
+                "event_type": "case_opened",
+                "project": {"project_id": self.project_id, "project_key": self.project_key},
+                "scope": [],
+                "payload": {
+                    "case_id": "case-" + event_id.replace("evt-", ""),
+                    "fingerprint": fingerprint,
+                    "title": "Concurrently recorded case",
+                    "history_incomplete": False,
+                },
+            },
+            graph_heads(root),
+        )
+
     def test_graphless_root_ingress_materializes_review_source_and_exact_match(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
@@ -80,6 +116,7 @@ class ReviewIngressTests(unittest.TestCase):
             artifact_id="artifact-code-root",
             document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/code-review.md",
             findings=[{"producer_key": "CR-1", "fingerprint": fingerprint, "title": "Input validation is absent"}],
+            expected_graph_heads="GENESIS",
         )
         self.assertEqual("complete", result["status"])
         self.assertTrue(result["appended"])
@@ -131,6 +168,7 @@ class ReviewIngressTests(unittest.TestCase):
             artifact_id="artifact-external-only",
             document_ref=f"repo:{self.repo_key}@sha256:{'0' * 64}:docs/audits/external.md",
             findings=[],
+            expected_graph_heads="GENESIS",
             source_available=False,
         )
         self.assertEqual("unavailable", unavailable["status"])
@@ -150,8 +188,6 @@ class ReviewIngressTests(unittest.TestCase):
         # data through the append-only model only to prove a later producer
         # refuses to guess between equally plausible cases.
         graph = load_graph(root)
-        from lineage.model import append_event, sha256
-
         append_event(
             root,
             {
@@ -219,10 +255,504 @@ class ReviewIngressTests(unittest.TestCase):
             artifact_id="artifact-invalid-findings",
             document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/invalid-findings.md",
             findings=None,  # type: ignore[arg-type]
+            expected_graph_heads="GENESIS",
         )
         self.assertEqual("invalid", result["status"])
         self.assertFalse(result["appended"])
         self.assertEqual(("GENESIS",), graph_heads(root))
+
+    # ---- IMPL-1: the preflight-validated frontier authorizes the append ----
+
+    def test_event_appended_between_preflight_and_ingest_is_stale(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "first.md"
+        report.write_text("# First\n", encoding="utf-8")
+        self.assertEqual(
+            "complete",
+            self.request(
+                manifest,
+                report,
+                run="run-first",
+                artifact="artifact-first",
+                findings=[
+                    {
+                        "producer_key": "CR-1",
+                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 1}),
+                        "title": "First finding",
+                    }
+                ],
+            )["status"],
+        )
+        asserted_heads = graph_heads(root)
+
+        original = ingress_module.root_review_preflight
+
+        def racing_preflight(preflight_root: Any, request: dict[str, Any]) -> dict[str, Any]:
+            outcome = original(preflight_root, request)
+            self.competing_case_event(
+                root,
+                event_id="evt-race-root",
+                fingerprint=review_case_fingerprint("other-producer", {"n": 99}),
+            )
+            return outcome
+
+        second = artifacts / "second.md"
+        second.write_text("# Second\n", encoding="utf-8")
+        ingress_module.root_review_preflight = racing_preflight
+        self.addCleanup(setattr, ingress_module, "root_review_preflight", original)
+        try:
+            raced = self.request(
+                manifest,
+                second,
+                run="run-second",
+                artifact="artifact-second",
+                findings=[
+                    {
+                        "producer_key": "CR-2",
+                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 2}),
+                        "title": "Second finding",
+                    }
+                ],
+                expected_graph_heads=asserted_heads,
+            )
+        finally:
+            ingress_module.root_review_preflight = original
+
+        self.assertEqual("stale", raced["status"])
+        self.assertFalse(raced["appended"])
+        self.assertNotIn("artifact-second", load_graph(root).artifacts)
+
+    def test_graph_initialized_between_preflight_and_genesis_ingest_is_stale(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        original = ingress_module.root_review_preflight
+
+        def racing_preflight(preflight_root: Any, request: dict[str, Any]) -> dict[str, Any]:
+            outcome = original(preflight_root, request)
+            init_ledger(
+                root,
+                project_id=self.project_id,
+                project_key=self.project_key,
+                repo_id=self.repo_id,
+                repo_key=self.repo_key,
+                initial_ref_set=manifest["ref_set"],
+            )
+            self.competing_case_event(
+                root,
+                event_id="evt-race-genesis",
+                fingerprint=review_case_fingerprint("other-producer", {"n": 7}),
+            )
+            return outcome
+
+        report = artifacts / "genesis-race.md"
+        report.write_text("# Genesis race\n", encoding="utf-8")
+        ingress_module.root_review_preflight = racing_preflight
+        try:
+            raced = self.request(
+                manifest,
+                report,
+                run="run-genesis-race",
+                artifact="artifact-genesis-race",
+                findings=[
+                    {
+                        "producer_key": "CR-1",
+                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 3}),
+                        "title": "Race finding",
+                    }
+                ],
+            )
+        finally:
+            ingress_module.root_review_preflight = original
+
+        self.assertEqual("stale", raced["status"])
+        self.assertFalse(raced["appended"])
+        self.assertNotIn("artifact-genesis-race", load_graph(root).artifacts)
+
+    # ---- IMPL-2: nothing is written until every case operation validates ----
+
+    def test_every_malformed_finding_class_leaves_genesis_untouched(self) -> None:
+        duplicate = review_case_fingerprint("extended-code-review", {"n": 1})
+        malformed_findings: dict[str, Any] = {
+            "not-a-list": None,
+            "not-a-mapping": ["CR-1"],
+            "missing-producer-key": [{"fingerprint": duplicate, "title": "No key"}],
+            "duplicate-producer-key": [
+                {"producer_key": "CR-1", "fingerprint": duplicate, "title": "One"},
+                {"producer_key": "CR-1", "fingerprint": duplicate, "title": "Two"},
+            ],
+            "unknown-related-case": [
+                {
+                    "producer_key": "CR-1",
+                    "fingerprint": duplicate,
+                    "title": "Relates to nothing",
+                    "related_case_ids": ["case-does-not-exist"],
+                }
+            ],
+        }
+        for label, findings in malformed_findings.items():
+            with self.subTest(malformed=label):
+                temporary, root, artifacts = self.workspace()
+                self.addCleanup(temporary.cleanup)
+                manifest = self.manifest(root)
+                report = artifacts / f"{label}.md"
+                report.write_text(f"# {label}\n", encoding="utf-8")
+                result = self.request(
+                    manifest,
+                    report,
+                    run="run-malformed",
+                    artifact="artifact-malformed",
+                    findings=findings,
+                )
+                self.assertEqual("invalid", result["status"], result)
+                self.assertFalse(result["appended"])
+                self.assertEqual(("GENESIS",), graph_heads(root))
+                self.assertEqual([], event_files(root))
+
+    def test_empty_finding_list_is_a_legal_clean_review(self) -> None:
+        # Decision: a review that found nothing is admissible.  It registers
+        # the run, the artifact and the exact ref set that was examined, which
+        # is the evidence a later delta review needs to say "this head was
+        # reviewed and was clean".  It opens no case and records no
+        # observation, so it grants no planning authority.
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "clean-review.md"
+        report.write_text("# Clean review\n\nNo findings.\n", encoding="utf-8")
+        result = self.request(
+            manifest,
+            report,
+            run="run-clean",
+            artifact="artifact-clean",
+            findings=[],
+        )
+        self.assertEqual("complete", result["status"], result)
+        self.assertTrue(result["appended"])
+        self.assertEqual([], result["case_mapping"])
+        graph = load_graph(root)
+        self.assertEqual({}, graph.cases)
+        self.assertEqual({}, graph.observations)
+        self.assertIn("artifact-clean", graph.artifacts)
+
+    def test_malformed_findings_on_an_existing_graph_stay_structured(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        first = artifacts / "existing.md"
+        first.write_text("# Existing\n", encoding="utf-8")
+        self.assertEqual(
+            "complete",
+            self.request(
+                manifest,
+                first,
+                run="run-existing",
+                artifact="artifact-existing",
+                findings=[
+                    {
+                        "producer_key": "CR-1",
+                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 1}),
+                        "title": "Existing finding",
+                    }
+                ],
+            )["status"],
+        )
+        before_heads = graph_heads(root)
+        before_files = event_files(root)
+        second = artifacts / "broken.md"
+        second.write_text("# Broken\n", encoding="utf-8")
+        result = self.request(
+            manifest,
+            second,
+            run="run-broken",
+            artifact="artifact-broken",
+            findings=[{"fingerprint": review_case_fingerprint("x", {"n": 2}), "title": "No producer key"}],
+            expected_graph_heads=before_heads,
+        )
+        self.assertEqual("invalid", result["status"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(["MISSING_REF:review.finding.producer_key"], result["reasons"])
+        self.assertEqual(before_heads, graph_heads(root))
+        self.assertEqual(before_files, event_files(root))
+
+    # ---- IMPL-3: the frontier is stated by the caller, never invented ----
+
+    def test_ingest_entry_points_declare_no_default_frontier(self) -> None:
+        for entry_point in (ingest_review, ingest_merged_review):
+            with self.subTest(entry_point=entry_point.__name__):
+                parameter = inspect.signature(entry_point).parameters["expected_graph_heads"]
+                self.assertIs(inspect.Parameter.empty, parameter.default)
+
+    def test_omitted_frontier_returns_missing_ref_and_writes_nothing(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "no-frontier.md"
+        report.write_text("# No frontier\n", encoding="utf-8")
+        result = self.request(
+            manifest,
+            report,
+            run="run-no-frontier",
+            artifact="artifact-no-frontier",
+            findings=[],
+            expected_graph_heads=None,
+        )
+        self.assertEqual("unavailable", result["status"])
+        self.assertEqual(["MISSING_REF:expected_graph_heads"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(("GENESIS",), graph_heads(root))
+        self.assertEqual([], event_files(root))
+
+    # ---- IMPL-4: the locator names an admitted revision ----
+
+    def test_document_locator_must_name_the_admitted_repository_and_revision(self) -> None:
+        temporary, root, _ = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        base_request = {
+            "flow": "root-review",
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "repo_id": self.repo_id,
+            "repo_key": self.repo_key,
+            "source_ref_set": manifest["ref_set"],
+            "review_run_id": "run-locator",
+            "artifact_id": "artifact-locator",
+            "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/locator.md",
+            "expected_graph_heads": ["GENESIS"],
+        }
+        self.assertEqual("complete", root_review_preflight(root, base_request)["status"])
+
+        rejected = {
+            "DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref": (
+                f"repo:{self.repo_key}@sha256:{'0' * 64}:docs/audits/locator.md"
+            ),
+            "DOCUMENT_REF_REPOSITORY_NOT_ADMITTED:document_ref": (
+                f"repo:github.com/example/other-repository@{manifest['snapshot_digest']}:docs/audits/locator.md"
+            ),
+            "HOST_PATH_FORBIDDEN:document_ref": (
+                f"repo:/absolute/example@{manifest['snapshot_digest']}:docs/audits/locator.md"
+            ),
+        }
+        for reason, document_ref in rejected.items():
+            with self.subTest(document_ref=document_ref):
+                outcome = root_review_preflight(root, {**base_request, "document_ref": document_ref})
+                self.assertEqual("invalid", outcome["status"])
+                self.assertEqual([reason], outcome["reasons"])
+                self.assertEqual([], event_files(root))
+
+    def test_unadmitted_locator_revision_blocks_the_ingest(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "wrong-revision.md"
+        report.write_text("# Wrong revision\n", encoding="utf-8")
+        result = ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=report,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id="run-wrong-revision",
+            artifact_id="artifact-wrong-revision",
+            document_ref=f"repo:{self.repo_key}@sha256:{'1' * 64}:docs/audits/wrong-revision.md",
+            findings=[],
+            expected_graph_heads="GENESIS",
+        )
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual([], event_files(root))
+
+
+class MergeIngressAdmissionTests(unittest.TestCase):
+    """Merge-path admission: verified source bytes, locator and CAS frontier."""
+
+    project_id = "project-merge-admission"
+    project_key = "example/merge-admission"
+    repo_id = "repo-merge-admission"
+    repo_key = "github.com/example/merge-admission"
+    component = "toolkit"
+
+    def fixture(self) -> tuple[Path, Path, dict[str, Any], dict[str, Path], dict[str, Any]]:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-merge-admission-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "repository"
+        root.mkdir()
+        (root / "src").mkdir()
+        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        artifacts = base / "artifacts"
+        artifacts.mkdir()
+        manifest = create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+
+        source_files: dict[str, Path] = {}
+        source_artifacts: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
+        for index, name in enumerate(("code", "product"), start=1):
+            report = artifacts / f"{name}.md"
+            report.write_text(f"# {name.title()} review\n\nFinding {index}\n", encoding="utf-8")
+            result = ingest_review(
+                root,
+                snapshot_manifest=manifest,
+                artifact_file=report,
+                project_id=self.project_id,
+                project_key=self.project_key,
+                repo_id=self.repo_id,
+                repo_key=self.repo_key,
+                review_run_id=f"run-{name}-review",
+                artifact_id=f"artifact-{name}-review",
+                document_ref=(
+                    f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{name}-review.md"
+                ),
+                findings=[
+                    {
+                        "producer_key": f"{name.upper()}-1",
+                        "fingerprint": review_case_fingerprint(name, {"n": index}),
+                        "title": f"{name} finding",
+                    }
+                ],
+                expected_graph_heads=graph_heads(root),
+            )
+            self.assertEqual("complete", result["status"], result)
+            source_files[result["artifact_id"]] = report
+            source_artifacts.append(
+                {
+                    "artifact_id": result["artifact_id"],
+                    "artifact_digest": result["artifact_digest"],
+                    "source_run_id": result["review_run_id"],
+                    "source_ref_set": manifest["ref_set"],
+                    "source_file": str(report),
+                }
+            )
+            mapping = result["case_mapping"][0]
+            rows.append(
+                {
+                    "presentation_key": f"MR-{index:02d}",
+                    "source_observations": [
+                        {
+                            "source_artifact_id": result["artifact_id"],
+                            "case_id": mapping["case_id"],
+                            "observation_id": mapping["observation_id"],
+                        }
+                    ],
+                }
+            )
+
+        merged_file = artifacts / "merged.md"
+        merged_file.write_text("# Merged review\n", encoding="utf-8")
+        request = {
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "merge_run_id": "run-merged-review",
+            "artifact_id": "artifact-merged-review",
+            "document_ref": (
+                f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/merged-review.md"
+            ),
+            "source_ref_set": manifest["ref_set"],
+            "source_artifacts": source_artifacts,
+            "presentation_rows": rows,
+            "expected_graph_heads": list(graph_heads(root)),
+        }
+        return root, merged_file, manifest, source_files, request
+
+    def test_intact_sources_merge_and_a_tampered_source_blocks_the_merge(self) -> None:
+        root, merged_file, _, source_files, request = self.fixture()
+        tampered_root, tampered_merged, _, tampered_sources, tampered_request = self.fixture()
+
+        intact = ingest_merged_review(root, artifact_file=merged_file, **request)
+        self.assertEqual("complete", intact["status"], intact)
+        self.assertTrue(intact["appended"])
+
+        target = next(iter(tampered_sources.values()))
+        target.write_text("# Edited after registration\n", encoding="utf-8")
+        before_files = event_files(tampered_root)
+        blocked = ingest_merged_review(tampered_root, artifact_file=tampered_merged, **tampered_request)
+        self.assertEqual("invalid", blocked["status"])
+        self.assertFalse(blocked["appended"])
+        self.assertTrue(blocked["reasons"][0].startswith("SOURCE_ARTIFACT_BYTES_MUTATED:"))
+        self.assertEqual(before_files, event_files(tampered_root))
+
+    def test_absent_or_undeclared_source_file_is_unavailable(self) -> None:
+        root, merged_file, _, source_files, request = self.fixture()
+        before_files = event_files(root)
+
+        undeclared = {
+            **request,
+            "source_artifacts": [
+                {key: value for key, value in source.items() if key != "source_file"}
+                for source in request["source_artifacts"]
+            ],
+        }
+        missing_field = ingest_merged_review(root, artifact_file=merged_file, **undeclared)
+        self.assertEqual("unavailable", missing_field["status"])
+        self.assertEqual(["MISSING_REF:source_artifact.source_file"], missing_field["reasons"])
+        self.assertFalse(missing_field["appended"])
+
+        # Decision: a source registered in another checkout is `unavailable`,
+        # never an opt-out.  An "unverified source" merge is indistinguishable
+        # in the ledger from a verified one.
+        next(iter(source_files.values())).unlink()
+        absent = ingest_merged_review(root, artifact_file=merged_file, **request)
+        self.assertEqual("unavailable", absent["status"])
+        self.assertTrue(absent["reasons"][0].startswith("MISSING_REF:source_artifact_file:"))
+        self.assertFalse(absent["appended"])
+        self.assertEqual(before_files, event_files(root))
+
+    def test_event_appended_between_merge_preflight_and_ingest_is_stale(self) -> None:
+        root, merged_file, _, _, request = self.fixture()
+        original = ingress_module.merge_review_preflight
+
+        def racing_preflight(preflight_root: Any, preflight_request: dict[str, Any]) -> dict[str, Any]:
+            outcome = original(preflight_root, preflight_request)
+            append_event(
+                root,
+                {
+                    "event_id": "evt-race-merge",
+                    "event_type": "case_opened",
+                    "project": {"project_id": self.project_id, "project_key": self.project_key},
+                    "scope": [],
+                    "payload": {
+                        "case_id": "case-race-merge",
+                        "fingerprint": review_case_fingerprint("other-producer", {"n": 42}),
+                        "title": "Concurrently recorded case",
+                        "history_incomplete": False,
+                    },
+                },
+                graph_heads(root),
+            )
+            return outcome
+
+        ingress_module.merge_review_preflight = racing_preflight
+        try:
+            raced = ingest_merged_review(root, artifact_file=merged_file, **request)
+        finally:
+            ingress_module.merge_review_preflight = original
+
+        self.assertEqual("stale", raced["status"])
+        self.assertFalse(raced["appended"])
+        self.assertNotIn("artifact-merged-review", load_graph(root).artifacts)
+
+    def test_merged_locator_must_name_an_admitted_revision(self) -> None:
+        root, merged_file, manifest, _, request = self.fixture()
+        before_files = event_files(root)
+        wrong = {
+            **request,
+            "document_ref": f"repo:{self.repo_key}@sha256:{'2' * 64}:docs/audits/merged-review.md",
+        }
+        result = ingest_merged_review(root, artifact_file=merged_file, **wrong)
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(before_files, event_files(root))
+
+        preflight = merge_review_preflight(root, {"flow": "merge-reviews", **wrong})
+        self.assertEqual("invalid", preflight["status"])
+        self.assertEqual(["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], preflight["reasons"])
 
 
 if __name__ == "__main__":  # pragma: no cover

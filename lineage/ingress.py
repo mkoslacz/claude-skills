@@ -14,12 +14,16 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .linter import lint
+from .locator import bind_document_ref, parse_document_ref
 from .model import (
     GENESIS,
     Graph,
     GraphError,
     LedgerError,
+    StaleGraphHead,
+    _expected_initialization_events,
     append_event,
+    build_graph,
     canonical_json,
     graph_heads,
     init_ledger,
@@ -28,9 +32,9 @@ from .model import (
     ref_sets_equal,
     require_id,
     require_string,
+    seal_event,
     sha256,
     validate_digest,
-    validate_document_ref,
     validate_ref_set,
 )
 from .snapshot import SnapshotError, file_digest, verify_snapshot
@@ -175,7 +179,15 @@ def root_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[str
         ref_set = validate_ref_set(request.get("source_ref_set"), "source_ref_set")
         run_id = require_id(request.get("review_run_id"), "review_run_id")
         artifact_id = require_id(request.get("artifact_id"), "artifact_id")
-        validate_document_ref(request.get("document_ref"), "document_ref")
+        # The locator must name the exact revision being admitted, not merely
+        # be well formed.  Syntax alone let an artifact be recorded at a
+        # revision it does not live at.
+        bind_document_ref(
+            request.get("document_ref"),
+            "document_ref",
+            ref_set=ref_set,
+            repo_keys_by_repo_id={repo_id: repo_key},
+        )
         expected_heads = normalize_heads(request.get("expected_graph_heads"))
     except GraphError as exc:
         return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
@@ -259,7 +271,7 @@ def ingest_review(
     artifact_id: str,
     document_ref: str,
     findings: Iterable[dict[str, Any]],
-    expected_graph_heads: Iterable[str] | str | None = GENESIS,
+    expected_graph_heads: Iterable[str] | str | None,
     source_available: bool = True,
 ) -> dict[str, Any]:
     """Create a legal source artifact or return a safe blocked explanation.
@@ -268,6 +280,12 @@ def ingest_review(
     conversion/UX report useful to humans while making it impossible to treat
     it as V4 planning authority without a repository snapshot or independently
     verified external build identity.
+
+    ``expected_graph_heads`` has no default.  A frontier is something the
+    caller states; a tool that substitutes ``GENESIS`` for a caller who said
+    nothing has invented the assertion it is supposed to be checking.  An
+    absent value (``None``) is answered with ``MISSING_REF:expected_graph_heads``
+    and writes nothing.
     """
 
     if not source_available:
@@ -300,20 +318,33 @@ def ingest_review(
     preflight = root_review_preflight(root, request)
     if preflight["status"] != "complete":
         return {**preflight, "appended": False}
+    # The frontier the caller asserted and the preflight validated is the only
+    # value that may authorize this write.  Re-reading heads here would let an
+    # event that landed in between be silently accepted.
+    admission_heads = tuple(normalized_expected_heads)
+    bootstrapping = admission_heads == (GENESIS,)
     try:
-        current_heads = graph_heads(root)
-        if current_heads == (GENESIS,):
-            init_ledger(
-                root,
-                project_id=project_id,
-                project_key=project_key,
-                repo_id=repo_id,
-                repo_key=repo_key,
-                initial_ref_set=ref_set,
+        if bootstrapping:
+            # Validate the whole admission against the graph the bootstrap
+            # *would* produce, before any event file exists.  Initializing
+            # first left `project_registered` / `repository_registered` behind
+            # whenever the findings turned out to be malformed.
+            bootstrap_events = list(
+                _expected_initialization_events(
+                    project_id=project_id,
+                    project_key=project_key,
+                    repo_id=repo_id,
+                    repo_key=repo_key,
+                    initial_ref_set=ref_set,
+                    initiative_id=None,
+                )
             )
-        graph = load_graph(root)
+            prepared_graph = build_graph(bootstrap_events)
+        else:
+            bootstrap_events = []
+            prepared_graph = load_graph(root)
         operations, mapping = _prepare_case_operations(
-            graph,
+            prepared_graph,
             artifact_id=artifact_id,
             run_id=review_run_id,
             ref_set=ref_set,
@@ -344,14 +375,34 @@ def ingest_review(
                 "case_operations": operations,
             },
         }
-        appended = append_event(root, event, graph.heads)
+        if bootstrapping:
+            # Dry-run the receipt on top of the prospective bootstrap so a
+            # rejection can never coexist with events on disk.
+            build_graph([*bootstrap_events, seal_event(event, [bootstrap_events[-1]["event_id"]])])
+            _, repository_event = init_ledger(
+                root,
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                initial_ref_set=ref_set,
+            )
+            append_heads: tuple[str, ...] = (repository_event["event_id"],)
+        else:
+            append_heads = admission_heads
+        appended = append_event(root, event, append_heads)
         postflight = lint(root)
         if postflight["status"] != "complete":
             raise LedgerError("REVIEW_INGRESS_POSTFLIGHT_FAILED")
+    except StaleGraphHead as exc:
+        return {"status": "stale", "reasons": [str(exc)], "warnings": [], "appended": False}
     except LedgerError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
     except GraphError as exc:
-        return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
+        # A graph that appeared under a caller who asserted GENESIS is a stale
+        # frontier, not a malformed request.
+        status = "stale" if str(exc) == "LEDGER_ALREADY_INITIALIZED" else "invalid"
+        return {"status": status, "reasons": [str(exc)], "warnings": [], "appended": False}
     return {
         "status": "complete",
         "reasons": [],
@@ -383,7 +434,21 @@ def _prepare_merge_sources(
     *,
     source_ref_set: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Validate explicit source receipts and return a canonical source set."""
+    """Validate explicit source receipts and return a canonical source set.
+
+    Each receipt must carry ``source_file``, the local path holding that
+    source report's finalized bytes.  A digest recorded in the graph is only a
+    claim about bytes that existed at ingest time; a report edited afterwards
+    would otherwise merge under its old digest and the merged artifact would
+    carry rows sourced from bytes nobody checked.  The path is an invocation
+    input exactly as it is for ``register-artifact`` and ``verify-artifact``,
+    and is deliberately not persisted in the resulting receipt.
+
+    A source file that is absent from this checkout is ``unavailable``, with no
+    opt-out: an "unverified source" merge would be indistinguishable in the
+    ledger from a verified one, and the bytes are needed to author the merged
+    report in the first place.
+    """
 
     if not isinstance(raw_sources, list) or len(raw_sources) < 2:
         raise GraphError("MISSING_REF:source_artifacts")
@@ -404,6 +469,13 @@ def _prepare_merge_sources(
         artifact_digest = validate_digest(raw.get("artifact_digest"), "source_artifact.artifact_digest")
         if artifact_digest != artifact["content_digest"]:
             raise GraphError("ARTIFACT_DIGEST_MISMATCH:source_artifact")
+        source_file = require_string(raw.get("source_file"), "source_artifact.source_file")
+        try:
+            actual_digest = file_digest(source_file)
+        except SnapshotError as exc:
+            raise GraphError(f"MISSING_REF:source_artifact_file:{artifact_id}") from exc
+        if actual_digest != artifact["content_digest"]:
+            raise GraphError(f"SOURCE_ARTIFACT_BYTES_MUTATED:{artifact_id}")
         source_run_id = require_id(raw.get("source_run_id"), "source_artifact.source_run_id")
         if source_run_id != artifact.get("run_id"):
             raise GraphError("ARTIFACT_RUN_MISMATCH:source_artifact")
@@ -512,7 +584,7 @@ def merge_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[st
         project_key = require_string(request.get("project_key"), "project_key")
         merge_run_id = require_id(request.get("merge_run_id"), "merge_run_id")
         artifact_id = require_id(request.get("artifact_id"), "artifact_id")
-        document_ref = validate_document_ref(request.get("document_ref"), "document_ref")
+        document_ref = parse_document_ref(request.get("document_ref"), "document_ref").text
         source_ref_set = validate_ref_set(request.get("source_ref_set"), "source_ref_set")
         expected_heads = normalize_heads(request.get("expected_graph_heads"))
     except GraphError as exc:
@@ -557,6 +629,17 @@ def merge_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[st
     if merge_run_id in graph.runs or artifact_id in graph.artifacts:
         return {"status": "ambiguous", "reasons": ["MERGE_OUTPUT_ID_ALREADY_EXISTS"], "warnings": []}
     try:
+        # The registered repositories are known only once the graph is loaded,
+        # so the locator's repository/revision binding runs here rather than
+        # beside its syntax check.
+        bind_document_ref(
+            document_ref,
+            "document_ref",
+            ref_set=source_ref_set,
+            repo_keys_by_repo_id={
+                repo_id: repository["repo_key"] for repo_id, repository in graph.repositories.items()
+            },
+        )
         source_receipts = _prepare_merge_sources(
             graph, request.get("source_artifacts"), source_ref_set=source_ref_set
         )
@@ -629,9 +712,11 @@ def ingest_merged_review(
     preflight = merge_review_preflight(root, request)
     if preflight["status"] != "complete":
         return {**preflight, "appended": False}
+    # As on the root path: the caller's validated frontier authorizes the
+    # write, never a frontier re-read after the preflight proved it.
+    admission_heads = tuple(normalized_expected_heads)
     try:
         artifact_digest = file_digest(artifact_file)
-        graph = load_graph(root)
         event = {
             "event_id": _stable_id("evt_", merge_run_id + "\x00" + artifact_id),
             "event_type": "review_merged",
@@ -659,7 +744,7 @@ def ingest_merged_review(
                 "presentation_rows": preflight["presentation_rows"],
             },
         }
-        appended = append_event(root, event, graph.heads)
+        appended = append_event(root, event, admission_heads)
         postflight = lint(root)
         if postflight["status"] != "complete":
             raise LedgerError("MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED")
@@ -667,6 +752,8 @@ def ingest_merged_review(
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
     except LedgerError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except StaleGraphHead as exc:
+        return {"status": "stale", "reasons": [str(exc)], "warnings": [], "appended": False}
     except GraphError as exc:
         return {"status": _merge_status_for_error(exc), "reasons": [str(exc)], "warnings": [], "appended": False}
     graph = load_graph(root)
