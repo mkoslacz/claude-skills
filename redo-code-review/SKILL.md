@@ -191,12 +191,32 @@ regression but may not emit `verified_resolved`.
 
 ## Findings (sorted by severity)
 
-| # | Area | Severity | Status | Location | Problem | Recommendation |
-|---|------|----------|--------|----------|---------|----------------|
-| 1 | ...  | Critical | {status from taxonomy} | file:line | ... | ... |
+| # | Area | Severity | Status | First observed | Location | Problem | Recommendation |
+|---|------|----------|--------|----------------|----------|---------|----------------|
+| 1 | ...  | Critical | {status from taxonomy} | {review artifact/run that first recorded the case} | file:line | ... | ... |
 
 Status values: Verified resolved, Not observed, Improved, Persists, Worsened,
 Regression, New (new code), New (old code), Removed w/code, Adopted
+
+`First observed` is the review run that first recorded this case, read only from
+
+```bash
+python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
+```
+
+and taken from that case's `earliest_observation` (`artifact_id` / `run_id` /
+`ref_set`). A case first recorded by this very run reports this run's own
+identifiers — that is the correct answer, not a blank. Where the command reports
+`NO_OBSERVATION_RECORDED`, print an empty cell **with that reason**; never infer
+a first sighting from report filenames, version order, or the previous report.
+
+Do not copy this value forward from the previous report, and do not add a
+"fixed in" cell: a version carried between reports is exactly the unverifiable
+claim this column replaces. The same command's `last_ingress_match` is the only
+source for whether the matcher related this row to a previously
+`verified_resolved` case — the `Regression` status requires that verdict, and a
+row whose `absent` list contains `NO_INGRESS_MATCH_RECORDED` has no verdict at
+all and must not be defaulted to `new`.
 
 ## Verified resolved since v{N-1}
 
