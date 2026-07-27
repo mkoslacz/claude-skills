@@ -195,7 +195,9 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
 4. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
 5. Before appending `integration_recorded`, create an immutable integration
    `run_recorded` and an `integration_receipt` artifact at the exact result ref
-   set. The integration event must carry its matching
+   set, in the `### Artifact finalization order` of `references/lineage-v4.md`
+   — the receipt is registered from its finalized file, so its raw bytes are
+   bound. The integration event must carry its matching
    `integration_proof_run_id`, `integration_proof_artifact_id`, and
    `integration_proof_digest`, all affected `case_ids`, and (for every attached
    attempt) its exact implemented `result_ref_set` plus the latest
@@ -426,12 +428,19 @@ inventing a SHA.
 
 Create a new immutable report artifact on every run:
 `docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`. Do not overwrite
-the prior report. Record an implementation `run_recorded` event, the report
-artifact's digest/ref set, each exact attempt, and all integration/reconciliation
-events before writing any summary.
+the prior report. Follow `### Artifact finalization order` in
+`references/lineage-v4.md` (relative to this skill), which is:
 
-Then run the shared linter and resolver postflight. A passing linter proves graph
-integrity only; it does not make the attempt verified or released.
+preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+
+Here the run is an implementation `run_recorded` event, the artifact is the
+finished report registered from its finalized file so its raw bytes are bound,
+and the events that resolve it are each exact attempt plus all
+integration/reconciliation events. Write the whole summary before that
+registration, never after it: the digest covers what is on disk.
+
+A passing linter proves graph integrity only; it does not make the attempt
+verified or released.
 
 ```markdown
 # V4 lineage

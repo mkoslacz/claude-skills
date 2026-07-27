@@ -8,6 +8,12 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
+ARTIFACT_FINALIZATION_ORDER = (
+    "preflight complete → finalize the bytes → record the run → register those "
+    "exact bytes on the frontier the run left → append the events that resolve "
+    "the artifact → lint → postflight resolve"
+)
+
 
 class CodeAndProductReviewContractTests(unittest.TestCase):
     """Keep producer docs aligned with the shared, detached ingress contract."""
@@ -59,6 +65,65 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
         self.assertIn("A feature's `complete`/`partial` inventory label is not evidence that a V4\n   case was resolved.", text)
         self.assertIn("not observed at this precise\n   source ref", text)
         self.assertNotIn("RESOLVED → remove", text)
+
+
+class ArtifactFinalizationOrderContractTests(unittest.TestCase):
+    """One executable artifact finalization order, stated once and quoted."""
+
+    PIPELINE_SKILLS = (
+        "impl-guide/SKILL.md",
+        "start-impl/SKILL.md",
+        "impl-verify/SKILL.md",
+    )
+
+    def read_file(self, relative_path: str) -> str:
+        return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
+
+    def test_reference_states_the_order_once(self) -> None:
+        text = self.read_file("references/lineage-v4.md")
+
+        self.assertIn("### Artifact finalization order", text)
+        self.assertEqual(text.count(ARTIFACT_FINALIZATION_ORDER), 1)
+
+    def test_reference_binds_the_sequence_not_the_command_spelling(self) -> None:
+        text = self.read_file("references/lineage-v4.md")
+
+        self.assertIn(
+            "The sequence is the contract, not the command spelling",
+            text,
+        )
+
+    def test_reference_exempts_the_atomic_review_ingresses(self) -> None:
+        text = self.read_file("references/lineage-v4.md")
+
+        self.assertIn(
+            "**This does not apply to `ingest-review` or `ingest-merged-review`.**",
+            text,
+        )
+        self.assertIn("Do not change\neither ingress to match the sequence above.", text)
+
+    def test_pipeline_skills_quote_the_order_and_name_its_source(self) -> None:
+        for relative_path in self.PIPELINE_SKILLS:
+            text = self.read_file(relative_path)
+            with self.subTest(skill=relative_path):
+                self.assertIn(ARTIFACT_FINALIZATION_ORDER, text)
+                self.assertIn("`### Artifact finalization order`", text)
+                self.assertIn("`references/lineage-v4.md`", text)
+
+    def test_no_skill_registers_an_artifact_before_its_run(self) -> None:
+        text = self.read_file("impl-guide/SKILL.md")
+
+        self.assertNotIn("bind their raw digest through", text)
+
+    def test_no_skill_hashes_bytes_before_they_are_written(self) -> None:
+        text = self.read_file("start-impl/SKILL.md")
+
+        self.assertNotIn("before writing any summary", text)
+
+    def test_impl_verify_binds_the_verification_report_raw_bytes(self) -> None:
+        text = self.read_file("impl-verify/SKILL.md")
+
+        self.assertIn("binding its raw bytes", text)
 
 
 if __name__ == "__main__":  # pragma: no cover

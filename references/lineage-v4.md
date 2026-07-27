@@ -422,6 +422,38 @@ appear in a merge projection and in its underlying source observation. A
 presentation row with several cases becomes several explicit guide obligations;
 it does not authorize a synthetic case or a silent case relation.
 
+### Artifact finalization order
+
+A flow that produces a document — a guide, an implementation report, an
+integration receipt, a verification report — appends several events, and their
+order is fixed:
+
+```text
+preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+```
+
+`artifact_registered` carries a `run_id` that must already resolve, so the run
+event is appended first and the artifact is registered afterwards with
+`--expect` set to the frontier that run left. `register-artifact` digests the
+file on disk, so the document must be complete before that step: a summary,
+digest, frontier, or case ID written in afterwards breaks the binding it was
+supposed to create. `register-artifact` is itself the append of the
+`artifact_registered` event — do not append that event a second time. Anything
+that names the artifact, such as an integration, a closure, or an observation,
+comes after the registration and on the frontier it left.
+
+Today those steps are `resolve`, `append` for the run event,
+`register-artifact --artifact-file <finalized> --expect <frontier-after-run>`,
+`append` or `impl-verify-record` for the dependent events, then `lint` and
+`resolve`. The sequence is the contract, not the command spelling: if a step
+later moves to a different writer, the order above still holds.
+
+**This does not apply to `ingest-review` or `ingest-merged-review`.** Those are
+atomic — one call takes the finalized bytes and materializes the run, the
+artifact, and every observation or projection together, so their caller has no
+order to get right and nothing to append by hand around them. Do not change
+either ingress to match the sequence above.
+
 ## CAS, worktrees, and manual changes
 
 Before an integration, `expected_head_set` must equal the graph's exact current

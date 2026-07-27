@@ -139,16 +139,20 @@ Summarize these in the output (format below) so implementing agents know what ar
    a prior guide, including a rerun with the same source report.
 3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
 4. Put a compact `## Semantic retrieval` block immediately below the header. It must name the system and intended change, why it is planned, the source report/provenance, 3–8 discriminating retrieval terms, and the explicit delivery state `planned`. A guide is never evidence that implementation, verification, merge, or deployment happened.
-5. Finalize the guide bytes, bind their raw digest through
-   `register-artifact`, and append a `run_recorded` planning event plus an
-   `artifact_registered` guide event with the exact full source artifact set,
-   ref set, digests, and current graph frontier. For a merged source this is
-   the merged artifact **and every raw review artifact**, not only the merged
-   Markdown.
+5. Follow `### Artifact finalization order` in `references/lineage-v4.md`
+   (relative to this skill), which is:
+
+   preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+
+   Here the run is a `run_recorded` planning event and the artifact is the
+   guide, registered from its finalized file so its raw bytes are bound. Both
+   carry the exact full source artifact set, ref set, digests, and graph
+   frontier. For a merged source that set is the merged artifact
+   **and every raw review artifact**, not only the merged Markdown.
    This skill creates a plan only: no attempt, integration, case closure, or
    release event belongs here.
-6. Run the shared linter and postflight resolver; save and display only after
-   they return `complete`.
+6. Save and display only after the linter and postflight resolver at the end of
+   that sequence both return `complete`.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 
