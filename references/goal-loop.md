@@ -31,7 +31,7 @@ If the goal is loose (work is fine to describe loosely — the **success criteri
 ## Outputs (two files + one string)
 
 1. **The first impl-guide** — normal immutable guide artifact (cards, workstreams, execution plan), with exact source/case/ref IDs.
-2. **The goal logical key plus an immutable goal-doc revision** — `goal_id` stays stable in the lineage graph, while every changed goal document is a new artifact such as `docs/impl-guides/{name}-goal-{artifact_id}.md`. Do not append a mutable iteration ledger to a prior document.
+2. **The goal logical key plus an immutable goal-doc revision** — `goal_id` stays stable in the lineage graph, while every changed goal document is a new artifact such as `docs/impl-guides/{subject-slug}-goal-{artifact_id}.md`. The slug names the subject, never the source document's filename — composing out of a filename makes each generation carry all its ancestors, which is the rule `impl-guide/SKILL.md` fixed for guide names. Do not append a mutable iteration ledger to a prior document.
 3. **The paste-ready condition string** — display in chat for the user to paste after `/goal`. Template below.
 
 Goal mode runs **only on iteration 0** (when the user invokes `--goal`). Inside the loop, impl-guide runs in **normal mode** (no flag) on the exact verification artifact/run returned by the previous turn — never a report discovered as newest. Business criteria stay attached to the stable `goal_id`; a changed goal is a new immutable revision with a supersession edge.

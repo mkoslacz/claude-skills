@@ -70,6 +70,17 @@ Lineage block.
 partial verification` owns this definition and the exact bytes each of the three
 digests covers. Read the digest inputs there and reproduce none of them here.
 
+**The guide supplies the hypothesis; this skill does not author one.** A guide
+written to `impl-guide/SKILL.md` > `## ATTEMPT GROUP HEADER FORMAT` prints the
+`attempt_id`, both digests and both statements on each workstream header, and
+those are the values `attempt_started` carries. Author one only where the round
+opens an attempt the guide did not plan — a deferral attempt, or a retry whose
+changed hypothesis is the whole point — and compute it with the contract's
+digest inputs, never with a convention invented here. Where an older guide
+published digests under a superseded convention, keep using its published values
+for every attempt of that guide: one guide's attempts must stay comparable to
+each other, and mixing conventions inside a run is the defect, not the fix.
+
 Neither of the other two units survives contact with the code:
 
 - **One attempt for the whole run.** `attempt_progressed` carries a single
