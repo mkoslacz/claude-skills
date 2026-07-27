@@ -225,6 +225,88 @@ class PartialBootstrapTests(unittest.TestCase):
                 self.assertEqual(result["status"], "complete", result)
                 self.assertIn(WARNING_PREFIX + source_kind, lint(root)["warnings"])
 
+    def test_the_recommendation_reaches_the_flows_that_own_their_preflight(self) -> None:
+        """`root-review` and `merge-reviews` never reach `resolve_graph`.
+
+        `resolve` routes both to their own root-aware preflights in
+        `lineage/ingress.py`, so a warning attached inside `resolve_graph`
+        skipped exactly the five skills that would *cure* a partial root by
+        running the full review it recommends.  The attachment therefore lives
+        at the public entry point, and this pins it there.
+        """
+
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        self.ingest(
+            root,
+            manifest,
+            self.report(artifacts),
+            bootstrap={"source_kind": "verification_report", "reason": "only a verify report exists"},
+        )
+        heads = list(load_graph(root).heads)
+        expected = WARNING_PREFIX + "verification_report"
+
+        review = resolve(
+            root,
+            {
+                "flow": "root-review",
+                "project_id": self.project_id,
+                "project_key": self.project_key,
+                "repo_id": self.repo_id,
+                "repo_key": self.repo_key,
+                "expected_graph_heads": heads,
+                "source_ref_set": manifest["ref_set"],
+                "review_run_id": "run-review-2",
+                "artifact_id": "artifact-review-2",
+                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-2.md",
+            },
+        )
+        self.assertEqual(review["status"], "complete", review)
+        self.assertIn(expected, review["warnings"])
+
+        merge = resolve(
+            root,
+            {
+                "flow": "merge-reviews",
+                "project_id": self.project_id,
+                "project_key": self.project_key,
+                "expected_graph_heads": heads,
+                "source_ref_set": manifest["ref_set"],
+                "merge_run_id": "run-merge-1",
+                "artifact_id": "artifact-merge-1",
+                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/merge-1.md",
+                "source_artifacts": [],
+            },
+        )
+        # Its own gate still rejects an empty source set; the recommendation
+        # rides along regardless, because it describes the graph, not the request.
+        self.assertNotEqual(merge["status"], "complete")
+        self.assertIn(expected, merge["warnings"])
+
+    def test_a_full_root_leaves_every_preflight_silent(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        self.ingest(root, manifest, self.report(artifacts))
+        review = resolve(
+            root,
+            {
+                "flow": "root-review",
+                "project_id": self.project_id,
+                "project_key": self.project_key,
+                "repo_id": self.repo_id,
+                "repo_key": self.repo_key,
+                "expected_graph_heads": list(load_graph(root).heads),
+                "source_ref_set": manifest["ref_set"],
+                "review_run_id": "run-review-2",
+                "artifact_id": "artifact-review-2",
+                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-2.md",
+            },
+        )
+        self.assertEqual(review["status"], "complete", review)
+        self.assertEqual([w for w in review["warnings"] if w.startswith(WARNING_PREFIX)], [])
+
     def test_a_guide_is_not_an_admissible_bootstrap_source(self) -> None:
         # Stated as a test because it is the one exclusion an eager caller will
         # try: a guide states intent nobody observed against code.

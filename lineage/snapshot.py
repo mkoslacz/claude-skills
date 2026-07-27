@@ -21,7 +21,13 @@ SNAPSHOT_SCHEMA = "review-lineage/v4-snapshot"
 # VCS metadata, and generated Python bytecode must never be admitted as
 # reviewable source. `_normalise_exclusions` unions caller-supplied paths
 # with this tuple; it never lets a caller replace or drop any entry in it.
-DEFAULT_EXCLUSIONS = (".git", ".review-lineage", "__pycache__")
+DEFAULT_EXCLUSIONS = (
+    ".git",
+    ".review-lineage",
+    "__pycache__",
+    ".pytest_cache",
+    ".claude/worktrees",
+)
 
 
 class SnapshotError(ValueError):
@@ -83,7 +89,27 @@ def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
 
 
 def _is_excluded(relative: PurePosixPath, exclusions: set[str]) -> bool:
-    return any(relative == PurePosixPath(excluded) or PurePosixPath(excluded) in relative.parents for excluded in exclusions)
+    """Match a bare directory name at any depth; a path only where it sits.
+
+    The distinction is what the two kinds of entry mean. `docs/audits` names one
+    location and must not silently exclude some other `audits/` deeper in the
+    tree, so it matches by prefix. `__pycache__` names a *kind* of directory the
+    toolchain scatters through every package, and prefix matching made that
+    default inert everywhere it actually occurs: `lineage/__pycache__` and
+    `tests/__pycache__` were admitted as reviewable source, so a recorded head
+    changed whenever anyone ran the tests under a different interpreter or
+    runner. A head that moves without the source moving is not a head.
+    """
+
+    parts = relative.parts
+    for excluded in exclusions:
+        candidate = PurePosixPath(excluded)
+        if relative == candidate or candidate in relative.parents:
+            return True
+        # A single-segment entry is a name, not a location.
+        if len(candidate.parts) == 1 and candidate.parts[0] in parts:
+            return True
+    return False
 
 
 def _entry(root: Path, relative: PurePosixPath) -> dict[str, str]:

@@ -91,6 +91,10 @@ graphless merge.
    pipeline. Record it via `## Out-of-pipeline code movement` in
    `references/lineage-v4.md`, then re-run this preflight on the new frontier.
    Every other stale stays BLOCKED.
+   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+   surface it in one line with its source kind and recommend a full review: the
+   root was admitted from material narrower than a review of the code, so debt
+   nobody wrote into a findings table has no case on this graph.
    A recognized integration-proof failure in a pre-hardening V4-format ledger is
    not a missing source receipt: neither merge nor this skill may repair it.
    Preserve the old graph and use the dedicated read-only legacy bootstrap preflight in

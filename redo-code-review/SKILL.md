@@ -41,6 +41,10 @@ review in one confirmation, then return to this delta.
    directly executed guide since the previous audit. Record it via
    `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then re-run
    this preflight on the new frontier. Every other stale stays BLOCKED.
+   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+   surface it in one line with its source kind and recommend a full review: the
+   root was admitted from material narrower than a review of the code, so debt
+   nobody wrote into a findings table has no case on this graph.
    If the gate exposes the recognized pre-hardening integration-proof shape,
    do not re-review it as a continuation or reconstruct proof. Use the
    separate read-only legacy bootstrap preflight and archive → fresh-root

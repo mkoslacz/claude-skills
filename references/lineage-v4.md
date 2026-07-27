@@ -148,9 +148,12 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 ```
 
 The snapshot must use the active fresh root's exact repository/component scope
-and only the canonical default exclusions (`.git`, `.review-lineage`,
-`__pycache__`); a
-hand-picked component or `--exclude` set is rejected.
+and only the canonical default exclusions — `DEFAULT_EXCLUSIONS` in
+`lineage/snapshot.py` is the source of truth, today `.git`,
+`.review-lineage`, `__pycache__`, `.pytest_cache` and `.claude/worktrees`; a
+hand-picked component or `--exclude` set is rejected. An entry without a
+separator is a directory *name* and is excluded at any depth; one with a
+separator names a single location.
 
 Without `--archive-id`, the command may select only one candidate whose sealed
 archive record has the same canonical document path, raw-byte digest, and Git

@@ -132,6 +132,18 @@ CARVE_OUT_BY_SKILL = {
     "session-wrap-up": PIPELINE_CARVE_OUT,
 }
 
+# One sentence, identical in every skill.  The warning itself is produced
+# centrally by the linter and resolver, so no skill implements its own check —
+# but obtaining it and showing it to the operator are different obligations, and
+# only the second one can be dropped silently.  Asserting the shared wording is
+# what makes a dropped line fail in the skill that dropped it.
+PARTIAL_ROOT_RECOMMENDATION = (
+    "If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`, "
+    "surface it in one line with its source kind and recommend a full review: "
+    "the root was admitted from material narrower than a review of the code, so "
+    "debt nobody wrote into a findings table has no case on this graph."
+)
+
 # Sentences that belong to the reference and nowhere else.  A skill that
 # restates the procedure instead of pointing at it will carry these; each is
 # asserted present in the reference first, so the check cannot rot into a no-op
@@ -363,6 +375,16 @@ class SkillInvocationContractTests(ContractTextAssertions):
                     normalized(read_repository_file(skill_path(skill))),
                     "`## Out-of-pipeline code movement` in `references/lineage-v4.md`",
                     "names no movement section to route its carve-out to",
+                )
+
+    def test_every_graph_touching_skill_surfaces_the_partial_root_recommendation(self) -> None:
+        for skill in GRAPH_TOUCHING_SKILLS:
+            with self.subTest(skill=skill):
+                self.assert_states(
+                    skill_path(skill),
+                    normalized(read_repository_file(skill_path(skill))),
+                    PARTIAL_ROOT_RECOMMENDATION,
+                    "no longer surfaces the partial-root recommendation to the operator",
                 )
 
     def test_no_skill_restates_the_procedure_it_should_point_at(self) -> None:

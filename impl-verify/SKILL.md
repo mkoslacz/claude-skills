@@ -82,6 +82,11 @@ then re-run this preflight on the new frontier. That route records movement
 only; it neither supplies the missing attempt nor closes anything. Every other
 stale stays BLOCKED.
 
+If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+surface it in one line with its source kind and recommend a full review: the
+root was admitted from material narrower than a review of the code, so debt
+nobody wrote into a findings table has no case on this graph.
+
 If the user supplied an exact guide path but it is absent from the active graph
 after a fresh-root cutover (for example the normal check reports a missing
 guide/case/attempt), do not manufacture a placeholder V4 request or IDs. Run
@@ -128,8 +133,10 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 ```
 
 Use the snapshot command exactly as shown: this flow accepts only the canonical
-default exclusions (`.git`, `.review-lineage`, `__pycache__`), never a hand-picked
-`--exclude` list or another component scope.
+default exclusions (`DEFAULT_EXCLUSIONS` in `lineage/snapshot.py` — today
+`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache`,
+`.claude/worktrees`), never a hand-picked `--exclude` list or another component
+scope.
 
 Pin `--archive-id <archive-id>` when the operator supplied it. Without it, the
 preflight may admit exactly one archive only when its sealed historical guide

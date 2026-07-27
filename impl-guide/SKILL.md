@@ -107,6 +107,10 @@ any `/start-impl` on it is a graphless root run too.
    pipeline. Record it via `## Out-of-pipeline code movement` in
    `references/lineage-v4.md`, then re-run this preflight on the new frontier.
    Every other stale stays BLOCKED.
+   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+   surface it in one line with its source kind and recommend a full review: the
+   root was admitted from material narrower than a review of the code, so debt
+   nobody wrote into a findings table has no case on this graph.
 4. Resolve duplicate / merged / split cases explicitly before planning. A case
    that is already `verified_resolved`, `accepted-risk`, or `deferred` is not a
    new card merely because a report describes a similar symptom.

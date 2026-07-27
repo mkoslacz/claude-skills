@@ -76,6 +76,10 @@ failed continuation — see `### Graphless root run` below.
    pipeline. Record it via `## Out-of-pipeline code movement` in
    `references/lineage-v4.md`, then re-run this preflight on the new frontier.
    Every other stale stays BLOCKED.
+   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+   surface it in one line with its source kind and recommend a full review: the
+   root was admitted from material narrower than a review of the code, so debt
+   nobody wrote into a findings table has no case on this graph.
    If both read-only checks expose
    `MISSING_REF:integration.integration_proof_run_id`, this is not a missing
    continuation reference. Before reading the supplied guide, source report,

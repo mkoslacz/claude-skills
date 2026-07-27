@@ -323,6 +323,10 @@ implements, closes a case, or opens an attempt.**
    `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then
    re-run the preflight. Every other stale stays BLOCKED — report it and stop.
    Wrap-up time is the worst possible time to repair a ledger.
+   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+   surface it in one line with its source kind and recommend a full review: the
+   root was admitted from material narrower than a review of the code, so debt
+   nobody wrote into a findings table has no case on this graph.
 2. **No graph, and this session finalized a report.** Admit it through
    `### Partial-bootstrap ingress`, using the `source_kind` its row in that
    table names. Do not commission a review in order to end a session.

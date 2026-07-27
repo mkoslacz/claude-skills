@@ -600,11 +600,6 @@ def resolve_graph(graph: Graph, request: Any) -> dict[str, Any]:
         case_ids,
         allow_verified_resolved=(flow == "impl-verify" and request.get("verification_phase") == "recorded"),
     )
-    if graph.root_bootstrap is not None:
-        # Carried by every flow, blocking none: a partial root is a legal base,
-        # and the caller is told what it was so it can decide about the review
-        # the marker recommends.
-        warnings = ["ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + graph.root_bootstrap["source_kind"], *warnings]
     if case_status:
         return response(case_status, *reasons, warnings=warnings)
     if flow == "impl-guide":
@@ -620,26 +615,62 @@ def resolve_graph(graph: Graph, request: Any) -> dict[str, Any]:
     return response("invalid", "ROOT_REVIEW_REQUIRES_ROOT_ACCESS")
 
 
+def _attach_root_bootstrap_warning(
+    root: Path | str, graph: Graph | None, result: dict[str, Any]
+) -> dict[str, Any]:
+    """Prepend the partial-root recommendation to any resolver response.
+
+    It is attached here rather than inside :func:`resolve_graph` because two
+    flows own root-aware preflights and never reach that function:
+    ``root-review`` and ``merge-reviews``.  Those are exactly the skills that
+    would *cure* a partial root by running the full review the marker
+    recommends, so leaving them silent hid the recommendation from the only
+    audience able to act on it.  One attachment point, every route.
+
+    Blocking nothing is the point: a partial root is a legal base, and
+    ``complete`` stays ``complete``.
+    """
+
+    if graph is None:
+        try:
+            from .model import load_graph
+
+            graph = load_graph(root)
+        except (LedgerError, GraphError):
+            # No readable ledger means no marker to report, and the response the
+            # caller already holds describes that state better than this could.
+            return result
+    if graph.root_bootstrap is None:
+        return result
+    warning = "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + graph.root_bootstrap["source_kind"]
+    kept = [item for item in result.get("warnings", []) if item != warning]
+    return {**result, "warnings": [warning, *kept]}
+
+
 def resolve(root: Path | str, request: Any) -> dict[str, Any]:
+    graph: Graph | None = None
     if isinstance(request, dict) and request.get("flow") == "root-review":
         # Root admission is exceptional: on GENESIS it must validate a real
         # snapshot before creating the ledger, so it owns its root path rather
         # than asking this generic graph-only resolver to fabricate one.
         from .ingress import root_review_preflight
 
-        return root_review_preflight(root, request)
-    if isinstance(request, dict) and request.get("flow") == "merge-reviews":
+        result = root_review_preflight(root, request)
+    elif isinstance(request, dict) and request.get("flow") == "merge-reviews":
         # Merge admission is similarly root-aware: it validates the exact
         # detached source receipts against the on-disk graph and never chooses
         # a filename/version on a caller's behalf.
         from .ingress import merge_review_preflight
 
-        return merge_review_preflight(root, request)
-    try:
-        from .model import load_graph
+        result = merge_review_preflight(root, request)
+    else:
+        try:
+            from .model import load_graph
 
-        return resolve_graph(load_graph(root), request)
-    except LedgerError as exc:
-        return response("unavailable", str(exc))
-    except GraphError as exc:
-        return response("invalid", str(exc))
+            graph = load_graph(root)
+            result = resolve_graph(graph, request)
+        except LedgerError as exc:
+            return response("unavailable", str(exc))
+        except GraphError as exc:
+            result = response("invalid", str(exc))
+    return _attach_root_bootstrap_warning(root, graph, result)

@@ -246,6 +246,10 @@ immutable `review_ingested` graph event and its detached CLI receipt.
    the pipeline since the last recorded head. Record it via
    `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then repeat
    the ingress on the new frontier with the same finalized bytes.
+   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
+   surface it in one line with its source kind and recommend a full review: the
+   root was admitted from material narrower than a review of the code, so debt
+   nobody wrote into a findings table has no case on this graph.
 
 7. **Re-reviews add evidence; they never close it.** A rerun creates a new
    report, run, artifact, and observations while retaining prior evidence. If

@@ -365,9 +365,22 @@ class LineageV4ValidationTests(unittest.TestCase):
         git_dir = h.root / ".git"
         git_dir.mkdir()
         (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-        pycache_dir = h.root / "__pycache__"
-        pycache_dir.mkdir()
-        (pycache_dir / "app.cpython-312.pyc").write_bytes(b"\x00")
+        # Bytecode goes where the interpreter actually writes it — inside each
+        # package, never at the repository root. Asserting the root-level case
+        # is what let this default be inert in every real tree: `__pycache__`
+        # was in the tuple and matched nothing, so 26 `.pyc` files entered the
+        # audited head and it moved whenever the tests ran under a different
+        # runner.
+        for package in ("pkg", "tests"):
+            cache = h.root / package / "__pycache__"
+            cache.mkdir(parents=True)
+            (cache / f"{package}.cpython-312.pyc").write_bytes(b"\x00")
+            (h.root / package / f"{package}.py").write_text("x = 1\n", encoding="utf-8")
+        (h.root / ".pytest_cache").mkdir()
+        (h.root / ".pytest_cache" / "CACHEDIR.TAG").write_text("Signature\n", encoding="utf-8")
+        worktree = h.root / ".claude" / "worktrees" / "agent-a"
+        worktree.mkdir(parents=True)
+        (worktree / "app.py").write_text("print('a whole second copy')\n", encoding="utf-8")
 
         manifest = create_snapshot(
             h.root,
@@ -377,8 +390,32 @@ class LineageV4ValidationTests(unittest.TestCase):
         )
 
         paths = {entry["path"] for entry in manifest["entries"]}
-        self.assertEqual({"app.py"}, paths)
-        self.assertEqual({".git", ".review-lineage", "__pycache__"}, set(manifest["exclusions"]))
+        self.assertEqual({"app.py", "pkg/pkg.py", "tests/tests.py"}, paths)
+        self.assertEqual(
+            {".git", ".review-lineage", "__pycache__", ".pytest_cache", ".claude/worktrees"},
+            set(manifest["exclusions"]),
+        )
+
+    def test_a_path_exclusion_stays_a_location_and_a_bare_name_is_a_kind(self) -> None:
+        # The two entry shapes must not collapse into each other. `docs/audits`
+        # names one directory and may not swallow an unrelated `audits/` deeper
+        # in the tree; `__pycache__` names a kind of directory and must match
+        # wherever the toolchain puts one.
+        h = self.harness()
+        for relative in ("src/audits/keep.py", "docs/audits/report.md", "src/__pycache__/gone.pyc"):
+            target = h.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x\n", encoding="utf-8")
+
+        manifest = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+            exclusions=["docs/audits"],
+        )
+
+        self.assertEqual({"src/audits/keep.py"}, {entry["path"] for entry in manifest["entries"]})
 
     def test_caller_exclusions_union_with_immutable_defaults_instead_of_replacing_them(self) -> None:
         # This is the documented review-flow shape: every skill passes
@@ -408,7 +445,14 @@ class LineageV4ValidationTests(unittest.TestCase):
         # The manifest records the effective (unioned) exclusion list, not
         # just what the caller passed.
         self.assertEqual(
-            {".git", ".review-lineage", "__pycache__", "docs/audits"},
+            {
+                ".git",
+                ".review-lineage",
+                "__pycache__",
+                ".pytest_cache",
+                ".claude/worktrees",
+                "docs/audits",
+            },
             set(manifest["exclusions"]),
         )
 
