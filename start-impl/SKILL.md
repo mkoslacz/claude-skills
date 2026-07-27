@@ -184,7 +184,34 @@ repository's real cases untouched — state which applies before starting.
 3. **Read CLAUDE.md.** Understand project conventions, patterns, testing expectations. All code must fit in.
 4. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, testing expectations).
 5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
-6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
+6. **Run existing tests and detect the quality tier — once, here.** Establish a
+   green baseline, record the count, note pre-existing failures. In the same pass
+   work out which quality tier this project actually has, following
+   `## How to Detect Quality Scripts` in `references/quality-feedback-loop.md`
+   (relative to this skill): tier 1 is tests, lint and build; tier 2 adds
+   coverage; tier 3 adds mutation. Write the answer once, in this shape, and
+   reuse it verbatim everywhere below — the agent prompts, `### Step 5: Quality
+   feedback loop` and `### Final check` all read this line, and none of them
+   detects anything for itself:
+
+   ```
+   Quality tier: {1 | 2 | 3}
+     tests:    {exact command, or `none`}
+     lint:     {exact command, or `none`}
+     coverage: {exact command, or `none`}
+     mutation: {exact command, or `none`}
+   A gate marked `none` is absent by fact, not by omission: do not install,
+   configure or invent one to satisfy a step below.
+   ```
+
+   That last sentence is the part that costs something when it is missing. Step 5
+   and the final check are both written for a project that has all three gates,
+   so an orchestrator that skips this detection either hand-writes the exception
+   into every agent prompt or gets agents standing up a coverage setup nobody
+   asked for. Measured on this toolkit's own repository — no `package.json`,
+   `pyproject.toml`, `Makefile`, `.coveragerc` or `pytest.ini`, and one gate,
+   `python3 -m unittest discover -s tests -t .` — the exception was written by
+   hand into all seven agent prompts of a single round.
 7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree
    cleanup never removes tags, so anything listed here survived an earlier run
    that ended before its round-level tag cleanup (Worktree merge protocol,
@@ -221,14 +248,42 @@ repository's real cases untouched — state which applies before starting.
    Do this before launching any agent; the recovery order below trusts tags only
    after this sweep.
 8. **Collect prior attempt history for the scoped cases.** The graph records what
-   already failed; nothing shows it to anyone. For every case in each attempt's
-   `case_ids`, read the content-addressed event files under
-   `.review-lineage/v4/events` (`attempt_started`, `attempt_progressed`) and collect,
-   per prior attempt touching that case: `attempt_id`, `hypothesis_id`,
-   `hypothesis_digest`, `root_cause_digest`, `work_state`, `evidence_state`, and how
-   many attempts the case already carries. Reading is read-only — append nothing.
-   This run's own attempt is not history; exclude it. A graphless root has no events:
-   skip this step and launch without the block, silently.
+   already failed; nothing shows it to anyone. Ask the graph for it:
+
+   ```bash
+   python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
+   ```
+
+   `--case-id` is repeatable, so one call covers every case in every attempt's
+   `case_ids`. Per case the response carries `attempt_count` and an `attempts`
+   list holding each prior attempt's `attempt_id`, `hypothesis_id`,
+   `hypothesis_digest`, `root_cause_digest`, `work_state` and `evidence_state`
+   — every field of the "known dead ends" block, and its only source.
+
+   **Do not read the event files under `.review-lineage/v4/events` yourself.**
+   `project-cases` is the graph's only read path for per-case history; it
+   appends nothing and takes no writer lock, so it is safe against a live
+   ledger, and hand-parsing rebuilds by eye a projection the model already
+   materializes — including the ordering rule a reconciliation breaks.
+
+   Three of its answers are **not** attempt history and must not be read as one:
+
+   - `attempt_count: 0` with `NO_ATTEMPT_RECORDED` in `absent` is a real answer:
+     nobody has attempted this case. Emit no block for it (`### Known dead ends
+     in the agent briefing`).
+   - `unavailable` with `MISSING_REF:case:{id}` means the ID is wrong, not that
+     the case is fresh. Fix the ID before launching — the two are indistinguishable
+     in an agent prompt, and the wrong one launches an agent blind into a case
+     that already has three dead ends.
+   - `unavailable` from a missing ledger is the graphless root: skip this step
+     and launch without the block, silently.
+
+   Run it **before** appending this round's `attempt_started` events and
+   everything it returns is prior history by construction — no filtering your own
+   attempt back out of the response. The `attempts` list is in the order the
+   attempts were opened (`lineage/model.py` appends to `cases[case_id]["attempts"]`
+   as each `attempt_started` applies), so "most recent first" means reading it
+   backwards.
 9. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
 10. **Keep case scope exact.** A merged technical fix may address many cards only
     when they are all listed in the attempt's `case_ids`. Do not create a second
@@ -292,9 +347,10 @@ For each round in the execution plan:
    - Path to CLAUDE.md for project conventions
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
-   - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
+   - The **quality tier** line detected in step 6 of `### Read the plan and establish a baseline`, pasted verbatim — plus the path to `references/quality-feedback-loop.md` for the synthesis format when that line is tier 2 or higher
    - The files the workstream owns, from the guide's workstream scope, plus the instruction to **report the exact required text for any file it does not own instead of editing it** — that report is what the merge applies (`#### Cross-file work an agent could not apply`)
    - The **expected base commit** block, with this round's base filled in (`### The expected base in the agent briefing`) — never omitted, and never left as a placeholder
+   - The **lineage ledger** block (`### The ledger in the agent briefing`) — verbatim, in every prompt, with no per-round substitution
    - The **known dead ends** block for its cases (format below) — omit it entirely when those cases carry no prior attempts
    - The applicable `feedback` anti-pattern memories, pasted inline as text (see below)
    - Instruction to return a **workstream report** when done (format below)
@@ -375,12 +431,14 @@ afterwards.
 
 An agent that is not told what already failed proposes it again and is refused at
 the graph boundary. Paste this block into the prompt of every workstream whose
-cases already carry attempts, built from the history collected in "Before you
-start". Cap it at the three most recent attempts per case plus the total count —
-the agent needs the shape of what failed, not the archive.
+cases already carry attempts, filling every field from the `project-cases`
+response collected in step 8 of "Read the plan and establish a baseline" — that
+response is the block's only source. Cap it at the three most recent entries of
+each case's `attempts` list plus its `attempt_count` — the agent needs the shape
+of what failed, not the archive.
 
 ```
-Known dead ends — {case_id}: {N} prior attempts, yours is attempt {N+1}
+Known dead ends — {case_id}: {attempt_count} prior attempts, yours is attempt {attempt_count + 1}
   {attempt_id} — hypothesis {hypothesis_id} ({hypothesis_digest})
     root cause: {root_cause_digest}
     ended: work_state {work_state}, evidence_state {evidence_state}
@@ -442,6 +500,41 @@ different absolute path, so it resolves an empty directory and never sees the
 anti-pattern that would have stopped it. Read the `feedback` memories yourself in
 step 4 of "Before you start" and paste the applicable ones into each agent prompt
 as text. Never hand an agent a memory path instead.
+
+### The ledger in the agent briefing
+
+The ledger does not follow an agent into a worktree either, and this one fails
+quietly rather than emptily. A worktree materializes the committed tree, so
+`.review-lineage/` is either absent from it or a copy of the ledger as it stood
+at the branch point — never the ledger this run is appending to. Measured on
+this toolkit's own run: two agents reported `lint` → `complete` against a
+five-event ledger while the main checkout held twenty-seven. Both answers were
+true about the file the agent read and worth nothing as evidence about the
+graph, which is the failure mode where a check reports success and has verified
+nothing.
+
+Paste this block into every agent prompt, unchanged:
+
+```
+## The lineage ledger is not yours
+`.review-lineage/` in your worktree is absent or a stale copy. Do not run
+`python3 references/lineage-v4.py lint` / `resolve` / `append` / `snapshot` or
+any other graph command, and do not treat a result from one as meaningful — a
+`complete` there says nothing about the ledger your work will be recorded in.
+The orchestrator owns every graph append and every graph check.
+Reading `lineage/*.py` as source is a different thing and is expected: it is how
+you confirm what a command actually returns.
+```
+
+The orchestrator's own checks are unchanged and stay where they are: the
+`resolve` and `lint` of `### Lineage preflight — mandatory for every continued
+flow`, and the `lint` in the artifact finalization order. All of them run in the
+main checkout, against the real ledger.
+
+**The "linter" of `## HOW TO IMPLEMENT A CARD` is the project's code linter, not
+this one.** Both instructions reach the agent in the same prompt and the words
+are one letter apart, so name the project's linter by its actual command when
+the project has one.
 
 ### Worktree merge protocol
 
@@ -572,13 +665,20 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    be integrated at all. An attempt whose workstream ended `blocked` or
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
-8. Before appending `integration_recorded`, create an immutable integration
+8. Compute that union before you write anything: `case_ids` must equal it exactly
+   — not a subset, not a superset (`INTEGRATION_CASE_SCOPE_MISMATCH`) — and the
+   receipt is registered from finalized bytes before the event is appended, so a
+   receipt authored from a guess states a scope its own event contradicts,
+   permanently. The rule is in `## Case-scoped attempts, integration proof, and
+   partial verification` (`references/lineage-v4.md`).
+   Before appending `integration_recorded`, create an immutable integration
    `run_recorded` and an `integration_receipt` artifact at the exact result ref
    set, in the `### Artifact finalization order` of `references/lineage-v4.md`
    — the receipt is registered from its finalized file, so its raw bytes are
    bound. The integration event must carry its matching
    `integration_proof_run_id`, `integration_proof_artifact_id`, and
-   `integration_proof_digest`, all affected `case_ids`, and (for every attached
+   `integration_proof_digest`, `case_ids` equal to the exact union of the
+   attached attempts' case scopes, and (for every attached
    attempt) its exact implemented `result_ref_set` plus the latest
    `progress_evidence_digest`. Then append the event with `record-integration`,
    passing the receipt file whose bytes you just registered — the generic
@@ -691,13 +791,17 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 
 ### Step 5: Quality feedback loop
 
+**The quality tier line is in your prompt.** It was detected once for this
+project and is not yours to re-detect, raise, or fill in. Run the gates it names,
+skip the ones it marks `none`, and install nothing.
+
 Follow `references/quality-feedback-loop.md` — Fallback Hierarchy and How to Synthesize Feedback for LLM.
 
-This is the **fast tier** run — unit tests + coverage on changed files. Target: <30s. Mutation testing runs only in the final check (full tier), not per-card.
+This is the **fast tier** run — unit tests, plus coverage on changed files where the tier line names a coverage command. Target: <30s. Mutation testing runs only in the final check (full tier), and only at tier 3.
 
-1. **Determine what's available** — follow Fallback Hierarchy (coverage exists → run coverage; neither → skip).
+1. **Read the tier line from your prompt** — it already answers "what's available". The Fallback Hierarchy is what produced it, not something to re-run here.
 2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).
-3. **Run coverage** scoped to changed files.
+3. **Run coverage** scoped to changed files — only if the tier line names a coverage command. At tier 1 skip this step and step 5, report `Coverage: N/A (tier 1)`, and treat that as a complete run rather than a gap.
 4. **Synthesize** into structured summary (use the format from the reference, not raw logs).
 5. **Fix gaps** — missing branches on code *you just wrote*. Max 2 retries.
 6. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
@@ -805,13 +909,13 @@ files in the wrong order.
 
 ### Final check
 
-This is the **full tier** run — all tests including integration and e2e, full mutation on all changed files.
+This is the **full tier** run — all tests including integration and e2e, plus every gate the step-6 quality tier line names. At tier 1 that is the test suite and nothing else, and that is a complete final check rather than a degraded one.
 
 1. Run the full test suite (unit + integration + e2e).
-2. Run the linter on the entire project.
+2. Run the linter on the entire project, where the tier line names one.
 3. Compare test count: baseline vs final.
 4. Verify no regressions — if tests that passed before now fail, fix them.
-5. Follow Fallback Hierarchy — run coverage and mutation (if configured) on all files changed during this implementation round. Record summary metrics (branch coverage %, mutation score %) for the implementation report.
+5. Run coverage and mutation on all files changed during this implementation round, for whichever of the two the tier line names. Record those summary metrics (branch coverage %, mutation score %) for the implementation report, and `N/A` for a gate this project does not have.
 
 ### Update CLAUDE.md (mandatory)
 
@@ -845,6 +949,46 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 4. **Update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header). Add a new entry `## [{version}] - {YYYY-MM-DD}` with implemented changes categorized as Added / Changed / Fixed based on card nature. Derive entries from completed cards — reference card IDs or summarize the change. Only include completed cards (not failed/skipped). Include `CHANGELOG.md` in the bump commit.
 5. Commit: `chore: bump version to {new version} [post-impl]`
 6. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
+
+### Collect the process findings before you finalize
+
+**Do this while the report is still editable — which is before it exists.**
+`register-artifact` digests the finished file, so the report is immutable the
+moment it is bound, and an observation arriving afterwards needs a whole
+superseding artifact to reach anyone. That is not hypothetical: it is the route
+the previous round of this toolkit actually had to take.
+
+Collect from the run's first tool call, not by remembering at the end. A run is
+the only observer of its own execution, and what is worth capturing is what cost
+something at the time:
+
+- **A stated convention that could not be reproduced** — a documented digest,
+  command or format whose own definition does not produce the value it publishes.
+- **A card that named one site and had two** — `### Step 2: Find all occurrences`
+  found more than the card did.
+- **A skill instruction whose check answers the wrong question** — it runs, it
+  passes, and it was never evidence for the claim it sits under.
+- **An agent that ended with nothing recoverable** — a crash, a stall, a worktree
+  loss. Record what was lost, not only that something was.
+- **A fix that introduced a second defect**, including one this run's own tests
+  caught.
+- **Anything this run had to invent** because no skill or contract stated it.
+
+Then write each one as a row in this report's `## Findings` table, under the four
+columns `**Producer keys and fingerprints**` pins in `### Partial-bootstrap
+ingress` (`references/lineage-v4.md`). That table is the only part of this report
+a later `ingest-findings` can read, so a process finding written into
+`## Warnings`, `## Deviations from plan` or the summary reaches no case and is
+lost at the same moment the bytes are bound. Rows there become cases like any
+other finding, and `/impl-guide` can plan them.
+
+Collecting writes no file, so this step sits outside `### The last snapshot
+follows the last in-scope write` and does not move in the ordering that section
+fixes. It has one deadline and it is the finalization below.
+
+Measured on this toolkit's own run: eighteen such observations by the time this
+section was written, each one something the run worked around rather than
+something a reviewer could have found in the diff.
 
 ### Implementation report and lineage postflight
 
@@ -880,7 +1024,16 @@ verified or released.
     **Base / expected / result refs:** {exact ref sets}
     **Work state:** {implemented | blocked | abandoned}; **integration state:** {candidate | merged | cherry-picked | ...}
   - [... one such entry per attempt, including the deferral attempt if the round opened one]
-- **Integration proof:** {integration_proof_run_id} / {integration_proof_artifact_id} at {integration_proof_digest}, or `none` with reason
+- **Integrations:** one entry per `integration_recorded` that bound an attempt, in the order they were appended:
+  - **Integration:** {event_id}; operation {merge | cherry_pick | rebase | revert | rollback | override}
+    **Heads:** {expected_head_set} → {result_ref_set}
+    **Attempts bound:** {attempt_ids}; **cases:** {case_ids} — the exact union of those attempts' scopes
+    **Integration proof:** {integration_proof_run_id} / {integration_proof_artifact_id} at {integration_proof_digest}
+  - [... one such entry per integration, or `none` with reason if this run appended none]
+- **Movement records:** one entry per attemptless `manual_hotfix` this run appended, or `none`:
+  - **Movement:** {event_id}; **heads:** {expected_head_set} → {result_ref_set}; `attempt_ids` and `case_ids` both empty
+    **Reason:** {what moved the code}; **receipt:** {integration_proof_artifact_id} at {integration_proof_digest}
+  - [... one such entry per movement record]
 - **Evidence/release boundary:** unverified; {not merged / merged but not deployed / not deployed}; never infer live state.
 ```
 
@@ -888,8 +1041,23 @@ verified or released.
 round** (`#### The unit of an attempt`). Work state, integration state, the ref
 triple and both digests are attempt-level in `lineage/model.py`, so a single
 run-level value would be a claim no event carries — a round whose attempts ended
-differently prints different values and says so. `**Integration proof:**` stays
-outside the list because one integration binds several attempts.
+differently prints different values and says so.
+
+**The integration list has one entry per event, and the proof triple lives
+inside it.** One integration binds several attempts, so the proof is not
+attempt-level — but a run appends one integration per round, so it is not
+run-level either, and a single `**Integration proof:**` line is where a
+multi-round run starts improvising. Measured on this toolkit's own run: eight
+attempts, three integrations and four code heads reported under one label, as
+`Round 1 — … Rounds 2–3 — …`.
+
+**A movement record gets its own list, not a row in the integration one.** Both
+are `integration_recorded` events, but an attemptless `manual_hotfix` asserts no
+repair — empty `attempt_ids`, empty `case_ids`, nothing bound — and printing it
+among integrations that did bind attempts is the substitution
+`### Out-of-pipeline code movement` (`references/lineage-v4.md`) exists to
+prevent. Keep the slot when the answer is `none`: it is what distinguishes a run
+that moved no code from a run that forgot to say.
 
 Save the report body as:
 
@@ -936,6 +1104,12 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 ## Failed / skipped cards
 [Cards that couldn't be implemented — what and why]
 
+## Findings
+
+| # | Type | Severity | Location | Problem | Recommendation |
+|---|------|----------|----------|---------|----------------|
+| 1 | Process defect | medium | {file:line} | {what this run had to work around} | {what would remove it} |
+
 ## Suggested Memory Updates
 [Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on implementation preferences and anti-patterns observed.]
 
@@ -949,6 +1123,13 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 The `## Semantic retrieval` block is not a second report: it is the compact
 index entry for the artifact itself. Keep every claim traceable to the Results
 table, command output, or exact ref below.
+
+Every finding this run wants to reach the graph belongs in `## Findings` and
+nowhere else. Carrying a finding forward means writing it as a row there, under
+the columns `**Producer keys and fingerprints**` pins in
+`### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
+nothing and a paraphrase opens a different case. `## Warnings`,
+`## Deviations from plan` and `## Follow-up` state no finding of their own.
 
 ### Summary to user
 
