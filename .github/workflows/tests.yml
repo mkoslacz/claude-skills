@@ -1,0 +1,78 @@
+# Tier-1 and tier-2 quality gates for the review-lineage implementation.
+#
+# `references/quality-feedback-loop.md` prescribes this to every project the
+# toolkit audits: tier 1 (tests, lint, type check) always, tier 2 (branch
+# coverage) where there is business logic worth regression-testing. `lineage/`
+# is that case. Before this workflow existed the 354-test suite — the only thing
+# standing between a prose edit and silent prompt drift, because `tests/` pins
+# exact sentences inside the SKILL.md files — ran when a human remembered.
+
+name: tests
+
+on:
+  push:
+  pull_request:
+  # Lets the gate be re-run by hand after a tooling change without an empty commit.
+  workflow_dispatch:
+
+# The gates only read the checkout. Narrowing this here means a compromised
+# dependency in a linter cannot push with the default token.
+permissions:
+  contents: read
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Official GitHub actions, tracked by major tag rather than pinned to a
+      # commit SHA: the maintenance cost of SHA pinning is only worth paying for
+      # third-party actions, which this workflow deliberately uses none of.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Single version, not a matrix. 3.12 is what the suite is verified on
+          # and what `pyproject.toml` declares; a matrix would multiply runtime
+          # to defend a portability claim nobody has measured or promised.
+          python-version: '3.12'
+
+      - name: Install development tooling
+        # `lineage/` itself has no runtime dependencies — this installs only the
+        # `dev` extra, whose version bounds live in pyproject.toml so they are
+        # not restated (and free to drift) here.
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+
+      # Each gate below runs even when an earlier one has already failed, so one
+      # push reports every problem instead of revealing them one round at a time.
+
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: python -m unittest discover -s tests -t .
+
+      # No path arguments on purpose. Naming `lineage tests` would have left
+      # `brain-memory/setup/retrieval-eval.py` — 854 lines, and it had six real
+      # findings — permanently outside the only lint gate, and would silently
+      # exclude any Python file added later. Unscoped, the gate cannot be
+      # under-scoped by someone who does not know it exists.
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: python -m ruff check
+
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: python -m mypy
+
+      # Deliberately a second execution of the same suite rather than a
+      # replacement for the step above. Instrumentation roughly doubles the
+      # runtime (measured: 14 s plain, 37 s instrumented), and keeping them
+      # apart means a coverage-tool problem can never be mistaken for a test
+      # failure. At under a minute total, that clarity is worth the repetition.
+      - name: Branch coverage
+        if: ${{ !cancelled() }}
+        run: |
+          python -m coverage run --branch -m unittest discover -s tests -t .
+          python -m coverage report
+
+      # Coverage reports a number; it gates nothing yet. There is deliberately
+      # no `fail_under` in pyproject.toml — see the comment there.

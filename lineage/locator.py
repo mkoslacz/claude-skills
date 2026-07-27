@@ -15,8 +15,9 @@ into a moving verdict.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from .model import GraphError, validate_document_ref
 

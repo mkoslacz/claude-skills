@@ -33,17 +33,17 @@ writes a compact JSON report only below ``$XDG_STATE_HOME`` (or
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import queue
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 import tomllib
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -94,7 +94,7 @@ class McpConfig:
 
 
 def now_utc() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def compact_error(value: object) -> str:
@@ -297,7 +297,7 @@ class NewlineJsonRpcClient:
     def stderr_text(self) -> str:
         return b"".join(self._stderr).decode("utf-8", errors="replace").strip()
 
-    def __enter__(self) -> "NewlineJsonRpcClient":
+    def __enter__(self) -> NewlineJsonRpcClient:
         command = [self._config.command, *self._config.args]
         try:
             self._process = subprocess.Popen(
@@ -466,10 +466,8 @@ class NewlineJsonRpcClient:
         if process is None:
             return
         if process.stdin is not None:
-            try:
+            with contextlib.suppress(OSError):
                 process.stdin.close()
-            except OSError:
-                pass
         try:
             process.wait(timeout=3)
         except subprocess.TimeoutExpired:
@@ -686,14 +684,12 @@ def state_directory() -> Path:
 
 def write_state_report(report: dict[str, Any]) -> Path:
     directory = state_directory()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     destination = directory / f"{stamp}-{os.getpid()}.json"
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        try:
+        with contextlib.suppress(OSError):
             directory.chmod(0o700)
-        except OSError:
-            pass
         payload = (json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
         with tempfile.NamedTemporaryFile(
             mode="wb", dir=directory, prefix=".retrieval-eval-", suffix=".tmp", delete=False

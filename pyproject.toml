@@ -1,0 +1,192 @@
+# Python tooling manifest for the review-lineage implementation.
+#
+# The toolkit itself is Markdown; `lineage/` is the one part with executable
+# Python, and this file exists so the tier-1 gate that
+# `references/quality-feedback-loop.md` prescribes to every audited project is
+# also installed here. Tools are declared, never vendored: nothing below adds a
+# runtime dependency, and `lineage/` stays stdlib-only.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-skills-lineage"
+description = "Review lineage V4 graph — the executable half of the claude-skills toolkit."
+readme = "README.md"
+
+# The toolkit's version lives in version.txt and nowhere else. Reading it here
+# rather than restating it keeps the single-source-of-truth rule intact; a
+# second literal version string in this file would be free to drift.
+dynamic = ["version"]
+
+# 3.12 is the only interpreter the 354-test suite is verified against, and it is
+# what the CI workflow pins. This floor records what is tested, not a known
+# incompatibility below it — `lineage/` uses no 3.12-only syntax, so lowering
+# this is a measurement away, not a port.
+requires-python = ">=3.12"
+
+# Load-bearing and deliberately empty: `lineage/` is stdlib-only, which is why
+# it has no supply-chain surface at all. Anything added here stops that being
+# true. Development tooling belongs in optional-dependencies below.
+dependencies = []
+
+[project.optional-dependencies]
+# Version bounds differ per tool because the upgrade risk differs per tool.
+#
+# ruff and mypy both ADD checks in minor releases, so an unbounded upgrade turns
+# a green gate red on a day nobody changed the code — which is how gates end up
+# switched off. Both are therefore pinned to the current minor, with patch
+# upgrades allowed, and a minor bump is a deliberate review.
+#
+# coverage measures rather than judges: it gains no new opinions about this code
+# between minors, so a major-version bound is enough.
+dev = [
+  "ruff>=0.16.0,<0.17.0",
+  "mypy>=2.3.0,<2.4.0",
+  "coverage>=7.15.0,<8.0.0",
+]
+
+[tool.setuptools]
+# `lineage` is the only importable package. `tests` is a package too, but it is
+# not shipped, and leaving auto-discovery on would try to claim both.
+packages = ["lineage"]
+
+[tool.setuptools.dynamic]
+version = { file = "version.txt" }
+
+# ---------------------------------------------------------------------------
+# Lint
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+target-version = "py312"
+# No `include`/`src` narrowing: `ruff check` with no path argument lints every
+# Python file in the repository. The card that installed this gate named
+# `lineage/` and `tests/`, which would have left `brain-memory/setup/` outside
+# it from the first day — and any file added later as well.
+
+[tool.ruff.lint]
+# The rule set is listed explicitly rather than left to ruff's default, because
+# that default is ~413 rules and grows with every release — an implicit set
+# would mean CI failing on rules nobody chose. Everything here was measured
+# against the tree before being selected.
+#
+# Chosen for catching defects rather than enforcing taste:
+#   F     pyflakes — unused imports, undefined names, imports shadowed by locals
+#   E4/E7/E9  pycodestyle errors that indicate a mistake, not a width preference
+#   W     pycodestyle warnings
+#   B     bugbear — `zip()` without `strict=`, bare `raise` inside `except`
+#   C4    comprehension misuse
+#   UP    idioms already stale for the pinned interpreter
+#   PERF  loop patterns with a measurable cost
+#   PIE   redundant constructs
+#   SIM   simplifications that remove a branch
+#   PLC/PLE/PLW  the pylint convention/error/warning rules; PLR is excluded below
+select = ["F", "E4", "E7", "E9", "W", "B", "C4", "UP", "PERF", "PIE", "SIM", "PLC", "PLE", "PLW"]
+
+# One rule inside a selected family is turned off, by name and with its reason:
+ignore = [
+  # PLC0415 (import-outside-top-level) — 29 hits, and the pattern is deliberate.
+  # `lineage/model.py` imports `.snapshot` inside functions and
+  # `lineage/resolver.py` imports `.model` and `.ingress` the same way,
+  # precisely because hoisting them to module scope reintroduces the import
+  # cycle those modules are arranged to avoid. The rule cannot see the cycle it
+  # would create, so here it argues for a breakage.
+  "PLC0415",
+]
+
+# Deliberately NOT selected, each for a stated reason — this list is the record
+# of what was considered and declined, so a later reader can reopen any of them:
+#
+#   E501 (line-too-long) and the formatter — 979 lines exceed ruff's default 88,
+#     and the longest legitimate line in the tree is 156 (`lineage/`) / 181
+#     (`tests/`). Any limit that made the current tree pass would be a number
+#     reverse-engineered to go green. Width is a formatter's decision, and
+#     `ruff format` would rewrite 32 of 36 files (9,866 diff lines) — a change
+#     that has to land on its own, not inside a gate-installation commit.
+#
+#   I (import sorting) — 24 import blocks are unsorted. The fix is mechanical
+#     and autofixable, but it rewrites the top of most test modules, so it
+#     belongs in the same standalone sweep as the formatter rather than in a
+#     commit whose job is to make CI exist.
+#
+#   ISC004 (implicit string concatenation in a collection literal) — 26 hits,
+#     all false positives here. This suite pins long exact sentences copied out
+#     of SKILL.md files, and wrapping one sentence across lines inside a tuple
+#     is the only readable way to write them. The rule is aimed at a missing
+#     comma; every occurrence in this tree was checked and none is one.
+#
+#   PLR (pylint refactor) — 74 hits, almost all too-many-branches /
+#     too-many-arguments / too-many-statements against `lineage/model.py`. That
+#     file's size is already an open case with its own card; a second, cruder
+#     signal for the same fact would only add noise to an unrelated commit.
+#
+#   EXE001 — `lineage/cli.py` and `lineage/model.py` carry a shebang without the
+#     executable bit. Both are run as `python3 -m lineage`, so the shebang is
+#     merely vestigial and the rule is describing a non-problem.
+
+# No per-file-ignores. Every remaining finding in both `lineage/` and `tests/`
+# was fixed rather than exempted, so there is no file here carrying a standing
+# exception that a later reader would have to take on trust.
+
+# ---------------------------------------------------------------------------
+# Type checking
+# ---------------------------------------------------------------------------
+
+[tool.mypy]
+python_version = "3.12"
+# Narrower than the lint gate above, and for a stated reason in each case.
+#
+# `tests/` — 12,150 lines whose contract is enforced by running them.
+#
+# `brain-memory/setup/retrieval-eval.py` — measured at 3 errors, and unlike the
+# six lint findings in the same file those are not mechanical: one needs a new
+# error path deciding what happens when the MCP queue yields a non-`bytes`
+# object. That is a judgement for whoever owns that subsystem, not something to
+# settle inside the commit that installs CI. The other two are a missing
+# `NoReturn` on an `ArgumentParser.error` override and a variable reused at two
+# types.
+#
+# Widening this is the natural next step once those are triaged.
+files = ["lineage"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# `cli` and `snapshot` are the argparse entry points, and they account for 32 of
+# the 40 errors mypy reports on this package. Every one is the same shape:
+# `argparse.Namespace` attributes are typed `Any`, `getattr(args, "x", None)`
+# widens that to `Any | None`, and it is then handed to a core function whose
+# signature says `str`. argparse already enforces presence at runtime through
+# `required=`, so these are not latent crashes — they are the checker being
+# unable to see a guarantee that lives in the parser definition.
+#
+# Narrowing them properly means threading ~32 explicit assertions through both
+# modules. That is a real improvement and a card of its own; doing it here would
+# have replaced "install a gate" with "refactor the CLI". Scoped to these two
+# modules by name so `arg-type` and `type-var` stay live everywhere else, which
+# is where they would catch something.
+module = ["lineage.cli", "lineage.snapshot"]
+disable_error_code = ["arg-type", "type-var"]
+
+# ---------------------------------------------------------------------------
+# Coverage
+# ---------------------------------------------------------------------------
+
+[tool.coverage.run]
+branch = true
+source = ["lineage"]
+
+[tool.coverage.report]
+# No `fail_under`. Before this card nothing had ever measured this package, so
+# any threshold written here would be a habit rather than a decision. The first
+# real per-module figures are recorded in the implementation report; a floor
+# should be set from those numbers, slightly below the measured value, in a
+# follow-up that can also say which modules are allowed to sit lower.
+show_missing = false
+skip_empty = true
+# Per-module rather than a single package average: `legacy_bootstrap.py` is
+# 1,523 lines serving one archival path and scores far below the rest, so a
+# package-wide number would flatter every other module.
+precision = 1

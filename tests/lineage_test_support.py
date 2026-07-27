@@ -11,8 +11,9 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from lineage.model import append_event, append_verification_event, init_ledger, load_graph, write_unchecked_event
 

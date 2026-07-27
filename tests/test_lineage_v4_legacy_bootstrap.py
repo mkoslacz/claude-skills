@@ -310,7 +310,9 @@ class LegacyBootstrapTests(unittest.TestCase):
         h, old_case, old_guide = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
         preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
-        cutover = bootstrap_legacy_ledger(
+        # Called for the cutover it performs; this test asserts on the detached
+        # preflight and the resulting graph, not on the cutover receipt.
+        bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
             request=self.action_request(preflight, request),
@@ -447,24 +449,26 @@ class LegacyBootstrapTests(unittest.TestCase):
 
         import lineage.legacy_bootstrap as bootstrap_module
 
-        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
-            with contextlib.redirect_stdout(stdout):
-                self.assertEqual(
-                    0,
-                    cli_main(
-                        [
-                            "legacy-detached-verify-preflight",
-                            "--root",
-                            str(h.root),
-                            "--snapshot",
-                            str(snapshot_path),
-                            "--guide-file",
-                            str(h.legacy_guide_file),
-                            "--archive-id",
-                            cutover["legacy_archive_id"],
-                        ]
-                    ),
-                )
+        with (
+            patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes),
+            contextlib.redirect_stdout(stdout),
+        ):
+            self.assertEqual(
+                0,
+                cli_main(
+                    [
+                        "legacy-detached-verify-preflight",
+                        "--root",
+                        str(h.root),
+                        "--snapshot",
+                        str(snapshot_path),
+                        "--guide-file",
+                        str(h.legacy_guide_file),
+                        "--archive-id",
+                        cutover["legacy_archive_id"],
+                    ]
+                ),
+            )
         result = json.loads(stdout.getvalue())
         self.assertEqual("complete", result["status"])
         self.assertFalse(result["appended"])
@@ -595,15 +599,17 @@ class LegacyBootstrapTests(unittest.TestCase):
 
         import lineage.legacy_bootstrap as bootstrap_module
 
-        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
-            with self.assertRaises(GraphError) as captured:
-                _historical_guide_for_path(
-                    altered_records,
-                    relative_path=h.legacy_guide_file.relative_to(h.root).as_posix(),
-                    repository={"repo_id": h.primary_repo_id, "repo_key": "github.com/acme/web"},
-                    guide_bytes=h.legacy_guide_bytes,
-                    root=h.root,
-                )
+        with (
+            patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes),
+            self.assertRaises(GraphError) as captured,
+        ):
+            _historical_guide_for_path(
+                altered_records,
+                relative_path=h.legacy_guide_file.relative_to(h.root).as_posix(),
+                repository={"repo_id": h.primary_repo_id, "repo_key": "github.com/acme/web"},
+                guide_bytes=h.legacy_guide_bytes,
+                root=h.root,
+            )
 
         self.assertEqual("LEGACY_GUIDE_DOCUMENT_REF_MISMATCH", str(captured.exception))
         self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))

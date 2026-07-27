@@ -2429,7 +2429,7 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
         rendered = []
         for line in block.splitlines():
             stripped = line.strip()
-            if stripped.startswith("- [...") or stripped.startswith("[..."):
+            if stripped.startswith(("- [...", "[...")):
                 # The continuation marker is the only thing standing in for
                 # repetition; a template without one cannot scale at all.
                 rendered.append(("repeat", line))
