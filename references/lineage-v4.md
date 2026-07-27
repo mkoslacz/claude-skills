@@ -599,7 +599,7 @@ and the warning that marker produces (below).
 | Source kind | Produced by | Opens cases from | Producer |
 |---|---|---|---|
 | `verification_report` | `impl-verify` | its findings table | `impl-verify` |
-| `implementation_report` | `start-impl` | its known-limitations / deferred table | `start-impl` |
+| `implementation_report` | `start-impl` | its `## Findings` table | `start-impl` |
 | `delta_review` | `redo-code-review` | its delta findings table | that review's own producer |
 | `session_note` | `session-wrap-up` | nothing — it has no findings table | `session-wrap-up` |
 
