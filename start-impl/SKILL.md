@@ -185,7 +185,41 @@ repository's real cases untouched — state which applies before starting.
 4. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, testing expectations).
 5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
 6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
-7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree cleanup never removes tags, so anything listed here survived an earlier run that ended before its round-level tag cleanup (Worktree merge protocol, "After merging all agents in a round"). For each survivor: read `git log -1 --format='%H %ci %s' {tag}` and test `git merge-base --is-ancestor {tag} main`. Delete the ones already on `main` with `git tag -d {tag}` and report every tag you cleared. A survivor whose commit is **not** on `main` is unrecovered work from a crashed run — report it and ask before deleting. Do this before launching any agent; the recovery order below trusts tags only after this sweep.
+7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree
+   cleanup never removes tags, so anything listed here survived an earlier run
+   that ended before its round-level tag cleanup (Worktree merge protocol,
+   "After merging all agents in a round"). For each survivor, read
+   `git log -1 --format='%H %ci %s' {tag}` for its date and subject, then ask
+   whether its work **landed**:
+
+   ```bash
+   git cherry main {tag}
+   ```
+
+   Each line is one commit: `-` means its patch is already on `main`, `+` means
+   it is not. No `+` lines at all means the work landed — delete the tag with
+   `git tag -d {tag}` and report every tag you cleared. Any `+` line means
+   unrecovered work from a crashed run — report it and ask before deleting.
+
+   **Do not test this with `git merge-base --is-ancestor {tag} main`.** The merge
+   protocol applies work with `git cherry-pick`, which mints a **new commit hash**
+   for every commit it replays, so a tagged commit is not an ancestor of `main`
+   even when its content merged perfectly. Measured on this toolkit's own run:
+   all five surviving tags reported not-an-ancestor and patch-already-on-`main`.
+   The ancestry test answers "is this commit on `main`"; the sweep is asking "did
+   this work land", and only patch identity answers that. `git cherry` stays
+   correct for a tag merged by fast-forward or by a true merge commit too, so it
+   replaces the ancestry test here rather than supplementing it. The consequence
+   of getting this backwards is not abstract: a run that ends before its own tag
+   cleanup makes the *next* run stop and ask about work that is already merged.
+
+   One residual, worth knowing rather than working around: a commit whose content
+   was edited during conflict resolution has a different patch id and reports `+`.
+   That is a false alarm in the safe direction — it asks instead of deleting — and
+   the date and subject you just read are what settle it.
+
+   Do this before launching any agent; the recovery order below trusts tags only
+   after this sweep.
 8. **Collect prior attempt history for the scoped cases.** The graph records what
    already failed; nothing shows it to anyone. For every case in each attempt's
    `case_ids`, read the content-addressed event files under
@@ -204,6 +238,38 @@ When a selected subset leaves guide cases outstanding, carry those exact IDs in
 the workstream handoff and implementation report. An implemented subset is
 useful progress, but is never a completed guide or an implicit resolution of
 the omitted cases.
+
+### The tree the agents branch from
+
+Worktree agents branch from the repository's **committed `HEAD`**. Two separate
+failures follow from that one fact, and both are settled here, before any agent
+launches.
+
+**Uncommitted work on the paths a pick touches blocks the merge.**
+`git cherry-pick` does not merge into a dirty path — it refuses outright
+(`error: The following untracked working tree files would be overwritten by
+merge`, then `Aborting`) and applies nothing. Dirt on paths no pick touches is
+harmless, but you cannot know which paths those are until the agents have
+committed, so the precondition to check now is a committed tree.
+**Whether to commit is the operator's decision, not yours** — pending work on the
+default branch may be someone else's, and committing it under this run's name is
+a call they get to make. Report exactly what is uncommitted and ask. What is not
+acceptable is proceeding quietly and discovering it at merge time, when the only
+remaining route is the lossy fallback.
+
+**Untracked files are invisible inside a worktree.** A new worktree materializes
+the committed tree and nothing else, so an untracked file simply does not exist
+for the agent — including, routinely, the impl-guide and the source report this
+run was launched on, both freshly written and neither necessarily committed. An
+agent told to read a guide its worktree does not contain cannot recover on its
+own. Before launching, confirm every path you are about to put in an agent prompt
+is committed; `git ls-files --error-unmatch {path}` fails loudly on the ones that
+are not.
+
+These two are one check in practice — list what is uncommitted, ask about
+anything that is not this run's own input, and commit this run's inputs before
+the first agent launches — but they fail in different places, and only the first
+one is recoverable once it has happened.
 
 ## PARALLEL EXECUTION
 
@@ -228,6 +294,7 @@ For each round in the execution plan:
    - The full "How to implement a card" section below (copy it into the agent prompt)
    - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
    - The files the workstream owns, from the guide's workstream scope, plus the instruction to **report the exact required text for any file it does not own instead of editing it** — that report is what the merge applies (`#### Cross-file work an agent could not apply`)
+   - The **expected base commit** block, with this round's base filled in (`### The expected base in the agent briefing`) — never omitted, and never left as a placeholder
    - The **known dead ends** block for its cases (format below) — omit it entirely when those cases carry no prior attempts
    - The applicable `feedback` anti-pattern memories, pasted inline as text (see below)
    - Instruction to return a **workstream report** when done (format below)
@@ -331,6 +398,44 @@ cause clears it; a newer code head or a narrower case scope does not.
 For a case with no prior attempts, say nothing — no empty block, no note that the
 history is missing. Round 1 of a fresh case is silent by design.
 
+### The expected base in the agent briefing
+
+A worktree is not reliably created at the commit you are on. Measured on this
+toolkit's own run: of six agent worktrees across three rounds and three different
+declared bases, **five were created 24 commits behind** and one was current. All
+five recovered — and every one of them recovered because the expected base was in
+its prompt and it checked before writing. An agent that cannot check implements
+against a tree that no longer exists and produces a commit that cherry-picks
+cleanly onto contradictory code, which is the failure mode where nothing looks
+wrong afterwards.
+
+Resolve the base once per round, after the previous round's integration has
+advanced the head (`#### When attempts come into existence`), and paste this
+block into every agent prompt of that round with `{base}` filled in:
+
+```
+## Expected base commit — verify before writing anything
+Your worktree MUST be based on {base}:
+
+    git rev-parse HEAD
+    git merge-base --is-ancestor {base} HEAD && echo BASE_OK || echo BASE_STALE
+
+If BASE_STALE and you have no commits of your own, move to the base
+non-destructively:
+
+    git merge --ff-only {base}    # preferred — fails loudly instead of discarding
+    git checkout {base}           # when the branch cannot fast-forward
+
+Do not use `git reset --hard`: it discards work silently, and a sandboxed agent
+may have it denied outright. Re-verify BASE_OK before touching a file, and report
+which commit you actually started from.
+```
+
+The last line is not bookkeeping. The orchestrator checks the same fact from the
+other side before picking the work (`**Before each pick, verify the commit's
+base.**`), and the agent's own answer is what tells the two apart when they
+disagree.
+
 **Memory does not follow an agent into a worktree.** `references/memory-schema.md`
 keys the memory directory to the project path, and a worktree agent runs under a
 different absolute path, so it resolves an empty directory and never sees the
@@ -378,6 +483,29 @@ NOT removed by worktree cleanup — so the orchestrator can always cherry-pick i
 
 **How to merge after agents complete:**
 
+**Before each pick, verify the commit's base.** For every agent commit, in the
+order you intend to pick them:
+
+```bash
+git merge-base --is-ancestor <expected-base> <agent-commit>
+```
+
+Exit status 0 means the agent built on the base you declared and the pick is
+sound. Nonzero means it did not — its worktree was created somewhere else, so its
+diff is against a tree that is not the one you are applying it to. **Do not pick
+it.** The branch here is not "resolve the conflicts more carefully", because a
+wrong-base commit is precisely the case that produces *no* conflicts: read the
+base the agent reported starting from, and either rebase its commit onto the
+expected base and re-run the suite, or re-run the workstream from a correct
+worktree. Picking it unchecked is the one option that leaves nothing to notice
+afterwards.
+
+This test reads forwards — *is this commit a descendant of that base* — and the
+agent commit has not been replayed yet, so its hash is still the one the agent
+wrote. That is what makes it sound here and unsound in the stale-tag sweep, where
+the same command would be asked about commits `git cherry-pick` has already
+rewritten (`### Read the plan and establish a baseline`, step 7).
+
 Primary path — cherry-pick from tag or commit hash:
 ```bash
 # From tag (most reliable):
@@ -398,6 +526,16 @@ Fallback — copy from worktree path (if worktree dir still exists):
 cp <worktree_path>/<changed_file> <main_path>/<changed_file>
 ```
 
+**This fallback is lossy by construction.** `cp` overwrites; it runs no
+three-way merge, so everything the main tree gained since the agent branched — an
+earlier agent's cherry-pick in this same round, an operator edit, another
+workstream's line in a shared file — is destroyed with no conflict marker and no
+message. Use it only when the primary path is genuinely gone (no tag, no hash, no
+branch), and never as a way around a cherry-pick that refused: a refusal means
+the two versions actually disagree, and copying "resolves" that disagreement by
+discarding one side unread. When you do use it, say so in the round merge summary
+and diff the result before committing.
+
 For agents with no recoverable changes (no tag, no hash, no branch, no worktree):
 - The agent's work is lost. **Report this as a WORKTREE LOSS incident** (see below) and re-implement directly.
 
@@ -410,16 +548,31 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    deferral attempt unnecessary.
 2. Run the full test suite to catch cross-workstream conflicts.
 3. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
+   **If this is the run's last round, do `## AFTER ALL CARDS`'s in-scope writes
+   before this commit** — the final check, the mandatory CLAUDE.md update, and
+   the version bump with its changelog entry — so the tree this commit records is
+   the tree the integration pins. `### The last snapshot follows the last
+   in-scope write` says which files those are and how to derive the list in
+   another repository.
 4. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
-5. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
-6. **Append one `attempt_progressed` per attempt**, before the integration and
+5. **Remove the round's worktrees.** For each path under `.claude/worktrees`, run
+   `git worktree remove --force {path}`, then `git worktree prune` once. Do this
+   only here, after the picks landed and the tags were cleared: removing a
+   worktree deletes its branch too, so a worktree removed before its commit is
+   recovered leaves the tag as the only anchor, and step 4 has just deleted the
+   tags. `.claude/worktrees` is in `DEFAULT_EXCLUSIONS`, so a surviving worktree
+   no longer poisons the snapshot — this step exists because worktrees otherwise
+   accumulate across rounds, and that exclusion stays where it is as defence in
+   depth.
+6. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
+7. **Append one `attempt_progressed` per attempt**, before the integration and
    after the round commit its `result_ref_set` names. The integration reads each
    attempt's `result_ref_set` and latest `progress_evidence_digest` and refuses an
    attempt that is not `implemented`, so an attempt with no progress event cannot
    be integrated at all. An attempt whose workstream ended `blocked` or
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
-7. Before appending `integration_recorded`, create an immutable integration
+8. Before appending `integration_recorded`, create an immutable integration
    `run_recorded` and an `integration_receipt` artifact at the exact result ref
    set, in the `### Artifact finalization order` of `references/lineage-v4.md`
    — the receipt is registered from its finalized file, so its raw bytes are
@@ -437,7 +590,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    event: record the competing heads and use `reconciliation_recorded` first.
    Manual hotfix, rebase, revert, rollback, and override are also named events
    with a reason; they must never disappear behind a rewritten branch.
-8. A lost competing head is never recreated. Use the explicit
+9. A lost competing head is never recreated. Use the explicit
    `single_head_recovery` reconciliation mode only with the surviving parent
    snapshot, unavailable-head provenance, and an immutable recovery proof; it
    cannot alter refs or close cases.
@@ -609,6 +762,46 @@ Status symbols:
 - ⏸️ paused by user
 
 ## AFTER ALL CARDS
+
+### The last snapshot follows the last in-scope write
+
+**The last snapshot a run takes must follow every write this run makes inside the
+audited tree.** A snapshot is a manifest of bytes on disk, so a write that lands
+after it leaves the recorded head describing a tree that no longer exists, and
+the next skill opens on `STALE_CODE_HEAD` — a stall this run causes and the next
+run pays for.
+
+Which files are in scope is not a fixed list. The audited tree is everything
+`snapshot` walks: the repository minus `DEFAULT_EXCLUSIONS` in
+`lineage/snapshot.py`, unioned with the exclusions this run passes — the union is
+what `_normalise_exclusions` builds, and a caller can add to the defaults but
+never drop one. To work out your own scope, read that union once and treat every
+path it does not exclude as in scope. **The exclusion set is a per-project
+convention, not a constant**, so a run in another repository derives a different
+list from the same rule.
+
+For this toolkit's own repository the union is `.git`, `.review-lineage`,
+`__pycache__`, `.pytest_cache` and `.claude/worktrees` from the defaults, plus
+`docs/audits` and `docs/impl-guides` from the run. The implementation report and
+the integration receipts therefore sit **outside** the audited tree, and exactly
+three of this section's writes sit **inside** it:
+
+- `CLAUDE.md` — `### Update CLAUDE.md (mandatory)` below
+- `version.txt`, or whatever manifest holds the version — `### Version bump` below
+- `CHANGELOG.md` — same step
+
+**So the run's last round is ordered: merge → apply cross-file deferrals → final
+check → update CLAUDE.md → version bump and changelog → round commit → progress →
+integrate.** The three mandatory writes move ahead of the commit whose tree the
+integration pins, which is what makes the rule hold by construction instead of by
+care. Every earlier round has no in-scope write left after its commit and keeps
+the ordinary order of the merge protocol.
+
+The alternative — snapshot again after the writes and record the difference as
+out-of-pipeline movement — is worse for the same reason `### Out-of-pipeline code
+movement` exists at all: a movement record asserts that code moved outside the
+pipeline, and this code did not. It moved inside a run that simply wrote its
+files in the wrong order.
 
 ### Final check
 
