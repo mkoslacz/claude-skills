@@ -412,6 +412,7 @@ class LineageV4EndToEndTests(unittest.TestCase):
                 "artifact_digest": reports[name]["result"]["artifact_digest"],
                 "source_run_id": reports[name]["result"]["review_run_id"],
                 "source_ref_set": initial_ref_set,
+                "source_file": str(reports[name]["file"]),
             }
             # The caller's explicit set is deliberately not chronological.
             for name in ("ux", "conversion", "product", "code")

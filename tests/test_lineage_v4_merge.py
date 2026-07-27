@@ -105,6 +105,7 @@ class MergedReviewTests(unittest.TestCase):
                 "artifact_digest": report["result"]["artifact_digest"],  # type: ignore[index]
                 "source_run_id": report["result"]["review_run_id"],  # type: ignore[index]
                 "source_ref_set": manifest["ref_set"],
+                "source_file": str(report["path"]),
             }
             # Deliberately reverse input order: no filename/date/version may
             # become an accidental source selector.
