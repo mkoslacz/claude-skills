@@ -329,9 +329,8 @@ class LineageV4CliFlagsTests(unittest.TestCase):
 
         for command in ("append", "record-integration", "register-artifact", "impl-verify-record"):
             captured = io.StringIO()
-            with contextlib.redirect_stdout(captured):
-                with self.assertRaises(SystemExit) as raised:
-                    cli_main([command, "--help"])
+            with contextlib.redirect_stdout(captured), self.assertRaises(SystemExit) as raised:
+                cli_main([command, "--help"])
             self.assertEqual(0, raised.exception.code)
             help_text = captured.getvalue()
             self.assertIn(

@@ -12,15 +12,17 @@ overwrite.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 try:  # Prefer the native advisory lock on Unix hosts.
     import fcntl as _fcntl
@@ -203,7 +205,7 @@ def sha256(value: Any) -> str:
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def events_path(root: Path | str) -> Path:
@@ -1561,7 +1563,10 @@ class Graph:
             source_by_attempt[attempt_id] = (source_ref_set, evidence_digest)
         if set(source_by_attempt) != set(normalized_attempt_ids):
             raise _error("INTEGRATION_ATTEMPT_SOURCE_COVERAGE_MISMATCH")
-        for attempt_id, attempt in zip(normalized_attempt_ids, attempts):
+        # `attempts` is built from `normalized_attempt_ids` by comprehension, so
+        # the two are the same length by construction; `strict=True` states that
+        # invariant instead of letting a future edit truncate silently.
+        for attempt_id, attempt in zip(normalized_attempt_ids, attempts, strict=True):
             source_ref_set, source_evidence_digest = source_by_attempt[attempt_id]
             if not ref_sets_equal(source_ref_set, attempt["result_ref_set"]):
                 raise _error("INTEGRATION_ATTEMPT_SOURCE_MISMATCH")
@@ -1637,7 +1642,7 @@ class Graph:
             decoded = [validate_ref_set(item, "reconciliation.parallel_head_sets") for item in parallel_ref_sets]
             for ref_set in decoded:
                 self._require_registered_ref_set(ref_set, "reconciliation.parallel_head_sets")
-            declared_keys = set().union(*(set(revision_key(ref) for ref in item) for item in decoded))
+            declared_keys = set().union(*({revision_key(ref) for ref in item} for item in decoded))
             if {revision_key(ref) for ref in result} != declared_keys:
                 raise _error("RECONCILIATION_SCOPE_MISMATCH")
             if len(self.active_parent_ref_snapshots) < 2:
@@ -2066,7 +2071,7 @@ def seal_event(event: dict[str, Any], parents: Iterable[str]) -> dict[str, Any]:
 
 def _topological_order(events: dict[str, dict[str, Any]]) -> tuple[list[str], tuple[str, ...]]:
     children: dict[str, set[str]] = {event_id: set() for event_id in events}
-    in_degree: dict[str, int] = {event_id: 0 for event_id in events}
+    in_degree: dict[str, int] = dict.fromkeys(events, 0)
     for event_id, event in events.items():
         for parent in event["parents"]:
             if parent not in events:
@@ -2139,7 +2144,13 @@ def _clone_projection(source: Graph, *, events: dict[str, dict[str, Any]], order
     )
 
 
-def _merge_unique_records(target: dict[str, dict[str, Any]], incoming: dict[str, dict[str, Any]], label: str) -> None:
+# Entity dicts are keyed by a plain id (runs, artifacts, observations) or by a
+# ``(artifact_id, producer_key)`` pair (the two projection maps). This merge only
+# ever compares and copies whole records, so it is genuinely generic over the
+# key; naming it ``str`` claimed something the projection callers disprove.
+def _merge_unique_records[RecordKey](
+    target: dict[RecordKey, dict[str, Any]], incoming: dict[RecordKey, dict[str, Any]], label: str
+) -> None:
     for record_id, record in incoming.items():
         existing = target.get(record_id)
         if existing is None:
@@ -2155,24 +2166,24 @@ def _merge_case_state(target: Graph, incoming: Graph) -> None:
             target.cases[case_id] = copy.deepcopy(incoming_case)
             continue
         immutable_fields = {"fingerprint", "title", "history_incomplete", "legacy_root"}
-        if any(existing[field] != incoming_case[field] for field in immutable_fields):
+        if any(existing[field_name] != incoming_case[field_name] for field_name in immutable_fields):
             raise _error(f"PARALLEL_ENTITY_CONFLICT:case:{case_id}")
-        for field in {"observations", "attempts"}:
-            existing[field] = list(dict.fromkeys([*existing[field], *incoming_case[field]]))
+        for field_name in ("observations", "attempts"):
+            existing[field_name] = list(dict.fromkeys([*existing[field_name], *incoming_case[field_name]]))
         known_verifications = {canonical_json(record) for record in existing["verification_records"]}
         for record in incoming_case["verification_records"]:
             if canonical_json(record) not in known_verifications:
                 existing["verification_records"].append(copy.deepcopy(record))
                 known_verifications.add(canonical_json(record))
-        for field in {"outcome", "work_state", "evidence_state", "integration_state", "release_state"}:
-            if existing[field] != incoming_case[field]:
-                conflict = f"PARALLEL_CASE_STATE_CONFLICT:{case_id}:{field}"
+        for field_name in ("outcome", "work_state", "evidence_state", "integration_state", "release_state"):
+            if existing[field_name] != incoming_case[field_name]:
+                conflict = f"PARALLEL_CASE_STATE_CONFLICT:{case_id}:{field_name}"
                 if conflict not in target.errors:
                     target.errors.append(conflict)
                 options = target.state_conflict_options.setdefault(
-                    f"case:{case_id}:{field}", {existing[field]}
+                    f"case:{case_id}:{field_name}", {existing[field_name]}
                 )
-                options.add(incoming_case[field])
+                options.add(incoming_case[field_name])
 
 
 def _merge_attempt_state(target: Graph, incoming: Graph) -> None:
@@ -2193,27 +2204,27 @@ def _merge_attempt_state(target: Graph, incoming: Graph) -> None:
             "head_ref_set",
             "expected_head_set",
         }
-        if any(existing[field] != incoming_attempt[field] for field in immutable_fields):
+        if any(existing[field_name] != incoming_attempt[field_name] for field_name in immutable_fields):
             raise _error(f"PARALLEL_ENTITY_CONFLICT:attempt:{attempt_id}")
         if existing["result_ref_set"] != incoming_attempt["result_ref_set"]:
             raise _error(f"PARALLEL_ENTITY_CONFLICT:attempt_result:{attempt_id}")
-        for field in {"work_state", "integration_state", "evidence_state"}:
-            if existing[field] != incoming_attempt[field]:
-                conflict = f"PARALLEL_ATTEMPT_STATE_CONFLICT:{attempt_id}:{field}"
+        for field_name in ("work_state", "integration_state", "evidence_state"):
+            if existing[field_name] != incoming_attempt[field_name]:
+                conflict = f"PARALLEL_ATTEMPT_STATE_CONFLICT:{attempt_id}:{field_name}"
                 if conflict not in target.errors:
                     target.errors.append(conflict)
                 options = target.state_conflict_options.setdefault(
-                    f"attempt:{attempt_id}:{field}", {existing[field]}
+                    f"attempt:{attempt_id}:{field_name}", {existing[field_name]}
                 )
-                options.add(incoming_attempt[field])
+                options.add(incoming_attempt[field_name])
         for ref_set in incoming_attempt["integrated_ref_sets"]:
             if not any(ref_sets_equal(ref_set, existing_ref_set) for existing_ref_set in existing["integrated_ref_sets"]):
                 existing["integrated_ref_sets"].append(copy.deepcopy(ref_set))
-        for field in {"integration_records", "progress_history"}:
-            known = {canonical_json(record) for record in existing[field]}
-            for record in incoming_attempt[field]:
+        for field_name in ("integration_records", "progress_history"):
+            known = {canonical_json(record) for record in existing[field_name]}
+            for record in incoming_attempt[field_name]:
                 if canonical_json(record) not in known:
-                    existing[field].append(copy.deepcopy(record))
+                    existing[field_name].append(copy.deepcopy(record))
                     known.add(canonical_json(record))
 
 
@@ -2386,12 +2397,10 @@ def write_atomic_json(
         finally:
             os.close(directory_descriptor)
     except OSError as exc:
-        try:
+        # The target directory itself may be the thing that is unusable.
+        # Cleanup failure must not replace the caller's structured error.
+        with contextlib.suppress(OSError):
             temporary.unlink(missing_ok=True)
-        except OSError:
-            # The target directory itself may be the thing that is unusable.
-            # Cleanup failure must not replace the caller's structured error.
-            pass
         raise LedgerError(error) from exc
 
 
@@ -2594,7 +2603,9 @@ def append_lifecycle_event(
     """
 
     event_type = event.get("event_type") if isinstance(event, dict) else None
-    command = PROVENANCE_EVENT_WRITERS.get(event_type)
+    # A non-string ``event_type`` can never match a writer key, so narrowing here
+    # changes nothing except making that reasoning visible.
+    command = PROVENANCE_EVENT_WRITERS.get(event_type) if isinstance(event_type, str) else None
     if command is not None and event_type != "verification_recorded":
         raise _error(f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}")
     return append_event(root, event, expected_heads)

@@ -10,8 +10,9 @@ which materializes the review run, artifact, cases and observations together.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .linter import lint
 from .locator import bind_document_ref, parse_document_ref
@@ -26,7 +27,6 @@ from .model import (
     _expected_initialization_events,
     append_event,
     build_graph,
-    canonical_json,
     graph_heads,
     init_ledger,
     load_graph,
@@ -572,7 +572,10 @@ def ingest_review(
             findings=normalized_findings,
             artifact_type=artifact_type,
         )
-        event = {
+        # Annotated rather than inferred: the literal's values are heterogeneous,
+        # so mypy joins them down to a read-only Collection and then rejects the
+        # optional payload keys added just below.
+        event: dict[str, Any] = {
             "event_id": _stable_id("evt_", review_run_id + "\x00" + artifact_id),
             "event_type": "review_ingested",
             "project": {"project_id": project_id, "project_key": project_key},

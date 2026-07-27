@@ -51,11 +51,10 @@ class LineageV4BootstrapTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual("complete", verify_snapshot(root, first)["status"])
 
-        mutations = {
-            "bytes": lambda: (root / "src" / "module.py").write_text("value = 2\n", encoding="utf-8"),
-            "extra": lambda: (root / "src" / "extra.py").write_text("extra = True\n", encoding="utf-8"),
-            "missing": lambda: (root / "README.md").unlink(),
-        }
+        # Labels only. Each mutation is applied inline in the loop below against
+        # that iteration's own `fresh_root`; an earlier dict of lambdas here was
+        # never called, and had it been it would have mutated `root` instead.
+        mutations = ("bytes", "extra", "missing")
         if hasattr(os, "symlink"):
             (root / "link").symlink_to("README.md")
             symlink_manifest = self.snapshot(root)
@@ -63,7 +62,7 @@ class LineageV4BootstrapTests(unittest.TestCase):
             (root / "link").symlink_to("src/module.py")
             self.assertIn("SNAPSHOT_CHANGED:link", verify_snapshot(root, symlink_manifest)["reasons"])
             (root / "link").unlink()
-        for label, mutate in mutations.items():
+        for label in mutations:
             with self.subTest(label=label):
                 fresh_temporary, fresh_root = self.make_repository()
                 self.addCleanup(fresh_temporary.cleanup)
@@ -100,16 +99,18 @@ class LineageV4BootstrapTests(unittest.TestCase):
                 raise OSError("injected crash boundary")
             return real_write(directory, event)
 
-        with patch("lineage.model._write_event_file", side_effect=fail_after_first):
-            with self.assertRaises(OSError):
-                init_ledger(
-                    root,
-                    project_id="project-bootstrap",
-                    project_key="example/bootstrap",
-                    repo_id=self.repo_id,
-                    repo_key=self.repo_key,
-                    initial_ref_set=refs,
-                )
+        with (
+            patch("lineage.model._write_event_file", side_effect=fail_after_first),
+            self.assertRaises(OSError),
+        ):
+            init_ledger(
+                root,
+                project_id="project-bootstrap",
+                project_key="example/bootstrap",
+                repo_id=self.repo_id,
+                repo_key=self.repo_key,
+                initial_ref_set=refs,
+            )
         self.assertTrue(initialization_transaction_path(root).exists())
         with self.assertRaisesRegex(LedgerError, "RECOVERY_REQUIRED"):
             load_graph(root)

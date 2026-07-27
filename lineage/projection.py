@@ -81,6 +81,10 @@ def _last_ingress_match_by_case(graph: Graph) -> dict[str, dict[str, Any]]:
             if not isinstance(operation, dict):
                 continue
             producer_key = operation.get("producer_key")
+            # Projection keys are ``(str, str)``. A non-string half could never
+            # match one, so skipping is what the lookup already did.
+            if not isinstance(artifact_id, str) or not isinstance(producer_key, str):
+                continue
             projection = graph.review_projections.get((artifact_id, producer_key))
             if projection is None:
                 continue

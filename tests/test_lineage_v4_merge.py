@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 from lineage import (
     GraphError,
@@ -111,11 +112,12 @@ class MergedReviewTests(unittest.TestCase):
             # become an accidental source selector.
             for report in reversed(list(reports.values()))
         ]
-        row = lambda name: {
-            "source_artifact_id": reports[name]["result"]["artifact_id"],  # type: ignore[index]
-            "case_id": mappings[name]["case_id"],
-            "observation_id": mappings[name]["observation_id"],
-        }
+        def row(name: str) -> dict[str, Any]:
+            return {
+                "source_artifact_id": reports[name]["result"]["artifact_id"],  # type: ignore[index]
+                "case_id": mappings[name]["case_id"],
+                "observation_id": mappings[name]["observation_id"],
+            }
         return {
             "flow": "merge-reviews",
             "project_id": self.project_id,

@@ -191,7 +191,9 @@ def _write_new_bytes(path: Path, body: bytes, *, label: str) -> None:
         except OSError as exc:
             raise LedgerError(f"{label}_UNREADABLE") from exc
         if existing != body:
-            raise LedgerError(f"{label}_CONFLICT")
+            # The FileExistsError that led here is the expected path, not the
+            # cause: the real error is that the bytes already on disk disagree.
+            raise LedgerError(f"{label}_CONFLICT") from None
         return
     except OSError as exc:
         raise LedgerError(f"{label}_UNWRITABLE") from exc

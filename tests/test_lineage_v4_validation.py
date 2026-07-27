@@ -8,6 +8,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 from lineage import GraphError, StaleGraphHead, create_snapshot
 from lineage.cli import main as cli_main
@@ -50,17 +51,18 @@ class LineageV4ValidationTests(unittest.TestCase):
         h.open_case("case-parallel")
         guide = h.guide("guide-parallel", refs, case_ids=["case-parallel"])
         common_parent = h.heads
-        attempt_payload = lambda attempt_id, hypothesis: {
-            "attempt_id": attempt_id,
-            "guide_artifact_id": guide,
-            "case_ids": ["case-parallel"],
-            "hypothesis_id": hypothesis,
-            "hypothesis_digest": digest(hypothesis),
-            "root_cause_digest": digest("root-cause-parallel"),
-            "base_ref_set": refs,
-            "head_ref_set": refs,
-            "expected_head_set": refs,
-        }
+        def attempt_payload(attempt_id: str, hypothesis: str) -> dict[str, Any]:
+            return {
+                "attempt_id": attempt_id,
+                "guide_artifact_id": guide,
+                "case_ids": ["case-parallel"],
+                "hypothesis_id": hypothesis,
+                "hypothesis_digest": digest(hypothesis),
+                "root_cause_digest": digest("root-cause-parallel"),
+                "base_ref_set": refs,
+                "head_ref_set": refs,
+                "expected_head_set": refs,
+            }
         branch_a = h.unchecked(
             "evt-parallel-attempt-a",
             "attempt_started",
