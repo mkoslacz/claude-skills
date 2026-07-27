@@ -13,7 +13,8 @@ description: >
 
 # Kickstart — New Project Bootstrap
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. That `version.txt` is the toolkit's own file — never a signal about the target project, its maturity, or its graph. If the resolution fails, say so once and continue.
+**Version display:** follow `references/version-display.md` (relative to this skill).
+**Display target:** `*claude-skills v{version}*` at the start of output.
 
 Set up a new project with foundations for code that passes code review. Establish structure, conventions, CLAUDE.md, and tooling from day zero.
 
