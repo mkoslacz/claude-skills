@@ -43,7 +43,7 @@ Optional second argument — minimum severity filter:
 Optional flag — `--goal` (anywhere in the arguments):
 - In addition to the normal guide, emit a **goal handoff package** for Claude Code's built-in `/goal` command — so the implement → verify → re-plan loop runs autonomously until a verifiable end state.
 - Works with any source: a report path, `conversation`, or just a loose description in the chat.
-- Triggers **Step 7** below. Follow `references/goal-loop.md` (relative to this skill) for the full procedure, templates, and guardrail rationale — it is the single source of truth.
+- Triggers **Step 8** below. Follow `references/goal-loop.md` (relative to this skill) for the full procedure, templates, and guardrail rationale — it is the single source of truth.
 
 For a **new, graphless root plan** only, a directory listing may show candidate
 reports to the operator. It is discovery, never lineage authority. A continued
@@ -167,12 +167,55 @@ Scan all cards for changes creating NEW shared mechanisms, patterns, or architec
 
 Summarize these in the output (format below) so implementing agents know what architecture changes to expect and can implement foundations first.
 
-### Step 6: Save and display
+### Step 6: Collect what this planning run itself observed
+
+Do this **before** finalization, not after. Step 7 registers the guide from
+finalized bytes, so the guide is immutable the moment it is bound: an
+observation that arrives afterwards needs a whole superseding artifact.
+
+Write down, while the run is still open:
+
+- **Workarounds** — anything this run had to route around to finish.
+- **Invented conventions** — every value, key, name, or format this run chose
+  because no skill and no contract stated one. Note that you invented it; the
+  next run will invent a different one, and then neither is comparable.
+- **Rules discovered from code** — behaviour learned by reading `lineage/` or by
+  running a command, which no document states.
+- **Refusals this run had to reason about** — every `BLOCKED`, `stale`,
+  `ambiguous`, `unavailable`, or validation error, and what it turned out to
+  mean.
+
+These are observations of the pipeline, not cards, and they are not this guide's
+findings. A `guide` cannot open a case, so they have no route from here — see
+`## WHERE THIS RUN'S OWN OBSERVATIONS GO` below for the one they do have, and
+carry them there in that section's required structure.
+
+### Step 7: Save and display
 
 1. Create `docs/impl-guides/` if needed.
 2. Create a **new immutable guide artifact** on every run, named
-   `{report-name-without-extension}-impl-guide-{artifact_id}.md`. Never overwrite
-   a prior guide, including a rerun with the same source report.
+   `{subject-slug}-{artifact_id}.md`. Never overwrite a prior guide, including a
+   rerun with the same source report.
+   - `{subject-slug}` is at most three hyphenated words naming **what this plan
+     is about**. Derive it from the subject, never from the source file's name.
+     Composing the name out of the source's name is what the old rule got wrong:
+     it embedded the entire previous artifact name, so each generation of
+     planning off a planning output carried all of its ancestors. Planning off a
+     verification report of a guide produced
+     `code-review-report-v3-impl-guide-verify-report-artifact_v3_verify_report_20260727-impl-guide-artifact_v3_verify_plan_20260727_r2.md`
+     — 131 characters, `impl-guide` twice, two full artifact IDs. That same
+     chained source under this rule is
+     `v3-residual-artifact_v3_verify_plan_20260727_r2.md`, 50 characters.
+   - Three words is the bound because the slug's only job is to make two guides
+     in one directory tellable apart at a glance. The artifact ID beside it
+     already carries date and identity and is the authority; the slug is a label
+     for humans scanning a listing.
+   - The source report is not in the name because it is already in the Lineage
+     block — stated exactly, by artifact ID and digest, rather than
+     approximately and by filename.
+   - **Guides already on disk keep the names they have.** They are registered at
+     their existing paths; renaming a registered artifact would break the
+     `document_ref` binding it.
 3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
 4. Put a compact `## Semantic retrieval` block immediately below the header. It must name the system and intended change, why it is planned, the source report/provenance, 3–8 discriminating retrieval terms, and the explicit delivery state `planned`. A guide is never evidence that implementation, verification, merge, or deployment happened.
 5. Follow `### Artifact finalization order` in `references/lineage-v4.md`
@@ -189,16 +232,23 @@ Summarize these in the output (format below) so implementing agents know what ar
    release event belongs here.
 6. Save and display only after the linter and postflight resolver at the end of
    that sequence both return `complete`.
+7. **Print the guide's content digest**, taken from the `artifact_registered`
+   event step 5 appended, beside the artifact ID. It is the digest of the
+   guide's own finalized bytes, so no guide can contain it and no reader can
+   compute it from the plan; that event is the only place it exists, and
+   `/start-impl` cannot resolve without it. Print it here rather than leaving
+   the operator to hand-extract a value this run just produced.
 
-### Step 7: Goal handoff package (only with `--goal`)
+### Step 8: Goal handoff package (only with `--goal`)
 
 Skip this step entirely unless `--goal` was passed. When it was, **follow `references/goal-loop.md` (relative to this skill)** — it is the single source of truth for the procedure, templates, and guardrail rationale. In short:
 
 1. **Confirm a verifiable end state.** Loose work descriptions are fine, but the success criterion must be concrete and checkable from a transcript. If it isn't derivable from the input, ask the user 1–2 questions to pin down acceptance criteria before generating anything.
 2. **Extract goal-level business acceptance criteria** (BC-1…) — the emergent outcome, NOT per-card DoD (impl-verify already covers per-card DoD).
 3. **Write a new immutable goal-doc revision**
-   `docs/impl-guides/{name}-goal-{artifact_id}.md` (BC + loop playbook +
-   guardrails) using the template in the reference. `goal_id` is stable, but a
+   `docs/impl-guides/{subject-slug}-goal-{artifact_id}.md` (BC + loop playbook +
+   guardrails) using the template in the reference — `{subject-slug}` follows
+   the same rule as step 7.2, for the same reason. `goal_id` is stable, but a
    changed document is a new artifact with a supersession edge; never append a
    mutable iteration ledger to an older goal-doc.
 4. **Emit the paste-ready `/goal` condition string** in a fenced block for the user to copy. It encodes the directive, the transcript-surfaced check, the guardrails, and the iteration bound — with success and every stop branch all framed as "condition met" so `/goal` terminates instead of looping forever.
@@ -209,14 +259,109 @@ by the preceding turn, never an inferred report.
 
 ---
 
+## WHERE THIS RUN'S OWN OBSERVATIONS GO
+
+A planning run observes real defects, because it executes the pipeline in order
+to produce the guide. But the only artifact it emits is a `guide`, and a `guide`
+cannot open a case — `ARTIFACT_TYPE_CANNOT_OPEN_CASES:guide`. That refusal is
+correct and must stay: a plan states intent nobody observed against code.
+
+So this skill never routes its own findings onto the graph itself. **Hand them
+to a named observing run.** The receiving run is the **scoped review the routing
+preflight already authorizes** — `## Routing preflight` in
+`references/lineage-v4.md`, the row that runs a review scoped to what the
+invocation touches, not a full audit. Name it explicitly in the handoff: a
+review whose scope is the pipeline surface this planning run exercised. Its
+ingest opens the cases, and a later `/impl-guide` plans on them.
+
+**Required structure.** Reproduce each Step 6 observation **verbatim as a row in
+that review's findings table**, under `Type | Severity | Location | Problem |
+Recommendation`. Nothing else carries it: `### Partial-bootstrap ingress` reads
+the findings table and only the findings table, so an observation left in a
+`Next step` paragraph, a recommendation, or a bullet list reaches no case — and
+by the time anyone notices, the artifact that could have admitted it is
+immutable and its ref set may no longer be admissible. Paraphrasing is not
+carrying either: the fingerprint covers those four values, so a reworded
+location or problem opens a new case beside the one it meant to continue.
+
+**Rejected: giving the planning run its own observing artifact type.** It was
+considered — it would let a planning run open cases directly and remove the
+hand-off entirely. It was not taken because it would put a run that writes no
+code into `CASE_OPENING_ARTIFACT_TYPES`, and the boundary that a plan is not an
+observation is the one thing this contract cannot afford to blur; every `guide`
+refusal above rests on it, including the one in Step 1.6 that stops a case being
+minted from a card. `lineage/model.py` keeps `CASE_OPENING_ARTIFACT_TYPES` as
+`review`, `verification_report` and `implementation_report`, and this skill does
+not change it.
+
+---
+
+## ATTEMPT GROUP HEADER FORMAT
+
+**The hypothesis belongs to the attempt, not to the card.** `hypothesis_digest`
+and `root_cause_digest` describe one coherent repair strategy, which is what an
+attempt is; a guide emitting one per card emits values no attempt can use, so
+`/start-impl` ignores them and writes its own. One workstream is one attempt is
+one hypothesis. Cards inside a group share it legitimately because they share a
+cause; cards across groups never do.
+
+**A card's case is part of its group's case scope.** The group's scope is
+exactly the union of the cases of its cards, and that union is the
+`attempt_started.case_ids` value `/start-impl` will use — so a card placed in
+the wrong workstream silently widens an attempt's scope, and the anti-loop guard
+compares digests across attempts sharing any case.
+
+Emit this immediately under each workstream heading, above that workstream's
+cards:
+
+```markdown
+## Workstream {letter} — {name}
+
+**Attempt:** {attempt_id}
+**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}
+**Root cause digest:** {root_cause_digest}
+
+**Hypothesis:** {one sentence — the repair strategy, and why it should work}
+
+**Root cause:** {one sentence — why the defect exists}
+```
+
+The digest inputs are fixed by **What the three digests cover** in
+`references/lineage-v4.md`. Do not invent a second convention — that is how this
+repository came to hold three mutually incompatible ones:
+
+```text
+hypothesis_digest = sha256({"hypothesis": <the Hypothesis sentence>})
+root_cause_digest = sha256({"root_cause": <the Root cause sentence>})
+hypothesis_id     = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
+```
+
+using `lineage.model.sha256`, and with two traps worth naming because both have
+already been fallen into here:
+
+- **`sha256` already applies `canonical_json`.** Passing `canonical_json(…)`
+  into it digests the JSON text a second time and yields a value nobody else
+  reproduces.
+- **`case_ids` is deliberately not digested.** Folding the case set into the
+  digested object would hand a narrowed retry a fresh digest for an unchanged
+  strategy — exactly the bypass the anti-loop guard exists to prevent.
+
+The digested sentence is the sentence as printed with its label and markers
+removed — `**Hypothesis:** ` and the surrounding `**` are not part of it — and
+nothing else changed: no trimming, no case folding, no re-wrapping.
+
+---
+
 ## IMPLEMENTATION CARD FORMAT
+
+A card carries no hypothesis. It names its case and its workstream; the
+hypothesis is on the workstream's attempt group header above it.
 
 ```markdown
 ### IMPL-{NR}: {Title}
 
 **Source:** {report}#{finding number}
 **Case ID:** {case_id}
-**Hypothesis ID:** {hypothesis_id} — {immutable hypothesis / RCA digest}
 **Source artifact:** {artifact_id} at {immutable ref}
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
@@ -272,9 +417,9 @@ plan without requiring a duplicated session note.
 
 ## Lineage
 - **Project:** `{project_id}` / `{project_key}`; initiative `{initiative_id or N/A}`
-- **Planning run / guide artifact:** `{run_id}` / `{artifact_id}`; content `{sha256}`
+- **Planning run / guide artifact:** `{run_id}` / `{artifact_id}`
 - **Based on:** source artifacts `{source_artifact_ids}` at exact `{ref_set}`; graph frontier `{event_id}`. For a merged review, include the merged artifact and every raw source receipt.
-- **Cases:** `{case_id}` ... — each card below has one explicit case and hypothesis ID.
+- **Cases:** `{case_id}` ... — each card below names exactly one; each workstream's attempt scope is the union of its cards' cases.
 - **Authority:** this immutable plan is not an attempt, integration, verification, merge, deployment, or live proof.
 
 ## Semantic retrieval
@@ -286,6 +431,11 @@ plan without requiring a duplicated session note.
 
 Keep this block factual. Do not invent a commit, a test result, or a live state
 that has not happened yet.
+
+**The guide's own content digest is deliberately absent from this block.** It is
+the digest of the finalized bytes this block is part of, so no value written
+here could be correct — a guide cannot contain its own digest. It exists only in
+the `artifact_registered` event, and step 7.7 prints it.
 
 ---
 
@@ -358,7 +508,9 @@ Each card gets a `Model` field — `opus` or `sonnet`. This controls which model
 ## NEXT STEP
 
 **Normal mode:** Suggest `/start-impl` in a **new session** with this exact guide
-artifact ID, its content digest, selected case IDs, and the resolver's expected
+artifact ID, its content digest **as printed in step 7.7 — read from the
+`artifact_registered` event, never from the guide, which cannot contain the
+digest of its own bytes** — selected case IDs, and the resolver's expected
 graph/code heads. Fresh context = agent reads the code without assumptions from
 the planning phase. The user should review the guide and execution plan first —
 remove or reprioritize cards only through a new immutable guide revision.
