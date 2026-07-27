@@ -679,6 +679,27 @@ graph already holds, with the identical producer scheme and the same dedup,
 that a plan states intent nobody observed against code. `merged_review` is
 refused too: it is presentation over observations whose cases already exist.
 
+A registered report admits its findings while the head chain carries its ref set
+forward into `current_refs`, not only while the two are equal — the same
+`expected_head_set → result_ref_set` traversal `impl-verify` uses, so `revert`,
+`rollback` and `override` stop it and the ref is refused
+`STALE_CODE_HEAD:artifact.ref_set`. Equality alone would have made this command
+work at exactly one frontier while every pipeline step moves the head, which is
+the opposite of what it is for. A carried-forward observation is refused
+additionally when its case is already `verified_resolved`: there the head moved
+*because* the defect was fixed, so a report written before the fix must not
+reopen it. That one condition is the whole difference between "the head moved
+for unrelated reasons, and this claim still holds" and "the head moved because
+this claim stopped being true".
+
+The same rule governs a standalone `observation_recorded`, and deliberately so.
+`_apply_observation` is one gate reached by three routes — `findings_observed`,
+`review_ingested`, and the standalone event — and the claim it checks is
+identical on all three: *this defect is present in code that still exists*. A
+per-route flag would put two copies of one rule in the tree again, which is how
+the contradiction this repairs got in. Review ingress is stricter in practice
+anyway: `ingest_review` runs its own whole-state equality check before appending.
+
 Only the **marker** stays `GENESIS`-only, because it describes how a graph
 started. Admission is idempotent: an observation is identified by
 `(artifact_id, producer_key)`, so re-admitting a report appends nothing and
@@ -968,6 +989,9 @@ The graph already records each move as `expected_head_set → result_ref_set`, s
 `impl-verify` walks those edges backwards from the verified ref and accepts an
 attempt whose integration result is any head reached that way. This reads
 recorded evidence; it never assumes code survived a move nobody witnessed.
+Findings admission walks the same edges for the same reason, so the traversal
+now has more than one reader and lives in one place — see the carry-forward rule
+under `### Partial-bootstrap ingress`.
 Only `merge`, `cherry_pick`, `rebase` and `manual_hotfix` carry work forward —
 `revert` and `rollback` exist to remove it, and `override` says only that a rule
 was set aside, so the traversal stops at all three and the caller gets
