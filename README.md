@@ -313,3 +313,7 @@ mkdir my-skill
 ```
 
 See existing skills for the pattern. The `description` field in frontmatter should include trigger phrases so the target agent knows when to suggest the skill.
+
+## License
+
+MIT — see [LICENSE](LICENSE) for the full text.
