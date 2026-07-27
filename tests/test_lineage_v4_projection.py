@@ -1,0 +1,523 @@
+"""Read-only case projection: attempts, first sighting and last ingress match.
+
+Every column these tests defend was previously unfillable from any command, so
+the report author's only remaining option was to copy the value forward from a
+previous report.  The assertions are therefore about what the graph can *prove*,
+including the three cases where the honest answer is an absence with a reason.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint
+from lineage.cli import main
+from lineage.model import (
+    LOCK_FILE,
+    _acquire_local_lock as acquire_local_lock,
+    _release_local_lock as release_local_lock,
+    events_path,
+    graph_heads,
+)
+from lineage.projection import (
+    NO_ATTEMPT_RECORDED,
+    NO_INGRESS_MATCH_RECORDED,
+    NO_OBSERVATION_RECORDED,
+    project_cases,
+)
+
+from .lineage_test_support import LedgerHarness, digest, ref_set
+
+
+def lock_path(root: Path) -> Path:
+    return events_path(root).parent / LOCK_FILE
+
+
+def event_count(root: Path) -> int:
+    directory = events_path(root)
+    return len(list(directory.glob("*.json"))) if directory.exists() else 0
+
+
+def case_row(result: dict, case_id: str) -> dict:
+    rows = [row for row in result["cases"] if row["case_id"] == case_id]
+    if len(rows) != 1:
+        raise AssertionError(f"expected exactly one row for {case_id}, got {len(rows)}")
+    return rows[0]
+
+
+class CaseProjectionAttemptTests(unittest.TestCase):
+    """Attempts per case — the `Attempts` column impl-verify could not fill."""
+
+    def setUp(self) -> None:
+        self.h = LedgerHarness()
+        self.addCleanup(self.h.close)
+
+    def test_three_attempts_across_two_guides_report_three_distinct_hypotheses(self) -> None:
+        refs = self.h.base_refs
+        self.h.open_case("case-scoped-wrong")
+        self.h.open_case("case-untouched")
+        first_guide = self.h.guide("guide-one", refs, case_ids=["case-scoped-wrong"])
+        self.h.start_attempt(
+            "attempt-one",
+            first_guide,
+            ["case-scoped-wrong"],
+            refs,
+            hypothesis="hypothesis-one",
+            root_cause="root-cause-one",
+        )
+        self.h.start_attempt(
+            "attempt-two",
+            first_guide,
+            ["case-scoped-wrong"],
+            refs,
+            hypothesis="hypothesis-two",
+            root_cause="root-cause-two",
+        )
+        second_guide = self.h.guide("guide-two", refs, case_ids=["case-scoped-wrong"])
+        self.h.start_attempt(
+            "attempt-three",
+            second_guide,
+            ["case-scoped-wrong"],
+            refs,
+            hypothesis="hypothesis-three",
+            root_cause="root-cause-three",
+        )
+
+        result = project_cases(self.h.root)
+        self.assertEqual("complete", result["status"])
+        row = case_row(result, "case-scoped-wrong")
+
+        self.assertEqual(3, row["attempt_count"])
+        self.assertEqual(3, len(row["attempts"]))
+        self.assertEqual(
+            ["attempt-one", "attempt-two", "attempt-three"],
+            [attempt["attempt_id"] for attempt in row["attempts"]],
+        )
+        # The scoping escalation names distinct hypotheses; a projection that
+        # collapsed them would make three failures look like one retried fix.
+        digests = [attempt["hypothesis_digest"] for attempt in row["attempts"]]
+        self.assertEqual(3, len(set(digests)))
+        self.assertEqual(3, len({attempt["root_cause_digest"] for attempt in row["attempts"]}))
+        # Three attempts spread over two guides: the count is per case, never
+        # per guide, per card number, or per report that mentions the case.
+        by_guide = [attempt["guide_artifact_id"] for attempt in row["attempts"]]
+        self.assertEqual(2, by_guide.count(first_guide))
+        self.assertEqual(1, by_guide.count(second_guide))
+        for attempt in row["attempts"]:
+            self.assertIn("hypothesis_id", attempt)
+            self.assertIn("evidence_state", attempt)
+        self.assertNotIn(NO_ATTEMPT_RECORDED, row["absent"])
+
+    def test_case_without_attempts_reports_zero_and_an_empty_list_not_a_missing_key(self) -> None:
+        self.h.open_case("case-never-attempted")
+
+        row = case_row(project_cases(self.h.root), "case-never-attempted")
+
+        # A missing key reads as "unknown" and invites the carry-forward this
+        # command exists to remove.  Absence is stated, never omitted.
+        self.assertIn("attempt_count", row)
+        self.assertIn("attempts", row)
+        self.assertEqual(0, row["attempt_count"])
+        self.assertEqual([], row["attempts"])
+        self.assertIn(NO_ATTEMPT_RECORDED, row["absent"])
+
+    def test_attempt_progress_is_reflected_in_the_projected_evidence_state(self) -> None:
+        refs = self.h.base_refs
+        self.h.open_case("case-implemented")
+        guide = self.h.guide("guide-progress", refs, case_ids=["case-implemented"])
+        self.h.start_attempt("attempt-progress", guide, ["case-implemented"], refs)
+        self.h.progress_attempt("attempt-progress", refs)
+
+        row = case_row(project_cases(self.h.root), "case-implemented")
+
+        self.assertEqual("implemented", row["attempts"][0]["work_state"])
+        self.assertEqual("unverified", row["attempts"][0]["evidence_state"])
+
+    def test_unknown_case_id_is_unavailable_rather_than_silently_absent(self) -> None:
+        self.h.open_case("case-known")
+
+        result = project_cases(self.h.root, ["case-known", "case-never-opened"])
+
+        self.assertEqual("unavailable", result["status"])
+        self.assertIn("MISSING_REF:case:case-never-opened", result["reasons"])
+        self.assertNotIn("cases", result)
+
+    def test_explicit_case_ids_restrict_the_projection(self) -> None:
+        self.h.open_case("case-one")
+        self.h.open_case("case-two")
+
+        result = project_cases(self.h.root, ["case-two"])
+
+        self.assertEqual("complete", result["status"])
+        self.assertEqual(["case-two"], [row["case_id"] for row in result["cases"]])
+
+    def test_duplicate_case_id_is_invalid(self) -> None:
+        self.h.open_case("case-one")
+
+        result = project_cases(self.h.root, ["case-one", "case-one"])
+
+        self.assertEqual("invalid", result["status"])
+        self.assertIn("DUPLICATE_CASE_ID", result["reasons"])
+
+    def test_history_incomplete_case_is_warned_about(self) -> None:
+        self.h.open_case("case-legacy", history_incomplete=True, legacy_root="legacy-root")
+
+        result = project_cases(self.h.root)
+
+        self.assertEqual("complete", result["status"])
+        self.assertIn("HISTORY_INCOMPLETE:case-legacy", result["warnings"])
+        self.assertTrue(case_row(result, "case-legacy")["history_incomplete"])
+
+    def test_divergent_frontier_returns_ambiguous_without_case_rows(self) -> None:
+        refs = self.h.base_refs
+        self.h.open_case("case-parallel")
+        guide = self.h.guide("guide-parallel", refs, case_ids=["case-parallel"])
+        common_parent = list(self.h.heads)
+
+        def payload(attempt_id: str, hypothesis: str) -> dict:
+            return {
+                "attempt_id": attempt_id,
+                "guide_artifact_id": guide,
+                "case_ids": ["case-parallel"],
+                "hypothesis_id": hypothesis,
+                "hypothesis_digest": digest(hypothesis),
+                "root_cause_digest": digest("root-cause-parallel"),
+                "base_ref_set": refs,
+                "head_ref_set": refs,
+                "expected_head_set": refs,
+            }
+
+        self.h.unchecked(
+            "evt-parallel-a",
+            "attempt_started",
+            payload("attempt-parallel-a", "hypothesis-a"),
+            parents=common_parent,
+            scope=self.h.scope(refs),
+        )
+        self.h.unchecked(
+            "evt-parallel-b",
+            "attempt_started",
+            payload("attempt-parallel-b", "hypothesis-b"),
+            parents=common_parent,
+            scope=self.h.scope(refs),
+        )
+
+        result = project_cases(self.h.root)
+
+        # One branch's materialized state is not the graph's answer.  Reporting
+        # it as `complete` would let a report claim an attempt count the graph
+        # has not yet decided.
+        self.assertEqual("ambiguous", result["status"])
+        self.assertNotIn("cases", result)
+        self.assertEqual(2, len(result["graph_heads"]))
+
+
+class CaseProjectionObservationTests(unittest.TestCase):
+    """First sighting and last ingress verdict, over real review ingress."""
+
+    project_id = "project-projection"
+    project_key = "example/projection"
+    repo_id = "repo-projection"
+    repo_key = "github.com/example/projection"
+    component = "toolkit"
+
+    def workspace(self) -> tuple[tempfile.TemporaryDirectory, Path, Path]:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-projection-")
+        base = Path(temporary.name)
+        root = base / "repository"
+        root.mkdir()
+        (root / "src").mkdir()
+        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        artifacts = base / "artifacts"
+        artifacts.mkdir()
+        return temporary, root, artifacts
+
+    def manifest(self, root: Path) -> dict:
+        return create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+
+    def ingest(self, root: Path, manifest: dict, report: Path, *, version: str, findings: list, heads) -> dict:
+        return ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=report,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id=f"run-review-{version}",
+            artifact_id=f"artifact-review-{version}",
+            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-{version}.md",
+            findings=findings,
+            expected_graph_heads=heads,
+        )
+
+    def test_case_observed_in_v1_and_v3_reports_v1_as_earliest(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        long_lived = review_case_fingerprint("extended-code-review", {"area": 5, "problem": "generic writer"})
+        late = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+
+        report_one = artifacts / "review-v1.md"
+        report_one.write_text("# v1\n", encoding="utf-8")
+        first = self.ingest(
+            root,
+            manifest,
+            report_one,
+            version="v1",
+            findings=[{"producer_key": "CR-1", "fingerprint": long_lived, "title": "Generic writer"}],
+            heads="GENESIS",
+        )
+        self.assertEqual("complete", first["status"])
+        long_lived_case = first["case_mapping"][0]["case_id"]
+
+        report_two = artifacts / "review-v2.md"
+        report_two.write_text("# v2\n", encoding="utf-8")
+        self.assertEqual(
+            "complete",
+            self.ingest(
+                root,
+                manifest,
+                report_two,
+                version="v2",
+                findings=[{"producer_key": "CR-1", "fingerprint": long_lived, "title": "Generic writer"}],
+                heads=graph_heads(root),
+            )["status"],
+        )
+
+        report_three = artifacts / "review-v3.md"
+        report_three.write_text("# v3\n", encoding="utf-8")
+        third = self.ingest(
+            root,
+            manifest,
+            report_three,
+            version="v3",
+            findings=[
+                {"producer_key": "CR-1", "fingerprint": long_lived, "title": "Generic writer"},
+                {"producer_key": "CR-9", "fingerprint": late, "title": "No readout"},
+            ],
+            heads=graph_heads(root),
+        )
+        self.assertEqual("complete", third["status"])
+        late_case = [row for row in third["case_mapping"] if row["producer_key"] == "CR-9"][0]["case_id"]
+
+        result = project_cases(root)
+        self.assertEqual("complete", result["status"])
+
+        long_lived_row = case_row(result, long_lived_case)
+        self.assertEqual(3, long_lived_row["observation_count"])
+        self.assertEqual("artifact-review-v1", long_lived_row["earliest_observation"]["artifact_id"])
+        self.assertEqual("run-review-v1", long_lived_row["earliest_observation"]["run_id"])
+        self.assertEqual(manifest["ref_set"], long_lived_row["earliest_observation"]["ref_set"])
+        self.assertNotIn(NO_OBSERVATION_RECORDED, long_lived_row["absent"])
+
+        # A case first seen in the current run reports that run, never a blank
+        # the reader would have to fill from a previous report.
+        late_row = case_row(result, late_case)
+        self.assertEqual("run-review-v3", late_row["earliest_observation"]["run_id"])
+        self.assertEqual("artifact-review-v3", late_row["earliest_observation"]["artifact_id"])
+
+    def test_last_ingress_match_is_the_most_recent_verdict_not_the_first(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        fingerprint = review_case_fingerprint("extended-code-review", {"area": 14, "problem": "cas"})
+
+        report_one = artifacts / "review-v1.md"
+        report_one.write_text("# v1\n", encoding="utf-8")
+        first = self.ingest(
+            root,
+            manifest,
+            report_one,
+            version="v1",
+            findings=[{"producer_key": "CR-2", "fingerprint": fingerprint, "title": "CAS not honoured"}],
+            heads="GENESIS",
+        )
+        case_id = first["case_mapping"][0]["case_id"]
+        self.assertEqual("new", first["case_mapping"][0]["match"])
+        self.assertEqual("new", case_row(project_cases(root), case_id)["last_ingress_match"]["match"])
+
+        report_two = artifacts / "review-v2.md"
+        report_two.write_text("# v2\n", encoding="utf-8")
+        second = self.ingest(
+            root,
+            manifest,
+            report_two,
+            version="v2",
+            findings=[{"producer_key": "CR-2", "fingerprint": fingerprint, "title": "CAS still not honoured"}],
+            heads=graph_heads(root),
+        )
+        self.assertEqual("exact", second["case_mapping"][0]["match"])
+
+        row = case_row(project_cases(root), case_id)
+        # `case_mapping` is returned after the artifact is hashed, so it can
+        # never reach the saved report.  This is the only path by which the
+        # verdict becomes readable at all.
+        self.assertEqual("exact", row["last_ingress_match"]["match"])
+        self.assertEqual("artifact-review-v2", row["last_ingress_match"]["artifact_id"])
+        self.assertEqual("CR-2", row["last_ingress_match"]["producer_key"])
+        self.assertNotIn(NO_INGRESS_MATCH_RECORDED, row["absent"])
+
+    def test_case_without_a_recorded_ingress_verdict_reports_an_absence_with_a_reason(self) -> None:
+        # A non-`complete` ingress is atomic: it appends nothing at all, so the
+        # only truthful statement the graph can make is that no verdict was
+        # recorded.  The consumer must print that, never default to `new`.
+        h = LedgerHarness()
+        self.addCleanup(h.close)
+        h.open_case("case-no-ingress")
+
+        row = case_row(project_cases(h.root), "case-no-ingress")
+
+        self.assertIsNone(row["last_ingress_match"])
+        self.assertIn(NO_INGRESS_MATCH_RECORDED, row["absent"])
+        self.assertIsNone(row["earliest_observation"])
+        self.assertIn(NO_OBSERVATION_RECORDED, row["absent"])
+
+    def test_projection_appends_nothing_and_takes_no_writer_lock(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
+            heads="GENESIS",
+        )
+
+        ledger = events_path(root).parent
+        before_count = event_count(root)
+        before_heads = graph_heads(root)
+        before_tree = {
+            str(path.relative_to(ledger)): path.read_bytes()
+            for path in sorted(ledger.rglob("*"))
+            if path.is_file()
+        }
+
+        for _ in range(3):
+            self.assertEqual("complete", project_cases(root)["status"])
+        self.assertEqual(0, main(["project-cases", "--root", str(root)]))
+
+        self.assertEqual(before_count, event_count(root))
+        self.assertEqual(before_heads, graph_heads(root))
+        # Not just the event files: nothing anywhere under the ledger changed.
+        self.assertEqual(
+            before_tree,
+            {
+                str(path.relative_to(ledger)): path.read_bytes()
+                for path in sorted(ledger.rglob("*"))
+                if path.is_file()
+            },
+        )
+        self.assertEqual(1, len(load_graph(root).cases))
+
+    def test_projection_does_not_wait_on_the_exclusive_writer_lock(self) -> None:
+        # The real "takes no writer lock" property: hold the writer's exclusive
+        # flock and the read path must still answer.  `flock` is per open-file
+        # description, so a projection that acquired it would block here even
+        # inside this same process.
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
+            heads="GENESIS",
+        )
+
+        outcome: list[str] = []
+
+        def read_under_lock() -> None:
+            outcome.append(project_cases(root)["status"])
+
+        with lock_path(root).open("a+b") as handle:
+            acquire_local_lock(handle)
+            try:
+                worker = threading.Thread(target=read_under_lock, daemon=True)
+                worker.start()
+                # A bounded local read; the watchdog is orders of magnitude
+                # above its runtime and only exists so a regression fails the
+                # suite instead of hanging it.
+                worker.join(timeout=30)
+                self.assertFalse(worker.is_alive(), "project-cases blocked on the writer lock")
+            finally:
+                release_local_lock(handle)
+
+        self.assertEqual(["complete"], outcome)
+
+    def test_cli_exit_codes_follow_the_shared_status_table(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        result = self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
+            heads="GENESIS",
+        )
+        case_id = result["case_mapping"][0]["case_id"]
+
+        self.assertEqual(0, main(["project-cases", "--root", str(root), "--case-id", case_id]))
+        self.assertEqual(12, main(["project-cases", "--root", str(root), "--case-id", "case-absent"]))
+
+    def test_unavailable_ledger_is_reported_not_raised(self) -> None:
+        temporary, root, _ = self.workspace()
+        self.addCleanup(temporary.cleanup)
+
+        result = project_cases(root / "no-such-ledger")
+
+        self.assertEqual("unavailable", result["status"])
+        self.assertNotIn("cases", result)
+
+
+class CaseProjectionOrderingTests(unittest.TestCase):
+    """Earliest sighting is taken from event order, not from list position."""
+
+    def test_earliest_observation_survives_a_reconciled_branch(self) -> None:
+        h = LedgerHarness()
+        self.addCleanup(h.close)
+        refs = h.base_refs
+        h.open_case("case-reconciled")
+        h.observe("early", "case-reconciled", refs, "open")
+        h.observe("later", "case-reconciled", refs, "persists")
+
+        row = case_row(project_cases(h.root), "case-reconciled")
+
+        self.assertEqual(2, row["observation_count"])
+        self.assertEqual("artifact-early", row["earliest_observation"]["artifact_id"])
+        self.assertEqual("run-early", row["earliest_observation"]["run_id"])
+        self.assertEqual("open", row["earliest_observation"]["status"])
+
+    def test_second_repository_component_does_not_disturb_the_projection(self) -> None:
+        h = LedgerHarness()
+        self.addCleanup(h.close)
+        other_refs = ref_set("repo-api", "api", "api-base")
+        h.register_repository("repo-api", "github.com/acme/api", other_refs)
+        h.open_case("case-cross-repo")
+        h.observe("cross", "case-cross-repo", other_refs, "open")
+
+        row = case_row(project_cases(h.root), "case-cross-repo")
+
+        self.assertEqual(other_refs, row["earliest_observation"]["ref_set"])
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

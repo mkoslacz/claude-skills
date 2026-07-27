@@ -23,6 +23,7 @@ from .model import (
     verify_finalized_artifact,
     write_atomic_json,
 )
+from .projection import project_cases
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
 from .ingress import ingest_merged_review, ingest_review
@@ -197,6 +198,18 @@ def parser() -> argparse.ArgumentParser:
     resolve_parser.add_argument("--root", required=True)
     resolve_parser.add_argument("--request", required=True)
 
+    projection_parser = subparsers.add_parser(
+        "project-cases",
+        help="read-only per-case attempts, earliest observation and last ingress match",
+    )
+    projection_parser.add_argument("--root", required=True)
+    projection_parser.add_argument(
+        "--case-id",
+        action="append",
+        default=None,
+        help="restrict to this case; repeatable. An unknown id answers unavailable rather than being silently absent",
+    )
+
     lint_parser = subparsers.add_parser("lint", help="read-only integrity check")
     lint_parser.add_argument("--root", required=True)
     return result
@@ -358,6 +371,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "resolve":
             result = resolve(args.root, load_json(args.request))
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "project-cases":
+            # Read-only: no writer lock, no append. `load_graph` is side-effect
+            # free, so this is safe to run against a live ledger.
+            result = project_cases(args.root, args.case_id)
             emit(result)
             return EXIT_BY_STATUS[result["status"]]
         result = lint(args.root)

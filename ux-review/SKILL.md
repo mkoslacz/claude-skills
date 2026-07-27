@@ -604,9 +604,9 @@ what a first-time user cannot do, and the maturity of the interface. No praise p
 
 ## Findings (sorted by severity)
 
-| ID | Area | Severity | Status | Screen | Location | Problem | Root cause | Recommendation |
-|----|------|----------|--------|--------|----------|---------|------------|----------------|
-| UX-01 | 8 | critical | observed — new | Orders — mobile | src/orders/OrderList.tsx:OrderList | ... | ... | ... |
+| ID | Area | Severity | Status | First observed | Screen | Location | Problem | Root cause | Recommendation |
+|----|------|----------|--------|----------------|--------|----------|---------|------------|----------------|
+| UX-01 | 8 | critical | observed — new | {review artifact/run that first recorded the case} | Orders — mobile | src/orders/OrderList.tsx:OrderList | ... | ... | ... |
 
 Severity is the column `/impl-guide` and `/merge-reviews` filter on — use exactly
 **critical** / **medium** / **low**.
@@ -616,6 +616,21 @@ Severity is the column `/impl-guide` and `/merge-reviews` filter on — use exac
 - **low** — polish, minor inconsistency, improvement opportunity
 
 `UX-nn` is stable across report versions as a producer key, not a canonical case ID. In a sourceable run, the detached ingress receipt maps each active producer key to its canonical case and observation. The `Status` column appears in delta runs only; every row here is active observed/regression work. `Root cause` is informational — it is what makes one shared-component fix address many rows, never a review-side closure.
+
+`First observed` appears in delta runs only and is read only from
+
+```bash
+python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
+```
+
+taking that case's `earliest_observation` (`artifact_id` / `run_id` / `ref_set`).
+A case first recorded by this run reports this run's own identifiers, not a
+blank. Where the command reports `NO_OBSERVATION_RECORDED`, print an empty cell
+**with that reason**. Never copy the value forward from the previous report and
+never add a "fixed in" cell — a version carried between reports is an
+unverifiable claim, and `UX-nn` is a producer key, so only the case ID may be
+used to query. A row whose `absent` list contains `NO_INGRESS_MATCH_RECORDED`
+has no recorded matcher verdict and must not be defaulted to `new`.
 
 ## Details per Area
 

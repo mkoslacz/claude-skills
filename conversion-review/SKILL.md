@@ -906,10 +906,27 @@ Omit the whole section if the run produced no side-notes. If it produced more si
 findings, say so in the executive summary and recommend `/legal-review` explicitly.]
 
 ## Findings
-| ID | Area | Finding | Tier | Severity | Status | Step | Reach | Class | Evidence | Effort | Decision | Location |
-|----|------|---------|------|----------|--------|------|-------|-------|----------|--------|----------|----------|
-| CONV-01 | 18 | ... | P0 | critical | observed — new | checkout | 38% of sessions, 1,240/wk — 21% of gross bookings | Blocker | [OBSERVED] | M (…) | SHIP | /checkout — src/checkout/Step2.tsx |
+| ID | Area | Finding | Tier | Severity | Status | First observed | Step | Reach | Class | Evidence | Effort | Decision | Location |
+|----|------|---------|------|----------|--------|----------------|------|-------|-------|----------|--------|----------|----------|
+| CONV-01 | 18 | ... | P0 | critical | observed — new | {review artifact/run that first recorded the case} | checkout | 38% of sessions, 1,240/wk — 21% of gross bookings | Blocker | [OBSERVED] | M (…) | SHIP | /checkout — src/checkout/Step2.tsx |
 `CONV-nn` is the stable producer key, not a canonical case ID. In a sourceable run, the detached ingress receipt maps each active producer key to its canonical case and observation. The Status column appears only in delta runs; every row here is active observed/regression work.
+
+`First observed` appears in delta runs only and is read only from
+
+```bash
+python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
+```
+
+taking that case's `earliest_observation` (`artifact_id` / `run_id` / `ref_set`).
+A case first recorded by this run reports this run's own identifiers, not a
+blank. Where the command reports `NO_OBSERVATION_RECORDED`, print an empty cell
+**with that reason**. Never copy the value forward from the previous report and
+never add a "fixed in" cell — a version carried between reports is an
+unverifiable claim, and `CONV-nn` is a producer key, so only the case ID may be
+used to query. A row whose `absent` list contains `NO_INGRESS_MATCH_RECORDED`
+has no recorded matcher verdict and must not be defaulted to `new`. In a run
+that produced no graph event at all, the column is `not sourceable` for every
+row — the report is already non-plannable and no cell may be filled from v{N-1}.
 
 ## Findings detail
 ### CONV-01 — {title}
