@@ -3,11 +3,48 @@
 Canonical template shared by kickstart, learn-project, and session-wrap-up.
 For existing files, update in place — don't paste this template over existing content.
 
-**Target size depends on project complexity:**
-- Small project (1-5 files, CLI, library): ~100-150 lines
-- Medium project (10-30 modules, API): ~200-300 lines
-- Large project (50+ modules, multiple services): ~300-500 lines
-- **Hard cap: 500 lines.** If you need more, the project needs splitting, not a longer CLAUDE.md.
+**Target size depends on project complexity — measured in bytes, checked with `wc -c CLAUDE.md`:**
+- Small project (1-5 files, CLI, library): ~10,000-15,000 bytes
+- Medium project (10-30 modules, API): ~20,000-30,000 bytes
+- Large project (50+ modules, multiple services): ~30,000-40,000 bytes
+- **Hard cap: 40,000 bytes** (~10,000 tokens). If you need more, the project needs splitting, not a longer CLAUDE.md.
+
+### Why bytes, and why this number
+
+**A line is not a unit of cost.** This cap used to read "500 lines", and the file
+that prompted the change passed it at 314 lines while carrying 62,972 bytes —
+200 bytes per line, and the single largest per-session context cost in its
+repository. A cap the file meets while being the problem is not a cap. Any
+budget meant to control context cost must be stated in a unit that measures
+cost.
+
+**The figure comes from two independent derivations that agree:**
+
+1. **Token cost, paid unconditionally.** CLAUDE.md is loaded before the first
+   tool call of every session and re-paid on every context compaction, whether
+   or not it turns out to be relevant. English markdown runs roughly 4 bytes per
+   token, so 40,000 bytes is about 10,000 tokens — 5% of a 200,000-token working
+   context spent before the session has opened a single file it chose. Past
+   that, the index starts competing with the material it is supposed to point
+   at. (Identifier-dense text tokenizes worse than 4 bytes/token, so treat the
+   figure as a floor, not a ceiling.)
+2. **Headroom small enough to trigger in time.** A cap only works if it fires
+   before drift compounds. The file above grew 56,362 → 62,972 bytes (+11.7%)
+   in *one day* of active work — while passing its cap the whole time. A cap set
+   far above the curated size fires after the damage; one set ~10% above it
+   forces the curation pass within about a working day.
+
+A naive line-to-byte conversion of the old cap (500 lines at ~100 bytes for a
+well-formed line) would give 50,000. That number is rejected deliberately: it
+just re-inherits an unexamined figure, and derivation 1 is the one tied to what
+the budget actually buys.
+
+**What a byte here buys.** A byte in CLAUDE.md is profitable when it saves a
+tool call — a pointer that stops a session opening the wrong 80,000-byte
+reference repays itself many times over. It is pure loss when it is narrative
+that could have been a pointer. The byte cap is a proxy that forces that
+judgement when the qualitative test below gets ignored — which is what happened
+to the file above.
 
 **The test:** every line must answer "would a new session waste time without this?" If removing a line changes nothing — cut it.
 
