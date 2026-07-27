@@ -83,6 +83,14 @@ CASE_OPENING_ARTIFACT_TYPES = frozenset(
     {"review", "verification_report", "implementation_report"}
 )
 
+# Run types whose output observed real code, and may therefore carry an
+# observation. The counterpart of `CASE_OPENING_ARTIFACT_TYPES` on the run side,
+# and named once because the two sites that ask this used to disagree: a
+# `findings_observed` event from an implementation run passed its own check and
+# was then refused by `_apply_observation`, so an implementation report could
+# never open a case despite being admitted by every other rule.
+OBSERVING_RUN_TYPES = frozenset({"review", "verification", "implementation"})
+
 
 def heads_carried_into(
     head_moves: list[dict[str, Any]], verified_ref_set: list[dict[str, Any]]
@@ -294,6 +302,46 @@ def ref_set_matches_current(ref_set: list[dict[str, Any]], current: dict[tuple[s
         if existing is None or revision_signature([existing]) != revision_signature([ref]):
             return False
     return True
+
+
+def ref_set_is_current_or_carried_forward(
+    ref_set: list[dict[str, Any]],
+    current: dict[tuple[str, str], dict[str, Any]],
+    head_moves: list[dict[str, Any]],
+) -> bool:
+    """Whether code observed at ``ref_set`` still exists at the current head.
+
+    A document that observed code is registered at the ref it observed, and
+    every later pipeline step moves the head. Read as strict currency, an
+    observation is therefore admissible at exactly one frontier — which made a
+    registered report's findings admissible only in the moment before anything
+    else happened, and permanently inadmissible afterwards.
+
+    The ledger already holds the answer. Every advance is recorded as
+    ``expected_head_set -> result_ref_set``, so :func:`heads_carried_into` walks
+    those edges backwards from the current head and reaches exactly the states
+    whose work the current head still carries. ``revert``, ``rollback`` and
+    ``override`` are absent from :data:`CARRY_FORWARD_OPERATIONS`, so a ref
+    reachable only through one of them is still refused: that code was removed,
+    and an observation of it no longer describes the tree.
+
+    The current-head test stays as the first answer rather than being replaced
+    by the walk. It matches per-component, so a ref set naming a subset of a
+    multi-repository graph passes it today; the walk compares whole recorded
+    states and would not. Keeping both makes this strictly wider than what it
+    replaces, which is what lets every ledger that loads today still load.
+
+    Both the ingress precheck and :meth:`Graph._apply_observation` must decide
+    this identically — the same reason :func:`heads_carried_into` is shared with
+    the resolver, and the reason it is one function here rather than two.
+    """
+
+    if ref_set_matches_current(ref_set, current):
+        return True
+    return any(
+        ref_sets_equal(ref_set, state)
+        for state in heads_carried_into(head_moves, list(current.values()))
+    )
 
 
 def ref_snapshot_signature(current: dict[tuple[str, str], dict[str, Any]]) -> tuple[tuple[str, str, str, str, str], ...]:
@@ -871,7 +919,7 @@ class Graph:
         if artifact.get("run_id") != run_id:
             raise _error("FINDINGS_OBSERVED_ARTIFACT_RUN_MISMATCH")
         run = self._run(run_id)
-        if run["run_type"] not in {"review", "verification", "implementation"}:
+        if run["run_type"] not in OBSERVING_RUN_TYPES:
             raise _error("FINDINGS_OBSERVED_REQUIRES_OBSERVING_RUN")
         digest = validate_digest(payload.get("artifact_digest"), "findings_observed.artifact_digest")
         if artifact["content_digest"] != digest:
@@ -1091,8 +1139,8 @@ class Graph:
         artifact = self._artifact(artifact_id)
         run_id = require_id(payload.get("run_id"), "observation.run_id")
         run = self._run(run_id)
-        if run["run_type"] not in {"review", "verification"}:
-            raise _error("OBSERVATION_REQUIRES_REVIEW_OR_VERIFY_RUN")
+        if run["run_type"] not in OBSERVING_RUN_TYPES:
+            raise _error("OBSERVATION_REQUIRES_OBSERVING_RUN")
         if artifact.get("run_id") != run_id:
             raise _error("OBSERVATION_ARTIFACT_RUN_MISMATCH")
         case_id = require_id(payload.get("case_id"), "observation.case_id")
@@ -1122,7 +1170,28 @@ class Graph:
         if not ref_sets_equal(run["ref_set"], ref_set):
             raise _error("OBSERVATION_RUN_REF_MISMATCH")
         if status in {"open", "persists", "regressed"} and not ref_set_matches_current(ref_set, self.current_refs):
-            raise StaleGraphHead("STALE_CODE_HEAD:observation")
+            # An observation claims a defect is present in code that still
+            # exists, and carry-forward — not equality with the head — is what
+            # makes that claim true. The walk stops at `revert`, `rollback` and
+            # `override`, so a ref whose work was removed stays refused.
+            #
+            # The second condition is the same question, not an exception to
+            # it. Where the head moved *because this case was fixed and
+            # verified*, the observation's ref predates the fix, so the claim is
+            # false at the current head however faithfully the chain reaches
+            # back to it. Carry-forward cannot tell that apart — the merge that
+            # landed the fix carries work forward exactly like any other — but
+            # the case outcome can, and stopping a historical observation from
+            # reopening a verified case is precisely what the strict gate used
+            # to do. Losing that would trade one silent wrong answer for
+            # another.
+            #
+            # This applies to every route into this handler — `findings_observed`,
+            # `review_ingested` and a standalone `observation_recorded` — because
+            # the claim being checked is the same claim in all three.
+            carried_forward = ref_set_is_current_or_carried_forward(ref_set, self.current_refs, self.head_moves)
+            if not carried_forward or case["outcome"] == "verified_resolved":
+                raise StaleGraphHead("STALE_CODE_HEAD:observation")
         self.observations[observation_id] = {
             "artifact_id": artifact_id,
             "run_id": run_id,
