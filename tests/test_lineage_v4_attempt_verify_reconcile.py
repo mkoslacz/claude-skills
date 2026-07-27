@@ -77,6 +77,33 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual([case_a, case_b], sorted(gate["case_ids"]))
         self.assertEqual([], gate["outstanding_if_covered_cases_pass"])
 
+    def test_a_stale_ref_set_reports_both_sides_so_movement_is_not_guessed(self) -> None:
+        # `STALE_CODE_HEAD` covers two states with opposite remedies: the graph
+        # is behind the tree (record a movement) or the caller's value is behind
+        # the graph (fix the request). Returning only the error string made them
+        # indistinguishable, and following the movement carve-out in the second
+        # state appends an identity movement the model accepts.
+        h = self.harness()
+        guide, case_a, case_b, refs_b, refs_c = self._two_rounds(h, "cherry_pick")
+
+        gate = resolve(
+            h.root,
+            h.request(
+                "impl-verify",
+                [case_a, case_b],
+                guide_artifact_id=guide,
+                attempt_ids=["attempt-round-one", "attempt-round-two"],
+                verified_ref_set=refs_b,
+            ),
+        )
+        self.assertEqual("stale", gate["status"], gate)
+        self.assertIn("STALE_CODE_HEAD:verified_ref_set", gate["reasons"])
+        self.assertEqual(refs_b, gate["expected_ref_set"])
+        self.assertEqual(
+            [ref["head"] for ref in refs_c],
+            [ref["head"] for ref in gate["actual_ref_set"]],
+        )
+
     def test_a_revert_does_not_carry_earlier_work_forward(self) -> None:
         # The conservative half of the same rule. `revert` exists to remove
         # work, so a head reached through one cannot be assumed to still carry

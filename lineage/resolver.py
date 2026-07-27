@@ -143,7 +143,22 @@ def _current_ref_gate(graph: Graph, raw_ref_set: Any, label: str) -> tuple[dict[
     except GraphError as exc:
         return response(_error_status(exc), str(exc)), None
     if not ref_set_matches_current(ref_set, graph.current_refs):
-        return response("stale", f"STALE_CODE_HEAD:{label}"), None
+        # One error string, two states with opposite remedies: the graph's head
+        # is behind the tree (record the movement), or the caller's stated ref
+        # is behind the graph's head (correct the request and append nothing).
+        # Returning the recorded refs is what lets the caller tell them apart —
+        # without it, following the movement carve-out in the second state
+        # snapshots a tree that already equals `current_refs` and appends an
+        # identity movement, which the model accepts and the ledger keeps.
+        return (
+            response(
+                "stale",
+                f"STALE_CODE_HEAD:{label}",
+                expected_ref_set=ref_set,
+                actual_ref_set=list(graph.current_refs.values()),
+            ),
+            None,
+        )
     return None, ref_set
 
 

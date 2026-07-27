@@ -329,11 +329,21 @@ is already gone. **It is not a deadlock, and the state is ordinary.** The graph
 is correctly refusing to describe code it has no record of receiving. What is
 missing is the record, not the permission.
 
-Distinguish it from the two states that share its error, because the remedy
+Distinguish it from the three states that share its error, because the remedy
 differs:
 
 - **Exactly one graph head, and a verified snapshot of the working tree differs
   from `current_refs`** → out-of-pipeline movement. Record it, below.
+- **The caller's stated ref set differs from `current_refs`, but a verified
+  snapshot of the tree equals it** → nothing moved; the *request* is stale,
+  typically because it was written before an earlier movement or integration.
+  Correct the request and append nothing. The resolver returns both
+  `expected_ref_set` and `actual_ref_set` on every `STALE_CODE_HEAD` precisely
+  so this is answerable without guessing: compare a fresh snapshot against
+  `actual_ref_set` before concluding the code moved. Skipping that check
+  appends an identity movement — `expected_head_set` equal to `result_ref_set`
+  — which the model accepts and the ledger then keeps forever, recording that
+  code moved when it did not.
 - **More than one graph head** → competing worktrees. That is reconciliation
   (`## CAS, worktrees, and manual changes`), not movement, and this route does
   not apply.
