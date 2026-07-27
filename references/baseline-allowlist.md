@@ -25,7 +25,9 @@ Non-destructive commands that every project benefits from having pre-allowed. Gr
 "Bash(git rev-list*)",
 "Bash(git ls-files*)",
 "Bash(git remote -v*)",
-"Bash(git check-ignore*)"
+"Bash(git check-ignore*)",
+"Bash(git cherry*)",
+"Bash(git merge-base*)"
 ```
 
 **Notes:** `sed -n*` allows only print mode — `sed -i` (in-place edit) is intentionally not covered. `cat *` technically matches `cat > file` but Claude uses the Write tool for file creation, not shell redirection.
@@ -33,6 +35,8 @@ Non-destructive commands that every project benefits from having pre-allowed. Gr
 `git remote -v*` is pinned to `-v` on purpose: it inspects, while a bare `git remote*` would also match `add`, `set-url` and `remove`. It earns its place — a session that asserted "this repository has no remote" in three chained artifacts, without ever running it, shipped that false reason into an immutable registered document.
 
 `uptime` belongs here for the same reason as `date`: any timing number needs the machine load recorded next to it, or it is not a measurement.
+
+`git cherry*` and `git merge-base*` are both read-only and both answer questions an agent asks constantly, but they answer **different** ones — and using the wrong one is a documented failure here. `git merge-base --is-ancestor` asks *is this commit on that branch*; `git cherry` asks *did this work land*. Under a cherry-pick protocol the first returns "no" for perfectly merged work, because cherry-pick mints a new hash. Allowlisting both together is deliberate: the fix for the misuse is having the right command to hand.
 
 ## Tier 2 — Build/test (CPU cost, no file mutations)
 
@@ -53,10 +57,17 @@ Stack-detect and include only what exists in the project:
 **Python:**
 ```
 "Bash(python -m pytest*)",
+"Bash(python3 -m unittest*)",
 "Bash(python -m mypy*)",
 "Bash(ruff check*)",
-"Bash(python --version*)"
+"Bash(python --version*)",
+"Bash(python3 --version*)"
 ```
+
+`python3 -m unittest*` is listed beside pytest, not instead of it: a dependency-free
+stdlib project has no pytest and its whole suite runs through `unittest`, so a baseline
+carrying only pytest leaves exactly that kind of project prompting on every test run.
+Detect which one the project actually uses and include that one.
 
 **Go:**
 ```

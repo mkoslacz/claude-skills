@@ -27,7 +27,19 @@
       "Bash(git remote*)",
       "Bash(cp *)",
       "Bash(cd *)",
-      "Bash(mkdir *)"
+      "Bash(mkdir *)",
+      "Bash(date *)",
+      "Bash(uptime)",
+      "Bash(du -sh*)",
+      "Bash(df -h*)",
+      "Bash(git rev-list*)",
+      "Bash(git ls-files*)",
+      "Bash(git check-ignore*)",
+      "Bash(git cherry*)",
+      "Bash(git merge-base*)",
+      "Bash(python3 -m unittest*)",
+      "Bash(python3 --version*)",
+      "Bash(python3 references/lineage-v4.py*)"
     ]
   }
 }
