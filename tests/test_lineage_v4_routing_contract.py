@@ -28,8 +28,10 @@ from typing import Any
 
 from lineage.cli import main as cli_main
 from lineage.ingress import review_case_fingerprint
-from lineage.model import load_graph
+from lineage.model import GraphError, canonical_json, load_graph, sha256
 from lineage.snapshot import file_digest
+
+from tests.lineage_test_support import LedgerHarness, ref_set
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -416,8 +418,9 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
     The rule this test is written against is the one in the tree after IMPL-7:
     ``lineage/model.py`` rejects an empty ``integration.case_ids`` **only** when
     ``attempt_ids`` is non-empty, so a pure movement record may name no case at
-    all.  ``references/lineage-v4.md`` step 4 still describes the pre-IMPL-7
-    rule; the code is the contract until that paragraph is updated.
+    all.  ``references/lineage-v4.md`` step 4 now states that rule, and IMPL-17
+    states its other half beside ``integration_recorded`` — with attempts
+    attached, ``case_ids`` is their exact union.
     """
 
     project_id = "project-routing-movement"
@@ -821,6 +824,337 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
         self.assertEqual(
             {(ref["repo_id"], ref["component"]): ref for ref in initial["ref_set"]},
             load_graph(self.root).current_refs,
+        )
+
+
+class CarryingAFindingForwardContractTests(ContractTextAssertions):
+    """IMPL-3 — what it takes for a finding to survive into the next artifact.
+
+    The rule is enforced by omission rather than by an error: `ingest-findings`
+    reads a findings table and nothing else, so a finding written anywhere else
+    is not refused, it is simply never seen.  Nothing can fail on the operator's
+    behalf, which is why the obligation has to be stated.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(CONTRACT_PATH)
+        self.text = normalized(self.raw)
+
+    def test_carrying_a_finding_forward_is_defined_as_writing_a_row(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**Carrying a finding forward means writing it as a row in the "
+            "receiving artifact's own findings table**, under the columns pinned "
+            "above. Nothing else carries it.",
+            "no longer defines what carrying a finding forward requires",
+        )
+
+    def test_prose_outside_the_table_is_named_as_carrying_nothing(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "A `Next step` paragraph, a recommendation, a bullet list or an "
+            "appendix is prose this ingress never reads",
+            "no longer names the sections that look like carrying but are not",
+        )
+
+    def test_the_column_set_is_pinned_exactly_once(self) -> None:
+        # The rule above says "the columns pinned above" instead of repeating
+        # them.  One statement of the column set is the contract; a second copy
+        # is the thing that drifts.
+        self.assertEqual(
+            1,
+            self.text.count('`{"type", "severity", "location", "problem"}`'),
+            "the normalized-finding column set must appear exactly once",
+        )
+
+    def test_paraphrasing_is_explained_by_the_fingerprint_not_by_style(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**Paraphrasing is not carrying.** The fingerprint covers the "
+            "producer plus those four values, so a reworded location or problem "
+            "opens a *new* case beside the one it meant to continue.",
+            "no longer explains why a paraphrase opens a different case",
+        )
+
+    def test_the_producer_half_of_the_fingerprint_is_stated(self) -> None:
+        # `review_case_fingerprint` digests the producer alongside the finding,
+        # so two producers describing one defect are two cases by construction.
+        # A rule that mentioned only the four columns would read as though a
+        # verbatim copy re-opens the original case.  It does not.
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "a defect first observed by `extended-code-review` and re-observed in "
+            "an `impl-verify` report cannot fingerprint-match, so the carried row "
+            "names the original in `related_case_ids` and admits as `related`",
+            "no longer states that carrying across producers needs a relation",
+        )
+
+    def test_the_producer_is_really_part_of_the_digested_object(self) -> None:
+        # Behaviour, not prose: the sentence above is only worth pinning while
+        # the fingerprint actually depends on the producer.
+        finding = {"type": "gap", "severity": "medium", "location": "a.py", "problem": "b"}
+        self.assertNotEqual(
+            review_case_fingerprint("extended-code-review", finding),
+            review_case_fingerprint("impl-verify", finding),
+        )
+        self.assertEqual(
+            review_case_fingerprint("extended-code-review", finding),
+            review_case_fingerprint("Extended-Code-Review ", finding),
+            "the producer is trimmed and lowercased before digesting",
+        )
+
+    def test_impl_verify_points_at_the_rule_rather_than_restating_it(self) -> None:
+        skill = normalized(read_repository_file(skill_path("impl-verify")))
+        self.assert_states(
+            "impl-verify/SKILL.md",
+            skill,
+            "Every finding this run wants to reach the graph belongs in "
+            "`## Findings` and nowhere else.",
+            "no longer tells the report where a carried finding must land",
+        )
+        self.assert_states(
+            "impl-verify/SKILL.md",
+            skill,
+            "`### Partial-bootstrap ingress` (`references/lineage-v4.md`)",
+            "no longer names the contract section that owns the rule",
+        )
+
+    def test_impl_verifys_next_step_disclaims_carrying(self) -> None:
+        # `## Next step` is the exact section that swallowed `PROC-1…15`, so the
+        # guard names it rather than leaving the rule abstract.
+        self.assert_states(
+            "impl-verify/SKILL.md",
+            normalized(read_repository_file(skill_path("impl-verify"))),
+            "`## Next step` is the section that has already swallowed findings "
+            "this way — it points at the next skill and states no finding of "
+            "its own.",
+            "no longer disclaims the section that lost PROC-1…15",
+        )
+
+    def test_the_rule_stays_out_of_the_report_template(self) -> None:
+        # It is an instruction to the run, not a line for the deliverable: the
+        # template is copied verbatim into every report, so a procedural
+        # paragraph inside the fence ships to the reader as noise.
+        skill = read_repository_file(skill_path("impl-verify"))
+        template_start = skill.index("## REPORT FORMAT — NORMAL GRAPH FLOW ONLY")
+        template_end = skill.index("The `## Semantic retrieval` block makes", template_start)
+        self.assert_silent_on(
+            "impl-verify/SKILL.md",
+            normalized(skill[template_start:template_end]),
+            "Carrying a finding forward means writing it as a row",
+            "states the carry rule inside the template instead of beside it",
+        )
+
+
+class DigestInputContractTests(ContractTextAssertions):
+    """IMPL-6 — the three digests, reproduced from the contract's own text.
+
+    A stated convention that its own author cannot re-run is worse than none:
+    the guide that planned this workstream published
+    ``sha256(canonical_json({…}))`` and computed ``sha256({…})``, because
+    :func:`lineage.model.sha256` already canonicalizes.  So these tests do not
+    assert that a definition exists — they read the worked example out of the
+    document and recompute it.
+    """
+
+    WORKED_EXAMPLE = re.compile(
+        r'sha256\(\{"hypothesis": "(?P<statement>[^"]+)"\}\)'
+        r"\s*=\s*(?P<digest>sha256:[0-9a-f]{64})"
+        r"\s*→ hypothesis_id (?P<hypothesis_id>hyp_[0-9a-f]{16})"
+    )
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(CONTRACT_PATH)
+        self.text = normalized(self.raw)
+
+    def test_each_digest_states_one_input(self) -> None:
+        for definition in (
+            'hypothesis_digest = sha256({"hypothesis": '
+            "<the attempt's hypothesis statement>})",
+            'root_cause_digest = sha256({"root_cause": '
+            "<the attempt's root-cause statement>})",
+            'evidence_digest = sha256({"attempt_id": <this attempt\'s ID>, '
+            '"work_state": <the work state this event records>, '
+            '"evidence": <what was run and what it showed>})',
+            'hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]',
+        ):
+            with self.subTest(definition=definition[:40]):
+                self.assert_states(
+                    CONTRACT_PATH,
+                    self.text,
+                    definition,
+                    "a digest lost its stated input",
+                )
+
+    def test_the_string_that_is_hashed_is_pinned_down_to_its_markers(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "A statement is the sentence as the guide or report prints it with "
+            "its label and markers removed — `**Hypothesis:** ` and the "
+            "surrounding `**` are not part of the digested string — and nothing "
+            "else changed: no trimming, no case folding, no re-wrapping.",
+            "no longer says exactly which characters are digested",
+        )
+
+    def test_the_double_encoding_trap_is_named(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**`sha256` already applies `canonical_json` to its argument**, so "
+            "passing `canonical_json(…)` into it digests the JSON text a second "
+            "time and yields a value nobody else reproduces.",
+            "no longer warns about the one call that broke every prior convention",
+        )
+
+    def test_the_worked_example_reproduces_from_the_document(self) -> None:
+        match = self.WORKED_EXAMPLE.search(self.text)
+        self.assertIsNotNone(match, f"{CONTRACT_PATH}: the worked example is gone or reshaped")
+        statement = match.group("statement")
+
+        computed = sha256({"hypothesis": statement})
+
+        self.assertEqual(
+            match.group("digest"),
+            computed,
+            "the contract publishes a hypothesis_digest its own rule does not produce",
+        )
+        self.assertEqual(
+            match.group("hypothesis_id"),
+            "hyp_" + computed.removeprefix("sha256:")[:16],
+            "the published hypothesis_id is not derived from the published digest",
+        )
+
+    def test_the_rejected_convention_really_produces_a_different_value(self) -> None:
+        # Why the warning above is worth its space: the two spellings differ by
+        # one function call and by every byte of their output.
+        statement = "An attempt is one coherent repair strategy."
+        self.assertNotEqual(
+            sha256({"hypothesis": statement}),
+            sha256(canonical_json({"hypothesis": statement})),
+        )
+
+    def test_the_unit_is_the_attempt_and_case_ids_stay_out(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**The unit is the attempt, not the card.**",
+            "no longer states which unit the hypothesis digests belong to",
+        )
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**`case_ids` is deliberately not digested.**",
+            "no longer records that the case set is excluded on purpose",
+        )
+
+    def test_excluding_case_ids_is_what_keeps_a_narrowed_retry_caught(self) -> None:
+        # `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` fires only when both digests
+        # repeat.  Digesting the case set would give a narrowed retry a fresh
+        # digest for an unchanged strategy and walk it straight past the guard —
+        # the bypass `## Independent state axes` already forbids in prose.
+        statement = "One shared cause, attacked the same way twice."
+        wide = sha256({"hypothesis": statement})
+        narrowed = sha256({"hypothesis": statement})
+        self.assertEqual(wide, narrowed, "the digest must not depend on case scope")
+
+        with_scope_wide = sha256({"case_ids": ["case-a", "case-b"], "hypothesis": statement})
+        with_scope_narrow = sha256({"case_ids": ["case-a"], "hypothesis": statement})
+        self.assertNotEqual(
+            with_scope_wide,
+            with_scope_narrow,
+            "if this ever becomes equal, the exclusion rule has lost its reason",
+        )
+
+
+class IntegrationCaseScopeContractTests(ContractTextAssertions):
+    """IMPL-17 — an integration's `case_ids` is the attempts' exact union.
+
+    `_apply_integration` has enforced this since it was written and no test
+    covered it, so the first run to author a receipt before computing the union
+    put a contradicted claim into an append-only ledger.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(CONTRACT_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_union_rule_is_stated_beside_integration_recorded(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**`case_ids` is the exact union of the attached attempts' case "
+            "scopes** — not a subset, not a superset, and not a hand-written "
+            "summary of what the round felt like it covered",
+            "no longer states the integration case-scope rule",
+        )
+
+    def test_the_attemptless_case_is_distinguished_rather_than_forgotten(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "With `attempt_ids` empty there is no union to match and the check "
+            "does not run",
+            "no longer separates the movement record from a repair integration",
+        )
+
+    def test_the_ordering_consequence_is_stated(self) -> None:
+        self.assert_states(
+            CONTRACT_PATH,
+            self.text,
+            "**So compute the union first, then write the receipt from it.**",
+            "no longer orders the union before the receipt it describes",
+        )
+
+    def test_the_rule_the_sentence_describes_is_the_rule_the_code_enforces(self) -> None:
+        # Pinning prose against an unexercised branch is how a document and its
+        # implementation drift apart while every test stays green.
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        case_a, case_b = "case-union-a", "case-union-b"
+        for case_id in (case_a, case_b):
+            harness.open_case(case_id)
+        guide = harness.guide("guide-union", harness.base_refs, case_ids=[case_a, case_b])
+        moved = ref_set(harness.primary_repo_id, harness.primary_component, "union-after")
+
+        harness.start_attempt("attempt-union", guide, [case_a, case_b], harness.base_refs)
+        harness.progress_attempt("attempt-union", moved)
+
+        for label, case_ids in (
+            ("subset", [case_a]),
+            ("superset", [case_a, case_b, "case-union-unrelated"]),
+        ):
+            with self.subTest(shape=label):
+                if label == "superset":
+                    harness.open_case("case-union-unrelated")
+                with self.assertRaisesRegex(GraphError, "INTEGRATION_CASE_SCOPE_MISMATCH"):
+                    harness.integrate(
+                        f"union-{label}",
+                        operation="cherry_pick",
+                        expected_refs=harness.base_refs,
+                        result_refs=moved,
+                        attempt_ids=["attempt-union"],
+                        case_ids=case_ids,
+                        reason=f"receipt written before the union was computed ({label})",
+                    )
+
+        # The exact union is the only accepted shape.
+        harness.integrate(
+            "union-exact",
+            operation="cherry_pick",
+            expected_refs=harness.base_refs,
+            result_refs=moved,
+            attempt_ids=["attempt-union"],
+            case_ids=[case_a, case_b],
+            reason="union computed first",
+        )
+        self.assertEqual(
+            "cherry-picked",
+            harness.graph.attempts["attempt-union"]["integration_state"],
         )
 
 

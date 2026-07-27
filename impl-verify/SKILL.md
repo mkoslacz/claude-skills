@@ -512,6 +512,14 @@ The `## Semantic retrieval` block makes the verification artifact directly
 findable in a semantic corpus. It is not permission to infer a release state
 from tests, a commit, or a green dashboard.
 
+Every finding this run wants to reach the graph belongs in `## Findings` and
+nowhere else. Carrying a finding forward means writing it as a row there, under
+the columns `**Producer keys and fingerprints**` pins in
+`### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
+nothing and a paraphrase opens a different case. `## Next step` is the section
+that has already swallowed findings this way — it points at the next skill and
+states no finding of its own.
+
 For a detached legacy assessment, do not use the lineage, case-outcome,
 closure, or `/impl-guide` portions of this template. Use the alternative
 boundary and delivery-state rules above, keep the report deliberately
