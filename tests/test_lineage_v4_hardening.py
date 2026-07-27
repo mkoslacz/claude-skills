@@ -2,14 +2,39 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from typing import Any
 
-from lineage import GraphError, StaleGraphHead
+from lineage import GraphError, LedgerError, StaleGraphHead
+from lineage.cli import main as cli_main
 from lineage.linter import lint
-from lineage.model import append_verification_event, validate_document_ref
+from lineage.model import (
+    PROVENANCE_EVENT_WRITERS,
+    append_integration_event,
+    append_lifecycle_event,
+    append_verification_event,
+    events_path,
+    register_finalized_artifact,
+    validate_document_ref,
+)
 from lineage.resolver import resolve
+from lineage.snapshot import file_digest
 
-from tests.lineage_test_support import LedgerHarness, digest, ref_set
+from tests.lineage_test_support import LedgerHarness, digest, git_ref, ref_set
+
+
+def run_cli(*argv: str) -> tuple[int, str]:
+    """Invoke the shared launcher's entry point and capture its only output."""
+
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        exit_code = cli_main(list(argv))
+    return exit_code, captured.getvalue()
 
 
 class LineageV4HardeningTests(unittest.TestCase):
@@ -17,6 +42,87 @@ class LineageV4HardeningTests(unittest.TestCase):
         result = LedgerHarness()
         self.addCleanup(result.close)
         return result
+
+    def event_count(self, h: LedgerHarness) -> int:
+        directory = events_path(h.root)
+        return len(list(directory.glob("*.json"))) if directory.is_dir() else 0
+
+    def write_json(self, path: Path, value: Any) -> str:
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return str(path)
+
+    def integration_proof(
+        self, h: LedgerHarness, prefix: str, refs: list[dict[str, str]]
+    ) -> tuple[str, str, Path, str]:
+        """Record an integration run and register a receipt from real bytes.
+
+        This is the movement route's step 2 exactly as the contract states it,
+        so the tests below exercise the documented sequence rather than a
+        convenient shortcut.
+        """
+
+        receipt = h.root / f"{prefix}-receipt.md"
+        receipt.write_text(f"# integration receipt {prefix}\n", encoding="utf-8")
+        content_digest = file_digest(receipt)
+        run_id = f"run-{prefix}"
+        artifact_id = f"artifact-{prefix}"
+        h.append(
+            f"evt-run-{prefix}",
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "integration",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(refs),
+        )
+        register_finalized_artifact(
+            h.root,
+            h.raw_event(
+                f"evt-artifact-{prefix}",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "integration_receipt",
+                    "document_ref": f"repo:acme/review-lineage@{git_ref(prefix)}:docs/{prefix}.md",
+                    "content_digest": content_digest,
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+                scope=h.scope(refs),
+            ),
+            h.heads,
+            receipt,
+        )
+        return run_id, artifact_id, receipt, content_digest
+
+    def movement_payload(
+        self,
+        h: LedgerHarness,
+        proof: tuple[str, str, Path, str],
+        *,
+        expected_refs: list[dict[str, str]],
+        result_refs: list[dict[str, str]],
+        attempt_ids: list[str] | None = None,
+        attempt_source_ref_sets: list[dict[str, Any]] | None = None,
+        case_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        run_id, artifact_id, _, content_digest = proof
+        return {
+            "operation": "manual_hotfix",
+            "expected_head_set": expected_refs,
+            "result_ref_set": result_refs,
+            "attempt_ids": attempt_ids or [],
+            "attempt_source_ref_sets": attempt_source_ref_sets or [],
+            "case_ids": case_ids or [],
+            "integration_proof_run_id": run_id,
+            "integration_proof_artifact_id": artifact_id,
+            "integration_proof_digest": content_digest,
+            "reason": "movement, not repair: code arrived outside the pipeline",
+        }
 
     def test_parallel_semantic_branches_are_order_independent_and_need_explicit_resolution(self) -> None:
         h = self.harness()
@@ -241,6 +347,387 @@ class LineageV4HardeningTests(unittest.TestCase):
         ]:
             with self.assertRaises(GraphError):
                 validate_document_ref(locator, "test.document_ref")
+
+    # ------------------------------------------------------------------
+    # IMPL-6 — the generic writer emits ordinary lifecycle records only
+    # ------------------------------------------------------------------
+
+    def test_the_refused_set_is_exactly_the_provenance_establishing_event_types(self) -> None:
+        """Pin the allowlist itself, so neither adding nor dropping a type is silent."""
+
+        self.assertEqual(
+            {
+                "project_registered",
+                "repository_registered",
+                "artifact_registered",
+                "review_ingested",
+                "review_merged",
+                "integration_recorded",
+                "verification_recorded",
+            },
+            set(PROVENANCE_EVENT_WRITERS),
+        )
+
+    def test_generic_append_refuses_every_provenance_event_and_names_its_writer(self) -> None:
+        h = self.harness()
+        before = self.event_count(h)
+        for event_type, command in sorted(PROVENANCE_EVENT_WRITERS.items()):
+            with self.subTest(event_type=event_type):
+                expected = (
+                    "VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER"
+                    if event_type == "verification_recorded"
+                    else f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}"
+                )
+                with self.assertRaises(GraphError) as raised:
+                    append_lifecycle_event(
+                        h.root,
+                        h.raw_event(f"evt-refused-{event_type}", event_type, {}),
+                        h.heads,
+                    )
+                self.assertIn(expected, str(raised.exception))
+        self.assertEqual(before, self.event_count(h))
+
+    def test_ordinary_lifecycle_events_still_reach_the_generic_writer(self) -> None:
+        h = self.harness()
+        case_id = "case-ordinary-lifecycle"
+        append_lifecycle_event(
+            h.root,
+            h.raw_event(
+                "evt-case-ordinary-lifecycle",
+                "case_opened",
+                {
+                    "case_id": case_id,
+                    "fingerprint": digest(f"fingerprint:{case_id}"),
+                    "title": case_id,
+                    "history_incomplete": False,
+                },
+            ),
+            h.heads,
+        )
+        append_lifecycle_event(
+            h.root,
+            h.raw_event(
+                "evt-run-ordinary-lifecycle",
+                "run_recorded",
+                {
+                    "run_id": "run-ordinary-lifecycle",
+                    "run_type": "integration",
+                    "ref_set": h.base_refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+                scope=h.scope(h.base_refs),
+            ),
+            h.heads,
+        )
+        graph = h.graph
+        self.assertIn(case_id, graph.cases)
+        self.assertIn("run-ordinary-lifecycle", graph.runs)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_integration_writer_rejects_a_receipt_whose_bytes_no_longer_match(self) -> None:
+        h = self.harness()
+        moved = ref_set(h.primary_repo_id, h.primary_component, "moved-out-of-pipeline")
+        proof = self.integration_proof(h, "integration-tamper", moved)
+        event = h.raw_event(
+            "evt-integration-tamper",
+            "integration_recorded",
+            self.movement_payload(h, proof, expected_refs=h.base_refs, result_refs=moved),
+            scope=h.scope(moved),
+        )
+        proof[2].write_text("# integration receipt edited after registration\n", encoding="utf-8")
+        before = self.event_count(h)
+        with self.assertRaisesRegex(GraphError, "INTEGRATION_RECEIPT_BYTES_MISMATCH"):
+            append_integration_event(h.root, event, h.heads, proof[2])
+        self.assertEqual(before, self.event_count(h))
+
+        proof[2].unlink()
+        with self.assertRaisesRegex(LedgerError, "ARTIFACT_UNREADABLE"):
+            append_integration_event(h.root, event, h.heads, proof[2])
+        self.assertEqual(before, self.event_count(h))
+
+        with self.assertRaisesRegex(GraphError, "INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT"):
+            append_integration_event(
+                h.root,
+                h.raw_event("evt-not-an-integration", "run_recorded", {}),
+                h.heads,
+                proof[2],
+            )
+        self.assertEqual(before, self.event_count(h))
+
+    def test_out_of_pipeline_movement_route_still_runs_through_the_cli(self) -> None:
+        """The documented movement route, executed as the contract writes it."""
+
+        h = self.harness()
+        case_id = "case-movement-untouched"
+        h.open_case(case_id)
+        moved = ref_set(h.primary_repo_id, h.primary_component, "moved-through-cli")
+        receipt = h.root / "movement-receipt.md"
+        receipt.write_text("# out-of-pipeline movement receipt\n", encoding="utf-8")
+        content_digest = file_digest(receipt)
+
+        run_event = self.write_json(
+            h.root / "movement-run.json",
+            h.raw_event(
+                "evt-run-movement-cli",
+                "run_recorded",
+                {
+                    "run_id": "run-movement-cli",
+                    "run_type": "integration",
+                    "ref_set": moved,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+                scope=h.scope(moved),
+            ),
+        )
+        exit_code, _ = run_cli(
+            "append", "--root", str(h.root), "--event", run_event, "--expect", ",".join(h.heads)
+        )
+        self.assertEqual(0, exit_code)
+
+        artifact_event = self.write_json(
+            h.root / "movement-artifact.json",
+            h.raw_event(
+                "evt-artifact-movement-cli",
+                "artifact_registered",
+                {
+                    "artifact_id": "artifact-movement-cli",
+                    "artifact_type": "integration_receipt",
+                    "document_ref": f"repo:acme/review-lineage@{git_ref('movement-cli')}:docs/movement.md",
+                    "content_digest": content_digest,
+                    "ref_set": moved,
+                    "run_id": "run-movement-cli",
+                    "based_on": [],
+                },
+                scope=h.scope(moved),
+            ),
+        )
+        exit_code, _ = run_cli(
+            "register-artifact",
+            "--root", str(h.root),
+            "--event", artifact_event,
+            "--expect", ",".join(h.heads),
+            "--artifact-file", str(receipt),
+        )
+        self.assertEqual(0, exit_code)
+
+        integration_event = self.write_json(
+            h.root / "movement-integration.json",
+            h.raw_event(
+                "evt-integration-movement-cli",
+                "integration_recorded",
+                {
+                    "operation": "manual_hotfix",
+                    "expected_head_set": h.base_refs,
+                    "result_ref_set": moved,
+                    "attempt_ids": [],
+                    "attempt_source_ref_sets": [],
+                    "case_ids": [],
+                    "integration_proof_run_id": "run-movement-cli",
+                    "integration_proof_artifact_id": "artifact-movement-cli",
+                    "integration_proof_digest": content_digest,
+                    "reason": "movement, not repair: the tree advanced outside start-impl",
+                },
+                scope=h.scope(moved),
+            ),
+        )
+        exit_code, output = run_cli(
+            "record-integration",
+            "--root", str(h.root),
+            "--event", integration_event,
+            "--expect", ",".join(h.heads),
+            "--receipt-file", str(receipt),
+        )
+        self.assertEqual(0, exit_code)
+        self.assertIn('"status": "complete"', output)
+
+        graph = h.graph
+        self.assertEqual(moved[0]["head"], graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"])
+        self.assertEqual({}, dict(graph.attempts))
+        self.assertEqual("open", graph.cases[case_id]["outcome"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_standalone_init_is_not_reachable_without_explicit_confirmation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="lineage-v4-init-") as raw_root:
+            root = Path(raw_root)
+            refs = self.write_json(root / "refs.json", ref_set("repo-init", "web", "init-gate"))
+            arguments = [
+                "init",
+                "--root", str(root),
+                "--project-id", "project-init-gate",
+                "--project-key", "acme/init-gate",
+                "--repo-id", "repo-init",
+                "--repo-key", "github.com/acme/init-gate",
+                "--initial-ref-set", refs,
+            ]
+            exit_code, output = run_cli(*arguments)
+            self.assertEqual(13, exit_code)
+            self.assertIn("STANDALONE_INIT_REQUIRES_CONFIRMATION", output)
+            self.assertIn("ingest-review", output)
+            self.assertFalse(events_path(root).is_dir())
+
+            exit_code, output = run_cli(*arguments, "--confirm-standalone-init")
+            self.assertEqual(0, exit_code)
+            self.assertIn('"status": "complete"', output)
+            self.assertEqual(2, len(list(events_path(root).glob("*.json"))))
+
+    # ------------------------------------------------------------------
+    # IMPL-7 — an attemptless movement record may name no case
+    # ------------------------------------------------------------------
+
+    def test_attemptless_movement_may_name_no_case_while_a_repair_still_must(self) -> None:
+        h = self.harness()
+        case_id = "case-attemptless-movement"
+        h.open_case(case_id)
+        moved = ref_set(h.primary_repo_id, h.primary_component, "attemptless-movement")
+        proof = self.integration_proof(h, "integration-attemptless", moved)
+        append_integration_event(
+            h.root,
+            h.raw_event(
+                "evt-integration-attemptless",
+                "integration_recorded",
+                self.movement_payload(h, proof, expected_refs=h.base_refs, result_refs=moved),
+                scope=h.scope(moved),
+            ),
+            h.heads,
+            proof[2],
+        )
+        graph = h.graph
+        self.assertEqual(moved[0]["head"], graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"])
+        self.assertEqual("open", graph.cases[case_id]["outcome"])
+        # Naming no case is the point: the movement touched no case state at
+        # all, so the case is still exactly as `case_opened` left it.
+        self.assertEqual("unmerged", graph.cases[case_id]["integration_state"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+        guide = h.guide("guide-attemptless-movement", moved, case_ids=[case_id])
+        h.start_attempt("attempt-attemptless-movement", guide, [case_id], moved)
+        repaired = ref_set(h.primary_repo_id, h.primary_component, "attemptless-movement-repaired")
+        h.progress_attempt("attempt-attemptless-movement", repaired)
+        repair_proof = self.integration_proof(h, "integration-repair", repaired)
+        attempt = h.graph.attempts["attempt-attemptless-movement"]
+        with self.assertRaisesRegex(GraphError, "MISSING_REF:integration.case_ids"):
+            append_integration_event(
+                h.root,
+                h.raw_event(
+                    "evt-integration-repair-without-cases",
+                    "integration_recorded",
+                    self.movement_payload(
+                        h,
+                        repair_proof,
+                        expected_refs=moved,
+                        result_refs=repaired,
+                        attempt_ids=["attempt-attemptless-movement"],
+                        attempt_source_ref_sets=[
+                            {
+                                "attempt_id": "attempt-attemptless-movement",
+                                "result_ref_set": attempt["result_ref_set"],
+                                "progress_evidence_digest": attempt["progress_history"][-1]["evidence_digest"],
+                            }
+                        ],
+                    ),
+                    scope=h.scope(repaired),
+                ),
+                h.heads,
+                repair_proof[2],
+            )
+
+    def test_an_attemptless_movement_that_names_a_case_is_still_valid(self) -> None:
+        """The rule relaxes; it does not retro-invalidate a record written under the old one."""
+
+        h = self.harness()
+        case_id = "case-named-by-old-rule"
+        h.open_case(case_id)
+        moved = ref_set(h.primary_repo_id, h.primary_component, "old-rule-movement")
+        proof = self.integration_proof(h, "integration-old-rule", moved)
+        append_integration_event(
+            h.root,
+            h.raw_event(
+                "evt-integration-old-rule",
+                "integration_recorded",
+                self.movement_payload(
+                    h, proof, expected_refs=h.base_refs, result_refs=moved, case_ids=[case_id]
+                ),
+                scope=h.scope(moved),
+            ),
+            h.heads,
+            proof[2],
+        )
+        self.assertEqual("manual-hotfix", h.graph.cases[case_id]["integration_state"])
+        self.assertEqual("open", h.graph.cases[case_id]["outcome"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    # ------------------------------------------------------------------
+    # IMPL-8 — the CLI answers in statuses, never in tracebacks
+    # ------------------------------------------------------------------
+
+    def test_snapshot_manifest_write_is_atomic_and_an_unwritable_target_is_structured(self) -> None:
+        h = self.harness()
+        blocker = h.root / "blocker"
+        blocker.write_text("not a directory\n", encoding="utf-8")
+        exit_code, output = run_cli(
+            "snapshot",
+            "--root", str(h.root),
+            "--repo-id", h.primary_repo_id,
+            "--repo-key", "github.com/acme/web",
+            "--component", h.primary_component,
+            "--output", str(blocker / "manifest.json"),
+        )
+        self.assertEqual(12, exit_code)
+        self.assertIn("SNAPSHOT_MANIFEST_UNWRITABLE:manifest.json", output)
+        self.assertIn('"status": "unavailable"', output)
+
+        manifest_path = h.root / "manifest.json"
+        exit_code, output = run_cli(
+            "snapshot",
+            "--root", str(h.root),
+            "--repo-id", h.primary_repo_id,
+            "--repo-key", "github.com/acme/web",
+            "--component", h.primary_component,
+            "--output", str(manifest_path),
+            "--exclude", ".git",
+            "--exclude", ".review-lineage",
+            "--exclude", "manifest.json",
+        )
+        self.assertEqual(0, exit_code)
+        self.assertEqual([], sorted(h.root.glob(".*.tmp")))
+        exit_code, output = run_cli(
+            "verify-snapshot", "--root", str(h.root), "--manifest", str(manifest_path)
+        )
+        self.assertEqual(0, exit_code)
+        self.assertIn('"status": "complete"', output)
+
+    def test_the_cli_never_invents_a_graph_frontier_the_caller_did_not_state(self) -> None:
+        h = self.harness()
+        before = self.event_count(h)
+        report = h.root / "review.md"
+        report.write_text("# review\n", encoding="utf-8")
+        manifest = self.write_json(h.root / "snapshot.json", {})
+        request = self.write_json(
+            h.root / "ingress.json",
+            {
+                "project_id": h.project["project_id"],
+                "project_key": h.project["project_key"],
+                "repo_id": h.primary_repo_id,
+                "repo_key": "github.com/acme/web",
+                "review_run_id": "run-frontier-probe",
+                "artifact_id": "artifact-frontier-probe",
+                "document_ref": f"repo:acme/review-lineage@{git_ref('frontier-probe')}:docs/review.md",
+                "findings": [],
+            },
+        )
+        exit_code, output = run_cli(
+            "ingest-review",
+            "--root", str(h.root),
+            "--snapshot", manifest,
+            "--request", request,
+            "--artifact-file", str(report),
+        )
+        self.assertEqual(12, exit_code)
+        self.assertIn("MISSING_REF:expected_graph_heads", output)
+        self.assertIn('"appended": false', output)
+        self.assertEqual(before, self.event_count(h))
 
 
 if __name__ == "__main__":  # pragma: no cover

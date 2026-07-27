@@ -11,16 +11,17 @@ from typing import Any
 
 from .linter import lint
 from .model import (
-    GENESIS,
     GraphError,
     LedgerError,
     StaleGraphHead,
-    append_event,
+    append_integration_event,
+    append_lifecycle_event,
     append_verification_event,
     init_ledger,
     recover_initialization,
     register_finalized_artifact,
     verify_finalized_artifact,
+    write_atomic_json,
 )
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
@@ -52,8 +53,16 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="Review-lineage V4 append-only graph")
     subparsers = result.add_subparsers(dest="command", required=True)
 
-    init = subparsers.add_parser("init", help="create project/repository root events")
+    init = subparsers.add_parser(
+        "init",
+        help="recovery only: create project/repository root events outside any review ingest",
+    )
     init.add_argument("--root", required=True)
+    init.add_argument(
+        "--confirm-standalone-init",
+        action="store_true",
+        help="required: a review's own ingest initializes the graph atomically; use ingest-review instead",
+    )
     init.add_argument("--project-id", required=True)
     init.add_argument("--project-key", required=True)
     init.add_argument("--initiative-id")
@@ -76,10 +85,28 @@ def parser() -> argparse.ArgumentParser:
     verify_snapshot_parser.add_argument("--root", required=True)
     verify_snapshot_parser.add_argument("--manifest", required=True)
 
-    append = subparsers.add_parser("append", help="append one event under an exact CAS frontier")
+    append = subparsers.add_parser(
+        "append",
+        help="append one ordinary lifecycle event under an exact CAS frontier",
+    )
     append.add_argument("--root", required=True)
     append.add_argument("--event", required=True, help="JSON event without parents/event_digest")
     append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+
+    integration_append = subparsers.add_parser(
+        "record-integration",
+        help="append an integration only after re-reading its receipt's raw bytes",
+    )
+    integration_append.add_argument("--root", required=True)
+    integration_append.add_argument(
+        "--event", required=True, help="integration_recorded JSON without parents/event_digest"
+    )
+    integration_append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+    integration_append.add_argument(
+        "--receipt-file",
+        required=True,
+        help="local integration_receipt bytes; re-hashed here, never persisted in the event",
+    )
 
     artifact_append = subparsers.add_parser(
         "register-artifact", help="append an artifact event only after raw final-byte digest verification"
@@ -179,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "init":
+            if not args.confirm_standalone_init:
+                raise ValueError("STANDALONE_INIT_REQUIRES_CONFIRMATION:use ingest-review")
             project_event, repo_event = init_ledger(
                 args.root,
                 project_id=args.project_id,
@@ -202,15 +231,27 @@ def main(argv: list[str] | None = None) -> int:
                 component=args.component,
                 exclusions=args.exclude,
             )
-            Path(args.output).write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-            emit({"status": "complete", "manifest": str(Path(args.output)), "snapshot_digest": manifest["snapshot_digest"], "ref_set": manifest["ref_set"]})
+            output = Path(args.output)
+            write_atomic_json(
+                output,
+                manifest,
+                error=f"SNAPSHOT_MANIFEST_UNWRITABLE:{output.name}",
+                mode=0o644,
+            )
+            emit({"status": "complete", "manifest": str(output), "snapshot_digest": manifest["snapshot_digest"], "ref_set": manifest["ref_set"]})
             return 0
         if args.command == "verify-snapshot":
             result = verify_snapshot(args.root, load_json(args.manifest))
             emit(result)
             return EXIT_BY_STATUS[result["status"]]
         if args.command == "append":
-            event = append_event(args.root, load_json(args.event), args.expect)
+            event = append_lifecycle_event(args.root, load_json(args.event), args.expect)
+            emit({"status": "complete", "event": event})
+            return 0
+        if args.command == "record-integration":
+            event = append_integration_event(
+                args.root, load_json(args.event), args.expect, args.receipt_file
+            )
             emit({"status": "complete", "event": event})
             return 0
         if args.command == "register-artifact":
@@ -227,6 +268,17 @@ def main(argv: list[str] | None = None) -> int:
             request = load_json(args.request)
             if not isinstance(request, dict):
                 raise ValueError("INVALID_REVIEW_INGRESS_REQUEST")
+            # A frontier is something the caller states.  The preflight beside
+            # this entry point already demands it explicitly, so an omitted
+            # field is a missing assertion, never an implied empty graph.
+            if "expected_graph_heads" not in request:
+                emit({
+                    "status": "unavailable",
+                    "reasons": ["MISSING_REF:expected_graph_heads"],
+                    "warnings": [],
+                    "appended": False,
+                })
+                return EXIT_BY_STATUS["unavailable"]
             result = ingest_review(
                 args.root,
                 snapshot_manifest=load_json(args.snapshot),
@@ -239,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
                 artifact_id=request.get("artifact_id"),
                 document_ref=request.get("document_ref"),
                 findings=request.get("findings", []),
-                expected_graph_heads=request.get("expected_graph_heads", "GENESIS"),
+                expected_graph_heads=request.get("expected_graph_heads"),
                 source_available=request.get("source_available", True),
             )
             emit(result)
