@@ -17,10 +17,22 @@ Non-destructive commands that every project benefits from having pre-allowed. Gr
 "Bash(find *)",
 "Bash(grep *)",
 "Bash(sed -n*)",
-"Bash(pwd)"
+"Bash(pwd)",
+"Bash(uptime)",
+"Bash(date *)",
+"Bash(du -sh*)",
+"Bash(df -h*)",
+"Bash(git rev-list*)",
+"Bash(git ls-files*)",
+"Bash(git remote -v*)",
+"Bash(git check-ignore*)"
 ```
 
 **Notes:** `sed -n*` allows only print mode — `sed -i` (in-place edit) is intentionally not covered. `cat *` technically matches `cat > file` but Claude uses the Write tool for file creation, not shell redirection.
+
+`git remote -v*` is pinned to `-v` on purpose: it inspects, while a bare `git remote*` would also match `add`, `set-url` and `remove`. It earns its place — a session that asserted "this repository has no remote" in three chained artifacts, without ever running it, shipped that false reason into an immutable registered document.
+
+`uptime` belongs here for the same reason as `date`: any timing number needs the machine load recorded next to it, or it is not a measurement.
 
 ## Tier 2 — Build/test (CPU cost, no file mutations)
 
