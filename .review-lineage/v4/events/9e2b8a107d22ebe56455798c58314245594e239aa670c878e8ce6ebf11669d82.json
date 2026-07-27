@@ -1,0 +1,90 @@
+{
+  "event_digest": "sha256:9e2b8a107d22ebe56455798c58314245594e239aa670c878e8ce6ebf11669d82",
+  "event_id": "evt_r2_integration",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_r2_integration_artifact"
+  ],
+  "parents": [
+    "evt_r2_integration_artifact"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "att_r3_attemptunit_20260727",
+      "att_r3_guidehygiene_20260727"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "att_r3_attemptunit_20260727",
+        "progress_evidence_digest": "sha256:9ea48b891f4de07419d22492cabc94d8c3faea8b970df455512a1a5753b53529",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+            "head": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad"
+          }
+        ]
+      },
+      {
+        "attempt_id": "att_r3_guidehygiene_20260727",
+        "progress_evidence_digest": "sha256:88a8204f2b63c3e6f21ec45ffa7c03775b6b6b7073008c0d241b96581ecdb4fe",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+            "head": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_03176fdcbc4bd2ca24179d28",
+      "case_04bff217d3ef50c9589d31c9",
+      "case_31fe8a442e724b32ef624fbb",
+      "case_43fa5aa63968f1b0fad34b0a",
+      "case_5b52732d4fcdd34c0d8514a9",
+      "case_bcf32984fab665876684660f",
+      "case_cb2723e4bc74890dd1cce968",
+      "case_e4f26f80d681a7f1987a0c82"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:72e03cdf4a66d4a51e7814213124b45b74e38a2a25d054dedaeb44bcc130b4f6",
+        "head": "sha256:72e03cdf4a66d4a51e7814213124b45b74e38a2a25d054dedaeb44bcc130b4f6",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:72e03cdf4a66d4a51e7814213124b45b74e38a2a25d054dedaeb44bcc130b4f6"
+      }
+    ],
+    "integration_proof_artifact_id": "artifact_r2_integration_20260727",
+    "integration_proof_digest": "sha256:30dcffc0e47bc692b3e79f86e2507b557eb349c954ac4b4cb4cf512073b9386c",
+    "integration_proof_run_id": "run_r2_integration_20260727",
+    "operation": "cherry_pick",
+    "reason": "Round 2 of the pipeline guide: cherry-picked workstreams D and E onto main; full suite 243 OK.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+        "head": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T13:03:16Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

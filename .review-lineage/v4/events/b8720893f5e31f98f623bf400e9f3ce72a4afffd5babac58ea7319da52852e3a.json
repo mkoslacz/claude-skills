@@ -1,0 +1,44 @@
+{
+  "event_digest": "sha256:b8720893f5e31f98f623bf400e9f3ce72a4afffd5babac58ea7319da52852e3a",
+  "event_id": "evt_att_r3_guidehygiene_20260727_implemented",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_att_r3_attemptunit_20260727_implemented"
+  ],
+  "parents": [
+    "evt_att_r3_attemptunit_20260727_implemented"
+  ],
+  "payload": {
+    "attempt_id": "att_r3_guidehygiene_20260727",
+    "case_ids": [
+      "case_43fa5aa63968f1b0fad34b0a",
+      "case_cb2723e4bc74890dd1cce968",
+      "case_03176fdcbc4bd2ca24179d28",
+      "case_5b52732d4fcdd34c0d8514a9"
+    ],
+    "evidence_digest": "sha256:88a8204f2b63c3e6f21ec45ffa7c03775b6b6b7073008c0d241b96581ecdb4fe",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+        "head": "sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5054dcbb92af28fe337e2d65ac1c1755e0705e2a16fa9d6a779ae1fbeb5df9ad"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-27T13:02:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
