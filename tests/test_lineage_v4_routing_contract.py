@@ -9,6 +9,12 @@ the one route back onto the graph after work done outside the pipeline, and it
 *is* executable — so the second half of this file drives it end to end through
 the real CLI and asserts what it must **not** do.
 
+The classes after those two pin the pipeline contracts the same skills carry and
+the same graph enforces — how a finding is carried forward, what the three
+digests cover, what an integration's `case_ids` must equal, and what an attempt
+is a unit of.  Each pairs its exact-string pins with a run against the real code,
+because a sentence about a rule and the rule are different artifacts.
+
 Markdown assertions run against whitespace-normalized text (:func:`normalized`),
 because the sentences below are wrapped differently in different skills and a
 re-wrap is not a contract change.  Where a heading or a fenced token must match
@@ -31,7 +37,7 @@ from lineage.ingress import review_case_fingerprint
 from lineage.model import GraphError, canonical_json, load_graph, sha256
 from lineage.snapshot import file_digest
 
-from tests.lineage_test_support import LedgerHarness, ref_set
+from tests.lineage_test_support import LedgerHarness, digest, ref_set
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -1155,6 +1161,488 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
         self.assertEqual(
             "cherry-picked",
             harness.graph.attempts["attempt-union"]["integration_state"],
+        )
+
+
+START_IMPL_PATH = "start-impl/SKILL.md"
+
+
+class AttemptUnitContractTests(ContractTextAssertions):
+    """IMPL-9 — `start-impl` states what an attempt is a unit of.
+
+    The definition itself belongs to the contract; what is pinned here is that
+    the executing skill states it once, that the steps which open and report an
+    attempt point at that one statement, and — the half prose cannot carry —
+    that the failure mode the statement warns about is the one the code
+    produces.
+    """
+
+    DEFINITION = (
+        "**An attempt is one coherent repair strategy — in practice one "
+        "workstream.** Not one per run, and not one per card."
+    )
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_definition_is_stated_exactly_once(self) -> None:
+        # Once, so there is no second place to drift.  The count is over the
+        # sentence itself; references to the section by name are not copies.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            self.DEFINITION,
+            "no longer states what an attempt is a unit of",
+        )
+        self.assertEqual(
+            1,
+            self.text.count("An attempt is one coherent repair strategy"),
+            f"{START_IMPL_PATH}: the definition is restated instead of referenced",
+        )
+
+    def test_the_definition_defers_to_the_contract_for_the_digest_inputs(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "`references/lineage-v4.md` > `## Case-scoped attempts, integration "
+            "proof, and partial verification` owns this definition and the exact "
+            "bytes each of the three digests covers.",
+            "no longer names the contract that owns the digest inputs",
+        )
+
+    def test_the_preflight_and_the_append_steps_refer_to_it(self) -> None:
+        for step, fragment in (
+            (
+                "1 — the IDs",
+                "Collect these once **per attempt** (`#### The unit of an "
+                "attempt`), not once per run",
+            ),
+            (
+                "4 — the append",
+                "Append **one `attempt_started` per attempt** (`#### The unit of "
+                "an attempt`)",
+            ),
+            (
+                "5 — the progress append",
+                "Every `attempt_progressed` event names one attempt",
+            ),
+            (
+                "the round procedure",
+                "**Open one attempt per workstream**",
+            ),
+        ):
+            with self.subTest(step=step):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.text,
+                    fragment,
+                    "no longer refers to the attempt unit where it opens an attempt",
+                )
+
+    def test_the_report_lineage_block_is_a_list(self) -> None:
+        for fragment in (
+            "- **Attempts:** one entry per attempt, in the order they were opened:",
+            "- [... one such entry per attempt, including the deferral attempt "
+            "if the round opened one]",
+            "**The attempt list has one entry per attempt and never a merged one "
+            "for the round**",
+        ):
+            with self.subTest(fragment=fragment[:40]):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.text,
+                    fragment,
+                    "the report template cannot express more than one attempt",
+                )
+
+    def test_the_lineage_block_keeps_the_anchor_impl_verify_reads(self) -> None:
+        # `impl-verify/SKILL.md` scopes a verification from "the same anchors the
+        # report prints on its `**Base / expected / result refs:**` line".  The
+        # line moved inside the per-attempt entry; the label must not move with
+        # it, or that instruction points at nothing.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Base / expected / result refs:**",
+            "dropped the ref-triple label impl-verify scopes from",
+        )
+        self.assert_states(
+            "impl-verify/SKILL.md",
+            normalized(read_repository_file("impl-verify/SKILL.md")),
+            "**Base / expected / result refs:**",
+            "no longer reads the label this test protects",
+        )
+
+    def test_one_attempt_over_the_whole_run_burns_the_worked_cards_hypothesis(self) -> None:
+        # The reason the unit matters, executed rather than asserted: a single
+        # attempt spanning two cards carries one work state, so the card that
+        # failed marks the card that worked, and the narrowed retry — the
+        # obvious next move — is refused.
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        worked, failed = "case-card-worked", "case-card-failed"
+        for case_id in (worked, failed):
+            harness.open_case(case_id)
+        guide = harness.guide("guide-unit", harness.base_refs, case_ids=[worked, failed])
+
+        harness.start_attempt(
+            "attempt-whole-run",
+            guide,
+            [worked, failed],
+            harness.base_refs,
+            hypothesis="one-strategy-for-everything",
+            root_cause="one-root-cause-for-everything",
+        )
+        harness.append(
+            "evt-progress-whole-run",
+            "attempt_progressed",
+            {
+                "attempt_id": "attempt-whole-run",
+                "case_ids": [failed, worked],
+                "work_state": "blocked",
+                "result_ref_set": harness.base_refs,
+                "evidence_state": "failed",
+                "evidence_digest": digest("whole-run-progress"),
+            },
+            scope=harness.scope(harness.base_refs),
+        )
+
+        graph = harness.graph
+        self.assertEqual(
+            "blocked",
+            graph.cases[worked]["work_state"],
+            "a card that worked must not inherit another card's failure",
+        )
+
+        # Narrowing to the card that worked does not clear the guard, because
+        # `case_ids` is not part of either digest.
+        with self.assertRaisesRegex(GraphError, "BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS"):
+            harness.start_attempt(
+                "attempt-retry-narrowed",
+                guide,
+                [worked],
+                harness.base_refs,
+                hypothesis="one-strategy-for-everything",
+                root_cause="one-root-cause-for-everything",
+            )
+
+        # One attempt per repair strategy is the shape that keeps the working
+        # card's strategy available.
+        harness.start_attempt(
+            "attempt-per-strategy",
+            guide,
+            [worked],
+            harness.base_refs,
+            hypothesis="the-strategy-that-worked",
+            root_cause="the-cause-that-card-actually-had",
+        )
+        self.assertIn("attempt-per-strategy", harness.graph.attempts)
+
+
+class CrossFileDeferralContractTests(ContractTextAssertions):
+    """IMPL-11 — which instrument records cross-file work, and when.
+
+    The v3 round invented a deferral attempt because it noticed the leftover
+    too late.  The rule is therefore about timing, and the deadline the code
+    actually enforces is earlier than the one the finding named: an attempt
+    stops accepting records at `implemented`, not at integration.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_deferral_attempt_is_a_named_step_with_its_scoping_rule(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "#### Cross-file work an agent could not apply",
+            "the round procedure no longer names the cross-file case at all",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "open a **deferral attempt** at the end of the round: one attempt "
+            "scoped to every case whose cross-file DoD was deferred, carrying its "
+            "own hypothesis and root cause naming the deferral rather than the "
+            "original repair.",
+            "no longer scopes the deferral attempt",
+        )
+
+    def test_the_deferral_attempts_own_head_precondition_is_stated(self) -> None:
+        # A deferral attempt is an attempt: it obeys the same head rule as any
+        # other, so whether it can join this round's integration depends on
+        # whether that integration has already moved the head.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Opened before the round's `integration_recorded`, it joins that "
+            "integration like any other attempt of the round; opened after, the "
+            "head has already moved and it is simply the next round's first "
+            "attempt",
+            "does not say which integration a deferral attempt belongs to",
+        )
+
+    def test_the_instrument_is_chosen_by_timing_not_by_the_work_being_cross_file(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Which instrument records that work depends only on when you "
+            "notice it**",
+            "no longer says what decides between the two instruments",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Integration is not the deadline — `implemented` is, and it comes "
+            "first.",
+            "names the wrong deadline, or none",
+        )
+
+    def test_the_preferred_ordering_avoids_the_deferral_attempt(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**So order the round: merge → apply cross-file deferrals → progress "
+            "each attempt → integrate.**",
+            "no longer states the ordering that makes a deferral attempt unnecessary",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Every deferral applied before the progress append needs no deferral "
+            "attempt.",
+            "no longer says which orderings need no deferral attempt",
+        )
+
+    def test_the_rejected_alternative_is_recorded_with_its_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Rejected alternative: hold an attempt's integration open until "
+            "every DoD item it raised is applied.**",
+            "no longer records the alternative that was rejected",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Blocking it on the slowest cross-file item stalls every workstream "
+            "of the next round behind one sentence.",
+            "records the rejected alternative without its reason",
+        )
+
+    def test_a_movement_record_never_substitutes_for_the_work(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**A movement record never substitutes for the work.**",
+            "no longer forbids substituting a movement record for a repair",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "the honest ledger is that event **plus** a real attempt over the "
+            "same cases afterwards.",
+            "no longer says what an honest record of a movement-carried repair is",
+        )
+
+    def test_the_agent_reports_the_text_the_merge_applies(self) -> None:
+        # Without this slot the preferred ordering has no input: the
+        # orchestrator would have nothing to apply at merge time.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "Required sentences for files I do not own: {exact text + target "
+            "file, or none}",
+            "the workstream report has no slot for deferred cross-file text",
+        )
+
+    def test_implemented_closes_the_attempt_before_any_integration(self) -> None:
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        case_id = "case-cross-file"
+        harness.open_case(case_id)
+        guide = harness.guide("guide-deferral", harness.base_refs, case_ids=[case_id])
+        moved = ref_set(harness.primary_repo_id, harness.primary_component, "deferral-after")
+
+        harness.start_attempt("attempt-raiser", guide, [case_id], harness.base_refs)
+        harness.progress_attempt("attempt-raiser", moved)
+
+        # No integration has been recorded yet, and the attempt is already
+        # closed to further records — which is why the deferral rule keys on
+        # `implemented` and not on the merge.
+        self.assertEqual([], harness.graph.attempts["attempt-raiser"]["integration_records"])
+        with self.assertRaisesRegex(GraphError, "INVALID_WORK_STATE_TRANSITION"):
+            harness.append(
+                "evt-progress-raiser-leftover",
+                "attempt_progressed",
+                {
+                    "attempt_id": "attempt-raiser",
+                    "case_ids": [case_id],
+                    "work_state": "implemented",
+                    "result_ref_set": moved,
+                    "evidence_state": "unverified",
+                    "evidence_digest": digest("leftover-dod"),
+                },
+                scope=harness.scope(moved),
+            )
+
+        # The deferral attempt is the remaining instrument: same case, its own
+        # hypothesis and root cause.
+        harness.start_attempt(
+            "attempt-deferral",
+            guide,
+            [case_id],
+            harness.base_refs,
+            hypothesis="the-deferred-sentence-itself",
+            root_cause="exclusive-file-ownership-deferred-it",
+        )
+        self.assertIn("attempt-deferral", harness.graph.attempts)
+
+
+class RoundAttemptLifecycleContractTests(ContractTextAssertions):
+    """IMPL-21 — when a round's attempts come into existence, and why then.
+
+    Both halves of the ordering are enforced, in two different places, and
+    neither error message explains the other.  The expensive shape is the
+    second one: the attempt starts cleanly and is refused only at its own
+    round's integration, with the work already finished.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def test_the_round_procedure_names_when_attempts_open(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "#### When attempts come into existence",
+            "the round procedure no longer says when attempts are opened",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Open a round's attempts after the previous round's integration, "
+            "never before.**",
+            "no longer states the ordering itself",
+        )
+
+    def test_every_rule_that_forces_the_ordering_is_named(self) -> None:
+        for rule in (
+            "`attempt_started` requires `base_ref_set == head_ref_set == "
+            "expected_head_set` and that set to be the graph's recorded code "
+            "head, or it raises `STALE_CODE_HEAD:attempt`.",
+            "`integration_recorded` requires its own `expected_head_set` to be "
+            "that same recorded head, **and** every attached attempt's "
+            "`expected_head_set` to equal it — `INTEGRATION_ATTEMPT_HEAD_MISMATCH`.",
+            "A recorded integration then advances the head to its "
+            "`result_ref_set`.",
+        ):
+            with self.subTest(rule=rule[:40]):
+                self.assert_states(
+                    START_IMPL_PATH,
+                    self.text,
+                    rule,
+                    "one of the three rules that compose into the ordering is gone",
+                )
+
+    def test_the_expensive_failure_mode_is_stated(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "It starts cleanly and is refused at its own round's integration, "
+            "after its work is done",
+            "no longer says why opening early is worse than it looks",
+        )
+
+    def test_the_progress_append_is_ordered_inside_the_merge_protocol(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "**Append one `attempt_progressed` per attempt**, before the "
+            "integration and after the round commit its `result_ref_set` names.",
+            "the merge protocol no longer orders the progress append",
+        )
+
+    def test_an_attempt_opened_before_the_previous_integration_cannot_be_integrated(self) -> None:
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        first, second = "case-round-one", "case-round-two"
+        for case_id in (first, second):
+            harness.open_case(case_id)
+        guide = harness.guide("guide-rounds", harness.base_refs, case_ids=[first, second])
+        after_round_one = ref_set(harness.primary_repo_id, harness.primary_component, "round-one-result")
+        after_round_two = ref_set(harness.primary_repo_id, harness.primary_component, "round-two-result")
+
+        # Opened too early: legal at this moment, and pinned to a head round 1
+        # is about to leave.
+        harness.start_attempt(
+            "attempt-round-two-early",
+            guide,
+            [second],
+            harness.base_refs,
+            hypothesis="round-two-strategy",
+            root_cause="round-two-cause",
+        )
+
+        harness.start_attempt("attempt-round-one", guide, [first], harness.base_refs)
+        harness.progress_attempt("attempt-round-one", after_round_one)
+        harness.integrate(
+            "round-one",
+            operation="merge",
+            expected_refs=harness.base_refs,
+            result_refs=after_round_one,
+            attempt_ids=["attempt-round-one"],
+            reason="round 1",
+        )
+
+        # Half one: a fresh attempt at the abandoned head is refused outright.
+        with self.assertRaisesRegex(GraphError, "STALE_CODE_HEAD:attempt"):
+            harness.start_attempt(
+                "attempt-at-stale-head",
+                guide,
+                [second],
+                harness.base_refs,
+                hypothesis="opened-against-yesterdays-head",
+                root_cause="round-two-cause",
+            )
+
+        # Half two, and the expensive one: the early attempt finishes its work
+        # and is refused only at the integration that was supposed to carry it.
+        harness.progress_attempt("attempt-round-two-early", after_round_two)
+        with self.assertRaisesRegex(GraphError, "INTEGRATION_ATTEMPT_HEAD_MISMATCH"):
+            harness.integrate(
+                "round-two-early",
+                operation="merge",
+                expected_refs=after_round_one,
+                result_refs=after_round_two,
+                attempt_ids=["attempt-round-two-early"],
+                reason="round 2 with an attempt opened before round 1 integrated",
+            )
+
+        # Opened after the previous integration, the same round integrates.
+        harness.start_attempt(
+            "attempt-round-two-late",
+            guide,
+            [second],
+            after_round_one,
+            hypothesis="round-two-strategy-opened-in-order",
+            root_cause="round-two-cause",
+        )
+        harness.progress_attempt("attempt-round-two-late", after_round_two)
+        harness.integrate(
+            "round-two",
+            operation="merge",
+            expected_refs=after_round_one,
+            result_refs=after_round_two,
+            attempt_ids=["attempt-round-two-late"],
+            reason="round 2",
+        )
+        self.assertEqual(
+            "merged",
+            harness.graph.attempts["attempt-round-two-late"]["integration_state"],
         )
 
 

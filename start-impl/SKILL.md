@@ -57,9 +57,39 @@ Everything below governs a **continuation**: a run that claims an existing
 guide, case, and attempt. A graphless root run is a different mode, not a
 failed continuation — see `### Graphless root run` below.
 
+#### The unit of an attempt
+
+**An attempt is one coherent repair strategy — in practice one workstream.** Not
+one per run, and not one per card. A run opens as many attempts as the round has
+repair strategies, so everything in this preflight is **per attempt**: the IDs in
+step 1, the resolve in step 2, the `attempt_started` append in step 4, the
+progress append in step 5, and one entry each in the implementation report's
+Lineage block.
+
+`references/lineage-v4.md` > `## Case-scoped attempts, integration proof, and
+partial verification` owns this definition and the exact bytes each of the three
+digests covers. Read the digest inputs there and reproduce none of them here.
+
+Neither of the other two units survives contact with the code:
+
+- **One attempt for the whole run.** `attempt_progressed` carries a single
+  `work_state` and `evidence_state` for the attempt and writes that state onto
+  every case in its scope (`lineage/model.py`). One card ending `blocked`
+  therefore marks every case in the run blocked, and `attempt_started` then
+  refuses the next attempt that repeats the same `hypothesis_digest` **and**
+  `root_cause_digest` over any of those cases —
+  `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`. One failing card burns the hypothesis
+  for every card that worked. Narrowing the retry's `case_ids` does not clear it:
+  the case set is deliberately not digested.
+- **One attempt per card.** The two attempt digests describe a strategy, so a
+  per-card hypothesis is a value no attempt can use. Cards that share a root
+  cause belong in one attempt with all of their cases in its `case_ids`.
+
 1. Require an exact `project_id` / `project_key`, `guide_artifact_id`, guide
    content digest, producing `guide_run_id`, selected duplicate-free `case_ids`,
-   `attempt_id`, immutable `expected_head_set`, and `expected_graph_heads`. The
+   `attempt_id`, immutable `expected_head_set`, and `expected_graph_heads`.
+   Collect these once **per attempt** (`#### The unit of an attempt`), not once
+   per run: `case_ids` and `attempt_id` are that attempt's own. The
    selected cases may be a nonempty subset of the guide's immutable case scope;
    capture the resolver's `guide_case_ids` and `outstanding_case_ids` rather than
    silently treating the subset as the whole guide. The guide path is a locator;
@@ -92,17 +122,22 @@ failed continuation — see `### Graphless root run` below.
    An explicit old guide may later receive only `impl-verify`'s detached,
    report-only historical assessment; that assessment never authorizes
    `/start-impl`, an attempt, an integration, or any graph event.
-4. Append `attempt_started` for `mode: create`, or record a resume/progress event
-   for `mode: resume`. The attempt binds one explicit hypothesis/RCA and one
-   exact code head to one or more cases. Its `base_ref_set`, `head_ref_set`, and
-   `expected_head_set` must all be the resolver-approved current head. A retry
-   after a failed, flaky, environmental, or inconclusive result needs a changed
-   hypothesis or RCA even when it narrows the case scope or starts from a newer
-   code head; a blind repeat is invalid.
-5. Every `attempt_progressed` event repeats the attempt's exact `case_ids` and
-   includes `work_state`, registered `result_ref_set`, canonical
-   `evidence_state`, and immutable `evidence_digest`. Only `unverified` is
-   valid for `in_progress` / `implemented`; attempt progress cannot claim
+4. Append **one `attempt_started` per attempt** (`#### The unit of an attempt`)
+   for `mode: create`, or record a resume/progress event for `mode: resume`.
+   Repeat steps 1–3 for each attempt before appending it: a round with three
+   workstreams appends three `attempt_started` events, each with its own
+   hypothesis and root cause. Each attempt binds one explicit hypothesis/RCA and
+   one exact code head to one or more cases. Its `base_ref_set`, `head_ref_set`,
+   and `expected_head_set` must all be the resolver-approved current head — which
+   is why a round's attempts all open at the same head, and only after the
+   previous round's integration (`#### When attempts come into existence`).
+   A retry after a failed, flaky, environmental, or inconclusive result needs a
+   changed hypothesis or RCA even when it narrows the case scope or starts from a
+   newer code head; a blind repeat is invalid.
+5. Every `attempt_progressed` event names one attempt, repeats that attempt's
+   exact `case_ids` and includes `work_state`, registered `result_ref_set`,
+   canonical `evidence_state`, and immutable `evidence_digest`. Only `unverified`
+   is valid for `in_progress` / `implemented`; attempt progress cannot claim
    `verified`.
 
 This skill may set only attempt work state (`implemented`, `blocked`, etc.). It
@@ -139,9 +174,9 @@ repository's real cases untouched — state which applies before starting.
 4. **Read memory context** — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (implementation preferences, testing expectations).
 5. **Read the execution plan.** Know which round you're in, how many agents to launch, which workstreams are parallel, which are blocked.
 6. **Run existing tests** — establish a green baseline. Record the count. Note pre-existing failures.
-7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree cleanup never removes tags, so anything listed here survived an earlier run that ended before its round-level tag cleanup (Worktree merge protocol, step 3). For each survivor: read `git log -1 --format='%H %ci %s' {tag}` and test `git merge-base --is-ancestor {tag} main`. Delete the ones already on `main` with `git tag -d {tag}` and report every tag you cleared. A survivor whose commit is **not** on `main` is unrecovered work from a crashed run — report it and ask before deleting. Do this before launching any agent; the recovery order below trusts tags only after this sweep.
+7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree cleanup never removes tags, so anything listed here survived an earlier run that ended before its round-level tag cleanup (Worktree merge protocol, "After merging all agents in a round"). For each survivor: read `git log -1 --format='%H %ci %s' {tag}` and test `git merge-base --is-ancestor {tag} main`. Delete the ones already on `main` with `git tag -d {tag}` and report every tag you cleared. A survivor whose commit is **not** on `main` is unrecovered work from a crashed run — report it and ask before deleting. Do this before launching any agent; the recovery order below trusts tags only after this sweep.
 8. **Collect prior attempt history for the scoped cases.** The graph records what
-   already failed; nothing shows it to anyone. For every case in the attempt's
+   already failed; nothing shows it to anyone. For every case in each attempt's
    `case_ids`, read the content-addressed event files under
    `.review-lineage/v4/events` (`attempt_started`, `attempt_progressed`) and collect,
    per prior attempt touching that case: `attempt_id`, `hypothesis_id`,
@@ -168,7 +203,12 @@ the omitted cases.
 For each round in the execution plan:
 
 1. Identify the workstreams in that round.
-2. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Set the `model` parameter from the card's `Model` field (`opus` or `sonnet`). If a workstream has mixed models across cards, use the highest (opus > sonnet). If no `Model` field exists on a card, default to `opus`. Each agent gets:
+2. **Open one attempt per workstream** — run steps 1–3 of `### Lineage preflight
+   — mandatory for every continued flow` and append `attempt_started` once for
+   each (step 4), before any agent launches. See `#### The unit of an attempt`
+   for why a workstream is the unit, and `#### When attempts come into existence`
+   below for why this step cannot be moved earlier or later.
+3. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Set the `model` parameter from the card's `Model` field (`opus` or `sonnet`). If a workstream has mixed models across cards, use the highest (opus > sonnet). If no `Model` field exists on a card, default to `opus`. Each agent gets:
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
    - Any card merges you identified in the shared-root-cause scan ("Before you start")
@@ -176,18 +216,82 @@ For each round in the execution plan:
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
    - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
+   - The files the workstream owns, from the guide's workstream scope, plus the instruction to **report the exact required text for any file it does not own instead of editing it** — that report is what the merge applies (`#### Cross-file work an agent could not apply`)
    - The **known dead ends** block for its cases (format below) — omit it entirely when those cases carry no prior attempts
    - The applicable `feedback` anti-pattern memories, pasted inline as text (see below)
    - Instruction to return a **workstream report** when done (format below)
-3. Agents in the same round run **in parallel**.
-4. Wait for ALL agents in the round to complete.
-5. **Merge worktree results** (see Worktree merge protocol below).
-6. **Reconcile agent results:**
+4. Agents in the same round run **in parallel**.
+5. Wait for ALL agents in the round to complete.
+6. **Merge worktree results** (see Worktree merge protocol below). That protocol
+   applies the round's cross-file deferrals, commits, appends one
+   `attempt_progressed` per attempt and then one `integration_recorded` for the
+   round — in that order, for the reasons it gives.
+7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before next round: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues
-7. Start the next round.
+8. Start the next round.
+
+#### When attempts come into existence
+
+**Open a round's attempts after the previous round's integration, never before.**
+Three rules in `lineage/model.py` compose into that ordering:
+
+- `attempt_started` requires `base_ref_set == head_ref_set == expected_head_set`
+  and that set to be the graph's recorded code head, or it raises
+  `STALE_CODE_HEAD:attempt`.
+- `integration_recorded` requires its own `expected_head_set` to be that same
+  recorded head, **and** every attached attempt's `expected_head_set` to equal it
+  — `INTEGRATION_ATTEMPT_HEAD_MISMATCH`.
+- A recorded integration then advances the head to its `result_ref_set`.
+
+So every attempt integrated together must have opened at the same head, and an
+attempt opened before the previous round's integration is pinned to a head that
+integration has already left. It starts cleanly and is refused at its own round's
+integration, after its work is done — which is why this is an ordering rule and
+not a preference.
+
+#### Cross-file work an agent could not apply
+
+Exclusive file ownership means a card can require text in a file another
+workstream owns. The agent reports the exact sentence instead of writing it, and
+the orchestrator applies it during the merge. **Which instrument records that
+work depends only on when you notice it**, because `allowed_transitions` maps
+`implemented` to the empty set in `lineage/model.py`: an attempt that has already
+recorded `implemented` refuses every further `attempt_progressed` with
+`INVALID_WORK_STATE_TRANSITION`. Integration is not the deadline — `implemented`
+is, and it comes first.
+
+- **Noticed at merge time, before the raising attempt's `attempt_progressed`** —
+  apply the sentence yourself, then append that attempt's progress. The work is
+  recorded against the attempt that raised it, and no extra attempt exists. This
+  is the preferred path, and the ordering below is what keeps you on it.
+- **Noticed after that attempt recorded `implemented`** — open a **deferral
+  attempt** at the end of the round: one attempt scoped to every case whose
+  cross-file DoD was deferred, carrying its own hypothesis and root cause naming
+  the deferral rather than the original repair. Opened before the round's
+  `integration_recorded`, it joins that integration like any other attempt of the
+  round; opened after, the head has already moved and it is simply the next
+  round's first attempt (`#### When attempts come into existence`).
+
+**So order the round: merge → apply cross-file deferrals → progress each attempt
+→ integrate.** Every deferral applied before the progress append needs no
+deferral attempt.
+
+**Rejected alternative: hold an attempt's integration open until every DoD item
+it raised is applied.** It removes the deferral attempt and conflicts with
+parallel rounds: the round's integration is what advances the recorded code head,
+and the next round's attempts cannot open until it lands. Blocking it on the
+slowest cross-file item stalls every workstream of the next round behind one
+sentence.
+
+**A movement record never substitutes for the work.** The attemptless
+`manual_hotfix` of `### Out-of-pipeline code movement` in
+`references/lineage-v4.md` moves the head and asserts nothing else — no
+hypothesis, no case scope, no DoD claim. Where such a record carried a repair,
+the honest ledger is that event **plus** a real attempt over the same cases
+afterwards.
 
 ### Known dead ends in the agent briefing
 
@@ -287,11 +391,24 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
 - The agent's work is lost. **Report this as a WORKTREE LOSS incident** (see below) and re-implement directly.
 
 **After merging all agents in a round:**
-1. Run the full test suite to catch cross-workstream conflicts.
-2. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
-3. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
-4. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
-5. Before appending `integration_recorded`, create an immutable integration
+1. **Apply the cross-file work the agents could only report** — the sentences a
+   workstream needed in a file it did not own, collected from the workstream
+   reports. Do it here, before the tests and the round commit, so the text is in
+   the tree the result ref set pins. `#### Cross-file work an agent could not
+   apply` says which instrument records it, and why doing it now is what keeps a
+   deferral attempt unnecessary.
+2. Run the full test suite to catch cross-workstream conflicts.
+3. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
+4. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
+5. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
+6. **Append one `attempt_progressed` per attempt**, before the integration and
+   after the round commit its `result_ref_set` names. The integration reads each
+   attempt's `result_ref_set` and latest `progress_evidence_digest` and refuses an
+   attempt that is not `implemented`, so an attempt with no progress event cannot
+   be integrated at all. An attempt whose workstream ended `blocked` or
+   `abandoned` records that instead and is left out of the integration's
+   `attempt_ids`.
+7. Before appending `integration_recorded`, create an immutable integration
    `run_recorded` and an `integration_receipt` artifact at the exact result ref
    set, in the `### Artifact finalization order` of `references/lineage-v4.md`
    — the receipt is registered from its finalized file, so its raw bytes are
@@ -309,7 +426,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    event: record the competing heads and use `reconciliation_recorded` first.
    Manual hotfix, rebase, revert, rollback, and override are also named events
    with a reason; they must never disappear behind a rewritten branch.
-6. A lost competing head is never recreated. Use the explicit
+8. A lost competing head is never recreated. Use the explicit
    `single_head_recovery` reconciliation mode only with the surviving parent
    snapshot, unavailable-head provenance, and an immutable recovery proof; it
    cannot alter refs or close cases.
@@ -354,9 +471,14 @@ Commit: {git rev-parse HEAD hash}
 {per-card entries — see PROGRESS TRACKING format}
 
 Summary: {N}✅ {N}❌ | Tests: +{N} new | Coverage: {X%} | Mutation: {X%} (or N/A)
+Required sentences for files I do not own: {exact text + target file, or none}
 Deviations: {list or none}
 Blocked: {list or none}
 ```
+
+The `Required sentences` line is not a courtesy note — it is the input the merge
+applies, and applying it before the attempt's progress event is what keeps a
+deferral attempt unnecessary (`#### Cross-file work an agent could not apply`).
 
 ### Single-workstream fallback
 
@@ -547,13 +669,23 @@ verified or released.
 ```markdown
 # Lineage
 - **Project:** {project_id} / {project_key}
-- **Guide / attempt:** {guide_artifact_id} / {attempt_id}; attempt cases {case_ids}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
-- **Base / expected / result refs:** {exact ref sets}
+- **Guide:** {guide_artifact_id}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
 - **Graph frontier:** {event_id and digest}
-- **Work state:** {implemented | partial | blocked}; **integration state:** {candidate | merged | ...}
+- **Attempts:** one entry per attempt, in the order they were opened:
+  - **Attempt:** {attempt_id}; attempt cases {case_ids}; hypothesis {hypothesis_id} ({hypothesis_digest}); root cause {root_cause_digest}
+    **Base / expected / result refs:** {exact ref sets}
+    **Work state:** {implemented | blocked | abandoned}; **integration state:** {candidate | merged | cherry-picked | ...}
+  - [... one such entry per attempt, including the deferral attempt if the round opened one]
 - **Integration proof:** {integration_proof_run_id} / {integration_proof_artifact_id} at {integration_proof_digest}, or `none` with reason
 - **Evidence/release boundary:** unverified; {not merged / merged but not deployed / not deployed}; never infer live state.
 ```
+
+**The attempt list has one entry per attempt and never a merged one for the
+round** (`#### The unit of an attempt`). Work state, integration state, the ref
+triple and both digests are attempt-level in `lineage/model.py`, so a single
+run-level value would be a claim no event carries — a round whose attempts ended
+differently prints different values and says so. `**Integration proof:**` stays
+outside the list because one integration binds several attempts.
 
 Save the report body as:
 
@@ -624,7 +756,7 @@ Implementation complete: X/Y cards done
   Warnings: N patterns to watch
   Tests: N passing (+M new)
   Report: docs/impl-guides/{name}-impl-report-{artifact_id}.md
-  Next: /impl-verify with the exact guide, attempt, cases, and verified ref to check compliance
+  Next: /impl-verify with the exact guide, every attempt, cases, and verified ref to check compliance
 ```
 
 ## NEXT STEP
