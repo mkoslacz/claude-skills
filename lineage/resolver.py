@@ -18,6 +18,7 @@ from .model import (
     LedgerError,
     heads_carried_into,
     normalize_heads,
+    ref_set_is_current_or_carried_forward,
     ref_set_matches_current,
     ref_sets_equal,
     require_id,
@@ -28,6 +29,21 @@ from .model import (
 
 VALID_STATUSES = {"complete", "ambiguous", "stale", "unavailable", "invalid"}
 VALID_FLOWS = {"root-review", "merge-reviews", "impl-guide", "start-impl", "impl-verify", "redo-code-review"}
+
+# Artifact types `/impl-guide` may name as the source of a plan.
+#
+# Every artifact type that can open a case must be plannable, or the graph
+# admits findings it can never act on.  `implementation_report` was in
+# `CASE_OPENING_ARTIFACT_TYPES` and missing here, so a run's own process
+# findings opened cases that no guide could name a source for — including the
+# ten findings of the run that found this.  `merged_review` and `legacy` are
+# plannable without opening cases, which is why this set is not simply
+# `CASE_OPENING_ARTIFACT_TYPES`: the containment that matters runs one way, and
+# `tests/test_lineage_v4_planning_window.py` asserts that direction rather than
+# equality.
+GUIDE_SOURCE_ARTIFACT_TYPES = frozenset(
+    {"review", "merged_review", "verification_report", "implementation_report", "legacy"}
+)
 
 
 def response(status: str, *reasons: str, warnings: list[str] | None = None, **extra: Any) -> dict[str, Any]:
@@ -163,6 +179,51 @@ def _current_ref_gate(graph: Graph, raw_ref_set: Any, label: str) -> tuple[dict[
     return None, ref_set
 
 
+def _carried_forward_ref_gate(
+    graph: Graph, raw_ref_set: Any, label: str
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None]:
+    """The currency gate for a *source* ref set, which may be carried forward.
+
+    Admission and planning used to disagree about what "current" means.
+    :func:`lineage.model.ref_set_is_current_or_carried_forward` widened
+    admission — ``ingest_findings`` and ``Graph._apply_observation`` accept a ref
+    the recorded head chain still carries — while this resolver kept asking
+    ``_current_ref_gate`` for strict equality on ``source_ref_set``.  The result
+    was a report whose findings the graph would admit and never plan from: cases
+    open, no guide able to name their source.  A registered report is pinned at
+    the ref it observed and every pipeline step moves the head, so under strict
+    equality the planning window was one frontier wide.
+
+    Only ``source_ref_set`` relaxes.  ``expected_head_set``, ``verified_ref_set``
+    and ``audited_ref_set`` keep :func:`_current_ref_gate`, and the difference is
+    not one of degree: those three assert something about the head a caller is
+    *acting on now* — where an attempt opens, what a verification observed, what
+    a re-review audited — so a carried-forward answer there is a wrong answer
+    rather than an old document.  ``source_ref_set`` records where an immutable
+    artifact was written, which never stops being true.
+
+    The error string is unchanged, so the movement carve-out every skill carries
+    still recognizes this state, and ``actual_ref_set`` is still returned so a
+    caller can tell a moved head from a stale request.
+    """
+
+    try:
+        ref_set = validate_ref_set(raw_ref_set, label)
+    except GraphError as exc:
+        return response(_error_status(exc), str(exc)), None
+    if not ref_set_is_current_or_carried_forward(ref_set, graph.current_refs, graph.head_moves):
+        return (
+            response(
+                "stale",
+                f"STALE_CODE_HEAD:{label}",
+                expected_ref_set=ref_set,
+                actual_ref_set=list(graph.current_refs.values()),
+            ),
+            None,
+        )
+    return None, ref_set
+
+
 def _artifact(graph: Graph, value: Any, label: str, expected_type: str | None = None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     if value is None:
         return response("unavailable", f"MISSING_REF:{label}"), None
@@ -271,7 +332,7 @@ def _resolve_guide(graph: Graph, request: dict[str, Any], case_ids: tuple[str, .
     if gate:
         return gate
     assert source_artifact is not None
-    if source_artifact["artifact_type"] not in {"review", "merged_review", "verification_report", "legacy"}:
+    if source_artifact["artifact_type"] not in GUIDE_SOURCE_ARTIFACT_TYPES:
         return response("invalid", "GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH")
     identity_gate = _artifact_identity_gate(
         graph,
@@ -282,7 +343,7 @@ def _resolve_guide(graph: Graph, request: dict[str, Any], case_ids: tuple[str, .
     )
     if identity_gate:
         return identity_gate
-    ref_gate, source_ref_set = _current_ref_gate(graph, request.get("source_ref_set"), "source_ref_set")
+    ref_gate, source_ref_set = _carried_forward_ref_gate(graph, request.get("source_ref_set"), "source_ref_set")
     if ref_gate:
         return ref_gate
     assert source_ref_set is not None

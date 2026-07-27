@@ -168,7 +168,10 @@ When admitted, continue with the full per-card and holistic checks below, but:
    `lint`. If either is non-complete, label it `blocked-detached` and do not
    claim that the completed checks describe the current source snapshot.
 4. Only after that postflight, write one new unregistered report named
-   `docs/impl-guides/{guide-name}-legacy-detached-verify-report-{UTC-timestamp}.md`.
+   `docs/impl-guides/{subject-slug}-legacy-detached-{UTC-timestamp}.md`
+   (`### Artifact document names`, `references/lineage-v4.md`; the timestamp
+   stands in for the artifact ID because this report is deliberately
+   unregistered).
    Start it as `# Detached Legacy Implementation Verification` and include a
    `## Detached legacy boundary` block with the archive ID/receipt digest,
    historical guide document ref/digest, current verification snapshot/ref,
@@ -189,7 +192,7 @@ merge, deployment, or live URL cannot substitute for that transition.
 
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
-3. Read the implementation report resolved through the attempt under verification (`docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`, never a `*-impl-report-*.md` glob) — its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
+3. Read the implementation report resolved through the attempt under verification — take its `implementation_report` artifact ID from the graph and open the path in that artifact's `document_ref`. Never guess it from a filename pattern and never take whichever file a `*-impl-report-*.md` glob sorts last: a document name is a locator, not authority (`### Artifact document names`, `references/lineage-v4.md`), and every run writes its own immutable report. Its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
 4. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 5. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 6. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
@@ -291,7 +294,7 @@ Check whether the implementation missed aspects from SOURCE REPORTS that may not
 #### 3e. Quality metrics
 If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
 
-**Determine scope:** get the list of files changed during implementation from the implementation report of the attempt under verification — the `implementation_report` artifact written as `docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`, whose `# Lineage` block names that exact attempt (`start-impl/SKILL.md`) — > Results table > Files changed. Every run writes its own immutable report; never take whichever file a `*-impl-report-*.md` glob sorts last. If that report is unavailable, scope from the graph instead: `git diff {base}..{verified} --name-only`, where `{base}` is the attempt's `base_ref_set` head and `{verified}` the `verified_ref_set` head for the repo/component under review — the same anchors the report prints on its `**Base / expected / result refs:**` line. A detached legacy assessment has no attempt and no implementation report; scope it from the guide's own scope of changes. If neither an identified report nor a base ref set is available, note "Implementation scope unavailable" in the dashboard and skip the scoped metrics below — do not fall back to an unscoped diff.
+**Determine scope:** get the list of files changed during implementation from the implementation report of the attempt under verification — the `implementation_report` artifact whose `# Lineage` block names that exact attempt (`start-impl/SKILL.md`), opened through its registered `document_ref` — > Results table > Files changed. Resolve it by artifact ID, never by filename pattern or glob (`### Artifact document names`, `references/lineage-v4.md`); every run writes its own immutable report. If that report is unavailable, scope from the graph instead: `git diff {base}..{verified} --name-only`, where `{base}` is the attempt's `base_ref_set` head and `{verified}` the `verified_ref_set` head for the repo/component under review — the same anchors the report prints on its `**Base / expected / result refs:**` line. A detached legacy assessment has no attempt and no implementation report; scope it from the guide's own scope of changes. If neither an identified report nor a base ref set is available, note "Implementation scope unavailable" in the dashboard and skip the scoped metrics below — do not fall back to an unscoped diff.
 
 - Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
 - Run coverage scoped to those files. Report branch coverage %.
@@ -312,8 +315,11 @@ Quick check of new code specifically:
 
 ## REPORT FORMAT — NORMAL GRAPH FLOW ONLY
 
-Save as `docs/impl-guides/{guide-name}-verify-report-{artifact_id}.md` and
-display in chat. This creates a new immutable revision, not an overwrite.
+Save as `docs/impl-guides/{subject-slug}-{artifact_id}.md`, following
+`### Artifact document names` in `references/lineage-v4.md` (relative to this
+skill) — three words at most, naming what was verified, never composed out of
+the guide's filename — and display in chat. This creates a new immutable
+revision, not an overwrite.
 Do not use this graph-flow template for a detached legacy assessment; use its
 boundary format and deferred-write rule above instead.
 

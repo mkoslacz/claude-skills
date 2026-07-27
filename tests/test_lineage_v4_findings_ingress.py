@@ -410,10 +410,14 @@ class FindingsIngressTests(unittest.TestCase):
         self.assertEqual(15, len(graph.cases))
         self.assertEqual({"open"}, {case["outcome"] for case in graph.cases.values()})
         self.assertEqual({"implementation"}, {graph.runs[run_id]["run_type"]})
-        # Planning these cases from this report is a separate gate in the
-        # resolver, deliberately left alone here: `_resolve_guide` accepts no
-        # `implementation_report` source and checks `source_ref_set` for strict
-        # currency. Admission is what this card unblocks.
+        # Planning these cases is a separate gate in the resolver, and it used
+        # to be the half that stayed shut: `_resolve_guide` accepted no
+        # `implementation_report` source and checked `source_ref_set` for strict
+        # currency, so this admission opened cases no guide could name a source
+        # for. Both are fixed and owned by
+        # `tests/test_lineage_v4_planning_window.py`; admission is still what
+        # *this* card unblocks, which is why the assertion here stays scoped to
+        # it.
         self.assertEqual("complete", lint(h.root)["status"])
 
     def test_the_generic_writer_refuses_the_findings_event(self) -> None:

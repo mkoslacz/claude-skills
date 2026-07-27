@@ -999,8 +999,11 @@ commit. If a ref is not immutable yet, say `worktree/uncommitted` rather than
 inventing a SHA.
 
 Create a new immutable report artifact on every run:
-`docs/impl-guides/{guide-name}-impl-report-{artifact_id}.md`. Do not overwrite
-the prior report. Follow `### Artifact finalization order` in
+`docs/impl-guides/{subject-slug}-{artifact_id}.md`, following
+`### Artifact document names` in `references/lineage-v4.md` (relative to this
+skill) — three words at most, naming what the run was about, never composed out
+of the guide's filename. Do not overwrite the prior report. Follow
+`### Artifact finalization order` in
 `references/lineage-v4.md` (relative to this skill), which is:
 
 preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
@@ -1140,7 +1143,7 @@ Implementation complete: X/Y cards done
   Architectural changes: N shared mechanisms introduced
   Warnings: N patterns to watch
   Tests: N passing (+M new)
-  Report: docs/impl-guides/{name}-impl-report-{artifact_id}.md
+  Report: docs/impl-guides/{subject-slug}-{artifact_id}.md
   Next: /impl-verify with the exact guide, every attempt, cases, and verified ref to check compliance
 ```
 

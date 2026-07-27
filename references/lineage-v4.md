@@ -692,6 +692,23 @@ reopen it. That one condition is the whole difference between "the head moved
 for unrelated reasons, and this claim still holds" and "the head moved because
 this claim stopped being true".
 
+**Planning uses the same window, and did not always.** `_resolve_guide` gates
+`source_ref_set` through the same carry-forward test, so a report whose findings
+this ingress admits can also be named as `/impl-guide`'s source. While that gate
+demanded strict equality, admission and planning disagreed about what "current"
+means and the graph would open cases from a report that no guide could ever name
+— cases with no route to work. Only `source_ref_set` relaxes: it records where an
+immutable artifact was written, which never stops being true. `expected_head_set`,
+`verified_ref_set` and `audited_ref_set` stay strict, because each asserts
+something about the head a caller is acting on *now*, where a carried-forward
+answer is a wrong answer rather than an old document.
+
+For the same reason `/impl-guide` accepts an `implementation_report` as a
+planning source. Every artifact type that may open a case must be plannable, or
+the graph admits findings it can never act on; `merged_review` and `legacy` are
+plannable without opening cases, so the containment runs one way and is asserted
+that way rather than as equality.
+
 The same rule governs a standalone `observation_recorded`, and deliberately so.
 `_apply_observation` is one gate reached by three routes — `findings_observed`,
 `review_ingested`, and the standalone event — and the claim it checks is
@@ -1066,6 +1083,42 @@ run's `input_artifact_ids`, guide `based_on`, and guide
 appear in a merge projection and in its underlying source observation. A
 presentation row with several cases becomes several explicit guide obligations;
 it does not authorize a synthetic case or a silent case relation.
+
+### Artifact document names
+
+Every pipeline artifact is written as **`{subject-slug}-{artifact_id}.md`**, and
+`{subject-slug}` is at most three hyphenated words naming *what the document is
+about*. Derive it from the subject, never from the source document's filename.
+
+Composing a name out of the source's name is the defect this rule exists to
+prevent: each generation of planning, implementing or verifying off a previous
+output embeds the whole previous name, so a chained artifact carries all of its
+ancestors. Measured here — planning off a verification report of a guide
+produced a 131-character name containing `impl-guide` twice and two artifact
+IDs; the same case under this rule is 50 characters.
+
+Three consequences, each of which was got wrong at least once:
+
+- **The artifact ID is the authority; the slug is a label.** The ID already
+  carries date and identity, and the source is stated exactly in the document's
+  own Lineage block — by artifact ID and digest, rather than approximately and
+  by filename. The slug's only job is to make two documents in one directory
+  tellable apart at a glance.
+- **Never resolve a document by its name.** A path is a locator at most
+  (`## Authority and storage`), so a skill that needs a specific report resolves
+  it through the artifact ID and `document_ref` the graph holds — never by a
+  filename pattern and never by a glob. This is why the rule can change without
+  breaking any flow.
+- **Documents already on disk keep the names they have.** They are registered at
+  their existing paths, and renaming a registered artifact breaks the
+  `document_ref` binding.
+
+`impl-guide`, `start-impl` and `impl-verify` all follow this one rule. It is
+stated here rather than in each of them because it was fixed in one skill and
+left standing in the other two, where the instruction then went both stale and
+unfollowed: `start-impl`'s own naming line would have produced a 115-character
+report name, and the run that wrote that line quietly wrote a 52-character one
+instead.
 
 ### Artifact finalization order
 

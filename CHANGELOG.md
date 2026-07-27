@@ -5,10 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.18.0] - 2026-07-27
+
+The four findings `/impl-verify` raised while closing the 1.17.0 cases, fixed
+directly rather than routed through a new review — three of them were one seam.
+Tests 315 → 333.
+
+### Fixed
+
+- **Admission and planning disagreed about what "current" means, and the graph could open a case no guide was allowed to plan.** 1.17.0 widened admission so `ingest_findings` and `_apply_observation` accept a ref the recorded head chain carries forward, and left `_resolve_guide` asking `_current_ref_gate` for strict equality on `source_ref_set`. A registered report is pinned at the ref it observed and every pipeline step moves the head, so the planning window stayed one frontier wide: findings admitted, cases opened, and every `/impl-guide` naming that report refused `STALE_CODE_HEAD:source_ref_set`. `source_ref_set` now uses the same carry-forward test, `revert`/`rollback`/`override` still stop the walk, and the error string is unchanged so every skill's movement carve-out still recognizes the state
+- **Only `source_ref_set` relaxed, and the asymmetry is the point.** `expected_head_set`, `verified_ref_set` and `audited_ref_set` keep the strict gate, because each asserts something about the head a caller is acting on *now* — where an attempt opens, what a verification observed, what a re-review audited — where a carried-forward answer is a wrong answer rather than an old document. `source_ref_set` records where an immutable artifact was written, which never stops being true. A blanket relaxation was the easy version of this change and the wrong one; `tests/test_lineage_v4_planning_window.py` pins all four gates on both sides
+- **`/impl-guide` could not name an `implementation_report` as its source** while `CASE_OPENING_ARTIFACT_TYPES` had held that type since findings ingress existed — so a run's own process findings opened cases with no route to work, which is exactly where the ten findings of the 1.17.0 run sat. The accepted set is now `GUIDE_SOURCE_ARTIFACT_TYPES` in `lineage/resolver.py`, and the invariant is asserted as **containment rather than equality**: every case-opening type must be plannable, while `merged_review` and `legacy` are plannable without opening cases
+- **The guide-name composition removed from `impl-guide` in 1.17.0 survived in six sites across `start-impl` and `impl-verify`.** Followed literally, `start-impl`'s line named an implementation report at 115 characters; the run that wrote that line wrote a 52-character one instead and recorded no deviation, so the instruction was both stale and unfollowed — and its own `## Warnings` counted the pattern at two occurrences when it had at least eight. Fixed by extraction, not by patching a seventh site: `references/lineage-v4.md` > `### Artifact document names` owns `{subject-slug}-{artifact_id}.md` for every pipeline artifact and the three writing skills point at it
+- **Two of those six sites were not naming instructions at all.** `impl-verify` used the filename *pattern* to locate an implementation report; both now resolve it by artifact ID and registered `document_ref`, which is what the contract always said a name can never substitute for. `tests/test_lineage_v4_artifact_names.py` fails on the return of a seventh site — the guard the original fix lacked, and the reason this class of finding kept recurring
+- The 1.17.0 release note and CLAUDE.md said the 22 cases were implemented across "eight attempts"; the graph holds **nine**. Eight were the guide's planned groups and the ninth was the run's own deferral attempt — the mechanism that same release introduced
+
+### Added
+
+- **All 22 cases of the pipeline review are `verified_resolved`** (`docs/impl-guides/pipeline-verify-artifact_pipeline_verify_report_20260727.md`, outcome `passed` at `sha256:dc80d9d7…`). 22/22 cards, 76/76 DoD points, 315/315 tests at that ref. Because the change set was markdown pinned by exact-string assertions — and a vacuous `assertIn` is this repository's known failure mode — the verification ran **19 hand-mutation probes** instead of reporting `N/A` for coverage, and all 19 were caught. Two initially passed against prose the DoD never required; probing the artifact the DoD actually names caught both, which is the reusable lesson
+
 ## [1.17.0] - 2026-07-27
 
 All twenty-two cases opened by `docs/audits/pipeline-review-20260727.md`,
-implemented across three rounds and eight attempts. Every case is
+implemented across three rounds and nine attempts — eight planned groups plus
+the run's own deferral attempt. Every case is
 `work_state: implemented`, `evidence_state: unverified`, and every one is still
 `open` — `/start-impl` cannot close a case and this run did not try. Tests
 164 → 315.
