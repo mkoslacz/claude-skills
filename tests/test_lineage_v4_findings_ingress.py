@@ -5,6 +5,14 @@ never to the skill holding it.  `review_ingested` bundles that authority with
 the artifact's own registration because a review creates both at once; a
 verification or implementation report is registered first and its findings
 admitted afterwards, which is what these tests pin.
+
+The window in which that is possible is the second subject here.  A report is
+registered at the ref it observed and every pipeline step moves the head, so a
+strict-currency gate left `ingest-findings` working at exactly one frontier.
+Both gates it must pass — the ingress precheck and `_apply_observation`, which
+also decides a standalone `observation_recorded` — now admit a ref the head
+chain carries forward, and both still refuse one reachable only through a
+`revert`.
 """
 
 from __future__ import annotations
@@ -13,9 +21,9 @@ import unittest
 
 from lineage import GraphError, ingest_findings, load_graph, resolve, review_case_fingerprint
 from lineage.linter import lint
-from lineage.model import CASE_OPENING_ARTIFACT_TYPES, append_lifecycle_event
+from lineage.model import CASE_OPENING_ARTIFACT_TYPES, StaleGraphHead, append_lifecycle_event
 
-from tests.lineage_test_support import LedgerHarness
+from tests.lineage_test_support import LedgerHarness, ref_set
 
 
 def finding(key: str, seed: dict[str, str], title: str) -> dict[str, str]:
@@ -165,6 +173,248 @@ class FindingsIngressTests(unittest.TestCase):
         self.assertNotEqual("complete", result["status"])
         self.assertFalse(result["appended"])
         self.assertEqual(before, len(load_graph(h.root).cases))
+
+    def move_head(self, h: LedgerHarness, prefix: str, expected, result, *, operation: str = "manual_hotfix") -> None:
+        """Advance the graph head the way an out-of-pipeline movement does.
+
+        Attemptless on purpose: it asserts that code moved and nothing else,
+        which is exactly the shape that used to close a report's admission
+        window the moment it was recorded.
+        """
+
+        h.integrate(
+            prefix,
+            operation=operation,
+            expected_refs=expected,
+            result_refs=result,
+            reason=f"{operation} for {prefix}",
+        )
+
+    def test_a_report_the_head_chain_carries_forward_still_admits_its_findings(self) -> None:
+        # The defect in one test: the report is registered, the head then moves
+        # for reasons that have nothing to do with it, and its findings used to
+        # become permanently inadmissible.
+        h = self.harness()
+        run_id, artifact_id, digest = self.verify_artifact(h)
+        moved = ref_set(h.primary_repo_id, h.primary_component, "carried-forward")
+        self.move_head(h, "carry-1", h.base_refs, moved)
+        self.assertNotEqual(h.base_refs, list(h.graph.current_refs.values()))
+
+        result = self.request(
+            h, artifact_id, digest, run_id,
+            [finding(f"{artifact_id}:finding-1", {"n": 11}, "observed before the head moved")],
+        )
+        self.assertEqual("complete", result["status"], result)
+        self.assertTrue(result["appended"])
+
+        graph = load_graph(h.root)
+        self.assertEqual(1, len(graph.cases))
+        opened = next(iter(graph.cases.values()))
+        self.assertEqual("open", opened["outcome"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_report_reachable_only_through_a_revert_is_refused(self) -> None:
+        # `revert` removes work rather than carrying it, so the observation no
+        # longer describes the tree and the refusal must survive the widening.
+        h = self.harness()
+        run_id, artifact_id, digest = self.verify_artifact(h)
+        undone = ref_set(h.primary_repo_id, h.primary_component, "work-later-reverted")
+        after_revert = ref_set(h.primary_repo_id, h.primary_component, "after-revert")
+        self.move_head(h, "revert-forward", h.base_refs, undone)
+        self.move_head(h, "revert-back", undone, after_revert, operation="revert")
+
+        before = len(load_graph(h.root).cases)
+        result = self.request(
+            h, artifact_id, digest, run_id,
+            [finding(f"{artifact_id}:finding-1", {"n": 12}, "measured in code that was removed")],
+        )
+        self.assertEqual("stale", result["status"], result)
+        self.assertEqual(["STALE_CODE_HEAD:artifact.ref_set"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(before, len(load_graph(h.root).cases))
+
+    def test_the_model_gate_replays_a_carried_forward_admission(self) -> None:
+        # The ingress precheck is only the first of two gates; `_apply_observation`
+        # runs on every `load_graph`. A ledger that admitted at a carried-forward
+        # ref must keep loading after the head moves again, or the widening only
+        # ever held for one call.
+        h = self.harness()
+        run_id, artifact_id, digest = self.verify_artifact(h)
+        first = ref_set(h.primary_repo_id, h.primary_component, "replay-first")
+        self.move_head(h, "replay-1", h.base_refs, first)
+        admitted = self.request(
+            h, artifact_id, digest, run_id,
+            [finding(f"{artifact_id}:finding-1", {"n": 13}, "still present two moves later")],
+        )
+        self.assertEqual("complete", admitted["status"], admitted)
+
+        second = ref_set(h.primary_repo_id, h.primary_component, "replay-second")
+        self.move_head(h, "replay-2", first, second)
+
+        graph = load_graph(h.root)
+        self.assertEqual(1, len(graph.observations))
+        observation = next(iter(graph.observations.values()))
+        self.assertEqual("open", observation["status"])
+        self.assertEqual(h.base_refs, observation["ref_set"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_standalone_observation_relaxes_the_same_way(self) -> None:
+        # The written decision this card demands: `_apply_observation` is one
+        # gate reached by three routes, and the claim it checks — the defect is
+        # present in code that still exists — is the same claim in all three, so
+        # the relaxation is not threaded per route.
+        h = self.harness()
+        case_id = "case-standalone-observation"
+        h.open_case(case_id)
+        moved = ref_set(h.primary_repo_id, h.primary_component, "standalone-carried")
+        h.observe("standalone-source", case_id, h.base_refs, "open")
+        self.move_head(h, "standalone-1", h.base_refs, moved)
+
+        run_id, artifact_id = h.run_and_artifact(
+            "standalone-later", run_type="review", artifact_type="review", refs=h.base_refs
+        )
+        h.append(
+            "evt-observation-standalone-later",
+            "observation_recorded",
+            {
+                "observation_id": "observation-standalone-later",
+                "artifact_id": artifact_id,
+                "run_id": run_id,
+                "case_id": case_id,
+                "status": "persists",
+                "ref_set": h.base_refs,
+            },
+            scope=h.scope(h.base_refs),
+        )
+        self.assertEqual("open", load_graph(h.root).cases[case_id]["outcome"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_standalone_observation_behind_a_revert_is_still_refused(self) -> None:
+        h = self.harness()
+        case_id = "case-standalone-reverted"
+        h.open_case(case_id)
+        undone = ref_set(h.primary_repo_id, h.primary_component, "standalone-undone")
+        after_revert = ref_set(h.primary_repo_id, h.primary_component, "standalone-after-revert")
+        run_id, artifact_id = h.run_and_artifact(
+            "standalone-removed", run_type="review", artifact_type="review", refs=h.base_refs
+        )
+        self.move_head(h, "standalone-forward", h.base_refs, undone)
+        self.move_head(h, "standalone-back", undone, after_revert, operation="revert")
+
+        with self.assertRaises(StaleGraphHead) as raised:
+            h.append(
+                "evt-observation-standalone-removed",
+                "observation_recorded",
+                {
+                    "observation_id": "observation-standalone-removed",
+                    "artifact_id": artifact_id,
+                    "run_id": run_id,
+                    "case_id": case_id,
+                    "status": "open",
+                    "ref_set": h.base_refs,
+                },
+                scope=h.scope(h.base_refs),
+            )
+        self.assertIn("STALE_CODE_HEAD:observation", str(raised.exception))
+
+    def test_a_carried_forward_observation_cannot_reopen_a_verified_case(self) -> None:
+        # The boundary the widening must not cross. A merge carries work forward
+        # whether it landed a fix or something unrelated, so carry-forward alone
+        # would let a report written before the fix reopen the case the fix
+        # closed. `tests/test_lineage_v4_hardening.py` owns the full guide →
+        # attempt → verify path; this pins the same refusal as a property of the
+        # carry-forward rule, which is where it would silently be lost.
+        h = self.harness()
+        case_id = "case-verified-then-observed"
+        h.open_case(case_id)
+        _, source = h.observe("verified-source", case_id, h.base_refs, "open")
+        guide = h.guide("verified-guide", h.base_refs, inputs=[source], case_ids=[case_id])
+        fixed = ref_set(h.primary_repo_id, h.primary_component, "verified-fixed")
+        h.start_attempt("attempt-verified", guide, [case_id], h.base_refs)
+        h.progress_attempt("attempt-verified", fixed)
+        h.integrate(
+            "merge-verified",
+            operation="merge",
+            expected_refs=h.base_refs,
+            result_refs=fixed,
+            attempt_ids=["attempt-verified"],
+        )
+        h.verify(
+            "verify-verified",
+            guide_artifact_id=guide,
+            attempt_ids=["attempt-verified"],
+            refs=fixed,
+            outcome="passed",
+            case_results=[{"case_id": case_id, "result": "resolved"}],
+        )
+        self.assertEqual("verified_resolved", h.graph.cases[case_id]["outcome"])
+        # `merge` is a carry-forward operation, so the chain does reach the old
+        # ref — the refusal has to come from the case outcome, not the walk.
+        old_run, old_artifact = h.run_and_artifact(
+            "written-before-the-fix", run_type="review", artifact_type="review", refs=h.base_refs
+        )
+        with self.assertRaises(StaleGraphHead):
+            h.append(
+                "evt-observation-before-the-fix",
+                "observation_recorded",
+                {
+                    "observation_id": "observation-before-the-fix",
+                    "artifact_id": old_artifact,
+                    "run_id": old_run,
+                    "case_id": case_id,
+                    "status": "persists",
+                    "ref_set": h.base_refs,
+                },
+                scope=h.scope(h.base_refs),
+            )
+        self.assertEqual("verified_resolved", h.graph.cases[case_id]["outcome"])
+
+    def test_the_implementation_report_admits_its_process_findings_mid_chain(self) -> None:
+        """The case that motivated this change, in fixture shape.
+
+        Fifteen process findings measured by running the pipeline, recorded in
+        an implementation report registered four carry-forward moves back from
+        the current head, were refused `STALE_CODE_HEAD:artifact.ref_set` while
+        the ledger already recorded the chain that reaches them.
+        """
+
+        h = self.harness()
+        chain = [h.base_refs] + [
+            ref_set(h.primary_repo_id, h.primary_component, f"chain-{index}") for index in range(1, 9)
+        ]
+        report_refs = chain[4]
+        for index in range(4):
+            self.move_head(h, f"chain-{index}", chain[index], chain[index + 1])
+
+        run_id, artifact_id = h.run_and_artifact(
+            "v3-impl-report",
+            run_type="implementation",
+            artifact_type="implementation_report",
+            refs=report_refs,
+        )
+        digest = h.graph.artifacts[artifact_id]["content_digest"]
+        for index in range(4, 8):
+            self.move_head(h, f"chain-{index}", chain[index], chain[index + 1])
+
+        rows = [
+            finding(f"{artifact_id}:PROC-{number}", {"proc": number}, f"PROC-{number}")
+            for number in range(1, 16)
+        ]
+        result = self.request(h, artifact_id, digest, run_id, rows)
+        self.assertEqual("complete", result["status"], result)
+        self.assertTrue(result["appended"])
+        self.assertEqual(15, len(result["case_mapping"]))
+        self.assertEqual({"new"}, {row["match"] for row in result["case_mapping"]})
+
+        graph = load_graph(h.root)
+        self.assertEqual(15, len(graph.cases))
+        self.assertEqual({"open"}, {case["outcome"] for case in graph.cases.values()})
+        self.assertEqual({"implementation"}, {graph.runs[run_id]["run_type"]})
+        # Planning these cases from this report is a separate gate in the
+        # resolver, deliberately left alone here: `_resolve_guide` accepts no
+        # `implementation_report` source and checks `source_ref_set` for strict
+        # currency. Admission is what this card unblocks.
+        self.assertEqual("complete", lint(h.root)["status"])
 
     def test_the_generic_writer_refuses_the_findings_event(self) -> None:
         h = self.harness()

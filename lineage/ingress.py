@@ -29,7 +29,7 @@ from .model import (
     init_ledger,
     load_graph,
     normalize_heads,
-    ref_set_matches_current,
+    ref_set_is_current_or_carried_forward,
     ref_sets_equal,
     require_id,
     require_string,
@@ -280,6 +280,13 @@ def ingest_findings(
     against the recorded one, so a request written against a superseded
     revision fails instead of silently opening cases from the wrong document.
 
+    The artifact's ref set is admitted while the current head still carries it
+    forward, not only while it equals the head. The stated purpose of this
+    command is that a registered report can open cases at any frontier, and
+    every pipeline step moves the head, so demanding equality left it working
+    at exactly one. A ref reachable only through a `revert`, `rollback` or
+    `override` is still refused.
+
     Atomic for the same reason `ingest-review` is: a crash halfway through
     would leave some findings with cases and the rest without, and nothing
     afterwards could tell that apart from a report that only had three.
@@ -320,7 +327,7 @@ def ingest_findings(
     if artifact["content_digest"] != artifact_digest:
         return {"status": "stale", "reasons": ["FINDINGS_OBSERVED_ARTIFACT_DIGEST_MISMATCH"], "warnings": [], "appended": False}
     ref_set = artifact["ref_set"]
-    if not ref_set_matches_current(ref_set, graph.current_refs):
+    if not ref_set_is_current_or_carried_forward(ref_set, graph.current_refs, graph.head_moves):
         return {"status": "stale", "reasons": ["STALE_CODE_HEAD:artifact.ref_set"], "warnings": [], "appended": False}
     try:
         operations, mapping = _prepare_case_operations(
