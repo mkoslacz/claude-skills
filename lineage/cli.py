@@ -50,6 +50,52 @@ def emit(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2))
 
 
+def add_expected_heads_argument(sub: argparse.ArgumentParser) -> None:
+    """Register both accepted spellings of the CAS precondition on one subcommand.
+
+    The contract, every request schema, and every error string call this
+    ``expected_graph_heads``; the CLI shipped only the abbreviated ``--expect``
+    and nothing ever reconciled the two names (finding #8,
+    docs/audits/pipeline-review-20260727.md). Both flags are optional here —
+    neither is individually ``required`` — so ``resolve_expected_heads`` can
+    demand at least one of them and reject a mismatched pair with one clear
+    error instead of argparse silently keeping whichever came last.
+    """
+
+    sub.add_argument(
+        "--expect",
+        default=None,
+        help="comma-separated event IDs or GENESIS; alias for --expected-heads (canonical field: expected_graph_heads)",
+    )
+    sub.add_argument(
+        "--expected-heads",
+        default=None,
+        help="comma-separated event IDs or GENESIS; canonical name for expected_graph_heads (alias: --expect)",
+    )
+
+
+def resolve_expected_heads(args: argparse.Namespace) -> str:
+    """Reconcile --expect and --expected-heads into the one value CAS writers take.
+
+    Exactly one spelling is required; omitting both is refused. Passing both is
+    accepted only when they agree — the two flags name the same
+    ``expected_graph_heads`` precondition, so stating it twice consistently is
+    explicit, not ambiguous. Passing both with different values is refused
+    rather than silently preferring one, since a silent pick there is exactly
+    the kind of CAS mistake this precondition exists to catch.
+    """
+
+    expect = args.expect
+    expected_heads = args.expected_heads
+    if expect is None and expected_heads is None:
+        raise ValueError("MISSING_ARGUMENT:one of --expect/--expected-heads is required")
+    if expect is not None and expected_heads is not None and expect != expected_heads:
+        raise ValueError(
+            "CONFLICTING_EXPECTED_HEADS:--expect and --expected-heads must match when both are given"
+        )
+    return expect if expect is not None else expected_heads
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="Review-lineage V4 append-only graph")
     subparsers = result.add_subparsers(dest="command", required=True)
@@ -92,7 +138,7 @@ def parser() -> argparse.ArgumentParser:
     )
     append.add_argument("--root", required=True)
     append.add_argument("--event", required=True, help="JSON event without parents/event_digest")
-    append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+    add_expected_heads_argument(append)
 
     integration_append = subparsers.add_parser(
         "record-integration",
@@ -102,7 +148,7 @@ def parser() -> argparse.ArgumentParser:
     integration_append.add_argument(
         "--event", required=True, help="integration_recorded JSON without parents/event_digest"
     )
-    integration_append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+    add_expected_heads_argument(integration_append)
     integration_append.add_argument(
         "--receipt-file",
         required=True,
@@ -114,7 +160,7 @@ def parser() -> argparse.ArgumentParser:
     )
     artifact_append.add_argument("--root", required=True)
     artifact_append.add_argument("--event", required=True, help="artifact_registered JSON without parents/event_digest")
-    artifact_append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+    add_expected_heads_argument(artifact_append)
     artifact_append.add_argument("--artifact-file", required=True, help="local finalized bytes; never persisted in the event")
 
     artifact_verify = subparsers.add_parser("verify-artifact", help="detect mutation of a registered artifact")
@@ -203,7 +249,7 @@ def parser() -> argparse.ArgumentParser:
     )
     verify_append.add_argument("--root", required=True)
     verify_append.add_argument("--event", required=True, help="verification_recorded JSON without parents/event_digest")
-    verify_append.add_argument("--expect", required=True, help="comma-separated event IDs or GENESIS")
+    add_expected_heads_argument(verify_append)
 
     resolve_parser = subparsers.add_parser("resolve", help="resolve one explicit flow request")
     resolve_parser.add_argument("--root", required=True)
@@ -269,18 +315,18 @@ def main(argv: list[str] | None = None) -> int:
             emit(result)
             return EXIT_BY_STATUS[result["status"]]
         if args.command == "append":
-            event = append_lifecycle_event(args.root, load_json(args.event), args.expect)
+            event = append_lifecycle_event(args.root, load_json(args.event), resolve_expected_heads(args))
             emit({"status": "complete", "event": event})
             return 0
         if args.command == "record-integration":
             event = append_integration_event(
-                args.root, load_json(args.event), args.expect, args.receipt_file
+                args.root, load_json(args.event), resolve_expected_heads(args), args.receipt_file
             )
             emit({"status": "complete", "event": event})
             return 0
         if args.command == "register-artifact":
             event = register_finalized_artifact(
-                args.root, load_json(args.event), args.expect, args.artifact_file
+                args.root, load_json(args.event), resolve_expected_heads(args), args.artifact_file
             )
             emit({"status": "complete", "event": event})
             return 0
@@ -394,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
             emit(result)
             return EXIT_BY_STATUS[result["status"]]
         if args.command == "impl-verify-record":
-            event = append_verification_event(args.root, load_json(args.event), args.expect)
+            event = append_verification_event(args.root, load_json(args.event), resolve_expected_heads(args))
             emit({"status": "complete", "event": event})
             return 0
         if args.command == "resolve":
