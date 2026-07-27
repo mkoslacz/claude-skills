@@ -397,6 +397,51 @@ def _resolve_start(graph: Graph, request: dict[str, Any], case_ids: tuple[str, .
     )
 
 
+# Operations that carry earlier work forward. `revert` and `rollback` exist to
+# remove it, and `override` says only that a rule was set aside, so none of the
+# three can support the inference `_heads_carried_into` makes.
+CARRY_FORWARD_OPERATIONS = frozenset({"merge", "cherry_pick", "rebase", "manual_hotfix"})
+
+
+def _heads_carried_into(graph: Graph, verified_ref_set: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Recorded head states whose work the verified ref still carries.
+
+    An attempt is bound to the head its own integration produced, and a later
+    round then moves that head on. Every such move is already recorded as
+    `expected_head_set -> result_ref_set`, so walking those edges backwards from
+    the verified ref reads evidence the ledger holds rather than assuming code
+    survived a move nobody witnessed.
+
+    Without it, an attempt integrated in round N became permanently unverifiable
+    the moment round N+1 advanced the head — which is the shape `/start-impl`
+    produces by construction, since it integrates per round and each integration
+    names only that round's attempts.
+    """
+
+    edges = [
+        event["payload"]
+        for event in graph.events.values()
+        if event["event_type"] == "integration_recorded"
+        and event["payload"].get("operation") in CARRY_FORWARD_OPERATIONS
+    ]
+    reached = [verified_ref_set]
+    growing = True
+    while growing:
+        growing = False
+        for payload in edges:
+            result = payload.get("result_ref_set")
+            previous = payload.get("expected_head_set")
+            if not result or not previous:
+                continue
+            if not any(ref_sets_equal(result, state) for state in reached):
+                continue
+            if any(ref_sets_equal(previous, state) for state in reached):
+                continue
+            reached.append(previous)
+            growing = True
+    return reached
+
+
 def _resolve_verify(graph: Graph, request: dict[str, Any], case_ids: tuple[str, ...], warnings: list[str]) -> dict[str, Any]:
     phase = request.get("verification_phase", "prepare")
     if phase not in {"prepare", "recorded"}:
@@ -443,6 +488,7 @@ def _resolve_verify(graph: Graph, request: dict[str, Any], case_ids: tuple[str, 
     if ref_gate:
         return ref_gate
     assert verified_ref_set is not None
+    carried_heads = _heads_carried_into(graph, verified_ref_set)
     for attempt in attempts:
         direct_progress = attempt["progress_history"][-1] if attempt["progress_history"] else None
         exact_candidate = (
@@ -453,7 +499,7 @@ def _resolve_verify(graph: Graph, request: dict[str, Any], case_ids: tuple[str, 
             and ref_sets_equal(direct_progress["result_ref_set"], verified_ref_set)
         )
         integrated_candidate = any(
-            ref_sets_equal(record["result_ref_set"], verified_ref_set)
+            any(ref_sets_equal(record["result_ref_set"], state) for state in carried_heads)
             and record["proof_run_id"] in graph.runs
             and record["proof_artifact_id"] in graph.artifacts
             for record in attempt["integration_records"]

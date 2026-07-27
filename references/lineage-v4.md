@@ -851,6 +851,21 @@ source attempt's exact `result_ref_set` plus its latest
 integration result refs. Missing source, proof, scope, or incompatible head is
 invalid; an integration is never inferred from a commit message.
 
+**An attempt stays verifiable after a later round moves the head.** A
+round-level integration binds its attempts to the head *it* produced, and
+`/start-impl` integrates per round, naming only that round's attempts — so
+requiring the verified ref to equal an attempt's own integration result made
+every earlier round permanently unverifiable the moment the next one landed.
+It is a shape the procedure produces by construction, not an operator mistake.
+The graph already records each move as `expected_head_set → result_ref_set`, so
+`impl-verify` walks those edges backwards from the verified ref and accepts an
+attempt whose integration result is any head reached that way. This reads
+recorded evidence; it never assumes code survived a move nobody witnessed.
+Only `merge`, `cherry_pick`, `rebase` and `manual_hotfix` carry work forward —
+`revert` and `rollback` exist to remove it, and `override` says only that a rule
+was set aside, so the traversal stops at all three and the caller gets
+`VERIFY_REF_ATTEMPT_MISMATCH`.
+
 `verification_recorded` names both `verification_run_id` and
 `verify_artifact_id`, its exact guide/attempt/ref set, and one result per
 covered case. The aggregate outcome is canonical: all resolved → `passed`, a

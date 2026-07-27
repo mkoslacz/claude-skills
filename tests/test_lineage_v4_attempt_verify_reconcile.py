@@ -17,6 +17,87 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.addCleanup(result.close)
         return result
 
+    def _two_rounds(self, h: LedgerHarness, second_operation: str) -> tuple[str, str, str, list, list]:
+        """One guide, two rounds, each integration naming only its own round.
+
+        This is the shape `/start-impl` produces by construction: a round-level
+        integration is mandatory before the next round starts, and it names the
+        attempts of that round.
+        """
+
+        case_a, case_b = "case-round-one", "case-round-two"
+        for case_id in (case_a, case_b):
+            h.open_case(case_id)
+        guide = h.guide("guide-rounds", h.base_refs, case_ids=[case_a, case_b])
+        refs_b = ref_set(h.primary_repo_id, h.primary_component, "rounds-after-one")
+        refs_c = ref_set(h.primary_repo_id, h.primary_component, "rounds-after-two")
+
+        h.start_attempt("attempt-round-one", guide, [case_a], h.base_refs, hypothesis="round-one")
+        h.progress_attempt("attempt-round-one", refs_b)
+        h.integrate(
+            "round-one",
+            operation="cherry_pick",
+            expected_refs=h.base_refs,
+            result_refs=refs_b,
+            attempt_ids=["attempt-round-one"],
+            reason="round one",
+        )
+
+        h.start_attempt("attempt-round-two", guide, [case_b], refs_b, hypothesis="round-two")
+        h.progress_attempt("attempt-round-two", refs_c)
+        h.integrate(
+            "round-two",
+            operation=second_operation,
+            expected_refs=refs_b,
+            result_refs=refs_c,
+            attempt_ids=["attempt-round-two"],
+            reason="round two",
+        )
+        return guide, case_a, case_b, refs_b, refs_c
+
+    def test_a_round_one_attempt_stays_verifiable_after_round_two_moves_the_head(self) -> None:
+        # Round one's attempt is bound to the head round one produced. Round two
+        # advances that head and names only its own attempt, so requiring an
+        # exact ref match made every earlier round permanently unverifiable.
+        # The move itself is recorded, so the ledger can already answer this.
+        h = self.harness()
+        guide, case_a, case_b, _refs_b, refs_c = self._two_rounds(h, "cherry_pick")
+
+        gate = resolve(
+            h.root,
+            h.request(
+                "impl-verify",
+                [case_a, case_b],
+                guide_artifact_id=guide,
+                attempt_ids=["attempt-round-one", "attempt-round-two"],
+                verified_ref_set=refs_c,
+            ),
+        )
+        self.assertEqual("complete", gate["status"], gate)
+        self.assertEqual([case_a, case_b], sorted(gate["case_ids"]))
+        self.assertEqual([], gate["outstanding_if_covered_cases_pass"])
+
+    def test_a_revert_does_not_carry_earlier_work_forward(self) -> None:
+        # The conservative half of the same rule. `revert` exists to remove
+        # work, so a head reached through one cannot be assumed to still carry
+        # what an earlier round integrated — the traversal stops there and the
+        # caller gets the stale it deserves rather than a fabricated pass.
+        h = self.harness()
+        guide, case_a, case_b, _refs_b, refs_c = self._two_rounds(h, "revert")
+
+        gate = resolve(
+            h.root,
+            h.request(
+                "impl-verify",
+                [case_a, case_b],
+                guide_artifact_id=guide,
+                attempt_ids=["attempt-round-one", "attempt-round-two"],
+                verified_ref_set=refs_c,
+            ),
+        )
+        self.assertEqual("stale", gate["status"], gate)
+        self.assertIn("VERIFY_REF_ATTEMPT_MISMATCH", gate["reasons"])
+
     def test_subset_attempts_keep_the_rest_of_the_guide_open_and_visible(self) -> None:
         h = self.harness()
         case_a, case_b, case_c = "case-subset-a", "case-subset-b", "case-subset-c"
