@@ -5,9 +5,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from lineage import GraphError, StaleGraphHead
+from lineage import GraphError, StaleGraphHead, create_snapshot
 from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import append_event
@@ -352,6 +354,108 @@ class LineageV4ValidationTests(unittest.TestCase):
             exit_code = cli_main(["lint", "--root", str(h.root)])
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', captured.getvalue())
+
+    def test_default_snapshot_exclusions_protect_the_ledger_and_bytecode(self) -> None:
+        # No caller exclusions at all (the CLI's `--exclude` omitted, which
+        # argparse passes through as `None`): the graph's own ledger, VCS
+        # metadata, and generated Python bytecode must still never appear in
+        # the snapshot.
+        h = self.harness()
+        (h.root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        git_dir = h.root / ".git"
+        git_dir.mkdir()
+        (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        pycache_dir = h.root / "__pycache__"
+        pycache_dir.mkdir()
+        (pycache_dir / "app.cpython-312.pyc").write_bytes(b"\x00")
+
+        manifest = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+        )
+
+        paths = {entry["path"] for entry in manifest["entries"]}
+        self.assertEqual({"app.py"}, paths)
+        self.assertEqual({".git", ".review-lineage", "__pycache__"}, set(manifest["exclusions"]))
+
+    def test_caller_exclusions_union_with_immutable_defaults_instead_of_replacing_them(self) -> None:
+        # This is the documented review-flow shape: every skill passes
+        # `--exclude docs/audits` and nothing else. Under the old
+        # replace-not-union code that silently dropped `.git` and
+        # `.review-lineage` from protection; the v3 audit had to restate both
+        # by hand. They must now survive on their own.
+        h = self.harness()
+        (h.root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        git_dir = h.root / ".git"
+        git_dir.mkdir()
+        (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        audits_dir = h.root / "docs" / "audits"
+        audits_dir.mkdir(parents=True)
+        (audits_dir / "report.md").write_text("# report\n", encoding="utf-8")
+
+        manifest = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+            exclusions=["docs/audits"],
+        )
+
+        paths = {entry["path"] for entry in manifest["entries"]}
+        self.assertEqual({"app.py"}, paths)
+        # The manifest records the effective (unioned) exclusion list, not
+        # just what the caller passed.
+        self.assertEqual(
+            {".git", ".review-lineage", "__pycache__", "docs/audits"},
+            set(manifest["exclusions"]),
+        )
+
+    def test_cli_snapshot_survives_a_report_written_into_the_excluded_directory_after(self) -> None:
+        # E2E, through the actual CLI: snapshot with `--exclude docs/audits`
+        # -> write the review's own report into that now-excluded directory
+        # -> verify-snapshot must still return `complete`. This is the exact
+        # admit-then-self-invalidate sequence finding #7 described.
+        h = self.harness()
+        (h.root / "app.py").write_text("print('source')\n", encoding="utf-8")
+
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-snapshot-cli-")
+        self.addCleanup(temporary.cleanup)
+        manifest_path = Path(temporary.name) / "snapshot.json"
+
+        snapshot_output = io.StringIO()
+        with contextlib.redirect_stdout(snapshot_output):
+            snapshot_exit_code = cli_main(
+                [
+                    "snapshot",
+                    "--root",
+                    str(h.root),
+                    "--repo-id",
+                    h.primary_repo_id,
+                    "--repo-key",
+                    "github.com/acme/web",
+                    "--component",
+                    h.primary_component,
+                    "--output",
+                    str(manifest_path),
+                    "--exclude",
+                    "docs/audits",
+                ]
+            )
+        self.assertEqual(0, snapshot_exit_code)
+
+        audits_dir = h.root / "docs" / "audits"
+        audits_dir.mkdir(parents=True)
+        (audits_dir / "report.md").write_text("# report\n", encoding="utf-8")
+
+        verify_output = io.StringIO()
+        with contextlib.redirect_stdout(verify_output):
+            verify_exit_code = cli_main(
+                ["verify-snapshot", "--root", str(h.root), "--manifest", str(manifest_path)]
+            )
+        self.assertEqual(0, verify_exit_code)
+        self.assertIn('"status": "complete"', verify_output.getvalue())
 
 
 if __name__ == "__main__":  # pragma: no cover
