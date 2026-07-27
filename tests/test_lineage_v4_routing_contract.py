@@ -89,8 +89,9 @@ ROUTING_TABLE_ROWS = (
     (
         "Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` "
         "on a ref-set field and the graph has exactly one head",
-        "The code moved outside the pipeline. Record that movement "
-        "(`### Out-of-pipeline code movement`), then continue on the new frontier.",
+        "The code moved outside the pipeline. An ingress carries the head itself "
+        "and needs nothing; every other flow records the movement "
+        "(`### Out-of-pipeline code movement`), then continues on the new frontier.",
     ),
     (
         "Incompatible pre-hardening ledger",
@@ -162,7 +163,7 @@ REFERENCE_ONLY_SENTENCES = (
     "It is not a deadlock, and the state is ordinary.",
     "Take a canonical snapshot of the current tree in the active root's exact "
     "repository/component scope and `verify-snapshot` it.",
-    "The code moved outside the pipeline. Record that movement",
+    "The code moved outside the pipeline. An ingress carries the head itself",
 )
 
 

@@ -23,6 +23,7 @@ from .snapshot import SnapshotError, create_snapshot, verify_snapshot
 from .ingress import (
     ingest_findings,
     ingest_merged_review,
+    ingest_proposal,
     ingest_review,
     merge_review_preflight,
     review_case_fingerprint,
@@ -62,6 +63,7 @@ __all__ = [
     "ingest_review",
     "ingest_findings",
     "ingest_merged_review",
+    "ingest_proposal",
     "merge_review_preflight",
     "review_case_fingerprint",
     "root_review_preflight",

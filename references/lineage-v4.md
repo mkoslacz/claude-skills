@@ -244,7 +244,7 @@ an expensive one and will simply be routed around.
 | No graph or no matching case, and a **finalized report exists** for this scope — review, verification, implementation, delta, or a session note | Ingest that report (`### Partial start from what the invocation has`, `### Partial-bootstrap ingress`). It is the same atomic ingest a review performs, so it also initializes the graph, marking the root when the source is narrower than a review. Then continue the original request. |
 | No graph or no matching case, and **no report exists** | Run a review **scoped to what this invocation touches**, not a full audit, and let its ingest be the root. Then continue. |
 | Graph and cases exist | Continue into the flow's own preflight. |
-| Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` on a ref-set field and the graph has exactly one head | The code moved outside the pipeline. Record that movement (`### Out-of-pipeline code movement`), then continue on the new frontier. |
+| Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` on a ref-set field and the graph has exactly one head | The code moved outside the pipeline. An ingress carries the head itself and needs nothing; every other flow records the movement (`### Out-of-pipeline code movement`), then continues on the new frontier. |
 | Incompatible pre-hardening ledger | Archive → fresh root (`### Incompatible pre-hardening V4 ledgers`). |
 | Nothing to review yet — empty greenfield repo | The one irreducible exception (`### The one state that cannot be routed`). |
 
@@ -350,6 +350,26 @@ differs:
 - **`stale` for any other reason** — a wrong `expected_graph_heads`, a
   superseded artifact, an identity mismatch — stays BLOCKED. Only
   `STALE_CODE_HEAD` on a ref-set field qualifies.
+
+**First: an ingress does not need this procedure at all.** `ingest-review` and
+`ingest-proposal` rebuild a canonical snapshot and compare it to the tree, so
+when they find the head behind that tree they carry it in their own atomic
+event, recorded as a `observed` head move, and return the warning
+`CODE_HEAD_CARRIED_BY_OBSERVATION`. One event instead of four, and no separate
+record to forget.
+
+That is not a shortcut around the evidence rule — it is more evidence, not less.
+A movement record's entire warrant is a reason string somebody typed; a verified
+snapshot is a file-by-file comparison against the tree. Three conditions keep it
+narrow: exactly one graph head (more is reconciliation), the caller's stated
+`expected_head_set` equal to `current_refs` (so a request written before an
+earlier move is refused rather than silently retargeted), and the new head equal
+to the snapshot this ingress actually verified (so no other revision can be
+named). An identity move is refused outright.
+
+The procedure below therefore applies to the flows that have no verified
+snapshot of their own to offer — and to any skill that needs the head moved
+without ingesting anything.
 
 The procedure, run by whichever skill is already executing this routing
 preflight:
@@ -503,9 +523,9 @@ receipt (`## V3 vault receipt boundary (brain-memory session contract)`).
 
 | Node / edge | Meaning | Cardinality rule |
 |---|---|---|
-| `artifact_registered` | An immutable review, guide, implementation report, integration receipt, verification report, release receipt, or legacy document revision. | Every rerun/revision gets a new `artifact_id` and content digest; use `based_on` / `supersedes`, never overwrite. |
-| `run_recorded` | One immutable execution: review, planning, implementation, verification, integration, or release. | A run has exact input artifacts and an immutable `ref_set`; output artifacts may link back with `run_id`. |
-| `review_ingested` | Atomic root-review/re-review receipt that materializes its review run, finalized artifact, case mapping, and observations. | It is the only common producer ingress; an ambiguous matcher or unavailable source appends nothing. |
+| `artifact_registered` | An immutable review, proposal, guide, implementation report, integration receipt, verification report, release receipt, or legacy document revision. | Every rerun/revision gets a new `artifact_id` and content digest; use `based_on` / `supersedes`, never overwrite. |
+| `run_recorded` | One immutable execution: review, proposal, planning, implementation, verification, integration, or release. | A run has exact input artifacts and an immutable `ref_set`; output artifacts may link back with `run_id`. |
+| `review_ingested` | Atomic receipt that materializes a source run, finalized artifact, case mapping, and observations. Carries both source kinds: a `review`/`review` pair for an audit, a `proposal`/`proposal` pair for what the operator asked for. | It is the only common producer ingress; an ambiguous matcher or unavailable source appends nothing. The two kinds are paired in `lineage/ingress.py` `INGRESS_SOURCE_KINDS`, so dictated bytes can never be registered under a review run. |
 | `review_merged` | Atomic, presentation-only receipt for explicit finalized review artifacts. | It materializes a merge run/artifact and row-to-source-observation projections; it never changes cases, observations, attempts, integrations, or verification state. |
 | `case_opened` | A stable logical finding/problem, independent of report number or location. | A case can have many observations and attempts. |
 | `observation_recorded` | The occurrence (or non-occurrence) of one case in one artifact/run at an exact code revision. | One artifact/run may observe many cases; one case may appear in many artifacts/runs. |
@@ -517,6 +537,48 @@ receipt (`## V3 vault receipt boundary (brain-memory session contract)`).
 There is intentionally no report-level `lineage_root_id`. A review may contain
 many cases; an attempt may repair many cases; a case may reappear in a new
 review without becoming a new logical problem.
+
+### A case does not have to come from an audit
+
+Four artifact types open cases: `review`, `verification_report`,
+`implementation_report`, and `proposal`. The first three are documents whose
+author looked at code that exists. The fourth is the operator naming capability
+the code does not have yet, and it exists because a graph that can only open a
+case by auditing something can only ever record repair — while the code it
+describes also has to be *developed*. Requiring a review before a feature can be
+planned taxes the cheapest and most common thing anyone does with a codebase:
+decide what it should do next.
+
+The requirement that does **not** relax is the one every case has always had. A
+case traces to immutable bytes, bound to an exact tree, under a stated frontier.
+A proposal meets it the same way a report does — `/impl-guide` writes down what
+the operator said, and `ingest-proposal` hashes those finalized bytes against a
+verified snapshot before opening anything. Dictating an artifact is not a way
+around that rule; it is the rule being satisfied by a different author. Without
+it there is nothing for `/impl-verify` to check the delivered thing against, and
+the case does not outlive the conversation that produced it.
+
+Two consequences follow, and both are deliberate:
+
+- **`guide` is still not a case-opening type, and `planning` is still not an
+  observing run type.** A proposal is authored *before* a plan and is a separate
+  artifact from it. A guide minting cases from its own cards would still be a
+  plan serving as its own evidence — the one substitution this contract cannot
+  afford, and the reason the boundary is drawn at authorship rather than at
+  audit.
+- **A proposal case has no root cause and is not "resolved".** This is enforced,
+  not advisory. Every case carries a `kind` — `defect` or `capability` — taken
+  from the artifact type that opened it, and it decides two things. A successful
+  verification closes a defect as `verified_resolved` and a capability as
+  **`verified_delivered`**, because a delivered feature filed as a repaired
+  fault makes the ledger unreadable: nobody can tell what was fixed from what
+  was built. And an attempt names `approach_digest` over capability cases
+  instead of `root_cause_digest` — same slot, same job (it is what
+  `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` compares), honest name. Supplying
+  `root_cause_digest` for a capability is refused
+  (`CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE`), as is hiding a defect behind an
+  approach (`DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE`). A case written before `kind`
+  existed replays as `defect`, so no history changes meaning.
 
 ## Immutable references
 

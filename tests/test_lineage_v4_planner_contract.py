@@ -25,7 +25,12 @@ import re
 import unittest
 from pathlib import Path
 
-from lineage.model import CASE_OPENING_ARTIFACT_TYPES, canonical_json, sha256
+from lineage.model import (
+    CASE_OPENING_ARTIFACT_TYPES,
+    OBSERVING_RUN_TYPES,
+    canonical_json,
+    sha256,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = "impl-guide/SKILL.md"
@@ -127,22 +132,58 @@ class PlanningRunObservationRouteTests(SkillTextAssertions):
 
     def test_the_skill_disclaims_changing_the_case_opening_set(self) -> None:
         self.assert_states(
-            "`lineage/model.py` keeps `CASE_OPENING_ARTIFACT_TYPES` as `review`, "
-            "`verification_report` and `implementation_report`, and this skill "
-            "does not change it.",
-            "no longer states that the case-opening set is left alone",
+            "That rejection stands: `guide` is absent from "
+            "`CASE_OPENING_ARTIFACT_TYPES` and `planning` is absent from "
+            "`OBSERVING_RUN_TYPES`, and this skill changes neither.",
+            "no longer states which part of the case-opening set is left alone",
         )
 
-    def test_the_case_opening_set_really_is_unchanged(self) -> None:
-        # The executable half of the card's DoD.  The existing negative
-        # assertions in `test_lineage_v4_findings_ingress.py` catch a `guide`
-        # being *admitted*; they would not catch the rejected option being taken
-        # under a new name, which is what this equality catches.
-        self.assertEqual(
-            frozenset({"review", "verification_report", "implementation_report"}),
+    def test_a_plan_can_never_become_its_own_observation(self) -> None:
+        # The executable half of the card's DoD, asserted as the invariant
+        # rather than as a snapshot of the set.  Equality here pinned an
+        # incidental membership list and fired on `proposal`, an
+        # operator-authored source artifact that is not a plan at all; the thing
+        # actually worth protecting is that a *plan* never becomes evidence for
+        # itself.  Absence is the right shape, per this repository's own rule
+        # that a fix naming its sites will be incomplete.
+        self.assertNotIn(
+            "guide",
             CASE_OPENING_ARTIFACT_TYPES,
-            "a planning artifact type was added to the case-opening set; "
-            "impl-guide/SKILL.md records that option as rejected",
+            "a guide can now open a case; the boundary that a plan is not an "
+            "observation is blurred, and impl-guide/SKILL.md records that "
+            "option as rejected",
+        )
+        self.assertNotIn(
+            "merged_review",
+            CASE_OPENING_ARTIFACT_TYPES,
+            "a merged review can now open a case; it is presentation over "
+            "observations that already have cases",
+        )
+        self.assertNotIn(
+            "planning",
+            OBSERVING_RUN_TYPES,
+            "a planning run can now carry an observation; a run that writes no "
+            "code observed nothing",
+        )
+
+    def test_every_case_opening_type_names_a_document_somebody_finalized(self) -> None:
+        # The counterpart guard: the set may grow, but only with a type whose
+        # artifact is real finalized bytes bound to a snapshot.  Anything added
+        # here without an ingress that hashes an artifact file would reintroduce
+        # exactly the caseless-case the rejection above exists to prevent.
+        self.assertEqual(
+            frozenset(
+                {
+                    "review",
+                    "verification_report",
+                    "implementation_report",
+                    "proposal",
+                }
+            ),
+            CASE_OPENING_ARTIFACT_TYPES,
+            "the case-opening set changed; every member must be a document "
+            "finalized outside the graph and hashed at ingress, so add the new "
+            "type here only together with an ingress that binds its bytes",
         )
 
 

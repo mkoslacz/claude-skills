@@ -26,7 +26,7 @@ from .model import (
 from .projection import project_cases
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
-from .ingress import ingest_findings, ingest_merged_review, ingest_review
+from .ingress import ingest_findings, ingest_merged_review, ingest_proposal, ingest_review
 from .legacy_bootstrap import (
     bootstrap_legacy_ledger,
     legacy_detached_verify_preflight,
@@ -173,6 +173,23 @@ def parser() -> argparse.ArgumentParser:
     ingress.add_argument("--snapshot", required=True, help="canonical snapshot manifest JSON")
     ingress.add_argument("--request", required=True, help="review ingress JSON: IDs, document_ref and findings")
     ingress.add_argument("--artifact-file", required=True, help="finalized review bytes; path is not persisted")
+
+    proposal_ingress = subparsers.add_parser(
+        "ingest-proposal",
+        help="atomically ingest one finalized operator proposal and open its cases",
+    )
+    proposal_ingress.add_argument("--root", required=True)
+    proposal_ingress.add_argument("--snapshot", required=True, help="canonical snapshot manifest JSON")
+    proposal_ingress.add_argument(
+        "--request",
+        required=True,
+        help="proposal ingress JSON: IDs, document_ref, items and exact graph frontier",
+    )
+    proposal_ingress.add_argument(
+        "--artifact-file",
+        required=True,
+        help="finalized proposal bytes; path is not persisted",
+    )
 
     findings_ingress = subparsers.add_parser(
         "ingest-findings",
@@ -362,6 +379,37 @@ def main(argv: list[str] | None = None) -> int:
                 document_ref=request.get("document_ref"),
                 findings=request.get("findings", []),
                 expected_graph_heads=request.get("expected_graph_heads"),
+                source_available=request.get("source_available", True),
+                bootstrap=request.get("bootstrap"),
+            )
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "ingest-proposal":
+            request = load_json(args.request)
+            if not isinstance(request, dict):
+                raise ValueError("INVALID_PROPOSAL_INGRESS_REQUEST")
+            # Same rule as `ingest-review`: a frontier is stated, never inferred.
+            if "expected_graph_heads" not in request and "expect" not in request:
+                emit({
+                    "status": "unavailable",
+                    "reasons": ["MISSING_REF:expected_graph_heads"],
+                    "warnings": [],
+                    "appended": False,
+                })
+                return EXIT_BY_STATUS["unavailable"]
+            result = ingest_proposal(
+                args.root,
+                snapshot_manifest=load_json(args.snapshot),
+                artifact_file=args.artifact_file,
+                project_id=request.get("project_id"),
+                project_key=request.get("project_key"),
+                repo_id=request.get("repo_id"),
+                repo_key=request.get("repo_key"),
+                proposal_run_id=request.get("proposal_run_id"),
+                artifact_id=request.get("artifact_id"),
+                document_ref=request.get("document_ref"),
+                items=request.get("items", []),
+                expected_graph_heads=request.get("expected_graph_heads", request.get("expect")),
                 source_available=request.get("source_available", True),
                 bootstrap=request.get("bootstrap"),
             )

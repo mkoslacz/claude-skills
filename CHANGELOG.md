@@ -5,6 +5,88 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.0] - 2026-07-27
+
+Two things that were felt on every single invocation: the graph went stale after
+almost every session, and one word was carrying two different meanings.
+
+### Fixed — the head no longer goes stale after every session
+
+- **An ingress now carries the code head in its own event.** `current_refs` advanced only on integration, but *everything* moves a working tree — most often the pipeline's own documentation writes. So the graph fell behind constantly and the next flow of any kind had to append a three-event `manual_hotfix` movement record before it could start. `ingest-review` and `ingest-proposal` already rebuild a canonical snapshot and compare it to the tree file by file, which is strictly better evidence than a movement record's operator-typed reason string — so they now record the move themselves as a `observed` head move and return `CODE_HEAD_CARRIED_BY_OBSERVATION`. One event instead of four
+- **Three conditions keep it narrow**, each ruling out a state where carrying the head would assert something unknown: exactly one graph head (more is reconciliation), `expected_head_set` equal to `current_refs` (a request written before an earlier move is refused, not silently retargeted), and the new head equal to the snapshot this ingress actually verified (no other revision can be named). An identity move is refused outright — `OBSERVED_MOVEMENT_IS_IDENTITY`
+- **Only a caller that verified its snapshot may do this.** `root_review_preflight` gained `source_ref_set_verified`, default `False`. A hand-written `source_ref_set` keeps the strict check, because there a mismatch really might mean the request is stale rather than the tree moved — the two states that share `STALE_CODE_HEAD`
+- `observed` joins `CARRY_FORWARD_OPERATIONS`, so an attempt integrated before the move stays verifiable afterwards
+
+### Fixed — a delivered feature is no longer recorded as a repaired fault
+
+- **Cases carry a `kind`**: `defect` or `capability`, taken from the artifact type that opened them. A case written before `kind` existed replays as `defect`, so no history changes meaning
+- **A capability closes as `verified_delivered`**, a defect as `verified_resolved`. Both are verified and both close the case; they differ in what they claim happened. Filing a built feature as a fixed fault made the ledger unreadable — nobody could tell what was repaired from what was built
+- **An attempt over capability cases names `approach_digest`, not `root_cause_digest`.** Same slot, same job — it is what `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` compares — but the old name demanded a diagnosis of a fault that never existed, so the only way to satisfy a required field was to invent one. `CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE` and `DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE` refuse each fiction in its own direction. The wire field keeps its original spelling, so every historical event stays valid
+
+### Changed
+
+- `tests/test_lineage_v4_case_kind_and_head_carry.py` — 14 tests over both repairs. 340 → 354 with the proposal suite
+- `tests/test_lineage_v4_routing_contract.py` pinned the movement row verbatim and collided with the new behaviour, as it is designed to. Assertions updated to the true sentence
+- Guard ordering in `_apply_observed_movement`: what the movement *claims* is now checked before where it points, so a registration error cannot mask a malformed claim
+- Mutation-checked: seven probes across both repairs, including a re-check of two that initially passed — those were untested paths (`OBSERVED_MOVEMENT_IS_IDENTITY` unreachable from ingress, and no test ever verified a capability case), and both now have direct tests
+
+## [1.20.0] - 2026-07-27
+
+The operator can now put work on the graph by saying it. Until this release the
+only way to open a case was to audit something, which meant the pipeline could
+record repair and nothing else — while the code it describes also has to be
+*developed*. Saying "build X" was more expensive than finding a bug.
+
+### Added
+
+- **`proposal` — a fourth case-opening artifact type.** `/impl-guide` invoked with what to build instead of a report path writes down exactly what the operator said, finalizes it, and `ingest-proposal` hashes those bytes against a verified snapshot before opening one case per wanted outcome. No review, no areas, no severity model, no findings table. `lineage/model.py` carries it in `CASE_OPENING_ARTIFACT_TYPES` and `OBSERVING_RUN_TYPES`; `lineage/resolver.py` makes it plannable in `GUIDE_SOURCE_ARTIFACT_TYPES`
+- **`lineage.ingress.ingest_proposal(...)` and the `ingest-proposal` CLI subcommand**, sharing the review ingress's atomic path so a proposal gets the identical evidence graph — run, artifact, cases, observations, one event
+- **`## OPERATOR PROPOSAL` in `impl-guide/SKILL.md`** — the procedure, plus the explicit instruction never to answer an idea by asking for a review first
+- **`### A case does not have to come from an audit` in `references/lineage-v4.md`** — the contract half, including why a proposal case has no root cause and closes on its stated outcome rather than on a fault disappearing
+- **`tests/test_lineage_v4_proposal_ingress.py`** — six tests: a case opens with no review anywhere on the graph, the proposal resolves as a guide source, post-ingest edits stay detectable, a stale frontier is refused identically, proposals and reviews coexist, and a mismatched artifact/run kind is refused before any append. 334 → 340 tests
+
+### What deliberately did not change
+
+- **A guide still opens no case from its own cards.** `guide` stays out of `CASE_OPENING_ARTIFACT_TYPES` and `planning` stays out of `OBSERVING_RUN_TYPES`. The boundary was never "only audits may be evidence" — it is that a plan may not be its own evidence, and a proposal is authored before any plan exists, as a separate artifact
+- **The artifact requirement is untouched.** A case still traces to immutable bytes bound to an exact tree under a stated frontier. Dictating those bytes satisfies that rule rather than bypassing it; without them `/impl-verify` would have nothing to check the delivered thing against and the case would not survive the session
+- **`lineage/ingress.py` `INGRESS_SOURCE_KINDS`** pairs the two legal (artifact, run) kinds, so dictated bytes can never be registered under a review run and called an audit afterwards. Passing a mixed pair returns `INVALID_INGRESS_SOURCE_KIND` and appends nothing
+
+### Changed
+
+- `tests/test_lineage_v4_planner_contract.py` asserted exact equality of `CASE_OPENING_ARTIFACT_TYPES`, which pinned an incidental membership list rather than the invariant and fired on `proposal`. Replaced with absence assertions for `guide`, `merged_review` and `planning` — the things that would actually blur the boundary — plus a membership guard whose message states the standard a new member must meet. All five new pins mutation-checked: break the subject, confirm the failure, restore
+
+## [1.19.0] - 2026-07-27
+
+`design-prototype` — the toolkit's first **build** skill, extracted from the
+nine-round LITRO desktop + mobile-web redesign that produced a published
+click-through prototype and a 35-frame editable Figma file. Skills 16 → 17.
+
+### Added
+
+- **`/design-prototype`**: build a clickable, brand-accurate, fact-checked prototype of a product or a redesign — static HTML screens at fixed viewport widths, one token stylesheet, one shared interaction engine with state in `localStorage` + the URL, concept variants, a floating demo panel, a review-hub landing page, and a one-command export to a real editable `.fig`. It is a **build** skill: it writes a design artifact, records no lineage event and opens no case. The prototype enters the pipeline only once `/ux-review`, `/conversion-review` or `/legal-review` audits it as a running artifact — which all three already accept
+- **A working `.fig` ↔ HTML pipeline in `design-prototype/tools/`**, because the alternative was a skill that instructs an agent to write a fig-kiwi encoder from scratch, which is instruction, not capability. Reading: `decode.js` (fig-kiwi → `nodes.jsonl` + frame tree), `inspect.js` (fonts, colour histogram, variables), `render.js` (frames → standalone HTML, with instance overrides resolved by `overrideKey` guidPath). Writing: `dump-frames.js` → `generate-fig.js`, manifest-driven. **No Figma account, plugin or API token anywhere in the path** — a `.fig` is a ZIP, and Figma's own importer is the only consumer
+- **Two format facts carry the entire export, and both are failure modes that cost a day to find.** The data chunk must be **zstd**-compressed: with deflate, Figma accepts the upload and then hangs forever at "0 of 1 files" with no error message. The schema chunk stays **deflate-raw and byte-for-byte verbatim** from a real Figma export — the generator passes the compressed bytes through without re-encoding, and any file the user has exported works as the donor
+- **`templates/proto-tools.js` + `.css`** — the drop-in demo panel. Its contract is one rule: a demo switch sets `body[data-<key>="<value>"]` and nothing else, so CSS does the work and only switches with real logic (inventory) take an `onChange`. Language rows are auto-discovered from the page's own `.langswitch`, so the same `init()` call works on every screen
+- **`templates/index.html`** — the review hub. It is the only URL sent to a stakeholder, so it carries the proposal, the archive of what lost, the brand mapping, the business rules and the handoff block in one page
+
+### Design decisions worth their own line
+
+- **Every demo switch is also a URL parameter.** This looks like a convenience and is actually the load-bearing rule: a state reachable only by clicking cannot be linked, cannot be reviewed in isolation, and — decisively — cannot be exported, because the exporter drives pages by URL. `?auth=in`, `?density=b`, `?inv=few` are what turn "states" into frames
+- **`?nopanel=1` export mode is a pure function of the URL.** The first implementation let `persist: true` read `localStorage` in export mode; the smoke test caught a click made minutes earlier leaking into the exported frames. In export mode the store is skipped entirely — URL param, else default
+- **Demo controls never enter the product UI.** A language toggle, a signed-in flip or a fake-inventory dial placed in the page reads as a feature proposal to every reviewer who was not in the room. The panel is also styled deliberately *unlike* the product: scaffolding must look like scaffolding
+- **Mobile web is a separate file set, not a media query.** The flows genuinely differ (sheets versus popovers, bars that rise from the bottom) and responsive CSS on a 4000px-tall prototype is a tax paid on every edit for a viewport nobody is reviewing at that moment. The token block is shared verbatim; the components are not
+- **Facts before pixels.** Counts, prices and what they exclude, commercial machinery, legal identity, negative rules — mined from the live product before a screen is written, and restated in the hub as "decisions that are business rules, not taste" so no one later cleans them up. A mock that says 319 where production returns 81 is corrected in the first meeting, and everything else on the page loses credit with it
+- **The gotcha table is the compressed cost of nine rounds**: `toISOString()` shifting local dates a day; a pinned prototype "today" so the demo case never expires; `display:none` instead of deleting a node the shared engine wires to; old `--headless` capturing only the window rect and reporting `navigator.webdriver === false`; preview panes caching `proto.js` past a `?v=` on the page
+
+### Verified
+
+- The pipeline was **run, not described**: three frames (desktop, a `?density=b` state variant, mobile at 430px) dumped from the LITRO prototype and encoded to a `.fig` that round-trips through this repo's own decoder — 2298 node changes, 54 embedded images, correct frame names and sizes. The schema-donor path had a real bug on first run (a `.fig` export and an extracted `canvas.fig` share an extension; detection is now by `fig-kiwi` magic bytes, not by name)
+- The panel was exercised headless across four states: default build, URL-pinned state, export mode, and click-then-persist. Five rows, language auto-discovery, carried query keys on cross-view links, `position: static` bars under export mode, zero page errors
+
+### Fixed
+
+- `AGENTS.md` reported the toolkit version as `1.14.0` while `version.txt` had moved to `1.18.0`
+
 ## [1.18.0] - 2026-07-27
 
 The four findings `/impl-verify` raised while closing the 1.17.0 cases, fixed

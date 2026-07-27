@@ -1,0 +1,121 @@
+{
+  "appended": true,
+  "artifact_digest": "sha256:457fe5305e9a55195d1c7ae11e31c6eadc6ee15ea4e7da5d6f21b8a28c065ece",
+  "artifact_id": "art_code_review_v4_20260727",
+  "case_mapping": [
+    {
+      "case_id": "case_7c88968d5c5def28bbfc6725",
+      "match": "new",
+      "observation_id": "obs_31fb5de9767b93bc0cb5f89e",
+      "producer_key": "CR-A01-1609e587a9d5"
+    },
+    {
+      "case_id": "case_50d66abd355ac13756d14412",
+      "match": "new",
+      "observation_id": "obs_9941ac3761a81ea993096a9a",
+      "producer_key": "CR-A03-e482515fae40"
+    },
+    {
+      "case_id": "case_7b5ea1ca058c5a202bb15e6b",
+      "match": "new",
+      "observation_id": "obs_cc0057230a115e28a0b21b5c",
+      "producer_key": "CR-A04-7ac97c18513b"
+    },
+    {
+      "case_id": "case_09537015f6383f2b16d93551",
+      "match": "new",
+      "observation_id": "obs_cbdb98a070d042add7a1f516",
+      "producer_key": "CR-A04-9900c3700399"
+    },
+    {
+      "case_id": "case_04a142f9e124f1ce592d90c0",
+      "match": "new",
+      "observation_id": "obs_f01ae50e34383811f0c839d1",
+      "producer_key": "CR-A05-6352c6d3c8d7"
+    },
+    {
+      "case_id": "case_c108fef233f55bab990a0279",
+      "match": "new",
+      "observation_id": "obs_bcc7dc060a14e60cf112edc6",
+      "producer_key": "CR-A07-0ace283aa82b"
+    },
+    {
+      "case_id": "case_817f0e54deaf061ee2cca3ad",
+      "match": "new",
+      "observation_id": "obs_d0447a5db7e769ca2828f6ee",
+      "producer_key": "CR-A08-680e72762958"
+    },
+    {
+      "case_id": "case_be52143cce277140a89eafed",
+      "match": "new",
+      "observation_id": "obs_924dc871fce237791c499b7f",
+      "producer_key": "CR-A08-691da0edcd42"
+    },
+    {
+      "case_id": "case_f15396e732dd070b79e4029d",
+      "match": "new",
+      "observation_id": "obs_11dca51c2827aba74569e5f8",
+      "producer_key": "CR-A11-b813bcecffae"
+    },
+    {
+      "case_id": "case_eaf6f72478eaafcc763c6c62",
+      "match": "new",
+      "observation_id": "obs_a133282ba7db1358b119b1d8",
+      "producer_key": "CR-A13-3a04aaae760f"
+    },
+    {
+      "case_id": "case_313bed4d000ace0cdfd0fed5",
+      "match": "new",
+      "observation_id": "obs_89dd3d18fa3ce5d303755aba",
+      "producer_key": "CR-A13-bbabb5f25c6b"
+    },
+    {
+      "case_id": "case_a9d349f30749ddcfe980bf98",
+      "match": "new",
+      "observation_id": "obs_cb3c6f16940255978eb0797d",
+      "producer_key": "CR-A16-ff3971c70cd3"
+    },
+    {
+      "case_id": "case_4aa68fb19a7b523f10a925ec",
+      "match": "new",
+      "observation_id": "obs_6d8a324f1c7d0bac04c264f8",
+      "producer_key": "CR-A17-252684470260"
+    },
+    {
+      "case_id": "case_37a67b42607e88c408380fef",
+      "match": "new",
+      "observation_id": "obs_96b4ff1825ab9fc6acd14c3e",
+      "producer_key": "CR-A18-020d788e6e1a"
+    },
+    {
+      "case_id": "case_1122c119a6d24c153dab0f24",
+      "match": "new",
+      "observation_id": "obs_fa442048583dbc1b28161666",
+      "producer_key": "CR-A18-1a46451d8305"
+    },
+    {
+      "case_id": "case_499b2414f959ecb8e68c5f8c",
+      "match": "new",
+      "observation_id": "obs_5a6fc1fe65b99d9be03e6473",
+      "producer_key": "CR-A19-79a4ed183758"
+    }
+  ],
+  "event_digest": "sha256:a94ec8ca426deb7933cad59d9dca1e749e08485b5cddb301628f5e2351f0f76f",
+  "event_id": "evt_0e21440f235ee99fd4ce93ee",
+  "graph_heads": [
+    "evt_0e21440f235ee99fd4ce93ee"
+  ],
+  "reasons": [],
+  "review_run_id": "run_code_review_v4_20260727",
+  "source_ref_set": [
+    {
+      "component": "toolkit",
+      "content_digest": "sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d",
+      "head": "sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d",
+      "repo_id": "repo_claude_skills",
+      "tree": "tree:sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d"
+    }
+  ],
+  "status": "complete",
+  "warnings": []
+}

@@ -2,7 +2,7 @@
 
 ## Overview
 
-This repository is a review-driven toolkit for Claude Code and Codex. It contains 16 skills: project onboarding, audits, planning, implementation, verification, session preservation, conversion, legal and vault reviews, and shared operational memory.
+This repository is a review-driven toolkit for Claude Code and Codex. It contains 17 skills: project onboarding, design-prototype construction, audits, planning, implementation, verification, session preservation, conversion, legal and vault reviews, and shared operational memory.
 
 Read [`CLAUDE.md`](CLAUDE.md) for the full project intelligence shared with Claude Code. This file is the Codex-specific entry point and must stay consistent with it.
 
@@ -23,6 +23,7 @@ The skills themselves are Markdown. The optional `brain-memory/setup/` bootstrap
 {skill-name}/
   SKILL.md
   references -> ../references
+  tools/ templates/                 # optional executable material (design-prototype, brain-memory/setup)
 references/                         # shared review, memory and quality material
 lineage/                            # dependency-free resolver + append-only review lineage graph
 docs/audits/                        # versioned review reports
@@ -39,6 +40,7 @@ Every skill has `SKILL.md` and a `references -> ../references` symlink. Keep sha
 
 | Skill | Role |
 |---|---|
+| design-prototype | Build a clickable, fact-checked design prototype and export it to an editable `.fig` |
 | kickstart | Bootstrap a new project |
 | learn-project | Discover an existing project and prepare its context |
 | extended-code-review / redo-code-review / latest-changes-review | Full, delta and fast code review |
@@ -86,8 +88,8 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 
 ## Current state
 
-- Version: `1.14.0`.
-- 16 skills; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas; legal-review its own 24 consumer-law, data-protection, accessibility and platform-rule areas.
+- Version: `1.19.0`.
+- 17 skills; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas; legal-review its own 24 consumer-law, data-protection, accessibility and platform-rule areas; design-prototype is a build skill outside the lineage graph and ships a working `.fig` ↔ HTML pipeline.
 - Nine shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`, `lineage-v4`.
 - `brain-memory` includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a V3 conscious distil→route→prove→record contract. It keeps compact semantic summaries, delivery state and role-labelled provenance separate, validates only new records after a cutover, and can exercise real MCP retrieval from a local fixture without polluting the vault index.
 - The review lineage graph is dependency-free, repo-local and append-only, with immutable artifact/run/case/observation/attempt relations, explicit presentation-only merged-review projections, CAS/reconciliation, separate work/evidence/integration/release/case states, and offline fixtures. Merge inputs are explicit receipts, never `latest`; only impl-verify can set `verified_resolved`; the vault keeps only a V3 pointer receipt. A recognized pre-hardening ledger is archived byte-for-byte through an explicit fresh-root cutover; it is never repaired with synthetic proof/events or continued through its old guide/attempt. An explicitly selected guide whose archive record, Git blob, current snapshot, and active fresh root all match may receive only a detached, read-only impl-verify report: no graph event, closure, planning, or implementation authority. What `V4` versions, and what it does not, is defined in [`references/lineage-v4.md`](references/lineage-v4.md).

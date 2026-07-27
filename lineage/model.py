@@ -71,25 +71,74 @@ ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
 # Operations that carry earlier work forward. `revert` and `rollback` exist to
 # remove it, and `override` says only that a rule was set aside, so none of the
 # three can support the inference `heads_carried_into` makes.
-CARRY_FORWARD_OPERATIONS = frozenset({"merge", "cherry_pick", "rebase", "manual_hotfix"})
-
-# Artifact types whose findings table may open a case through `findings_observed`.
-# Each one is a document that observed real code — a review read it, a
-# verification ran it, an implementation built it. A `guide` is absent and stays
-# absent: it states intent nobody observed, so minting a case from it would
-# reconstruct lineage from a plan. `merged_review` is absent too — it is
-# presentation over observations that already have cases.
-CASE_OPENING_ARTIFACT_TYPES = frozenset(
-    {"review", "verification_report", "implementation_report"}
+# Head moves whose work the later head still carries.  `revert`, `rollback` and
+# `override` are absent because the first two exist to remove work and the third
+# says only that a rule was set aside.
+#
+# `observed` is the one that is not an integration at all: an ingress verified a
+# snapshot of the tree, found it ahead of `current_refs`, and carried the head in
+# its own atomic event.  It belongs here because the code in that tree is
+# demonstrably present — the snapshot was rebuilt and compared file by file —
+# which is a stronger warrant than `manual_hotfix`, whose only evidence is an
+# operator-typed reason string.
+CARRY_FORWARD_OPERATIONS = frozenset(
+    {"merge", "cherry_pick", "rebase", "manual_hotfix", "observed"}
 )
 
-# Run types whose output observed real code, and may therefore carry an
-# observation. The counterpart of `CASE_OPENING_ARTIFACT_TYPES` on the run side,
-# and named once because the two sites that ask this used to disagree: a
+# Artifact types whose findings table may open a case through `findings_observed`.
+# Each one is a document whose author looked at real code and wrote down what
+# they saw: a review read it, a verification ran it, an implementation built it,
+# and a `proposal` names capability the operator observed the code does not have.
+# A `guide` is absent and stays absent: it states intent nobody wrote down first,
+# so minting a case from it would reconstruct lineage from a plan.
+# `merged_review` is absent too — it is presentation over observations that
+# already have cases.
+#
+# `proposal` is the operator's own entry point and deliberately not a review. It
+# carries no audit, no area list and no severity model; it is what the operator
+# said, written down, finalized and hashed against an exact tree. That last part
+# is the whole requirement — a case must trace to immutable bytes bound to a
+# snapshot, and dictating those bytes satisfies it exactly as writing a report
+# does. What the graph refuses is a case with no artifact behind it at all.
+CASE_OPENING_ARTIFACT_TYPES = frozenset(
+    {"review", "verification_report", "implementation_report", "proposal"}
+)
+
+# Run types whose output was written against real code, and may therefore carry
+# an observation. The counterpart of `CASE_OPENING_ARTIFACT_TYPES` on the run
+# side, and named once because the two sites that ask this used to disagree: a
 # `findings_observed` event from an implementation run passed its own check and
 # was then refused by `_apply_observation`, so an implementation report could
 # never open a case despite being admitted by every other rule.
-OBSERVING_RUN_TYPES = frozenset({"review", "verification", "implementation"})
+OBSERVING_RUN_TYPES = frozenset({"review", "verification", "implementation", "proposal"})
+
+# What a case *is*, which decides what closing it means.  `defect` is something
+# wrong: it has a root cause and it closes when the fault is gone.  `capability`
+# is something wanted that does not exist yet: it has no root cause to find, and
+# it closes when the thing exists and works.
+#
+# The distinction is recorded because one word was carrying both predicates.
+# Every case closed as `verified_resolved`, so a delivered feature was filed as
+# a repaired fault, and an attempt over it had to supply a `root_cause_digest`
+# for a fault that never existed — a required field whose only honest value was
+# a fiction.  Reading such a graph, nobody could tell what had been fixed from
+# what had been built.
+CASE_KINDS = frozenset({"defect", "capability"})
+
+# The terminal outcome of a successful verification, per kind.  Both are
+# verified and both close the case; they differ in what they claim happened.
+VERIFIED_OUTCOME_BY_KIND = {"defect": "verified_resolved", "capability": "verified_delivered"}
+VERIFIED_OUTCOMES = frozenset(VERIFIED_OUTCOME_BY_KIND.values())
+
+# Outcomes that take a case out of active work, whatever its kind.
+INACTIVE_OUTCOMES = frozenset(
+    {*VERIFIED_OUTCOMES, "accepted-risk", "deferred", "merged", "duplicate", "split"}
+)
+
+# Case kind implied by the artifact type that opened it.  A proposal names
+# capability; everything else observed code that exists and reported what was
+# wrong with it.
+CASE_KIND_BY_ARTIFACT_TYPE = {"proposal": "capability"}
 
 
 def heads_carried_into(
@@ -581,7 +630,16 @@ class Graph:
         if run_id in self.runs:
             raise _error(f"DUPLICATE_ID:run:{run_id}")
         run_type = require_string(payload.get("run_type"), "run.run_type")
-        if run_type not in {"review", "merge", "planning", "implementation", "verification", "integration", "release"}:
+        if run_type not in {
+            "review",
+            "merge",
+            "planning",
+            "implementation",
+            "verification",
+            "integration",
+            "release",
+            "proposal",
+        }:
             raise _error("INVALID_RUN_TYPE")
         ref_set = validate_ref_set(payload.get("ref_set"), "run.ref_set")
         self._require_registered_ref_set(ref_set, "run.ref_set")
@@ -647,6 +705,7 @@ class Graph:
             "verification_report",
             "release_receipt",
             "legacy",
+            "proposal",
         }:
             raise _error("INVALID_ARTIFACT_TYPE")
         if artifact_type == "merged_review" and not allow_merged_review:
@@ -667,6 +726,7 @@ class Graph:
             "verification_report": {"verification"},
             "release_receipt": {"release"},
             "legacy": {"review"},
+            "proposal": {"proposal"},
         }
         if run_id is None:
             if artifact_type != "legacy":
@@ -725,7 +785,7 @@ class Graph:
                 raise _error("DUPLICATE_CASE_IN_GUIDE")
             for case_id in guide_case_ids:
                 case = self._case(case_id)
-                if case["outcome"] in {"verified_resolved", "accepted-risk", "deferred", "merged", "duplicate", "split"}:
+                if case["outcome"] in INACTIVE_OUTCOMES:
                     raise _error(f"CASE_NOT_ACTIVE:{case_id}")
             raw_source_ids = payload.get("source_artifact_ids")
             if not isinstance(raw_source_ids, list) or not raw_source_ids:
@@ -792,6 +852,69 @@ class Graph:
             "retrieval_handle": payload.get("retrieval_handle"),
         }
 
+    def _apply_observed_movement(
+        self, movement: Any, source_ref_set: Any
+    ) -> None:
+        """Carry the head onto a tree this ingress verified, in the same event.
+
+        This exists because `current_refs` moved only on integration, while
+        *everything* moves the working tree — a hand edit, a merge, and most
+        often the pipeline's own documentation writes.  So the graph fell behind
+        after nearly every session, and the next flow of any kind had to append a
+        three-event `manual_hotfix` movement record before it could do its job.
+        The treadmill was the visible cost.  The real one was worse: those
+        records assert nothing.  A movement's only evidence is a reason string
+        somebody typed, so a ledger accumulating them is accumulating unfalsifiable
+        prose, and the pressure to skip them is a pressure to lie by omission.
+
+        An ingress already holds strictly better evidence.  It rebuilt a
+        canonical snapshot and compared it to the tree file by file, so it knows
+        precisely what is there.  Recording that is not a weaker claim than a
+        movement record — it is the same claim with a verification behind it.
+
+        Three conditions keep it narrow, and each rules out a state where
+        carrying the head would assert something unknown:
+
+        * **Exactly one head.** More than one is competing worktrees, which is
+          reconciliation and needs a human decision about which line wins.
+        * **`expected_head_set` equals `current_refs`.** The caller states the
+          head it believes it is standing on, so a request written before an
+          earlier move is refused instead of silently retargeted.
+        * **`result_ref_set` equals the ref set of the artifact being ingested.**
+          The new head can only ever be the tree this ingress actually verified;
+          there is no way to name some other revision.
+
+        It claims no repair, names no case, carries no attempt, and closes
+        nothing.  It records that code arrived — which is exactly, and only, what
+        a movement record ever recorded.
+        """
+
+        if movement is None:
+            return
+        if not isinstance(movement, dict):
+            raise _error("INVALID_OBSERVED_MOVEMENT")
+        expected = validate_ref_set(movement.get("expected_head_set"), "observed_movement.expected_head_set")
+        result = validate_ref_set(movement.get("result_ref_set"), "observed_movement.result_ref_set")
+        # What the movement *claims* is checked before where it points.  These
+        # two say the block is not a movement at all; a registration error would
+        # otherwise mask them and report the wrong problem.
+        if not isinstance(source_ref_set, list) or not ref_sets_equal(result, source_ref_set):
+            raise _error("OBSERVED_MOVEMENT_MUST_EQUAL_VERIFIED_SOURCE")
+        self._require_registered_ref_set(expected, "observed_movement.expected_head_set")
+        self._require_registered_ref_set(result, "observed_movement.result_ref_set")
+        self._require_scope_for_ref_set(result, "observed_movement.result_ref_set")
+        if ref_sets_equal(expected, result):
+            # Nothing moved.  Recording it would put a permanent claim that code
+            # arrived into an append-only ledger on the strength of a caller not
+            # having checked, which is the identity movement the contract warns
+            # about at length.
+            raise _error("OBSERVED_MOVEMENT_IS_IDENTITY")
+        if not ref_set_matches_current(expected, self.current_refs):
+            raise StaleGraphHead("STALE_CODE_HEAD:observed_movement.expected_head_set")
+        for ref in result:
+            self.current_refs[revision_key(ref)] = ref
+        self.head_moves.append({"operation": "observed", "from": expected, "to": result})
+
     def _apply_review_ingested(self, payload: dict[str, Any]) -> None:
         """Apply one atomic root/re-review ingress receipt.
 
@@ -816,6 +939,7 @@ class Graph:
         artifact_payload = payload.get("artifact")
         if not isinstance(run_payload, dict) or not isinstance(artifact_payload, dict):
             raise _error("INVALID_REVIEW_INGRESS")
+        self._apply_observed_movement(payload.get("observed_movement"), run_payload.get("ref_set"))
         self._apply_run(run_payload)
         if artifact_payload.get("run_id") != run_payload.get("run_id"):
             raise _error("REVIEW_INGRESS_ARTIFACT_RUN_MISMATCH")
@@ -874,9 +998,9 @@ class Graph:
                 case = self._case(case_id)
                 if case["fingerprint"] != fingerprint:
                     raise _error("REVIEW_INGRESS_FINGERPRINT_MISMATCH")
-                if match == "regression" and case["outcome"] != "verified_resolved":
+                if match == "regression" and case["outcome"] not in VERIFIED_OUTCOMES:
                     raise _error("REGRESSION_REQUIRES_VERIFIED_RESOLVED_CASE")
-                if match == "exact" and case["outcome"] == "verified_resolved":
+                if match == "exact" and case["outcome"] in VERIFIED_OUTCOMES:
                     raise _error("VERIFIED_CASE_REQUIRES_REGRESSION_MATCH")
             observation = raw.get("observation")
             if not isinstance(observation, dict):
@@ -1086,9 +1210,13 @@ class Graph:
         legacy_root = payload.get("legacy_root")
         if history_incomplete and not isinstance(legacy_root, str):
             raise _error("LEGACY_ROOT_REQUIRED")
+        kind = payload.get("kind", "defect")
+        if kind not in CASE_KINDS:
+            raise _error(f"INVALID_CASE_KIND:{kind}")
         self.cases[case_id] = {
             "fingerprint": fingerprint,
             "title": title,
+            "kind": kind,
             "history_incomplete": history_incomplete,
             "legacy_root": legacy_root,
             "outcome": "open",
@@ -1190,7 +1318,7 @@ class Graph:
             # `review_ingested` and a standalone `observation_recorded` — because
             # the claim being checked is the same claim in all three.
             carried_forward = ref_set_is_current_or_carried_forward(ref_set, self.current_refs, self.head_moves)
-            if not carried_forward or case["outcome"] == "verified_resolved":
+            if not carried_forward or case["outcome"] in VERIFIED_OUTCOMES:
                 raise StaleGraphHead("STALE_CODE_HEAD:observation")
         self.observations[observation_id] = {
             "artifact_id": artifact_id,
@@ -1225,11 +1353,36 @@ class Graph:
             raise _error("ATTEMPT_GUIDE_CASE_SCOPE_MISMATCH")
         for case_id in case_ids:
             case = self._case(case_id)
-            if case["outcome"] in {"verified_resolved", "accepted-risk", "deferred", "merged", "duplicate", "split"}:
+            if case["outcome"] in INACTIVE_OUTCOMES:
                 raise _error(f"CASE_NOT_ACTIVE:{case_id}")
         hypothesis_id = require_id(payload.get("hypothesis_id"), "attempt.hypothesis_id")
         hypothesis_digest = validate_digest(payload.get("hypothesis_digest"), "attempt.hypothesis_digest")
-        root_cause_digest = validate_digest(payload.get("root_cause_digest"), "attempt.root_cause_digest")
+        # One slot, two honest names.  The digest's job is to discriminate
+        # retries — `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` below refuses a repeat
+        # of a strategy that already failed — and that job is identical whether
+        # the work repairs a fault or builds something new.  What differed was
+        # the name: `root_cause_digest` on an attempt over a capability case
+        # demanded a diagnosis of a fault that never existed, so the only way to
+        # satisfy a required field was to invent one.  `approach_digest` is the
+        # same slot named for what a capability attempt actually has.  The wire
+        # field keeps its original spelling so every historical event stays
+        # valid; nothing is rewritten to make this true.
+        kinds = {self._case(case_id).get("kind", "defect") for case_id in case_ids}
+        supplied = {
+            name
+            for name in ("root_cause_digest", "approach_digest")
+            if payload.get(name) is not None
+        }
+        if len(supplied) > 1:
+            raise _error("ATTEMPT_DIGEST_NAMED_TWICE")
+        if kinds == {"capability"} and "root_cause_digest" in supplied:
+            raise _error("CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE")
+        if "capability" not in kinds and "approach_digest" in supplied:
+            raise _error("DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE")
+        root_cause_digest = validate_digest(
+            payload.get("approach_digest") if "approach_digest" in supplied else payload.get("root_cause_digest"),
+            "attempt.approach_digest" if kinds == {"capability"} else "attempt.root_cause_digest",
+        )
         base_ref_set = validate_ref_set(payload.get("base_ref_set"), "attempt.base_ref_set")
         head_ref_set = validate_ref_set(payload.get("head_ref_set"), "attempt.head_ref_set")
         expected_head_set = validate_ref_set(payload.get("expected_head_set"), "attempt.expected_head_set")
@@ -1757,7 +1910,7 @@ class Graph:
                     raise _error("RESOLUTION_REQUIRES_PASSED_VERIFY")
                 if case["history_incomplete"] and not legacy_reconciled:
                     raise _error("LEGACY_CASE_REQUIRES_RECONCILIATION")
-                case["outcome"] = "verified_resolved"
+                case["outcome"] = VERIFIED_OUTCOME_BY_KIND[case.get("kind", "defect")]
                 case["evidence_state"] = "verified"
             else:
                 case["outcome"] = "open"

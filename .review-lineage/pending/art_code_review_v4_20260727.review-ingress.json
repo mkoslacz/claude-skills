@@ -1,0 +1,94 @@
+{
+ "project_id": "project_claude_skills",
+ "project_key": "github.com/mkoslacz/claude-skills",
+ "repo_id": "repo_claude_skills",
+ "repo_key": "github.com/mkoslacz/claude-skills",
+ "review_run_id": "run_code_review_v4_20260727",
+ "artifact_id": "art_code_review_v4_20260727",
+ "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d:docs/audits/code-review-report-v4.md",
+ "expected_graph_heads": [
+  "evt_cr_v4_movement"
+ ],
+ "findings": [
+  {
+   "producer_key": "CR-A18-1a46451d8305",
+   "fingerprint": "sha256:1a46451d8305b7a026c21c36398e5895f1a38ee6d1dbf5b72b56b8d0c3c60be7",
+   "title": "No untrusted-content boundary in any skill that reads fetched pages, foreign reports or vault notes"
+  },
+  {
+   "producer_key": "CR-A17-252684470260",
+   "fingerprint": "sha256:2526844702608f22e235cb79f22f424d4c035a32607271af59e79eab4ebbe4fb",
+   "title": "Tier 1 quality gates absent: no lint, formatter, type checker, CI or hook enforces the test suite"
+  },
+  {
+   "producer_key": "CR-A05-6352c6d3c8d7",
+   "fingerprint": "sha256:6352c6d3c8d706034fd17c0730bd84b3cc1d95e6eb8b110d185522edff03fbdb",
+   "title": "generate-fig.js builds shell commands by string interpolation of manifest-supplied paths"
+  },
+  {
+   "producer_key": "CR-A08-680e72762958",
+   "fingerprint": "sha256:680e727629584ea9b24362e16070d5ae206ee0908b6d08abdc0bbf51ae077799",
+   "title": "dump-frames.js awaits its child render process with no timeout and no kill"
+  },
+  {
+   "producer_key": "CR-A13-bbabb5f25c6b",
+   "fingerprint": "sha256:bbabb5f25c6b59df531eaf2bfaa0af96f6692e18c2e54e95fffe64582f73b813",
+   "title": "Node tools require three npm packages with no package.json, version constraints or lockfile"
+  },
+  {
+   "producer_key": "CR-A11-b813bcecffae",
+   "fingerprint": "sha256:b813bcecffae42974f32cc9250a76ea8a7c11b6a0a95f041f7a65a86db669337",
+   "title": "Semver policy and changelog are in step but the repository carries no git tags"
+  },
+  {
+   "producer_key": "CR-A13-3a04aaae760f",
+   "fingerprint": "sha256:3a04aaae760feeefbd7d4c7ca959e019422ac05725f4c2eeabff90e6f1e88fc4",
+   "title": "Public repository invites git clone with no LICENSE file"
+  },
+  {
+   "producer_key": "CR-A19-79a4ed183758",
+   "fingerprint": "sha256:79a4ed183758007ae40234c8e1f634f8b9990146b96583466f52b672c42bd841",
+   "title": "CLAUDE.md is 56 KB per session and one PI sub-section holds 33 bullets against its own ~5 cap"
+  },
+  {
+   "producer_key": "CR-A18-020d788e6e1a",
+   "fingerprint": "sha256:020d788e6e1a1adc0149654ba8f230bc2b537cd056db38eed31d34898b91ebc7",
+   "title": "lineage-v4.md is a 1229-line shared spec with no section index, read in full by ten skills"
+  },
+  {
+   "producer_key": "CR-A16-ff3971c70cd3",
+   "fingerprint": "sha256:ff3971c70cd3d0899acdd1255c0cc54595580583236eb2a0753102d556df84d4",
+   "title": "model.py is 2774 lines and five functions across the package exceed 150 lines"
+  },
+  {
+   "producer_key": "CR-A04-9900c3700399",
+   "fingerprint": "sha256:9900c3700399cc22788c44b95525ab975edac05e5105adf5ff1a7cd0bc05f6cf",
+   "title": "Branch coverage is never measured for the lineage package"
+  },
+  {
+   "producer_key": "CR-A04-7ac97c18513b",
+   "fingerprint": "sha256:7ac97c18513b074263fb89536d1696ec40981da50255f14869852e9f6cb74942",
+   "title": "Three projection tests let cli.emit print 99 lines of JSON onto the test run's stdout"
+  },
+  {
+   "producer_key": "CR-A03-e482515fae40",
+   "fingerprint": "sha256:e482515fae40d8f8ab14bdefe91f0c2f7c1224ca9525bb88b6b04752b3791548",
+   "title": "Version-display instruction copied into all 17 skills has drifted into five variants"
+  },
+  {
+   "producer_key": "CR-A01-1609e587a9d5",
+   "fingerprint": "sha256:1609e587a9d5f8af574365e6c5103fe60c141d279290be73fce0bab8381ff09f",
+   "title": "lineage-v4.md's opening sentence names four skills as its users while ten read it"
+  },
+  {
+   "producer_key": "CR-A08-691da0edcd42",
+   "fingerprint": "sha256:691da0edcd42ba6a58a1423af0bfc87690e68e6f34a2df7d99223658376c3e14",
+   "title": "readFileSync is passed a length option Node ignores, reading the whole donor file for 8 bytes"
+  },
+  {
+   "producer_key": "CR-A07-0ace283aa82b",
+   "fingerprint": "sha256:0ace283aa82bb0011ee9ae77035d93484b88dd68ae019069eafd699a1a359398",
+   "title": "sips thumbnail step is macOS-only inside an empty catch that swallows every failure"
+  }
+ ]
+}

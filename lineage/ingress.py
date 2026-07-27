@@ -17,6 +17,8 @@ from .linter import lint
 from .locator import bind_document_ref, parse_document_ref
 from .model import (
     GENESIS,
+    CASE_KIND_BY_ARTIFACT_TYPE,
+    VERIFIED_OUTCOMES,
     Graph,
     GraphError,
     LedgerError,
@@ -30,6 +32,7 @@ from .model import (
     load_graph,
     normalize_heads,
     ref_set_is_current_or_carried_forward,
+    ref_set_matches_current,
     ref_sets_equal,
     require_id,
     require_string,
@@ -69,6 +72,7 @@ def _prepare_case_operations(
     run_id: str,
     ref_set: list[dict[str, Any]],
     findings: Iterable[dict[str, Any]],
+    artifact_type: str = "review",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     raw_findings = list(findings)
     if not all(isinstance(item, dict) for item in raw_findings):
@@ -101,7 +105,7 @@ def _prepare_case_operations(
                 raise GraphError("EXACT_MATCH_CANNOT_DECLARE_RELATED_CASE")
             case_id = existing[0]
             case = graph.cases.get(case_id)
-            if case is not None and case["outcome"] == "verified_resolved":
+            if case is not None and case["outcome"] in VERIFIED_OUTCOMES:
                 match = "regression"
             else:
                 match = "exact"
@@ -120,6 +124,10 @@ def _prepare_case_operations(
                 "case_id": case_id,
                 "fingerprint": fingerprint,
                 "title": title,
+                # What the case *is* comes from the artifact that opened it, not
+                # from wording: a proposal names capability, everything else
+                # reported something wrong with code that exists.
+                "kind": CASE_KIND_BY_ARTIFACT_TYPE.get(artifact_type, "defect"),
                 "history_incomplete": False,
             }
             provisional[fingerprint] = case_id
@@ -166,8 +174,24 @@ def _validate_snapshot_identity(
     return ref_set
 
 
-def root_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[str, Any]:
-    """Read-only admission gate for a root review before it creates a ledger."""
+def root_review_preflight(
+    root: Path | str,
+    request: dict[str, Any],
+    *,
+    source_ref_set_verified: bool = False,
+) -> dict[str, Any]:
+    """Read-only admission gate for a root review before it creates a ledger.
+
+    ``source_ref_set_verified`` says the caller did not merely *state* its ref
+    set — it rebuilt a canonical snapshot and compared it to the tree, so the
+    ref set is known to describe what is on disk right now.  Only
+    :func:`ingest_review` can honestly claim that, and it is the difference
+    between the two states that share ``STALE_CODE_HEAD``: a head the graph has
+    not recorded yet (carry it) and a request written against an older head
+    (fix the request).  A caller supplying a hand-written ``source_ref_set``
+    stays on the strict check, because there the mismatch really might mean the
+    request is wrong.
+    """
 
     if not isinstance(request, dict):
         return {"status": "invalid", "reasons": ["INVALID_REQUEST"], "warnings": []}
@@ -241,14 +265,22 @@ def root_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[str
             "warnings": [],
             "graph_heads": list(graph.heads),
         }
+    admission_warnings: list[str] = []
     if not ref_sets_equal(ref_set, list(graph.current_refs.values())):
-        return {"status": "stale", "reasons": ["STALE_CODE_HEAD:source_ref_set"], "warnings": []}
+        if not source_ref_set_verified:
+            return {"status": "stale", "reasons": ["STALE_CODE_HEAD:source_ref_set"], "warnings": []}
+        # The tree moved outside the pipeline and this ingress verified where it
+        # moved to.  It proceeds and carries the head in its own event; the
+        # operator is still told, because a head that moved without an
+        # integration is a fact about the repository, not an implementation
+        # detail of this call.
+        admission_warnings.append("CODE_HEAD_CARRIED_BY_OBSERVATION")
     if run_id in graph.runs or artifact_id in graph.artifacts:
         return {"status": "ambiguous", "reasons": ["ROOT_REVIEW_OUTPUT_ID_ALREADY_EXISTS"], "warnings": []}
     return {
         "status": "complete",
         "reasons": [],
-        "warnings": [],
+        "warnings": admission_warnings,
         "action": "ingest_review",
         "project_id": project_id,
         "project_key": project_key,
@@ -336,6 +368,7 @@ def ingest_findings(
             run_id=run_id,
             ref_set=ref_set,
             findings=normalized_findings,
+            artifact_type=artifact["artifact_type"],
         )
         # An observation is identified by (artifact, producer_key), so a finding
         # already admitted from this artifact cannot be admitted again. Dropping
@@ -411,6 +444,8 @@ def ingest_review(
     expected_graph_heads: Iterable[str] | str | None,
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
+    artifact_type: str = "review",
+    run_type: str = "review",
 ) -> dict[str, Any]:
     """Create a legal source artifact or return a safe blocked explanation.
 
@@ -426,6 +461,13 @@ def ingest_review(
     and writes nothing.
     """
 
+    if (artifact_type, run_type) not in INGRESS_SOURCE_KINDS.values():
+        return {
+            "status": "invalid",
+            "reasons": [f"INVALID_INGRESS_SOURCE_KIND:{artifact_type}/{run_type}"],
+            "warnings": [],
+            "appended": False,
+        }
     if not source_available:
         return {"status": "unavailable", "reasons": ["SOURCE_UNAVAILABLE"], "warnings": [], "appended": False}
     if snapshot_manifest is None:
@@ -456,7 +498,10 @@ def ingest_review(
         "document_ref": document_ref,
         "expected_graph_heads": normalized_expected_heads,
     }
-    preflight = root_review_preflight(root, request)
+    # `ref_set` came out of `_validate_snapshot_identity`, which rebuilt the
+    # manifest against the tree, so this ingress knows its ref set rather than
+    # asserting it.
+    preflight = root_review_preflight(root, request, source_ref_set_verified=True)
     if preflight["status"] != "complete":
         return {**preflight, "appended": False}
     # The frontier the caller asserted and the preflight validated is the only
@@ -495,12 +540,37 @@ def ingest_review(
         else:
             bootstrap_events = []
             prepared_graph = load_graph(root)
+        # The head this ingress is standing on may be behind the tree it just
+        # verified — the ordinary state after any session that wrote a file.
+        # Carrying it here, inside the same atomic event, is what stops every
+        # flow from having to append a movement record first.  The conditions
+        # are checked again by the writer; deciding them twice is deliberate,
+        # because a caller must never be able to talk the graph into a move.
+        observed_movement = None
+        if (
+            not bootstrapping
+            and len(prepared_graph.heads) == 1
+            and prepared_graph.current_refs
+            and not ref_set_matches_current(ref_set, prepared_graph.current_refs)
+        ):
+            expected_head_set = [
+                dict(value)
+                for _, value in sorted(
+                    prepared_graph.current_refs.items(), key=lambda item: item[0]
+                )
+            ]
+            if not ref_sets_equal(expected_head_set, ref_set):
+                observed_movement = {
+                    "expected_head_set": expected_head_set,
+                    "result_ref_set": ref_set,
+                }
         operations, mapping = _prepare_case_operations(
             prepared_graph,
             artifact_id=artifact_id,
             run_id=review_run_id,
             ref_set=ref_set,
             findings=normalized_findings,
+            artifact_type=artifact_type,
         )
         event = {
             "event_id": _stable_id("evt_", review_run_id + "\x00" + artifact_id),
@@ -510,14 +580,14 @@ def ingest_review(
             "payload": {
                 "run": {
                     "run_id": review_run_id,
-                    "run_type": "review",
+                    "run_type": run_type,
                     "ref_set": ref_set,
                     "input_artifact_ids": [],
                     "status": "completed",
                 },
                 "artifact": {
                     "artifact_id": artifact_id,
-                    "artifact_type": "review",
+                    "artifact_type": artifact_type,
                     "document_ref": document_ref,
                     "content_digest": artifact_digest,
                     "ref_set": ref_set,
@@ -527,6 +597,8 @@ def ingest_review(
                 "case_operations": operations,
             },
         }
+        if observed_movement is not None:
+            event["payload"]["observed_movement"] = observed_movement
         if normalized_bootstrap is not None:
             event["payload"]["bootstrap_provenance"] = normalized_bootstrap
         if bootstrapping:
@@ -560,7 +632,9 @@ def ingest_review(
     return {
         "status": "complete",
         "reasons": [],
-        "warnings": [],
+        # A carried head is surfaced, never swallowed: suppressing it would hide
+        # that this repository's code arrived without an integration.
+        "warnings": list(preflight.get("warnings", [])),
         "appended": True,
         "review_run_id": review_run_id,
         "artifact_id": artifact_id,
@@ -571,6 +645,77 @@ def ingest_review(
         "event_id": appended["event_id"],
         "event_digest": appended["event_digest"],
     }
+
+
+# The legal (artifact_type, run_type) pairs `ingest_review` may materialize.
+# Both entries produce an identical evidence graph; they differ only in what the
+# document is and who authored it.  Pairing them here rather than accepting two
+# free strings is what stops a caller from registering a `proposal` artifact
+# under a `review` run and calling it an audit afterwards.
+INGRESS_SOURCE_KINDS = {
+    "review": ("review", "review"),
+    "proposal": ("proposal", "proposal"),
+}
+
+
+def ingest_proposal(
+    root: Path | str,
+    *,
+    snapshot_manifest: dict[str, Any] | None,
+    artifact_file: Path | str,
+    project_id: str,
+    project_key: str,
+    repo_id: str,
+    repo_key: str,
+    proposal_run_id: str,
+    artifact_id: str,
+    document_ref: str,
+    items: Iterable[dict[str, Any]],
+    expected_graph_heads: Iterable[str] | str | None,
+    source_available: bool = True,
+    bootstrap: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Admit what the operator asked for, as cases, without an audit.
+
+    This is the operator's own way onto the graph and it is deliberately not a
+    review: no areas, no severities, no findings table, no scoring.  The
+    operator says what the product should do; the calling skill writes exactly
+    that down, finalizes the bytes, and this function binds them to a verified
+    snapshot and opens one case per item.
+
+    Every invariant a review satisfies still holds, because none of them is
+    about auditing.  A case must trace to immutable bytes (`artifact_file` is
+    hashed here), bound to an exact tree (`snapshot_manifest`), under a stated
+    frontier (`expected_graph_heads`), with stable per-item identity
+    (`fingerprint`).  What the graph has always refused is a case with no
+    artifact behind it at all — a guide minting cases from its own cards — and
+    that stays refused.  Dictating the artifact is not a loophole in that rule;
+    it is the rule being met by a different author.
+
+    An item is a wanted capability, not a defect.  It closes when it is built,
+    which is why `/impl-verify` checks a proposal case against its stated
+    outcome rather than against a root cause that never existed.
+    """
+
+    artifact_type, run_type = INGRESS_SOURCE_KINDS["proposal"]
+    return ingest_review(
+        root,
+        snapshot_manifest=snapshot_manifest,
+        artifact_file=artifact_file,
+        project_id=project_id,
+        project_key=project_key,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        review_run_id=proposal_run_id,
+        artifact_id=artifact_id,
+        document_ref=document_ref,
+        findings=items,
+        expected_graph_heads=expected_graph_heads,
+        source_available=source_available,
+        bootstrap=bootstrap,
+        artifact_type=artifact_type,
+        run_type=run_type,
+    )
 
 
 def _merge_status_for_error(exc: GraphError) -> str:

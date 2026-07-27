@@ -13,6 +13,7 @@ from typing import Any
 
 from .model import (
     GENESIS,
+    VERIFIED_OUTCOMES,
     Graph,
     GraphError,
     LedgerError,
@@ -42,7 +43,14 @@ VALID_FLOWS = {"root-review", "merge-reviews", "impl-guide", "start-impl", "impl
 # `tests/test_lineage_v4_planning_window.py` asserts that direction rather than
 # equality.
 GUIDE_SOURCE_ARTIFACT_TYPES = frozenset(
-    {"review", "merged_review", "verification_report", "implementation_report", "legacy"}
+    {
+        "review",
+        "merged_review",
+        "verification_report",
+        "implementation_report",
+        "legacy",
+        "proposal",
+    }
 )
 
 
@@ -100,7 +108,7 @@ def _case_gate(
         if case["outcome"] in {"duplicate", "merged", "split"}:
             return "ambiguous", [f"CASE_RELATION_REQUIRES_CANONICAL_TARGET:{case_id}"], warnings
         if case["outcome"] in {"accepted-risk", "deferred"} or (
-            case["outcome"] == "verified_resolved" and not allow_verified_resolved
+            case["outcome"] in VERIFIED_OUTCOMES and not allow_verified_resolved
         ):
             return "ambiguous", [f"CASE_NOT_ACTIVE:{case_id}:{case['outcome']}"], warnings
         if case["history_incomplete"]:

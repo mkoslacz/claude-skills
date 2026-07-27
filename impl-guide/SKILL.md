@@ -34,6 +34,9 @@ Accepts an argument — the path to the source report:
 - `docs/audits/code-review-report-v3.md`
 - `docs/audits/product-review-report-v1.md`
 - Or the word `conversation` — collect findings from the current chat
+- **Or nothing but what the operator wants built** — `/impl-guide dodaj eksport
+  rezerwacji do CSV`. No report, no audit, no review. Take
+  `## OPERATOR PROPOSAL` below; it opens real cases and plans on them.
 
 Optional second argument — minimum severity filter:
 - `critical` — only ❌ critical findings become cards
@@ -53,6 +56,79 @@ complete raw source receipt set; do not select a report because it is newest,
 has the highest version, or was returned by semantic search. If candidates
 cannot be distinguished by exact provenance, return `ambiguous` and stop rather
 than guessing.
+
+## OPERATOR PROPOSAL — when the operator states the work instead of naming a report
+
+Use this whenever the invocation carries **what to build** rather than a source
+document: a feature, a refactor, a direction, an idea. The operator does not
+have to produce a review first, and must never be told to run one to get their
+own idea onto the graph. Development is not a special case of repair.
+
+**Do not ask for confirmation of the idea itself.** The operator said it; that
+is the input. Ask only what you would ask about any card: a genuine ambiguity
+that changes what gets built.
+
+1. **Write it down, in the operator's terms.** Save
+   `docs/impl-guides/{subject-slug}-{artifact_id}.md` (`### Artifact document
+   names` in `references/lineage-v4.md`) with a `# What to build` heading and one
+   `## {outcome}` section per wanted thing, each stating the outcome in one
+   sentence plus any constraint the operator gave. Add nothing they did not say —
+   no severity, no area, no invented rationale, no scope you liked better. Where
+   something is genuinely underspecified, write the assumption you are planning
+   under as its own line so it is visible rather than buried in a card.
+2. **Project each item.** One item per wanted outcome:
+
+   ```text
+   fingerprint = lineage.ingress.review_case_fingerprint(
+       "impl-guide-proposal",
+       {"kind": "capability", "outcome": <normalized-outcome-sentence>})
+   producer_key = "PROP-{first-12-hex-of-fingerprint}"
+   ```
+
+   Normalize case and whitespace only. Restating one outcome in two phrasings
+   opens two cases for one piece of work, so merge before ingress.
+3. **Snapshot, finalize, ingest.** Capture a canonical snapshot at the active
+   repository/component scope, finalize the document's bytes, then:
+
+   ```text
+   python3 references/lineage-v4.py ingest-proposal --root . \
+     --snapshot .review-lineage/pending/<artifact_id>.snapshot.json \
+     --request .review-lineage/pending/<artifact_id>.proposal-ingress.json \
+     --artifact-file docs/impl-guides/<document>.md
+   python3 references/lineage-v4.py lint --root .
+   ```
+
+   The request carries `project_id`, `project_key`, `repo_id`, `repo_key`,
+   `proposal_run_id`, `artifact_id`, a portable `document_ref`, every
+   `{producer_key, fingerprint, title}` item, and the exact
+   `expected_graph_heads`. The same failure handling as any ingress applies —
+   including `STALE_CODE_HEAD:source_ref_set` on one head, which routes to
+   `## Out-of-pipeline code movement` and then repeats the ingress unchanged.
+4. **Plan on the cases it opened**, from Step 2 onward, exactly as for a review
+   source. The receipt's `case_mapping` is the case authority; the document is
+   the artifact those cases trace to.
+
+**Why the document exists at all, given that the operator already said it.**
+Not as a gate, and not as a review in disguise — it is the one requirement the
+graph has always had and this route keeps: a case traces to immutable bytes
+bound to an exact tree. Without it a case would rest on a sentence in a
+transcript nobody can hash, `/impl-verify` would have nothing to check the built
+thing against, and the case would not survive the session. Writing down what was
+said costs one file and preserves all of that. It is the *audit* that was
+optional, never the artifact.
+
+**An item is a wanted capability, not a defect.** It has no root cause, and it
+closes when the thing exists and works — so its DoD states the observable
+outcome, and `/impl-verify` checks that outcome rather than the absence of a
+fault. Do not invent a "problem" to make a proposal look like a finding.
+
+**Boundary, unchanged.** The proposal is authored *before* the plan and is a
+separate artifact from it. The guide still opens no case from its own cards, and
+`guide` stays absent from `CASE_OPENING_ARTIFACT_TYPES`. If you are tempted to
+skip step 1 and mint cases straight from the cards you are about to write, that
+is the rejected option in `## WHERE THIS RUN'S OWN OBSERVATIONS GO`, not this one.
+
+---
 
 ## Lineage preflight — mandatory for every continued flow
 
@@ -290,9 +366,25 @@ hand-off entirely. It was not taken because it would put a run that writes no
 code into `CASE_OPENING_ARTIFACT_TYPES`, and the boundary that a plan is not an
 observation is the one thing this contract cannot afford to blur; every `guide`
 refusal above rests on it, including the one in Step 1.6 that stops a case being
-minted from a card. `lineage/model.py` keeps `CASE_OPENING_ARTIFACT_TYPES` as
-`review`, `verification_report` and `implementation_report`, and this skill does
-not change it.
+minted from a card. That rejection stands: `guide` is absent from
+`CASE_OPENING_ARTIFACT_TYPES` and `planning` is absent from
+`OBSERVING_RUN_TYPES`, and this skill changes neither.
+
+**What was taken instead: `proposal`, the operator's own entry point.** The
+complaint that produced it is fair — a pipeline that can only open a case by
+auditing something can only ever repair, and code has to be *developed* too.
+Routing every new capability through a review is a tax on saying what you want.
+So `lineage/model.py` carries a fourth case-opening type, `proposal`, and
+`lineage/resolver.py` makes it plannable. It is not a review: no areas, no
+severity model, no findings table, no audit. It is what the operator said,
+written down.
+
+The one thing it does not relax is the one that matters. A case still traces to
+immutable bytes bound to an exact tree: this skill writes the proposal document,
+finalizes it, and `ingest-proposal` hashes those bytes against a verified
+snapshot before opening a single case. Dictating the artifact satisfies that
+requirement; it does not bypass it. What stays refused is a case with no
+artifact behind it at all — which is exactly, and only, the guide's own cards.
 
 ---
 

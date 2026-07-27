@@ -1,0 +1,57 @@
+{
+ "schema": "review-lineage/v4",
+ "event_id": "evt_v4_plan_artifact_r2",
+ "event_type": "artifact_registered",
+ "project": {
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills"
+ },
+ "scope": [
+  {
+   "repo_id": "repo_claude_skills",
+   "component": "toolkit"
+  }
+ ],
+ "recorded_at": "2026-07-27T21:55:01Z",
+ "payload": {
+  "artifact_id": "artifact_v4_plan_20260727_r2",
+  "artifact_type": "guide",
+  "run_id": "run_v4_planning_20260727_r2",
+  "based_on": [
+   "art_code_review_v4_20260727"
+  ],
+  "source_artifact_ids": [
+   "art_code_review_v4_20260727"
+  ],
+  "case_ids": [
+   "case_04a142f9e124f1ce592d90c0",
+   "case_09537015f6383f2b16d93551",
+   "case_1122c119a6d24c153dab0f24",
+   "case_313bed4d000ace0cdfd0fed5",
+   "case_37a67b42607e88c408380fef",
+   "case_499b2414f959ecb8e68c5f8c",
+   "case_4aa68fb19a7b523f10a925ec",
+   "case_50d66abd355ac13756d14412",
+   "case_7b5ea1ca058c5a202bb15e6b",
+   "case_7c88968d5c5def28bbfc6725",
+   "case_817f0e54deaf061ee2cca3ad",
+   "case_a9d349f30749ddcfe980bf98",
+   "case_be52143cce277140a89eafed",
+   "case_c108fef233f55bab990a0279",
+   "case_eaf6f72478eaafcc763c6c62",
+   "case_f15396e732dd070b79e4029d"
+  ],
+  "content_digest": "sha256:8383b315c34e645dc605f2a61c93d093850e323c8589b2e3ee414740e134336a",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d:docs/impl-guides/v4-audit-artifact_v4_plan_20260727_r2.md",
+  "ref_set": [
+   {
+    "repo_id": "repo_claude_skills",
+    "component": "toolkit",
+    "head": "sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d",
+    "tree": "tree:sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d",
+    "content_digest": "sha256:cc437f6797a3ebc648c0024484eb54319c08555da3f8f9e30d00640b63c00c3d"
+   }
+  ],
+  "supersedes": "artifact_v4_plan_20260727"
+ }
+}

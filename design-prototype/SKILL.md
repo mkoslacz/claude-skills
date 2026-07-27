@@ -1,0 +1,355 @@
+---
+name: design-prototype
+description: >
+  Build a clickable, brand-accurate, fact-checked design prototype of a product or a redesign —
+  static HTML screens at fixed viewport widths, one token stylesheet, one shared interaction engine,
+  concept variants, a floating demo panel (language · desktop/mobile · signed in/out · density ·
+  demo inventory) whose every switch is also a URL parameter, a review hub landing page, and a
+  one-command export to a real, editable Figma `.fig` file. Reads an existing design system or brand
+  reference straight out of `.fig` exports — no Figma account, plugin or token needed.
+  Trigger when the user says: "prototype", "clickable prototype", "design prototype", "build a prototype",
+  "make screens", "redesign screens", "mockup the flow", "html prototype", "figma from html",
+  "html to figma", "read this .fig", "decode figma file", "prototyp", "klikalny prototyp",
+  "zrób prototyp", "zaprojektuj ekrany", "makieta", "przeprojektuj", "wygeneruj figmę",
+  "figma z htmla", "przeczytaj plik figma".
+  Optional arguments (any order): a brief ("/design-prototype redesign the booking flow, desktop 1440 + mobile,
+  RO and EN"), paths to source `.fig` files or a design-system link, a base URL of the live product to
+  mine for facts, and a screen list. Re-running on an existing prototype iterates it in workshop mode.
+---
+
+# Design Prototype
+
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the handoff summary. That `version.txt` is the toolkit's own file — never a signal about the target project. If the resolution fails, say so once and continue.
+
+Build the artifact that settles a design argument: a prototype a stakeholder can **use**, a designer can **open in Figma and edit**, and a developer can **measure**. One repository, one URL, one `.fig`.
+
+The claim this skill defends:
+
+> A design proposal that cannot be clicked is a picture, and a picture loses every argument to "but what happens when…". Build the flow, wire the state, use real numbers — then export the pictures *from* the working thing.
+
+This is a **build** skill, not a review skill. It writes a design artifact; it does not audit one. It creates no lineage event and opens no case — the prototype it produces is an **input** that `/ux-review`, `/conversion-review` and `/legal-review` then audit as a running artifact.
+
+---
+
+## BOUNDARY WITH SIBLING SKILLS
+
+- **`/kickstart`** bootstraps a real codebase with tests, CI and conventions. This skill deliberately ships **no build step, no framework, no tests** — plain HTML/CSS/JS that opens from `file://`. If the answer must survive as production code, the prototype is the spec and `/kickstart` (or the real repo) is the implementation.
+- **`/ux-review`, `/conversion-review`, `/legal-review`** audit what this skill builds. Run them **against the prototype** — all three explicitly accept a clickable prototype as the artifact. Do not pre-audit your own output here beyond the fact base of Phase 2; a self-graded prototype convinces no one.
+- **`/product-review`** owns which capabilities should exist. If a screen you were asked to design has no job, say so in one line and hand it over — do not invent a feature to fill a frame.
+- **`/impl-guide` / `/start-impl`** plan and execute production work. A prototype is never an impl-guide input by itself: it becomes one after a review turns it into findings.
+
+---
+
+## THE RULES
+
+These are the framework. Everything below is how to satisfy them.
+
+1. **Working artifact, not a picture.** Every screen in the main flow clicks through to the next one, and state (query, dates, selection, totals) carries across screens via `localStorage` + the URL.
+2. **Facts come from the product, never from the model.** Prices, counts, facet values, legal identity, rules — mined from the live product or given by the user. An invented number is the fastest way to lose a stakeholder.
+3. **One token file is the source of truth.** Borrow the design system's layout, spacing and type; apply the brand as a *skin* of token values. Never fork the tokens per screen.
+4. **One engine, variants gated by data attributes.** Concept variants (A/B/C) are separate HTML files sharing one `proto.js`; per-variant behaviour hangs off `body[data-*]`, never off a copied script.
+5. **Demo controls never enter the product UI.** They live in one floating panel. A language toggle, a "signed in" flip or a fake-inventory dial placed in the page reads as a feature proposal.
+6. **Every demo switch is also a URL parameter.** Because a state that needs a click cannot be linked, cannot be reviewed in isolation, and — decisively — **cannot be exported to Figma**.
+7. **Two deliverables, always: one URL and one `.fig`.** The URL is the review hub. The `.fig` is 20–40 editable frames covering both viewports, both languages and every state.
+
+---
+
+## PHASE 0 — Scope
+
+Settle these five before writing HTML. Ask only what you cannot infer; state assumptions and continue.
+
+| | Decision | Default if unstated |
+|---|---|---|
+| 1 | **Screens** — the flow, in order | The commercial spine: entry → list → detail → checkout → confirmation |
+| 2 | **Viewports** | Desktop `1440` first; mobile web `390`–`430` as separate `m-*.html` files |
+| 3 | **Languages** | Source language + English (`-en.html` siblings) |
+| 4 | **Sources** — design system, brand reference, live product | Ask; without at least one the output is generic and worthless |
+| 5 | **Variants** — how many concepts for the contested screen | One. Add B/C only when a real disagreement exists |
+
+Mobile is a **separate file set with its own stylesheet and engine** (`m-*.html`, `*-m.css`, `proto-m.js`), not a media query. Rationale: the flows genuinely differ (sheets vs popovers, bars that rise from the bottom), and responsive CSS on a 4000px-tall prototype page is a tax paid on every edit for a viewport nobody is reviewing at that moment. The token block is shared verbatim; the components are not.
+
+---
+
+## PHASE 1 — Read the sources
+
+**A `.fig` export is readable without a Figma account.** It is a ZIP: `canvas.fig` + `images/` + `meta.json`.
+
+```bash
+npm i kiwi-schema pako puppeteer-core          # once, in the prototype dir
+unzip "Design System.fig" -d ds/
+node tools/decode.js ds/                        # → ds/nodes.jsonl + ds/tree.txt
+node tools/inspect.js ds/                       # → fonts, colour histogram, variables/tokens
+node tools/render.js ds/ 1:4509 1:20929         # → ds/render/*.html — read the design in a browser
+```
+
+Use `tree.txt` to find the frame ids worth rendering, then read the rendered HTML for exact spacing, type ramp and component anatomy. **Write down the frame ids you used** — you will come back to them, and the next session cannot guess them.
+
+Sources, in order of authority:
+
+1. **The approved design system** — layout, spacing, type, component anatomy. Borrow, do not redesign.
+2. **The approved brand work for this product** (often a *mobile* redesign that already passed) — colours, badges, accents. Brand decisions must trace to something already approved, never to taste.
+3. **The live product** — the fact base (Phase 2) and the commercial machinery that must survive the redesign.
+
+If the user gives a design-system Figma link rather than a file, ask for the `.fig` export (File → Save local copy). It is one click, and it removes every API/plugin dependency from the pipeline.
+
+---
+
+## PHASE 2 — The fact base
+
+Walk the live product once, with a real query, and capture what the design must respect. This is the phase that separates a prototype from a mood board.
+
+```bash
+node tools/dump-dom.js "https://product.example/search?..." research/dump-search.json 1440
+```
+
+Capture, in `research/`:
+
+- **Counts and facets** — how many results a real query returns, what filters exist and their real values. A mock that says 319 units where production returns 81 will be corrected in the first meeting, and everything else you said loses credit with it.
+- **Prices and what they exclude** — taxes paid later, deposits, fees, per-unit extras. Every price block in the prototype then carries the same separation.
+- **Commercial machinery** — offer programmes, loyalty credits, instalments, vouchers, cancellation terms, countdowns. A redesign that silently drops one of these is a revenue cut disguised as a cleanup.
+- **Legal identity** — company, licence and registry numbers, consumer-protection contacts. These appear on every screen; they are not decoration.
+- **Rules, including negative ones** — "pets not allowed" is data, not an omission.
+- **Off-product dependencies** — what only a phone call or an agent can do today. Name each one; they become explicit states in the prototype rather than dead ends.
+
+Then write, in the review hub and in the repo README, a short section titled **"Decisions that are business rules, not taste"** — one line per fact with its source. It exists to stop a designer or a developer from "cleaning up" something that came from the live product or the law.
+
+If the user wants the gap between live and proposed analysed properly rather than merely respected, that is `/conversion-review` or `/legal-review` on the live URL — hand it over rather than growing this phase.
+
+---
+
+## PHASE 3 — Tokens
+
+One stylesheet, one `:root` block at the top, everything else expressed in it.
+
+```css
+:root{
+  /* borrowed from the design system — do not tune */
+  --gray-200:#F7F5F3; --gray-300:#EFEDED; --gray-600:#57585A; --gray-900:#1E1E1E;
+  --r-m:12px; --r-l:16px; --shadow-card:0 2px 10px rgba(30,30,30,.06);
+  --font-display:'Outfit',sans-serif; --font-body:'DM Sans',sans-serif;
+  /* the brand skin — every value traceable to approved work */
+  --brand:#004B97;      /* brand, links, prices, rating badge */
+  --cta:#EB802D;        /* CTA, stars */
+}
+```
+
+- The mobile stylesheet **repeats this exact block** and then defines only mobile components. The desktop file stays the source of truth; a token that differs between them is a bug.
+- Keep the design system's density unless the user says otherwise — and when they say the padding is too big, compress the **whole rhythm** by a constant (≈30%) rather than tuning boxes one at a time, then hold that density for every new screen.
+- Ship `specs.html`: component-by-component measurements in px. It is what a developer opens instead of guessing from a screenshot.
+
+---
+
+## PHASE 4 — Screens
+
+```
+home.html  listing.html  detail.html  checkout.html  thankyou.html      # flow, source language
+home-en.html  …                                                        # -en sibling per screen
+m-home.html  m-listing.html  …  (+ -en)                                # mobile web
+home-b.html  home-c.html                                               # concept variants
+index.html                                                             # the review hub
+tokens.css  proto.css      tokens-m.css  proto-m.css                   # design system + prototype-only CSS
+proto.js    proto-m.js                                                 # the engines
+assets/  research/  tools/  preview-*.png  prototype.json
+```
+
+- **Static HTML, no build step, no framework.** It must open from `file://` and from GitHub Pages identically. Every reviewer already has the runtime.
+- **Keep prototype-only CSS out of the design-system file.** `tokens.css` is handoff material; `proto.css` (panel, hint bar, export mode, demo affordances) is scaffolding. A developer must be able to take the first and bin the second.
+- **English siblings are full files, not a runtime switch.** Translating at runtime means every screen has an untested state; siblings are dumped to Figma directly and can be proofread by a native speaker. The engine reads `document.documentElement.lang` and follows `-en` links accordingly.
+- **Variants are files, behaviour is data.** `home-c.html` sets `<body data-variant="c">`; the shared engine gates the per-variant bits on that. Never copy the engine.
+- **Archive, never delete, a superseded variant.** The decision trail is half the argument in the next workshop.
+
+---
+
+## PHASE 5 — The interaction engine
+
+`proto.js` is progressive enhancement over static screens: no templating, no rendering framework, no dependencies. It must survive being read by a developer who will reimplement it properly.
+
+**State** — one object, persisted to `localStorage`, overridable from the URL:
+
+```js
+const DEF = { q:'…', from:'2026-06-05', to:'2026-06-12', adults:2, kids:2, item:null, … };
+let S = Object.assign({}, DEF);
+try { S = Object.assign(S, JSON.parse(localStorage.getItem('proto')||'{}')); } catch(e){}
+const q = new URLSearchParams(location.search);
+['q','from','to'].forEach(k => { if (q.get(k)) S[k] = q.get(k); });
+```
+
+Deep-link params win over storage; storage wins over defaults. Cross-screen links carry the state in the query string, so a link pasted into chat opens the same screen the sender saw.
+
+**The data model must be deterministic.** Derive prices, availability and totals from a pure function of the state (seasonality, day-of-week, party size) seeded with real production numbers. Same inputs → same output on every screen, in both languages, on desktop and mobile. Random or hardcoded-per-screen numbers get caught immediately and destroy trust in everything else on the page.
+
+**Interactions worth building**, in the order they pay off: search/query editor with a real calendar and per-day prices → filters + sort + active-filter chips + a real empty state → gallery lightbox → the selection stepper and the action bar that rises after the first pick → promo code → payment split and consent gating → the confirmation state. Toast anything unbuilt as `In prototype: {label}` rather than leaving a dead link.
+
+**Engine conventions that prevent the recurring bugs:**
+
+- **Pin "today"** to a fixed date (`new Date(2026, 4, 20)`) so the demo case stays valid forever. Never `toISOString()` on a local date — it shifts a day across a timezone and every calendar assertion drifts.
+- **Never delete a DOM node the shared engine wires to.** If a screen drops the top search bar, keep it as `display:none` — the engine still needs an anchor to attach the calendar/guests popovers to. Deleting it throws on load and takes the whole page down.
+- **Make popovers re-parentable**: `placePop(pop, anchor, opts, host)` with an explicit host, and hoist the openers to module scope so a second surface (an inline editor further down the page) can reuse the same editor instead of getting a second implementation.
+- **Selection state is not query state.** Writing the number of picked items into the search-party field is the single most repeated bug in this kind of engine.
+- **Namespace per-screen init functions.** One `initListing`, one `initDetail`; do not reuse a variable name that already means something in another init.
+
+---
+
+## PHASE 6 — The prototype settings panel
+
+Drop in `templates/proto-tools.js` + `templates/proto-tools.css` and configure. This is the debug menu — the one place demo controls are allowed to exist.
+
+```js
+protoTools.init({
+  title: 'Prototype · settings',
+  carry: ['q','from','to','adults'],                              // carried across panel links
+  view:  { current:'desktop', desktop: location.pathname.split('/').pop(), mobile:'m-home.html' },
+  switches: [
+    { key:'auth',    label:'Account',        persist:true, default:'out',
+      options:[['out','Guest'],['in','Member']] },
+    { key:'density', label:'Card view',      default:'a', short:true,
+      when: () => document.body.dataset.page === 'listing',
+      options:[['a','Detailed'],['b','Compact'],['c','Summary']] },
+    { key:'inv',     label:'Demo inventory', default:'many',
+      options:[['many','Many'],['some','Some'],['few','Few']],
+      onChange: v => applyInventory(v) },
+  ],
+});
+```
+
+The standard rows, and why each earns its place:
+
+| Row | What it switches | Why it must be a switch |
+|---|---|---|
+| **Language** | source ↔ English | The reviewer and the stakeholder are rarely the same reader. Discovered automatically from `.langswitch a` if present |
+| **View** | desktop ↔ mobile | On a full-size browser there is **no other way** to reach the phone screens — and no way back. This row is the only navigation between the two file sets |
+| **Account** | guest ↔ member | Loyalty bands, saved data and member pricing are half the commercial argument, and both states must be seen |
+| **Card view** | density A/B/C | Density is the most-argued listing decision; make it a click, not a rebuild |
+| **Demo inventory** | many / some / few / none | The empty state and the scarcity state are where a funnel actually fails. Reviewers never see them by accident |
+
+Mechanics the template already enforces:
+
+- A switch sets `body[data-<key>="<value>"]`; **CSS does the work**. Only switches with real logic (inventory) take an `onChange`.
+- Every switch reads from the URL first (`?auth=in&density=b&inv=few`), then `localStorage`, then its default.
+- **`?nopanel=1` is export mode**: the panel is never built, `body[data-export="1"]` is set, and fixed bars join the normal flow. Extend the export-mode CSS block with every `position:fixed` element you add — otherwise it is captured at the bottom edge of the capture window and lands in the middle of the exported frame.
+- The panel is styled *unlike* the product on purpose. Scaffolding must look like scaffolding.
+- Add a small "this is a prototype" hint bar if you like, but hide it under `navigator.webdriver` so it never leaks into exports or screenshots.
+
+---
+
+## PHASE 7 — The review hub
+
+`index.html`, from `templates/index.html`. The only URL you send anyone, and the thing that makes the work legible to someone who was not in the workshop.
+
+It must carry, in this order: what this is and what it is built on → **which variant is the proposal** and where the others went → that this is a clickable prototype, naming three or four real interactions to try → what the floating panel does and that its controls are demo scaffolding → a card per screen with a **real screenshot** and per-language buttons → the mobile set → the archive → the brand-mapping table → "decisions that are business rules, not taste" → the handoff block.
+
+Regenerate `preview-*.png` whenever a screen changes; a stale screenshot on the hub is worse than none, because it is what people scan.
+
+---
+
+## PHASE 8 — Export to Figma
+
+```bash
+cp tools/prototype.example.json prototype.json          # edit rows/frames
+unzip -o -j any-figma-export.fig canvas.fig -d tools/.schema/     # one-time schema donor
+node tools/dump-frames.js prototype.json                # every frame → tools/dumps/
+node tools/generate-fig.js prototype.json out.fig       # one importable file
+```
+
+- **States are frames.** A frame entry is a page plus the query params pinning its state (`listing.html?density=b`, `listing.html?auth=in`, `m-detail.html?item=2`). This is rule 6 cashing out: a state that needs a click cannot be exported.
+- **Rows are the story**: main flow (source language), main flow (EN), states, archive, mobile flow, mobile states. Frame names are what the designer sees — name them for a human, not for a file.
+- **The data chunk must be zstd.** With deflate, Figma accepts the file and hangs forever at "0 of 1 files" with no error. The schema chunk stays deflate-raw, copied byte-for-byte from a real export.
+- **Import:** drag the `.fig` onto the Figma home screen. If the first open sticks on the loading bar, reload once.
+- Ship **one** current `.fig` and say plainly which earlier files it supersedes. Three stale drafts in someone's Drafts folder is how the wrong version gets built.
+
+Full pipeline reference, including reading `.fig` files: `tools/README.md`.
+
+---
+
+## PHASE 9 — Publish
+
+A public repo plus GitHub Pages, so the hub is a URL anyone can open — no build, no login, no zip attachments.
+
+```bash
+git init && git add -A && git commit -m "prototype: initial screens"
+gh repo create <name> --public --source=. --push
+# Settings → Pages → main / root.  First build ~1 min.
+```
+
+- **Never commit the source `.fig` exports** — design-system files run to hundreds of MB and GitHub rejects >100 MB without LFS. They exist in Figma already; say so in the README.
+- Commit `tools/` and `research/`. A pipeline that lives only in a scratchpad dies with the session, and the next round starts from zero.
+- Ask before the first push: it is a public artifact of unreleased work. Once the user has approved the repo, later pushes to it need no fresh approval.
+
+---
+
+## PHASE 10 — Verify
+
+Never report a screen as working because the HTML looks right.
+
+- **Full-page screenshots:** measure `document.body.scrollHeight` first, then render with an explicit `--window-size=1440,<height>` — old `--headless` captures only the window rect, not the full page.
+- **Behaviour:** the reliable pattern is a headless probe — copy the page to a temp file, inject a script that performs the interaction and writes a green/red JSON banner into the DOM, render with `--virtual-time-budget`, and read the banner.
+- **Cache trap:** in-app preview panes cache `proto.js` and `proto.css`. A `?v=` on the *page* busts the page, not the script. To test fresh JS, copy the page to a temp that loads `proto.js?v=<timestamp>`.
+- **`navigator.webdriver` differs between headless modes.** Old `--headless` reports `false`, so anything you gated on it (hint bars, autoplay suppression) behaves as if a human were driving. Check the actual render, not the intent.
+- Walk the whole flow once per round in a real browser, in both languages, at both viewports, before saying it is done.
+
+---
+
+## WORKSHOP MODE (re-running on an existing prototype)
+
+Most of the value arrives in rounds 3 through 9, live with stakeholders. Rules that keep a fast round from breaking a slow one:
+
+- **Never touch an approved variant.** Build C *from* A by copying the file; leave A byte-identical. Approval is a state you can destroy silently.
+- **Gate new shared-engine behaviour behind a body flag** so the variant that did not ask for it stays unchanged.
+- **One round = one deploy = one regenerated `.fig`**, and say in the hub what changed. A stakeholder comparing against yesterday's screenshot needs to know which one they are holding.
+- **Record the round in the repo README** (what changed, why, what was rejected). The rationale is worth more than the diff — and next session's context window will not contain this conversation.
+
+---
+
+## GOTCHAS
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Figma import hangs at "0 of 1 files" | Data chunk deflate-compressed | zstd for chunk 1; chunk 0 stays deflate-raw, verbatim |
+| Fixed bar lands mid-frame in the export | Panel/export mode not applied | Dump with `?nopanel=1`; add the element to the export-mode CSS |
+| Dates shift by one day | `toISOString()` on a local date | Format from local parts (`y-m-d` built by hand) |
+| Demo case falls out of range over time | "Today" is the real today | Pin `TODAY` to a fixed date |
+| Page throws on load after a redesign | A node the shared engine wires to was deleted | `display:none` it instead |
+| Screenshot shows only the top | Old headless captures the window rect | Measure `scrollHeight`, pass `--window-size` |
+| JS change has no effect in a preview pane | `proto.js` cached | Temp copy loading `proto.js?v=<ts>` |
+| Text re-wraps in Figma | Auto-resize left to Figma | Single-line text exported `WIDTH_AND_HEIGHT` (the generator does this) |
+| Push rejected, file too large | Source `.fig` committed | Keep source exports out of git |
+
+---
+
+## HANDOFF SUMMARY
+
+Close every run with this, in chat:
+
+```markdown
+## {Product} — {what} prototype
+
+**Toolkit version:** {version}
+**Live:** {pages URL}   **Figma:** {.fig path} — {N} frames   **Repo:** {url}
+
+### Screens
+{flow}, {languages}, {viewports} — {N} HTML files, {M} variants ({which is the proposal, why})
+
+### Built on
+{design system source} + {brand reference} — brand mapping in the hub
+
+### Facts respected (business rules, not taste)
+- {rule} — {source}
+
+### Demo panel
+{rows} · URL params: {list} · `?nopanel=1` = export mode
+
+### Open
+- {what is not built, and what it would take}
+
+### Next
+{review skill or next workshop round}
+```
+
+---
+
+## NEXT STEP
+
+- **To audit what you built** — `/ux-review`, `/conversion-review` or `/legal-review` against the published URL, in a **new session** (they need a clean read of the artifact, not the memory of building it).
+- **To turn feedback into work** — `/impl-guide` on the review report, once one exists.
+- **To iterate live with stakeholders** — re-run this skill in workshop mode, same session.
+- **To preserve the round** — `/session-wrap-up`: the frame ids, the rejected variants and the reasons are exactly what the next session cannot reconstruct.

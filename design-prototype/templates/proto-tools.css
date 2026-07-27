@@ -1,0 +1,59 @@
+/* ============================================================
+   Prototype · settings — panel styling
+   Deliberately NOT built from the product's design tokens: this is
+   scaffolding, and a reviewer must never mistake it for a component.
+   Bottom left on desktop, bottom right on mobile (thumb reach), so it
+   never sits under a fixed action bar.
+   ============================================================ */
+.proto-tools {
+  position: fixed; left: 18px; bottom: 18px; z-index: 9000; width: 194px;
+  background: #fff; border: 1px solid #D8D8D8; border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(20, 20, 20, .16); padding: 11px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.proto-tools .pt-h {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px;
+  color: #6B6B6B; margin-bottom: 9px; padding-right: 16px;
+}
+.proto-tools .pt-row { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.proto-tools .pt-row + .pt-row { margin-top: 9px; }
+.proto-tools .pt-lbl { font-size: 12px; font-weight: 600; color: #3C3C3C; }
+.proto-tools .pt-seg {
+  display: inline-flex; border: 1px solid #D8D8D8; border-radius: 8px; overflow: hidden; max-width: 100%;
+}
+.proto-tools .pt-b {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 26px; height: 26px; padding: 0 8px; font-size: 12px; font-weight: 700;
+  color: #3C3C3C; cursor: pointer; text-decoration: none; white-space: nowrap;
+}
+.proto-tools .pt-b + .pt-b { border-left: 1px solid #D8D8D8; }
+.proto-tools .pt-b.on { background: #1F1F1F; color: #fff; }
+.proto-tools .pt-min {
+  position: absolute; top: 7px; right: 9px; width: 18px; height: 18px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; font-weight: 700; line-height: 1; color: #8A8A8A; cursor: pointer; user-select: none;
+}
+/* collapsed: a small tab that says what it is, so it is still discoverable */
+.proto-tools.mini { width: auto; padding: 7px 10px; }
+.proto-tools.mini .pt-row { display: none; }
+.proto-tools.mini .pt-h { margin: 0; padding-right: 14px; }
+.proto-tools.mini .pt-min { transform: rotate(45deg); }
+
+/* raised above a fixed bottom bar (pass raised: true) */
+.proto-tools.up { bottom: 88px; }
+
+@media (max-width: 700px) {
+  .proto-tools { left: auto; right: 12px; bottom: 12px; width: 176px; }
+}
+
+/* ============================================================
+   Export mode — set by ?nopanel=1 on <body>.
+   Fixed bars must join the normal flow, otherwise the DOM dump
+   captures them at the bottom edge of the 1200px capture window,
+   which lands in the middle of a several-thousand-pixel frame.
+   Extend this block with every position:fixed element you add.
+   ============================================================ */
+body[data-export="1"] .fixed-bar,
+body[data-export="1"] .booking-bar,
+body[data-export="1"] .action-bar { position: static !important; transform: none !important; }
+body[data-export="1"] .proto-hint { display: none !important; }

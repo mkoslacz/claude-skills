@@ -158,6 +158,7 @@ class LedgerHarness:
         title: str | None = None,
         history_incomplete: bool = False,
         legacy_root: str | None = None,
+        kind: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "case_id": case_id,
@@ -165,6 +166,8 @@ class LedgerHarness:
             "title": title or case_id,
             "history_incomplete": history_incomplete,
         }
+        if kind is not None:
+            payload["kind"] = kind
         if legacy_root is not None:
             payload["legacy_root"] = legacy_root
         return self.append(f"evt-case-{case_id}", "case_opened", payload)
@@ -299,7 +302,15 @@ class LedgerHarness:
         *,
         hypothesis: str = "hypothesis-one",
         root_cause: str = "root-cause-one",
+        approach: str | None = None,
     ) -> dict[str, Any]:
+        # A capability attempt names its approach; only a defect attempt has a
+        # root cause to name.
+        strategy = (
+            {"approach_digest": digest(approach)}
+            if approach is not None
+            else {"root_cause_digest": digest(root_cause)}
+        )
         return self.append(
             f"evt-attempt-{attempt_id}",
             "attempt_started",
@@ -309,7 +320,7 @@ class LedgerHarness:
                 "case_ids": case_ids,
                 "hypothesis_id": hypothesis,
                 "hypothesis_digest": digest(hypothesis),
-                "root_cause_digest": digest(root_cause),
+                **strategy,
                 "base_ref_set": refs,
                 "head_ref_set": refs,
                 "expected_head_set": refs,

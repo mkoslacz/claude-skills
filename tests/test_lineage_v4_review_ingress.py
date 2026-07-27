@@ -289,8 +289,10 @@ class ReviewIngressTests(unittest.TestCase):
 
         original = ingress_module.root_review_preflight
 
-        def racing_preflight(preflight_root: Any, request: dict[str, Any]) -> dict[str, Any]:
-            outcome = original(preflight_root, request)
+        def racing_preflight(
+            preflight_root: Any, request: dict[str, Any], **options: Any
+        ) -> dict[str, Any]:
+            outcome = original(preflight_root, request, **options)
             self.competing_case_event(
                 root,
                 event_id="evt-race-root",
@@ -330,8 +332,10 @@ class ReviewIngressTests(unittest.TestCase):
         manifest = self.manifest(root)
         original = ingress_module.root_review_preflight
 
-        def racing_preflight(preflight_root: Any, request: dict[str, Any]) -> dict[str, Any]:
-            outcome = original(preflight_root, request)
+        def racing_preflight(
+            preflight_root: Any, request: dict[str, Any], **options: Any
+        ) -> dict[str, Any]:
+            outcome = original(preflight_root, request, **options)
             init_ledger(
                 root,
                 project_id=self.project_id,
