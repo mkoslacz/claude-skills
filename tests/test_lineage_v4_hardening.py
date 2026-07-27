@@ -364,6 +364,10 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "review_merged",
                 "integration_recorded",
                 "verification_recorded",
+                # Opening a case makes a finding in an outside document
+                # authoritative inside the graph, and projection cannot check
+                # that the artifact it names still carries that digest.
+                "findings_observed",
             },
             set(PROVENANCE_EVENT_WRITERS),
         )

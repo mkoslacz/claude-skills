@@ -29,6 +29,7 @@ from .model import (
     init_ledger,
     load_graph,
     normalize_heads,
+    ref_set_matches_current,
     ref_sets_equal,
     require_id,
     require_string,
@@ -256,6 +257,134 @@ def root_review_preflight(root: Path | str, request: dict[str, Any]) -> dict[str
         "review_run_id": run_id,
         "artifact_id": artifact_id,
         "source_ref_set": ref_set,
+    }
+
+
+def ingest_findings(
+    root: Path | str,
+    *,
+    project_id: str,
+    project_key: str,
+    artifact_id: str,
+    artifact_digest: str,
+    run_id: str,
+    findings: Iterable[dict[str, Any]],
+    expected_graph_heads: Iterable[str] | str | None,
+) -> dict[str, Any]:
+    """Open cases from the findings table of an artifact already on the graph.
+
+    The artifact carries its own ref set and digest, so this call takes neither
+    a snapshot nor a file path: the bytes were bound when it was registered and
+    re-deriving that here would only invite a second, disagreeing answer. What
+    it does take is the digest the caller believes it is admitting, checked
+    against the recorded one, so a request written against a superseded
+    revision fails instead of silently opening cases from the wrong document.
+
+    Atomic for the same reason `ingest-review` is: a crash halfway through
+    would leave some findings with cases and the rest without, and nothing
+    afterwards could tell that apart from a report that only had three.
+    """
+
+    try:
+        normalized_heads = list(normalize_heads(expected_graph_heads))
+        normalized_findings = list(findings)
+    except (TypeError, GraphError) as exc:
+        return {
+            "status": "invalid",
+            "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"],
+            "warnings": [],
+            "appended": False,
+        }
+    if not normalized_heads:
+        return {"status": "unavailable", "reasons": ["MISSING_REF:expected_graph_heads"], "warnings": [], "appended": False}
+    if normalized_heads == [GENESIS]:
+        # A finding needs an artifact to belong to, and an empty graph has none.
+        # The route in that state is the partial-bootstrap ingest, which creates
+        # the artifact and its cases together.
+        return {"status": "invalid", "reasons": ["FINDINGS_INGRESS_REQUIRES_EXISTING_ARTIFACT"], "warnings": [], "appended": False}
+    try:
+        graph = load_graph(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    # The caller states the identity it believes it is writing under; the graph
+    # owns the envelope, which may carry an initiative the caller never saw.
+    # Checking the stated fields and then emitting the recorded envelope keeps a
+    # wrong caller out without letting this ingress reinvent project identity.
+    if not graph.project:
+        return {"status": "unavailable", "reasons": ["MISSING_REF:project"], "warnings": [], "appended": False}
+    if graph.project.get("project_id") != project_id or graph.project.get("project_key") != project_key:
+        return {"status": "invalid", "reasons": ["PROJECT_IDENTITY_MISMATCH"], "warnings": [], "appended": False}
+    artifact = graph.artifacts.get(artifact_id)
+    if artifact is None:
+        return {"status": "unavailable", "reasons": [f"MISSING_REF:artifact:{artifact_id}"], "warnings": [], "appended": False}
+    if artifact["content_digest"] != artifact_digest:
+        return {"status": "stale", "reasons": ["FINDINGS_OBSERVED_ARTIFACT_DIGEST_MISMATCH"], "warnings": [], "appended": False}
+    ref_set = artifact["ref_set"]
+    if not ref_set_matches_current(ref_set, graph.current_refs):
+        return {"status": "stale", "reasons": ["STALE_CODE_HEAD:artifact.ref_set"], "warnings": [], "appended": False}
+    try:
+        operations, mapping = _prepare_case_operations(
+            graph,
+            artifact_id=artifact_id,
+            run_id=run_id,
+            ref_set=ref_set,
+            findings=normalized_findings,
+        )
+        # An observation is identified by (artifact, producer_key), so a finding
+        # already admitted from this artifact cannot be admitted again. Dropping
+        # those makes re-admission idempotent instead of a duplicate-ID crash,
+        # which matters because the common real case is a report gaining rows:
+        # two of five already have cases and three do not.
+        retained = [
+            operation
+            for operation in operations
+            if operation["observation"]["observation_id"] not in graph.observations
+        ]
+        if not retained:
+            return {
+                "status": "complete",
+                "reasons": [],
+                "warnings": ["FINDINGS_ALREADY_ADMITTED"],
+                "appended": False,
+                "case_mapping": mapping,
+                "graph_heads": list(normalized_heads),
+            }
+        operations = retained
+        event = {
+            "event_id": _stable_id(
+                "evt_",
+                run_id + "\x00" + artifact_id + "\x00findings\x00"
+                + "\x00".join(operation["producer_key"] for operation in operations),
+            ),
+            "event_type": "findings_observed",
+            "project": dict(graph.project),
+            "scope": _scope(ref_set),
+            "payload": {
+                "artifact_id": artifact_id,
+                "artifact_digest": artifact_digest,
+                "run_id": run_id,
+                "ref_set": ref_set,
+                "case_operations": operations,
+            },
+        }
+        appended = append_event(root, event, tuple(normalized_heads))
+        postflight = lint(root)
+        if postflight["status"] != "complete":
+            raise LedgerError("FINDINGS_INGRESS_POSTFLIGHT_FAILED")
+    except StaleGraphHead as exc:
+        return {"status": "stale", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": postflight.get("warnings", []),
+        "appended": True,
+        "event_id": appended["event_id"],
+        "case_mapping": mapping,
+        "graph_heads": [appended["event_id"]],
     }
 
 

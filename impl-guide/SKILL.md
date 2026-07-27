@@ -129,6 +129,16 @@ any `/start-impl` on it is a graphless root run too.
    only when its stable fingerprint and prior observations support it; otherwise
    open a new case or record `split`, `merged_into`, or `duplicate_of`. Do not
    infer identity from wording similarity alone.
+6. **Open the missing cases through the source artifact, never from your own
+   cards.** Where the source report's findings table names findings the graph
+   holds no case for, admit them with `ingest-findings` — one atomic
+   `findings_observed` event against that already-registered artifact, using
+   the producer scheme its type owns in `### Partial-bootstrap ingress`. Run it
+   **before** the planning preflight, so the plan names cases that exist rather
+   than cases it is about to invent. It is idempotent: a report already admitted
+   returns `FINDINGS_ALREADY_ADMITTED` and appends nothing. A `guide` is refused
+   as a source by name — a card states intent nobody observed against code, and
+   minting a case from one would reconstruct lineage from a plan.
 
 ### Step 2: Understand the project context
 

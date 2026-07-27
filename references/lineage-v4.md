@@ -650,6 +650,25 @@ recommends, and "partial" alone does not tell them what was missing.
   already run the shared linter and resolver — no skill implements its own
   check.
 
+**The same authority applies away from `GENESIS`.** Case-opening belongs to the
+artifact that observed the code, not to the moment the graph started, so a
+report registered on an existing graph admits its findings through
+`ingest-findings` — one atomic `findings_observed` event naming an artifact the
+graph already holds, with the identical producer scheme and the same dedup,
+`match` verdict and related-case rules. `CASE_OPENING_ARTIFACT_TYPES` in
+`lineage/model.py` is the closed set: `review`, `verification_report`,
+`implementation_report`. A `guide` is refused by name
+(`ARTIFACT_TYPE_CANNOT_OPEN_CASES:guide`) — the boundary this never erases is
+that a plan states intent nobody observed against code. `merged_review` is
+refused too: it is presentation over observations whose cases already exist.
+
+Only the **marker** stays `GENESIS`-only, because it describes how a graph
+started. Admission is idempotent: an observation is identified by
+`(artifact_id, producer_key)`, so re-admitting a report appends nothing and
+returns `FINDINGS_ALREADY_ADMITTED`, while a report that gained rows admits
+exactly the new ones. The caller states the `artifact_digest` it believes it is
+admitting; a superseded value is `stale` and opens nothing.
+
 **Boundary — what a partial bootstrap never does.** It opens cases and closes
 none. It is not `verification_recorded`; that event needs an attempt, has its
 own dedicated writer, and remains the only route to `verified_resolved`. Every
@@ -895,7 +914,7 @@ authorization to continue.
 | Flow | Exact preflight input | Allowed append | Forbidden transition |
 |---|---|---|---|
 | `merge-reviews` | explicit >=2 review artifact receipts (ID/digest/run/ref), complete source-observation coverage, project identity, exact current refs and graph head | one `review_merged` run/artifact/projection receipt | Selecting `latest`, a filename, or mutating case/observation/attempt state. |
-| `impl-guide` | source artifact ID + digest + producing run ID/ref, active case IDs, project identity, expected graph head; a `merged_review` also supplies every raw source receipt | planning run + new guide artifact only | Creating an attempt or resolving a case. |
+| `impl-guide` | source artifact ID + digest + producing run ID/ref, active case IDs, project identity, expected graph head; a `merged_review` also supplies every raw source receipt | planning run + new guide artifact; plus, where its source artifact's findings table names findings the graph has no case for, that artifact's `ingest-findings` admission **before** the plan | Creating an attempt, resolving a case, or opening a case from its own cards rather than from the source artifact's findings. |
 | `start-impl` | guide ID + digest + producing run ID, selected case subset, new/resumed attempt ID, expected code and graph heads | attempt, explicit work progress, integration proof/receipt, reconciliation events | `verified_resolved`, deployment, or live verification. |
 | `impl-verify` | exact guide ID/digest/run, attempt IDs, selected covered cases, `verification_run_id`, `verify_artifact_id`, verified ref set, expected graph head | verify run/artifact, one matching observation per covered case, `verification_recorded` | Inferring merge/deploy/live state from tests. |
 | `impl-verify` detached legacy assessment | explicit local guide bytes + current snapshot + one verified archive/fresh-root binding; it is not a resolver flow | none | All graph events, case/attempt import, `verified_resolved`, planning or implementation authority. |

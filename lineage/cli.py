@@ -26,7 +26,7 @@ from .model import (
 from .projection import project_cases
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
-from .ingress import ingest_merged_review, ingest_review
+from .ingress import ingest_findings, ingest_merged_review, ingest_review
 from .legacy_bootstrap import (
     bootstrap_legacy_ledger,
     legacy_detached_verify_preflight,
@@ -127,6 +127,17 @@ def parser() -> argparse.ArgumentParser:
     ingress.add_argument("--snapshot", required=True, help="canonical snapshot manifest JSON")
     ingress.add_argument("--request", required=True, help="review ingress JSON: IDs, document_ref and findings")
     ingress.add_argument("--artifact-file", required=True, help="finalized review bytes; path is not persisted")
+
+    findings_ingress = subparsers.add_parser(
+        "ingest-findings",
+        help="atomically open cases from the findings table of an already-registered artifact",
+    )
+    findings_ingress.add_argument("--root", required=True)
+    findings_ingress.add_argument(
+        "--request",
+        required=True,
+        help="findings ingress JSON: project identity, artifact ID/digest, run ID, findings and exact graph frontier",
+    )
 
     merged_ingress = subparsers.add_parser(
         "ingest-merged-review",
@@ -307,6 +318,22 @@ def main(argv: list[str] | None = None) -> int:
                 expected_graph_heads=request.get("expected_graph_heads"),
                 source_available=request.get("source_available", True),
                 bootstrap=request.get("bootstrap"),
+            )
+            emit(result)
+            return EXIT_BY_STATUS[result["status"]]
+        if args.command == "ingest-findings":
+            request = load_json(args.request)
+            if not isinstance(request, dict):
+                raise ValueError("INVALID_FINDINGS_INGRESS_REQUEST")
+            result = ingest_findings(
+                args.root,
+                project_id=request.get("project_id"),
+                project_key=request.get("project_key"),
+                artifact_id=request.get("artifact_id"),
+                artifact_digest=request.get("artifact_digest"),
+                run_id=request.get("run_id"),
+                findings=request.get("findings", []),
+                expected_graph_heads=request.get("expected_graph_heads"),
             )
             emit(result)
             return EXIT_BY_STATUS[result["status"]]

@@ -21,6 +21,7 @@ from .projection import project_cases
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
 from .ingress import (
+    ingest_findings,
     ingest_merged_review,
     ingest_review,
     merge_review_preflight,
@@ -59,6 +60,7 @@ __all__ = [
     "create_snapshot",
     "verify_snapshot",
     "ingest_review",
+    "ingest_findings",
     "ingest_merged_review",
     "merge_review_preflight",
     "review_case_fingerprint",

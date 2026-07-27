@@ -73,6 +73,16 @@ ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
 # three can support the inference `heads_carried_into` makes.
 CARRY_FORWARD_OPERATIONS = frozenset({"merge", "cherry_pick", "rebase", "manual_hotfix"})
 
+# Artifact types whose findings table may open a case through `findings_observed`.
+# Each one is a document that observed real code — a review read it, a
+# verification ran it, an implementation built it. A `guide` is absent and stays
+# absent: it states intent nobody observed, so minting a case from it would
+# reconstruct lineage from a plan. `merged_review` is absent too — it is
+# presentation over observations that already have cases.
+CASE_OPENING_ARTIFACT_TYPES = frozenset(
+    {"review", "verification_report", "implementation_report"}
+)
+
 
 def heads_carried_into(
     head_moves: list[dict[str, Any]], verified_ref_set: list[dict[str, Any]]
@@ -491,6 +501,8 @@ class Graph:
             self._apply_artifact(payload)
         elif event_type == "review_ingested":
             self._apply_review_ingested(payload)
+        elif event_type == "findings_observed":
+            self._apply_findings_observed(payload)
         elif event_type == "review_merged":
             self._apply_review_merged(payload)
         elif event_type == "case_opened":
@@ -762,7 +774,20 @@ class Graph:
         self._apply_artifact(artifact_payload)
         artifact_id = require_id(artifact_payload.get("artifact_id"), "review_ingress.artifact_id")
         run_id = require_id(run_payload.get("run_id"), "review_ingress.run_id")
-        raw_operations = payload.get("case_operations", [])
+        self._apply_case_operations(payload.get("case_operations", []), artifact_id=artifact_id, run_id=run_id)
+
+    def _apply_case_operations(
+        self, raw_operations: Any, *, artifact_id: str, run_id: str
+    ) -> None:
+        """Open, match and observe cases for one already-resolved artifact/run.
+
+        Shared by `review_ingested`, which registers its artifact in the same
+        event, and `findings_observed`, which points at an artifact already on
+        the graph.  The dedup, match verdict and related-case rules are the
+        reason it is shared: two copies would let the same finding open two
+        cases depending on which door it came through.
+        """
+
         if not isinstance(raw_operations, list):
             raise _error("INVALID_REVIEW_INGRESS_CASE_OPERATIONS")
         seen_keys: set[str] = set()
@@ -820,6 +845,43 @@ class Graph:
                 "related_case_ids": tuple(raw.get("related_case_ids", [])),
                 "observation_id": observation.get("observation_id"),
             }
+
+    def _apply_findings_observed(self, payload: dict[str, Any]) -> None:
+        """Open cases from the findings table of an already-registered artifact.
+
+        The authority to open a case belongs to the artifact that observed the
+        code, never to the skill holding it.  `review_ingested` bundles that
+        authority with the artifact's own registration because a review creates
+        both at once; here the artifact is already on the graph — a verification
+        report, an implementation report, a delta review — and only its findings
+        still need admitting.
+
+        Without this, a finding measured by running the tree had no route to
+        becoming a case unless it happened to arrive at `GENESIS`, and
+        `/impl-guide` was left with a source report it could read and could not
+        plan.  What stays forbidden is unchanged: a *guide's own cards* mint no
+        case, because nobody observed them against code.
+        """
+
+        artifact_id = require_id(payload.get("artifact_id"), "findings_observed.artifact_id")
+        artifact = self._artifact(artifact_id)
+        if artifact["artifact_type"] not in CASE_OPENING_ARTIFACT_TYPES:
+            raise _error(f"ARTIFACT_TYPE_CANNOT_OPEN_CASES:{artifact['artifact_type']}")
+        run_id = require_id(payload.get("run_id"), "findings_observed.run_id")
+        if artifact.get("run_id") != run_id:
+            raise _error("FINDINGS_OBSERVED_ARTIFACT_RUN_MISMATCH")
+        run = self._run(run_id)
+        if run["run_type"] not in {"review", "verification", "implementation"}:
+            raise _error("FINDINGS_OBSERVED_REQUIRES_OBSERVING_RUN")
+        digest = validate_digest(payload.get("artifact_digest"), "findings_observed.artifact_digest")
+        if artifact["content_digest"] != digest:
+            raise _error("FINDINGS_OBSERVED_ARTIFACT_DIGEST_MISMATCH")
+        ref_set = validate_ref_set(payload.get("ref_set"), "findings_observed.ref_set")
+        self._require_registered_ref_set(ref_set, "findings_observed.ref_set")
+        self._require_scope_for_ref_set(ref_set, "findings_observed.ref_set")
+        if not ref_sets_equal(artifact["ref_set"], ref_set):
+            raise _error("FINDINGS_OBSERVED_REF_MISMATCH")
+        self._apply_case_operations(payload.get("case_operations", []), artifact_id=artifact_id, run_id=run_id)
 
     def _apply_review_merged(self, payload: dict[str, Any]) -> None:
         """Materialize an immutable merge presentation without changing cases.
@@ -2273,6 +2335,7 @@ PROVENANCE_EVENT_WRITERS: dict[str, str] = {
     "repository_registered": "ingest-review",
     "artifact_registered": "register-artifact",
     "review_ingested": "ingest-review",
+    "findings_observed": "ingest-findings",
     "review_merged": "ingest-merged-review",
     "integration_recorded": "record-integration",
     "verification_recorded": "impl-verify-record",
