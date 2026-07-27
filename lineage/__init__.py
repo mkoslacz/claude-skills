@@ -2,17 +2,22 @@
 
 from .model import (
     GENESIS,
+    PROVENANCE_EVENT_WRITERS,
     Graph,
     GraphError,
     LedgerError,
     StaleGraphHead,
     append_event,
+    append_integration_event,
+    append_lifecycle_event,
     append_verification_event,
     load_graph,
     recover_initialization,
     register_finalized_artifact,
     verify_finalized_artifact,
+    write_atomic_json,
 )
+from .projection import project_cases
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
 from .ingress import (
@@ -34,16 +39,21 @@ from .legacy_bootstrap import (
 
 __all__ = [
     "GENESIS",
+    "PROVENANCE_EVENT_WRITERS",
     "Graph",
     "GraphError",
     "LedgerError",
     "StaleGraphHead",
     "append_event",
+    "append_integration_event",
+    "append_lifecycle_event",
     "append_verification_event",
     "load_graph",
+    "project_cases",
     "recover_initialization",
     "register_finalized_artifact",
     "verify_finalized_artifact",
+    "write_atomic_json",
     "resolve",
     "SnapshotError",
     "create_snapshot",

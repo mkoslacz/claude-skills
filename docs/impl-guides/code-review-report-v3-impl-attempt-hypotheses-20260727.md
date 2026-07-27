@@ -75,3 +75,58 @@ State the one artifact finalization order that actually executes -- preflight, f
 **Root cause**
 
 The order was never written down in one place, so each skill's local wording drifted independently: impl-guide/SKILL.md:162-166 registers the artifact before the run it resolves and cannot execute, start-impl/SKILL.md:521-525 hashes bytes before they are written, impl-verify/SKILL.md:186-189 orders correctly but never binds raw bytes. Three copies of a procedure with no single source is the root cause; the contradictions are its symptoms.
+
+## Round 2
+
+## Workstream E — case projection
+
+- **Attempt:** `attempt_v3_wse_20260727`
+- **Cards:** IMPL-11
+- **Cases:** `case_373ae0f84de280040b83386e`
+- **Hypothesis ID:** `hyp_ddd12a8bb86d36a7`
+- **`hypothesis_digest`:** `sha256:ddd12a8bb86d36a70bf65cc2f4c698e0bc8fd4562deb67cac055c9a45199e2cc`
+- **`root_cause_digest`:** `sha256:1ce45e8ba8be7b38d69ce4a2a286de1d10db7f45c7257dcdaed23cafb0f60202`
+
+**Hypothesis**
+
+Add a read-only projection module and one `project-cases` CLI subcommand that returns, per case, the current outcome, the attempt count, the attempt list with hypothesis ID, hypothesis digest, root-cause digest and evidence state, the earliest observation with its artifact/run/ref, and the most recent ingress match verdict; then wire the four blocked report columns to that command as their stated source. It appends nothing and takes no writer lock.
+
+**Root cause**
+
+The graph already records all three values -- attempts per case at lineage/model.py:1054, the earliest observation, and the ingress match verdict -- and nothing projects any of them back out. `lint` returns aggregate counts and `resolve` returns case_ids. Four documented report columns are therefore unfillable at once: impl-verify's Attempts column and its three-attempt scoping escalation, the first-observed column in the redo-code-review, ux-review and conversion-review delta reports, and the saved-report Match verdict, which ingest-review returns only after the artifact is hashed so it can never reach a file. IMPL-18 of the previous guide was dropped for exactly this reason. The missing thing is one read-only projection command, not four per-consumer workarounds.
+
+## Workstream F — contract tests
+
+- **Attempt:** `attempt_v3_wsf_20260727`
+- **Cards:** IMPL-12, IMPL-13
+- **Cases:** `case_0ffc4d4065ef030abdf3e65b`, `case_2646a34f54ab730a65e91c82`
+- **Hypothesis ID:** `hyp_c9c40795f74074c0`
+- **`hypothesis_digest`:** `sha256:c9c40795f74074c0146af8adc9a82a96f69ddac8f5689d15ce1b2ef4f0add9cc`
+- **`root_cause_digest`:** `sha256:91772031a4340f1bdd434ec3976e643bf2c3dfeaf62725f794d45a0febd54306`
+
+**Hypothesis**
+
+Pin by exact-string assertion the two contract surfaces that carry the most weight and have no coverage: the routing preflight's detected states and their actions, the out-of-pipeline movement section by name with its one-head/several-heads/any-other-stale distinction, each of the nine graph-touching skills asserted individually for both its routing invocation and its STALE_CODE_HEAD carve-out line, and no skill restating the procedure instead of pointing at it. Add an end-to-end test of the attemptless integration path: lagging current_refs, an attemptless manual_hotfix with its integration run and receipt, current_refs advancing, a previously stale re-review preflight returning complete, and no case outcome changed and no attempt created.
+
+**Root cause**
+
+Coverage was allocated by when the tests were written rather than by what carries weight. The ingress headings and the merge phrasing are pinned by exact-string assertions, while the routing preflight -- about 130 lines wired by name into nine skills and the headline change of 1.14.0 -- has none, and `grep -rln 'Routing preflight|Out-of-pipeline|STALE_CODE_HEAD' tests/` returns nothing. The attemptless integration branch at lineage/model.py:1153 and :1202 is the documented and only route back onto the graph after out-of-pipeline work, was exercised for real twice during this project, existed at v2, and is untested.
+
+## Round 3
+
+## Workstream G — deferred cross-file integration
+
+- **Attempt:** `attempt_v3_wsg_20260727`
+- **Cards:** deferred DoD items of IMPL-3, IMPL-4, IMPL-5, IMPL-6, IMPL-7, IMPL-9, IMPL-11
+- **Cases:** `case_2190d1fac61ab01e3754eb7e`, `case_373ae0f84de280040b83386e`, `case_8649476f85e85e6bd722eb35`, `case_cbc040022b42b4ea238c4a39`, `case_dd63e4b49cd1fd1df53548cf`, `case_fc74fd0276d61a22b0baf5e2`, `case_fcbca89741168f5c346e6e68`
+- **Hypothesis ID:** `hyp_419db5fd36bd8d08`
+- **`hypothesis_digest`:** `sha256:419db5fd36bd8d08dee92223ae793252fb3fdb873076faa4f2a73b5999ea3f06`
+- **`root_cause_digest`:** `sha256:0d37d53a4baf7d10371a3b33a6a6d79434114fa7d417e667d0efead574c8fad4`
+
+**Hypothesis**
+
+Apply the cross-file changes each Round 1 and Round 2 workstream was fenced out of by file ownership, in one sequential pass: bind the reference's locator, merge-source-bytes, explicit-frontier, snapshot-exclusion, writer-authority and movement paragraphs to the code that now exists; give the generic writer's new refusal, the record-integration route and the project-cases read path their instructions in the skills that must call them; and re-export the new public names. A DoD checkbox left unticked because its file belonged to another agent is not a smaller obligation than one left unticked because the code was hard.
+
+**Root cause**
+
+The round was parallelized by exclusive file ownership, which is what kept four and then two agents from colliding, but every card whose behaviour is described in a file another workstream owned could only report the required text instead of writing it. references/lineage-v4.md alone was named by four cards across both rounds. The result is a tree where the code is correct and the documents that define it still describe the code that was replaced -- including the movement procedure that this very run executed twice, which now instructs a command the writer refuses.

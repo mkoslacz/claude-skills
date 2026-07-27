@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.0] - 2026-07-27
+
+First implementation round executed against the lineage graph itself. All
+thirteen v3 cases carried zero attempts across two audits; each now carries
+exactly one, at `work_state: implemented` and `evidence_state: unverified`.
+**No case is closed** — `/impl-verify` has not run, and implemented is not fixed.
+
+### Added
+
+- **A dedicated writer per provenance-establishing event.** The generic `append` refused exactly one event type, `verification_recorded`, so everything else that makes something outside the log authoritative inside it — a repository identity, finalized bytes, a working tree's state — was hand-writable through the public CLI with no external proof. That was not theoretical: the v3 movement record was written that way. `append` now emits ordinary lifecycle records only and refuses seven types by name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`. The criterion is stated, not just encoded — an event is provenance-establishing when it imports an outside fact **and** there is a check on that fact the graph provably cannot run, because projection sees only events. New `record-integration` writer re-reads the integration receipt's raw bytes immediately before the code head moves; `init` now requires `--confirm-standalone-init` [IMPL-6]
+- **`project-cases`, the graph's only read path for per-case history** — one read-only command that unblocked four documented dead ends at once. The graph recorded attempts per case, the earliest observation and the last ingress `match` verdict; nothing projected any of them back out, so `impl-verify`'s `Attempts` column, the first-observed column in three delta reports (IMPL-18 of the previous guide was dropped for exactly this) and the saved-report `Match` verdict were all unfillable, leaving the banned carry-forward as the only option. Absence is stated rather than omitted: a case with no attempts reports `attempt_count: 0` and `NO_ATTEMPT_RECORDED`, never a missing key, and because ingest is atomic a missing verdict is never `new`. Ordering comes from topological order, not list position — the two agree until parallel parents are joined [IMPL-11]
+- `lineage/locator.py` — one canonical document-locator parser, and locator *binding*: at ingress a `document_ref`'s repo key must be a registered `repo_key` in the admitted set and its revision must equal that repository's admitted head. Syntax checking alone let an artifact be recorded at a revision it does not live at [IMPL-4]
+- `tests/test_lineage_v4_routing_contract.py` — the routing preflight (~130 lines wired by name into nine skills, 1.14.0's headline change) and the out-of-pipeline movement route had **zero** coverage, while much smaller statements were pinned by exact strings. Now: the routing table's states with a row-count guard, the movement section by name with its one-head/several-heads/other-stale distinction, all nine skills asserted from a hardcoded tuple cross-checked against the reference's own list, and an anti-restatement check. Plus an end-to-end attemptless movement: lagging refs → `stale` → movement → refs advance → preflight `complete` → **no case outcome changed and no attempt created** [IMPL-12, IMPL-13]
+
+### Changed
+
+- Review ingress carries the preflight-validated frontier through to the CAS append instead of re-reading heads, on both the root and merge paths. An event landing between the two reads was silently accepted; it now returns `stale`. `StaleGraphHead` is caught ahead of `GraphError`, so a CAS failure reports as `stale` rather than `invalid` [IMPL-1]
+- Root initialization and review ingest are one admission: case operations are prepared and dry-run against the graph the bootstrap *would* produce, so a rejected ingress leaves `GENESIS` with zero event files. Previously `init_ledger` ran first and a malformed finding list returned `appended: false` while bootstrap events stayed on disk — a state no legal sequence produces, which then trapped the next root review. An empty-but-valid finding list is now explicitly legal: it registers the run, artifact and exact ref examined, opens no case, and grants no planning authority [IMPL-2]
+- `expected_graph_heads` has no default at any entry point. Both the ingress signature and the CLI fallback invented `GENESIS` for a caller who stated nothing, while the preflight beside them demanded it explicitly [IMPL-3]
+- Merge re-reads and re-digests each source report's raw bytes immediately before ingest, via a required `source_file` per receipt. It previously compared a declared digest to a recorded one — two claims about bytes, neither of them the bytes. A source file absent from the checkout is `unavailable` with no opt-out [IMPL-5]
+- Snapshot exclusions **union** with `DEFAULT_EXCLUSIONS` instead of replacing them, and `__pycache__` joins the defaults. Every documented review flow passes `--exclude docs/audits`, so every one of them was silently dropping the `.git` and `.review-lineage` protection [IMPL-9]
+- One executable artifact finalization order, stated once in `references/lineage-v4.md` and quoted by all three pipeline skills: *preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve*. The three skills had drifted into three mutually inconsistent orders and `impl-guide`'s could not execute at all — it registered the artifact before the run it resolves. `impl-verify` now binds its verification report's raw bytes, the one artifact type that never did. `ingest-review` is explicitly exempt: it is atomic [IMPL-10]
+- An integration's `case_ids` may be empty exactly when `attempt_ids` is empty. A movement record repairs nothing, so forcing it to name a case contradicted the contract's own warning against attributing a target ref to an unrelated fix [IMPL-7]
+
+### Fixed
+
+- Snapshot manifest write is atomic (temp + replace) and its failures return the CLI's structured status with the documented exit code instead of a traceback. The `mkdir` moved inside the guarded block, where a target whose parent is a file previously escaped uncaught [IMPL-8]
+
 ## [1.14.0] - 2026-07-27
 
 ### Added

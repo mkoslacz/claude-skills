@@ -148,7 +148,8 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 ```
 
 The snapshot must use the active fresh root's exact repository/component scope
-and only the canonical default exclusions (`.git`, `.review-lineage`); a
+and only the canonical default exclusions (`.git`, `.review-lineage`,
+`__pycache__`); a
 hand-picked component or `--exclude` set is rejected.
 
 Without `--archive-id`, the command may select only one candidate whose sealed
@@ -173,6 +174,25 @@ Finalize a report or guide before registration. `register-artifact` computes
 the raw-byte digest of a local finalized file and rejects a mismatch; later
 `verify-artifact` detects mutation. A digest embedded in its own document is
 not an artifact proof.
+
+`project-cases` is the graph's only read path for per-case history. It returns,
+per case, the current `outcome`, `attempt_count` and the `attempts` list with
+each attempt's `hypothesis_id`, `hypothesis_digest`, `root_cause_digest` and
+`evidence_state`; `earliest_observation` (artifact, run and ref set of the
+review that first recorded the case); and `last_ingress_match`, the most recent
+ingress verdict. It appends nothing and takes no writer lock, so it is safe
+against a live ledger. Restrict it with `--case-id` (repeatable); an unknown ID
+answers `unavailable` rather than being silently absent from a longer list.
+Like `lint`, a divergent frontier answers `ambiguous` and returns no case rows —
+after a split the materialized state belongs to one branch only.
+
+Absence is stated, never omitted: a case with no attempts reports
+`attempt_count: 0` with an empty list, and `absent` carries
+`NO_ATTEMPT_RECORDED`, `NO_OBSERVATION_RECORDED` or `NO_INGRESS_MATCH_RECORDED`
+for each value the graph does not hold. A consumer prints an empty cell with
+that reason. Because a review ingest is atomic, a non-`complete` ingress
+appended nothing, so a missing verdict is never `new`. Filling any of these
+three values from a previous report instead is the banned carry-forward.
 
 The graph's identity is portable:
 
@@ -278,8 +298,8 @@ the projection, or the finalized-bytes requirement.
 
 `current_refs` is the last code head the graph actually recorded, and only four
 events move it: `repository_registered` (`lineage/model.py:470`),
-`repository_component_registered` (`:486`), `integration_recorded` (`:1217`),
-and `reconciliation_recorded` (`:1269`). A review **pins** the head it audited;
+`repository_component_registered` (`:486`), `integration_recorded` (`:1225`),
+and `reconciliation_recorded` (`:1277`). A review **pins** the head it audited;
 it never advances it. So any work done outside `start-impl` — a hand edit, a
 guide executed directly, a hotfix, a branch merged in — leaves the graph's head
 behind the working tree.
@@ -310,17 +330,20 @@ preflight:
 
 1. Take a canonical snapshot of the current tree in the active root's exact
    repository/component scope and `verify-snapshot` it.
-2. Record an `integration` run and register an `integration_receipt` artifact
-   from real finalized bytes, both at the snapshot's ref set.
-3. Append `integration_recorded` with `operation: manual_hotfix`,
-   `expected_head_set` equal to the graph's current refs, `result_ref_set` equal
-   to the verified snapshot refs, an empty `attempt_ids`, and a `reason` naming
-   what moved the code.
-4. `case_ids` must be non-empty — the model requires it even when nothing was
-   repaired (`lineage/model.py:1197-1198`). Name only cases whose files the
-   movement actually touched, and state in `reason` that this is movement, not
-   repair. The event records that code arrived; it asserts nothing about any
-   case. Only `impl-verify` may resolve one.
+2. Record the `integration` run with `append`, then register an
+   `integration_receipt` artifact from real finalized bytes with
+   `register-artifact`, both at the snapshot's ref set.
+3. Append `integration_recorded` with `record-integration`, passing that same
+   receipt file — the writer re-reads its raw bytes immediately before the head
+   moves, which is the one check the graph cannot run for itself. Use
+   `operation: manual_hotfix`, `expected_head_set` equal to the graph's current
+   refs, `result_ref_set` equal to the verified snapshot refs, an empty
+   `attempt_ids`, and a `reason` naming what moved the code.
+4. Leave `case_ids` empty. A movement record claims no repair, so it names no
+   case: the model accepts an empty `case_ids` exactly when `attempt_ids` is
+   empty (`lineage/model.py:1203`). Where the movement did touch files a case
+   covers, naming it is optional and still asserts nothing about that case. The
+   event records that code arrived. Only `impl-verify` may resolve one.
 5. `lint`, then re-run the flow's own preflight on the new frontier. Continue
    only on `complete`.
 
@@ -497,6 +520,16 @@ host paths, `file:` URLs, `..` traversal, symbolic refs, and every spelling of
 content digest plus the producing `run_id`; an ID alone is not enough to bind a
 human-selected document to its exact revision.
 
+Syntax is not enough either. At ingress the locator is *bound* to the ref set
+being admitted: its repository key must be the registered `repo_key` of a
+repository in that set, and its revision must equal the `head` of one of that
+repository's admitted refs. Otherwise an artifact could be recorded at a
+revision it does not live at. The locator grammar carries no component, so in a
+monorepo whose ref set has several entries the binding fixes the repository and
+the revision but not which component the document belongs to. Binding is a
+write-time admission check only — an event is immutable, so locators already in
+the ledger are never re-derived or retro-validated.
+
 ### Root-review ingress
 
 After the final review bytes and a verified source snapshot exist, run the
@@ -508,7 +541,9 @@ python3 references/lineage-v4.py ingest-review --root . --snapshot snapshot.json
 
 The request carries the project/repository identity, immutable run/artifact
 IDs, a portable `document_ref`, the expected graph frontier, and stable local
-producer keys plus normalized fingerprints. The receipt returns the final
+producer keys plus normalized fingerprints. That frontier has no default at any
+entry point — a caller who states nothing receives
+`MISSING_REF:expected_graph_heads` and nothing is written. The receipt returns the final
 artifact/run/ref set, heads, created/related cases, mappings, and any blocked
 ambiguity. `new`, `exact`, `related`, and `regression` are distinct matching
 outcomes; ambiguity never silently deduplicates. A report with no trustworthy
@@ -538,6 +573,14 @@ stale ref, incomplete graph, or parallel frontier appends nothing. A row may
 contain several case IDs, but that is presentation grouping only: no
 `case_related`, closure, or state transition follows from it.
 
+Every source receipt also names `source_file`, the local path holding that
+source report's finalized bytes. Merge re-reads and re-digests those bytes
+immediately before ingest, because a digest recorded at ingest time is a claim
+about bytes that may since have changed. A source report edited after
+registration blocks the merge; a source file absent from this checkout is
+`unavailable` and has no opt-out. The path is an invocation input exactly as it
+is for `register-artifact`, and is never persisted in the graph.
+
 ## Event envelope
 
 Every file validates to this shape. `event_digest` is calculated over all other
@@ -566,11 +609,12 @@ The shared launcher is `references/lineage-v4.py` relative to an installed
 skill. It exposes only deterministic local operations:
 
 ```text
-python3 references/lineage-v4.py init    --root . --project-id ... --project-key ... --repo-id ... --repo-key ... --initial-ref-set refs.json
+python3 references/lineage-v4.py init    --root . --project-id ... --project-key ... --repo-id ... --repo-key ... --initial-ref-set refs.json --confirm-standalone-init
 python3 references/lineage-v4.py recover-init --root .
 python3 references/lineage-v4.py snapshot --root . --repo-id ... --repo-key ... --component ... --output snapshot.json
 python3 references/lineage-v4.py verify-snapshot --root . --manifest snapshot.json
-python3 references/lineage-v4.py append  --root . --event event.json --expect evt_exact_frontier  # every event except verification_recorded
+python3 references/lineage-v4.py append  --root . --event event.json --expect evt_exact_frontier  # ordinary lifecycle events only
+python3 references/lineage-v4.py record-integration --root . --event integration-event.json --expect evt_exact_frontier --receipt-file integration-receipt.md
 python3 references/lineage-v4.py register-artifact --root . --event artifact-event.json --artifact-file finalized.md --expect evt_exact_frontier
 python3 references/lineage-v4.py verify-artifact --root . --artifact-id art_exact --artifact-file finalized.md
 python3 references/lineage-v4.py ingest-review --root . --snapshot snapshot.json --request ingress.json --artifact-file finalized-review.md
@@ -583,7 +627,47 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 python3 references/lineage-v4.py impl-verify-record --root . --event verification-event.json --expect evt_exact_frontier
 python3 references/lineage-v4.py resolve --root . --request preflight.json
 python3 references/lineage-v4.py lint    --root .
+python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...]   # read-only
 ```
+
+### Which events the generic writer may emit
+
+`append` emits ordinary lifecycle records only. An event type is
+**provenance-establishing** when both of these hold: it makes something outside
+the event log authoritative inside it — finalized bytes, a repository identity,
+a working tree's state, or a verification outcome — **and** there is a check on
+that outside thing the graph provably cannot run, because projection sees only
+events. Each such type has a dedicated writer whose whole job is to run exactly
+that missing check immediately before the CAS append, and `append` refuses it by
+name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
+
+| Event type | Dedicated writer | The check the graph cannot run |
+|---|---|---|
+| `project_registered`, `repository_registered` | `ingest-review` (`init` is recovery-only) | the root identity and its first refs describe a real verified tree |
+| `artifact_registered` | `register-artifact` | the declared digest is the file's actual bytes |
+| `review_ingested` | `ingest-review` | verified snapshot plus finalized review bytes |
+| `review_merged` | `ingest-merged-review` | finalized merged bytes |
+| `integration_recorded` | `record-integration` | the receipt's raw bytes still match at the moment the head moves |
+| `verification_recorded` | `impl-verify-record` | the `impl-verify` producer, stamped rather than claimed |
+
+Every other type is an ordinary lifecycle record: it asserts a relation between
+things the graph already holds, so projection decides it in full.
+`run_recorded` is the load-bearing example, which is why the movement route
+above still records its integration run through `append`.
+`reconciliation_recorded` also moves `current_refs` and is still ordinary — it
+selects between ref sets its own parent heads already recorded; it imports
+nothing new.
+
+Two types satisfy the first half of the criterion and not the second, and are
+deliberately left on `append` rather than handed a writer that could only
+re-assert their own payload: `repository_component_registered`, which widens the
+ref set of an already-admitted repository with no artifact, digest or manifest
+bound to it, and `release_recorded`, whose `live_evidence` is free text. Both
+are unguarded imports on the record.
+
+This is a workflow authority boundary at the surface skills and operators
+reach. It is not a claim that an actor with arbitrary repository write access
+cannot alter local files.
 
 For `bootstrap-legacy-ledger`, the action request repeats the identity/profile
 from the read-only request plus `migration_id`, the complete

@@ -33,7 +33,8 @@ for every source:
   "artifact_id": "artifact_code_review_20260726",
   "artifact_digest": "sha256:...",
   "source_run_id": "run_code_review_20260726",
-  "source_ref_set": [{"repo_id": "...", "component": "...", "head": "...", "tree": "...", "content_digest": "..."}]
+  "source_ref_set": [{"repo_id": "...", "component": "...", "head": "...", "tree": "...", "content_digest": "..."}],
+  "source_file": "docs/audits/code-review-report-v3.md"
 }
 ```
 
@@ -74,7 +75,10 @@ graphless merge.
 
 1. List files in `docs/audits/` only to show possible candidates.
 2. Require an explicit detached lineage receipt for each chosen source, including
-   artifact ID/digest, producing run ID, and the complete source ref set.
+   artifact ID/digest, producing run ID, the complete source ref set, and
+   `source_file` — the local path holding that report's finalized bytes, which
+   the merge re-digests immediately before ingest. A source whose file is not
+   present in this checkout is `unavailable`; there is no opt-out.
 3. Require at least two sources. If any candidate lacks a receipt, source
    snapshot/build identity, or exact compatible ref set, stop with its reason.
 4. Build the merge request with every chosen source and an exact expected graph

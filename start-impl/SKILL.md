@@ -295,7 +295,11 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    `integration_proof_run_id`, `integration_proof_artifact_id`, and
    `integration_proof_digest`, all affected `case_ids`, and (for every attached
    attempt) its exact implemented `result_ref_set` plus the latest
-   `progress_evidence_digest`. Then append the event with `operation: merge` or
+   `progress_evidence_digest`. Then append the event with `record-integration`,
+   passing the receipt file whose bytes you just registered — the generic
+   `append` command refuses integration events and this dedicated writer
+   re-reads that receipt immediately before the code head moves. Use
+   `operation: merge` or
    `cherry_pick`, exact `expected_head_set`, `result_ref_set`, and affected
    attempts/cases. If the expected head no longer matches, append no integration
    event: record the competing heads and use `reconciliation_recorded` first.

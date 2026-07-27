@@ -308,9 +308,11 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
         self.assert_states(
             CONTRACT_PATH,
             self.text,
-            "Append `integration_recorded` with `operation: manual_hotfix`, "
-            "`expected_head_set` equal to the graph's current refs, "
-            "`result_ref_set` equal to the verified snapshot refs, an empty "
+            "Append `integration_recorded` with `record-integration`, passing that same "
+            "receipt file — the writer re-reads its raw bytes immediately before the head "
+            "moves, which is the one check the graph cannot run for itself. Use "
+            "`operation: manual_hotfix`, `expected_head_set` equal to the graph's current "
+            "refs, `result_ref_set` equal to the verified snapshot refs, an empty "
             "`attempt_ids`, and a `reason` naming what moved the code.",
             "the movement event's own shape is no longer specified",
         )

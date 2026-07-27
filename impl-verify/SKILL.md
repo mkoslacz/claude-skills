@@ -128,7 +128,7 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 ```
 
 Use the snapshot command exactly as shown: this flow accepts only the canonical
-default exclusions (`.git`, `.review-lineage`), never a hand-picked
+default exclusions (`.git`, `.review-lineage`, `__pycache__`), never a hand-picked
 `--exclude` list or another component scope.
 
 Pin `--archive-id <archive-id>` when the operator supplied it. Without it, the
@@ -202,7 +202,8 @@ merge, deployment, or live URL cannot substitute for that transition.
    verification artifact/run/ref, then append `verification_recorded` only via
    `python3 references/lineage-v4.py impl-verify-record --root . --event
    verification-event.json --expect <exact-frontier>`. The generic `append`
-   command refuses closure events and this dedicated writer stamps the
+   command emits ordinary lifecycle events only and refuses every
+   provenance-establishing one, closure included; this dedicated writer stamps the
    `impl-verify` producer. The closure payload must repeat
    `verification_run_id` and its verification artifact digest. Then run `lint`
    and a `verification_phase: recorded` resolver request on the final graph
@@ -440,12 +441,17 @@ input for the next iteration.
 |------|----------|-------------|----------------|--------------|----------------------|
 | {case_id} | {n} | open / persists / regressed / not_observed | unverified / verified / failed / flaky / environmental / inconclusive | verified_resolved / open / regressed | {artifact/run/ref/command} |
 
-`Attempts` is the number of attempt IDs in that case's `attempts` list in the
-graph projection (`cases[case_id]["attempts"]`, `lineage/model.py`), materialized
-from the `attempt_started` events in `.review-lineage/v4/events/` whose
-`case_ids` include this case. Read it per case ID — never from card numbers,
-report filenames, or how many guides mention the case. A first verification
-reads 1 and escalates nothing.
+`Attempts` is the number of attempt IDs recorded against that case, read from
+`python3 references/lineage-v4.py project-cases --root . --case-id {case_id}` as
+`attempt_count`, with each attempt's `hypothesis_id`, `hypothesis_digest`,
+`root_cause_digest` and `evidence_state` in the same response's `attempts` list.
+It materializes `cases[case_id]["attempts"]` (`lineage/model.py`) from the
+`attempt_started` events in `.review-lineage/v4/events/` whose `case_ids` include
+this case. Read it per case ID — never from card numbers, report filenames, or
+how many guides mention the case. A case with no attempt reports
+`attempt_count: 0` with an empty `attempts` list and `NO_ATTEMPT_RECORDED` in its
+`absent` list — never a missing key. A first verification reads 1 and escalates
+nothing.
 
 A case standing at 3 or more attempts without `verified_resolved` is reported as
 a scoping problem, not as another card. List its distinct hypotheses — each

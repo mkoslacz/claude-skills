@@ -78,6 +78,11 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 - Per active case: case ID, attempts consumed so far, and whether this turn's
   attempt changed the hypothesis, the root cause, or neither — the
   case-exhaustion stop cannot be evaluated from a transcript that omits it.
+  Read all three from `python3 references/lineage-v4.py project-cases --root .
+  --case-id {case_id}`: `attempt_count`, and each attempt's `hypothesis_digest`
+  and `root_cause_digest` in the `attempts` list. It is the graph's only read
+  path for per-case history and appends nothing. Never count attempts from the
+  transcript, from card numbers, or from how many guides mention the case.
 
 ## Guardrails
 - Max iterations: {N} (default 5).
