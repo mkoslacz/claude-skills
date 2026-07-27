@@ -8,6 +8,9 @@ including the three cases where the honest answer is an absence with a reason.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import tempfile
 import threading
 import unittest
@@ -46,6 +49,21 @@ def case_row(result: dict, case_id: str) -> dict:
     if len(rows) != 1:
         raise AssertionError(f"expected exactly one row for {case_id}, got {len(rows)}")
     return rows[0]
+
+
+def run_cli(argv: list[str]) -> tuple[int, dict]:
+    """Invoke the CLI entry point and capture its only output.
+
+    ``main`` prints its JSON result for the CLI's real callers (``emit`` at
+    ``lineage/cli.py:50``); calling it directly from a test dumps that JSON
+    onto the suite's own stdout instead. Capturing it here keeps the test run
+    readable and hands the printed payload back so callers can assert on what
+    was actually emitted, not only the exit code.
+    """
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        exit_code = main(argv)
+    return exit_code, json.loads(captured.getvalue())
 
 
 class CaseProjectionAttemptTests(unittest.TestCase):
@@ -383,7 +401,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
-        self.ingest(
+        ingested = self.ingest(
             root,
             manifest,
             report,
@@ -391,6 +409,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
             findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
             heads="GENESIS",
         )
+        case_id = ingested["case_mapping"][0]["case_id"]
 
         ledger = events_path(root).parent
         before_count = event_count(root)
@@ -403,7 +422,10 @@ class CaseProjectionObservationTests(unittest.TestCase):
 
         for _ in range(3):
             self.assertEqual("complete", project_cases(root)["status"])
-        self.assertEqual(0, main(["project-cases", "--root", str(root)]))
+        exit_code, payload = run_cli(["project-cases", "--root", str(root)])
+        self.assertEqual(0, exit_code)
+        self.assertEqual("complete", payload["status"])
+        self.assertEqual([case_id], [row["case_id"] for row in payload["cases"]])
 
         self.assertEqual(before_count, event_count(root))
         self.assertEqual(before_heads, graph_heads(root))
@@ -475,8 +497,17 @@ class CaseProjectionObservationTests(unittest.TestCase):
         )
         case_id = result["case_mapping"][0]["case_id"]
 
-        self.assertEqual(0, main(["project-cases", "--root", str(root), "--case-id", case_id]))
-        self.assertEqual(12, main(["project-cases", "--root", str(root), "--case-id", "case-absent"]))
+        exit_code, payload = run_cli(["project-cases", "--root", str(root), "--case-id", case_id])
+        self.assertEqual(0, exit_code)
+        self.assertEqual("complete", payload["status"])
+        self.assertEqual([case_id], [row["case_id"] for row in payload["cases"]])
+
+        exit_code, payload = run_cli(
+            ["project-cases", "--root", str(root), "--case-id", "case-absent"]
+        )
+        self.assertEqual(12, exit_code)
+        self.assertEqual("unavailable", payload["status"])
+        self.assertIn("MISSING_REF:case:case-absent", payload["reasons"])
 
     def test_unavailable_ledger_is_reported_not_raised(self) -> None:
         temporary, root, _ = self.workspace()
