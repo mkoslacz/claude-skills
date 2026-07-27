@@ -17,7 +17,11 @@ from typing import Any, Iterable
 
 
 SNAPSHOT_SCHEMA = "review-lineage/v4-snapshot"
-DEFAULT_EXCLUSIONS = (".git", ".review-lineage")
+# Mandatory for every snapshot, always: the graph's own append-only ledger,
+# VCS metadata, and generated Python bytecode must never be admitted as
+# reviewable source. `_normalise_exclusions` unions caller-supplied paths
+# with this tuple; it never lets a caller replace or drop any entry in it.
+DEFAULT_EXCLUSIONS = (".git", ".review-lineage", "__pycache__")
 
 
 class SnapshotError(ValueError):
@@ -55,9 +59,20 @@ def _normalise_component(component: str) -> str:
 
 
 def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
-    values = DEFAULT_EXCLUSIONS if exclusions is None else tuple(exclusions)
+    """Validate caller exclusions and union them with `DEFAULT_EXCLUSIONS`.
+
+    Caller-supplied paths always extend the immutable defaults; they can
+    never replace or narrow them, regardless of what is passed or omitted.
+    There is deliberately no route for a caller to get `.review-lineage`
+    itself admitted into a snapshot — it is this graph's own event log, and
+    letting a review capture it was exactly the footgun this function exists
+    to close. A caller who wants that has no override here and should not
+    get one.
+    """
+
+    caller_values = () if exclusions is None else tuple(exclusions)
     normalised: list[str] = []
-    for raw in values:
+    for raw in (*DEFAULT_EXCLUSIONS, *caller_values):
         if not isinstance(raw, str) or not raw:
             raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
         candidate = PurePosixPath(raw.removesuffix("/"))
