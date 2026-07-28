@@ -1,0 +1,59 @@
+{
+  "event_digest": "sha256:00e2f6ba93d0a05c548b8a5b8da90bfbe46629fa476d849647128f7a391aee88",
+  "event_id": "evt_v5_process_plan_artifact",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_v5_process_plan_run"
+  ],
+  "parents": [
+    "evt_v5_process_plan_run"
+  ],
+  "payload": {
+    "artifact_id": "artifact_v5_process_plan_20260728",
+    "artifact_type": "guide",
+    "based_on": [
+      "artifact_v5_impl_report_20260728"
+    ],
+    "case_ids": [
+      "case_9bc8342adf64a2385d92377a",
+      "case_dd27ddd2237154c4ffb3957f",
+      "case_c468e83cbcdf5e4271c73a7d",
+      "case_3efc617e93080ef61837317f",
+      "case_2800e438b1e2ebe4e3a46cd6",
+      "case_878d272fd27199966986ebf6",
+      "case_a8a75c45f063d8980ad93b19",
+      "case_d3e3a72af947628cfdd210f2",
+      "case_c6a0a430477788f097f59d8c",
+      "case_6936be2c308236532164d862",
+      "case_ef96cbdf569e0ba83acc4f46",
+      "case_5e5bea8df21e72c8da1663da"
+    ],
+    "content_digest": "sha256:65391bccc04938635fc0ad94cda8cf6e28ee60b8d49c0dcb2e5462e54fcf9d7a",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168:docs/impl-guides/v5-process-debt-artifact_v5_process_plan_20260728.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+        "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+      }
+    ],
+    "run_id": "run_v5_process_plan_20260728",
+    "source_artifact_ids": [
+      "artifact_v5_impl_report_20260728"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T15:22:24Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

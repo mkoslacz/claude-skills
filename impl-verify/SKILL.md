@@ -242,6 +242,11 @@ For EVERY IMPL-{N} card from the guide, perform verification:
 For each point in the Definition of Done:
 - [x] met — point to where in the code
 - [ ] not met — describe what's missing
+- **(orchestrator-only)** / **(orchestrator-confirms)** — read the orchestrator's own
+  record of what it ran, not the agent's checkbox. `/start-impl` runs these itself
+  (`**Run the DoD items only you can run.**` in `### Worktree merge protocol`); an item it
+  recorded `not applicable` is neither met nor unmet, and scoring an unchecked box as a gap
+  forces a re-attempt on work that was done.
 
 #### 2c. Tests
 - Do the tests from the "Test scenarios" section exist

@@ -1,0 +1,97 @@
+{
+  "event_digest": "sha256:00889cc3434d49ce47b26873bef788649f097c1cbfbd30259e77c05e50553ddf",
+  "event_id": "evt_fa565a128bade4504b9c450c",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_post_verify_movement"
+  ],
+  "parents": [
+    "evt_post_verify_movement"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:0c2ba66ae683eb9f32414646111b27c56300a3db0f9c019677303bfa9784d09e",
+    "artifact_id": "artifact_v5_verify_report_20260728",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_1eda1e9a0463317ed38d741c",
+          "fingerprint": "sha256:637afa48cbc3c9b562a610f06e4bfaf53c92017b0e44396bdbabb3c7554cc163",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A fifth function crossed the 150-line threshold after IMPL-7 closed its four. `ingest_findings` is **155 lines…"
+        },
+        "case_id": "case_1eda1e9a0463317ed38d741c",
+        "fingerprint": "sha256:637afa48cbc3c9b562a610f06e4bfaf53c92017b0e44396bdbabb3c7554cc163",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_verify_report_20260728",
+          "case_id": "case_1eda1e9a0463317ed38d741c",
+          "observation_id": "obs_462facb5de9a2058a6a6984a",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834",
+              "head": "sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834"
+            }
+          ],
+          "run_id": "run_v5_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_verify_report_20260728:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_967e49ac035d1c25ab02ef0e",
+          "fingerprint": "sha256:7dbf3cbbb1445190545197dda48cddab341d6757ab69d03d8fd547e75f5f106b",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The named exception argues from a measured figure that has drifted: it states `start-impl/SKILL.md` is **69,47…"
+        },
+        "case_id": "case_967e49ac035d1c25ab02ef0e",
+        "fingerprint": "sha256:7dbf3cbbb1445190545197dda48cddab341d6757ab69d03d8fd547e75f5f106b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_verify_report_20260728",
+          "case_id": "case_967e49ac035d1c25ab02ef0e",
+          "observation_id": "obs_f6141a395ab1483abf393ce1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834",
+              "head": "sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834"
+            }
+          ],
+          "run_id": "run_v5_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_verify_report_20260728:finding-2"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834",
+        "head": "sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834"
+      }
+    ],
+    "run_id": "run_v5_verify_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T15:14:39Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

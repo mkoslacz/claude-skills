@@ -2009,9 +2009,23 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             START_IMPL_PATH,
             self.text,
             "`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and "
-            "`.claude/worktrees` from the defaults, plus `docs/audits` and "
-            "`docs/impl-guides` from the run",
+            "`.claude/worktrees` from the defaults, plus "
+            "`.claude/settings.local.json`, `docs/audits` and "
+            "`docs/impl-guides` from the recorded set",
             "the enumerated union drifted from DEFAULT_EXCLUSIONS",
+        )
+        # The second half the prose above now depends on: the three paths it
+        # attributes to the recorded set must actually be in the recorded set,
+        # or the sentence is pinned to a source that no longer says it.  Read
+        # by containment, never by equality — the file is a project convention
+        # and a fourth entry is a legitimate edit, not a regression.
+        recorded = json.loads(
+            read_repository_file(".review-lineage/snapshot-exclusions.json")
+        )
+        recorded_paths = {entry["path"] for entry in recorded["exclusions"]}
+        self.assertLessEqual(
+            {".claude/settings.local.json", "docs/audits", "docs/impl-guides"},
+            recorded_paths,
         )
 
     def test_the_run_exclusions_really_leave_the_reports_outside_the_tree(self) -> None:

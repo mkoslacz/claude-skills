@@ -1043,12 +1043,19 @@ run pays for.
 
 Which files are in scope is not a fixed list. The audited tree is everything
 `snapshot` walks: the repository minus `DEFAULT_EXCLUSIONS` in
-`lineage/snapshot.py`, unioned with the exclusions this run passes — the union is
-what `_normalise_exclusions` builds, and a caller can add to the defaults but
-never drop one. To work out your own scope, read that union once and treat every
-path it does not exclude as in scope. **The exclusion set is a per-project
-convention, not a constant**, so a run in another repository derives a different
-list from the same rule.
+`lineage/snapshot.py`, minus the project's own recorded set in
+`.review-lineage/snapshot-exclusions.json`, unioned with the exclusions this run
+passes — three additive layers, and none of them can narrow another. To work out
+your own scope, read that union once and treat every path it does not exclude as
+in scope. **The exclusion set is a per-project convention, not a constant**, so a
+run in another repository derives a different list from the same rule.
+
+Read the recorded set rather than passing paths yourself. It is where a project
+states, once and with a reason per entry, what its snapshots must never walk;
+`verify_snapshot` deliberately ignores it, so recording an entry changes new
+heads only and can never reach backwards into a ref set already on the graph.
+A path this run passes on the command line is additive on top and is the right
+instrument only for something genuinely particular to this invocation.
 
 **The rule is the derivation; everything below it is a worked example.** Two are
 written out because a run's own artifacts fall on either side of the union
@@ -1059,8 +1066,8 @@ integration receipts — inside your union or outside it?**
 
 **Worked example, `docs/` excluded — this toolkit's own repository.** The union
 is `.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and
-`.claude/worktrees` from the defaults, plus `docs/audits` and `docs/impl-guides`
-from the run. The implementation report and the integration receipts therefore
+`.claude/worktrees` from the defaults, plus `.claude/settings.local.json`,
+`docs/audits` and `docs/impl-guides` from the recorded set. The implementation report and the integration receipts therefore
 sit **outside** the audited tree, and exactly three of this section's writes sit
 **inside** it:
 

@@ -82,6 +82,8 @@ pre-merge / final check (full tier — target <10 min):
   → stop: all gates pass OR block merge
 ```
 
+**"Not raw logs" is about what reaches the model, not about what is kept.** The run's full output is still captured to a file outside the audited tree; the synthesis is what gets pasted into a prompt. Discarding the output rather than summarising it is what makes a one-in-seven failure unidentifiable.
+
 **Mutation testing belongs in the full tier only** — even scoped to a few files, it typically takes 30-90 seconds minimum, which blows the fast tier budget. Run it once in the final check, not per-change.
 
 **Always scope coverage and mutation to changed/touched files only** — running on the full repo is too slow for the feedback loop. Use file-scoping flags appropriate for the project's test runner.

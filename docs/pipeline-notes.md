@@ -144,7 +144,11 @@ decides what to review next, not needed in every session.
 
 ## Gotchas — full list
 
-The five most damaging gotchas stay in `CLAUDE.md`. These nine are the overflow.
+The most damaging gotchas stay in `CLAUDE.md`. These eleven are the overflow.
+(The count said "nine" while ten bullets stood below it, and nothing pinned
+either number — the same enumeration drift this file records twice more.)
+
+- **A marker phrase can be satisfied by prose that merely quotes it.** `tests/test_lineage_v4_function_length.py` requires an over-threshold function to declare `Deliberately left whole`. The first draft searched the whole docstring — and `cli.parser` is also *where the rule is written down*, so its explanatory prose contains the phrase and satisfied the check. Deleting the real declaration changed nothing; the mutation probe passed when it should have failed. This is the "a cross-reference satisfies an unscoped pin" failure arriving inside a marker instead of inside an assertion. The fix is the same as scoping between anchors: read the **summary line only**, where a declaration lives and where prose about the rule never lands
 
 - **Broken symlinks are silent — the full history.** If the repo is moved after install, skill symlinks and `references/` symlinks break without warning. A checkout with `core.symlinks=false` is the nastier variant: git materializes `{skill}/references` as a 13-byte regular file containing `../references` and then reports the tree **clean**, so `references/*.md` silently fails to resolve inside that skill while nothing looks wrong. Check with `[ -L {skill}/references ]` across all 17, not with `git status` — verified intact at the v4 audit ref, and again at the v5 remediation ref (17/17 resolving). **Claude Code's `isolation: "worktree"` creates exactly that checkout**: two agents in one round, and all eight agents of the v5 round, saw all 17 links materialized as 13-byte regular files with the index still at mode 120000. Since IMPL-6/IMPL-12 (1.23.0) `install.sh` fails with a per-skill list and a repair command, and `tests/test_shared_reference_integrity.py` asserts the links — comparing each entry's git index mode against its on-disk type so it **skips**, with a stated reason, in exactly that worktree case rather than reporting 17 failures for a correct repository
 

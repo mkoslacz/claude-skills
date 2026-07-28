@@ -105,13 +105,19 @@ growing an area list — so it needs no edit when the file grows again. A second
 named exception, should one ever be needed, extends the same test rather than
 inventing a different one: procedure-only body, no area list.
 
-Measured 76,688 bytes on 2026-07-28 — well above the procedure-only band and
-still inside the hard cap. That is a snapshot, not a standing claim: an earlier
-version of this section quoted 69,474 bytes and was already 7,214 bytes stale
-by the time this was corrected. Re-run `wc -c start-impl/SKILL.md` for the
-current count rather than trusting either number.
+**Every byte count below is history, and this paragraph is the reason the
+criterion above is what carries the exemption.** The first version of this
+section quoted 69,474 bytes and was 7,214 stale by the time anyone corrected it.
+The correction quoted 76,688 and was 8,318 stale **within the same
+implementation round**, because a sibling workstream grew the file between the
+measurement and the merge. That correction's own replacement was stale again
+before the round committed. Three successive attempts to state a live size
+failed; `wc -c start-impl/SKILL.md` is the only answer that stays true.
 
 It is named here rather than left as an unexplained large file. If it approaches
 the cap, the remedy is a different one — split by execution phase (dispatch /
 merge / record), not by area — and that split should be argued on its own
-measurements when it is needed, not pre-emptively.
+measurements when it is needed, not pre-emptively. **That condition is now met**:
+measure the file and the cap, and if the head room is under about 5% the next
+round which adds a procedure step should expect to argue the split rather than
+absorb it. It crossed that line during the 2026-07-28 process-debt round.

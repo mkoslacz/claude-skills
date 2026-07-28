@@ -1,0 +1,17 @@
+{
+  "schema": "review-lineage/v4",
+  "recorded_at": "2026-07-28T17:45:10Z",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "event_id": "evt_gate_cache_move_artifact",
+  "event_type": "artifact_registered",
+  "payload": {
+    "artifact_id": "art_gate_cache_move_20260728",
+    "artifact_type": "integration_receipt",
+    "run_id": "run_gate_cache_move_20260728",
+    "based_on": [],
+    "content_digest": "sha256:7e1531ed7ff05a6f245c9f04d5fe4deb7a389a627bd39b3c4d62e42481b87c21",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:761c0328be41da85f70831165b3feff7d1bd3e511ee0df3e4d957c392d933d60:docs/impl-guides/gate-cache-movement-art_gate_cache_move_20260728.md",
+    "ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:761c0328be41da85f70831165b3feff7d1bd3e511ee0df3e4d957c392d933d60", "tree": "tree:sha256:761c0328be41da85f70831165b3feff7d1bd3e511ee0df3e4d957c392d933d60", "content_digest": "sha256:761c0328be41da85f70831165b3feff7d1bd3e511ee0df3e4d957c392d933d60"}]
+  }
+}
