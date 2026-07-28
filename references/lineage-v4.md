@@ -1531,6 +1531,57 @@ to recreate a lost event, change code, or close a case. If this evidence is not
 available, stop with the precise unavailable/conflict result; never repair the
 ledger by editing event files.
 
+### A concurrent head move strands every open attempt
+
+`integration_recorded` requires one value to equal both the graph's
+`current_refs` and every attached attempt's own `expected_head_set`. Any writer
+advancing the head between an `attempt_started` and its round's integration
+separates those two values permanently, and from then on **no value satisfies
+both**: the current head fails the attempt gate, and the attempt's head fails
+the current-ref gate. Every attempt open at that moment is stranded at
+`integration_state: candidate`, and its work being merged and correct does not
+change that — what is lost is the binding, not the code. Observed live: a
+concurrent session recorded a `manual_hotfix` mid-round and both of that round's
+attempts became `INTEGRATION_ATTEMPT_HEAD_MISMATCH` for good.
+
+**This is a stated cost, not an oversight.** Relaxing the attempt half to the
+carry-forward traversal was rejected, because that equality carries a second
+rule: it is the middle of the three rules `start-impl` composes into *open a
+round's attempts after the previous round's integration, never before*, and the
+traversal does reach the abandoned head, so relaxing it would silently turn that
+ordering rule back into a preference. One gate, two rules, and only one of them
+is this window. It is also the answer `### Partial-bootstrap ingress` already
+gives when it fixes which values may relax: `expected_head_set` is named there
+among those that stay strict, precisely because it asserts something about the
+head a caller is acting on now.
+
+**The sanctioned recovery is to re-bind at the current head.** It is a
+procedure, not an improvisation:
+
+1. Do **not** rewrite, retro-date, or delete the stranded attempt. It stays on
+   the ledger at `integration_state: candidate` as the record of what happened.
+2. Record the intervening move first if it is not recorded yet — the concurrent
+   writer's own `integration_recorded` under `### Out-of-pipeline code
+   movement` — so `current_refs` names the head that actually exists.
+3. Append a new `attempt_started` at that current head, for the same guide and
+   the same case IDs, carrying the **same** `hypothesis_id`, hypothesis digest
+   and root-cause digest as the stranded attempt. The work is unchanged, so
+   claiming a new hypothesis would be false.
+4. Append its `attempt_progressed`, then the round's `integration_recorded`
+   naming the new attempt.
+
+Two consequences to expect rather than discover. The graph then carries two
+attempts for one piece of work, so `project-cases` reports an `attempt_count`
+one higher than the number of distinct repairs — read the pair, not the count.
+And step 3 is refused with `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` if the stranded
+attempt was already moved to `blocked` or `abandoned`, or to a failed, flaky,
+environmental or inconclusive evidence state — the graph reads a repeated
+hypothesis after one of those as a blind retry, which is exactly what this is
+not. An attempt stranded at `implemented` is safe, because `implemented` is a
+terminal work state and nothing can move it there. One stranded earlier can
+still be tidied away, and tidying it away is what removes its own route back:
+do not close out a stranded attempt until its replacement has integrated.
+
 ## Legacy, split, merge, and duplicate
 
 `history_incomplete: true` is a small, explicit bridge for one manually
