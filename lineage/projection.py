@@ -10,6 +10,23 @@ is the carry-forward this module exists to remove.
 Nothing here appends, locks, or mutates.  ``load_graph`` is side-effect free, so
 running this against a live ledger cannot change it.
 
+Two questions reach this module from opposite directions.  Every skill that
+cites it asks the first — *given this case ID, what is its history* — and passes
+``--case-id``.  One consumer asks the second, the Known Issues re-derivation:
+*given this described subject, does a case already exist for it*, with no ID in
+hand and the whole graph to search.  Only ``title`` can answer that, because it
+is the only subject text the graph stores: no event type in the schema carries a
+``problem`` or a ``location`` field, so an observation can report where it was
+made — artifact, run, ref set — but never what it was about.  ``title`` is
+returned per case for that reason and is not decoration.
+
+That answer is a comparison of wording, not an identity check, and it is
+reported as one.  A fingerprint would be exact, but it is a digest of a finding
+row the asking subject does not have — a subject filed as unobserved has no
+finding row anywhere, which is what makes it unobserved — so exactness is not
+available at this end of the question.  Where a title was cut short the
+comparison is marked ``TITLE_TRUNCATED`` rather than allowed to read as a miss.
+
 Ordering is taken from ``Graph.topological_order`` rather than from the position
 of an id inside ``case["observations"]``.  The two agree on a linear history,
 but a reconciliation concatenates the parallel parents' lists in parent order
@@ -32,6 +49,25 @@ from .model import Graph, GraphError, LedgerError, load_graph, require_id
 NO_ATTEMPT_RECORDED = "NO_ATTEMPT_RECORDED"
 NO_OBSERVATION_RECORDED = "NO_OBSERVATION_RECORDED"
 NO_INGRESS_MATCH_RECORDED = "NO_INGRESS_MATCH_RECORDED"
+
+# The fourth absence has a different shape from the other three: the value is
+# present but is a *prefix* of itself.  It exists because `title` is the only
+# subject text the graph holds at all — no event type carries a `problem` or a
+# `location` field, so matching a described subject against the case list is
+# matching against titles or it is nothing.  A title cut short by an ingesting
+# skill still matches on its head and silently fails on its tail, which is a
+# false negative in the one direction that matters: concluding "no case exists"
+# for a subject that has one.  Reported as an absence, the consumer is told the
+# comparison was inconclusive instead of reading a miss as a clean answer.
+TITLE_TRUNCATED = "TITLE_TRUNCATED"
+
+# Detected by the ellipsis an ingesting skill writes, never by a length
+# threshold.  Nothing in this package caps a title, so a threshold would be a
+# guess about someone else's convention: measured on this project's own ledger,
+# every one of the 20 truncated titles ends in U+2026 and one *untruncated*
+# title is exactly as long as they are.  A length test would have called that
+# one truncated and would break the moment a skill picked a different width.
+TITLE_TRUNCATION_MARKERS = ("…", "...")
 
 
 def _observation_order(graph: Graph) -> dict[str, int]:
@@ -165,6 +201,8 @@ def _project_case(
         # the graph's only truthful statement is that no verdict was recorded
         # for this case — never that the case is `new`.
         projected["absent"].append(NO_INGRESS_MATCH_RECORDED)
+    if case["title"].rstrip().endswith(TITLE_TRUNCATION_MARKERS):
+        projected["absent"].append(TITLE_TRUNCATED)
     return projected
 
 
