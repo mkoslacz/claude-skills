@@ -13,7 +13,17 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from lineage import GraphError, LedgerError, StaleGraphHead, ingest_findings, load_graph
+from lineage import (
+    GraphError,
+    LedgerError,
+    StaleGraphHead,
+    create_snapshot,
+    ingest_findings,
+    ingest_merged_review,
+    ingest_proposal,
+    ingest_review,
+    load_graph,
+)
 from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import (
@@ -990,6 +1000,73 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         directory = events_path(h.root)
         return len(list(directory.glob("*.json"))) if directory.is_dir() else 0
 
+    def event_count_at(self, root: Path) -> int:
+        """As :meth:`event_count`, for a root not wrapped in a `LedgerHarness`."""
+
+        directory = events_path(root)
+        return len(list(directory.glob("*.json"))) if directory.is_dir() else 0
+
+    def real_snapshot_workspace(self, name: str) -> tuple[Path, Path, dict[str, Any]]:
+        """A temp repo with real bytes and its own snapshot manifest.
+
+        ``ingest_review``, ``ingest_proposal`` and ``ingest_merged_review`` each
+        verify a real snapshot against the tree at ``root``
+        (`_validate_snapshot_identity`, `merge_review_preflight`) rather than
+        trusting an artifact's ref set already on the graph, which is what
+        ``ingest_findings`` trusts instead. Driving their future-stamped-head
+        round trip therefore needs a real checkout, not `LedgerHarness`'s
+        synthetic refs.
+        """
+
+        temporary = tempfile.TemporaryDirectory(prefix=f"lineage-v4-hardening-{name}-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name) / "repository"
+        root.mkdir()
+        (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        artifacts = Path(temporary.name) / "artifacts"
+        artifacts.mkdir()
+        manifest = create_snapshot(
+            root,
+            repo_id=f"repo-clock-{name}",
+            repo_key=f"github.com/acme/clock-{name}",
+            component="web",
+        )
+        return root, artifacts, manifest
+
+    def skew_head_ahead_of_utc(
+        self,
+        root: Path,
+        project: dict[str, str],
+        heads: Iterable[str],
+        *,
+        hours: int,
+        suffix: str,
+    ) -> dict[str, Any]:
+        """Put a head on an arbitrary ledger stamped ahead of true UTC.
+
+        Same reproduction as :meth:`unchecked_head_ahead_of_utc` below --
+        bypassing `_append_event` is how the real skew arrived, hand-authored
+        event files carrying a timestamp the writer never generated --
+        generalized to a root that was not built through a `LedgerHarness`.
+        """
+
+        instant = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=hours)
+        raw: dict[str, Any] = {
+            "event_id": f"evt-head-ahead-of-utc-{suffix}",
+            "event_type": "case_opened",
+            "project": project,
+            "scope": [],
+            "payload": {
+                "case_id": f"case-head-ahead-of-utc-{suffix}",
+                "fingerprint": digest(f"clock:head-ahead:{suffix}"),
+                "title": "a head stamped ahead of true UTC",
+                "history_incomplete": False,
+            },
+            "parents": list(heads),
+        }
+        raw["recorded_at"] = instant.isoformat().replace("+00:00", "Z")
+        return write_unchecked_event(root, raw)
+
     @staticmethod
     def docstring_of(name: str) -> str:
         """Return one `lineage/model.py` function's docstring, whitespace-folded.
@@ -1109,6 +1186,276 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         self.assertEqual({"new"}, {row["match"] for row in accepted["case_mapping"]})
         self.assertEqual(before + 1, self.event_count(h))
         self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_future_stamped_head_refuses_ingest_review_and_the_restatement_is_accepted(self) -> None:
+        """The same outage, for the ingress that verifies its own snapshot.
+
+        The test above proves the round trip for an artifact whose ref set is
+        already on the graph. ``ingest_review`` is a different code path -- it
+        re-derives its ref set from a real snapshot of the tree
+        (`_validate_snapshot_identity`) rather than trusting one already
+        admitted -- so the escape has to be shown working there by execution,
+        not inferred from the findings case. This was the thin spot: the
+        existing shape tests (signature, CLI passthrough) cover all four
+        ingresses, but only ``ingest_findings`` had a behavioural round trip.
+        """
+
+        root, artifacts, manifest = self.real_snapshot_workspace("ingest-review")
+        project_id, project_key = "project-clock-ingest-review", "acme/clock-ingest-review"
+        repo_id, repo_key = "repo-clock-ingest-review", "github.com/acme/clock-ingest-review"
+        project = {"project_id": project_id, "project_key": project_key}
+
+        first_report = artifacts / "first.md"
+        first_report.write_text("# first review\n", encoding="utf-8")
+        bootstrap = ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=first_report,
+            project_id=project_id,
+            project_key=project_key,
+            repo_id=repo_id,
+            repo_key=repo_key,
+            review_run_id="run-clock-ingest-review-1",
+            artifact_id="artifact-clock-ingest-review-1",
+            document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/first.md",
+            findings=[],
+            expected_graph_heads="GENESIS",
+        )
+        self.assertEqual("complete", bootstrap["status"], bootstrap)
+
+        skewed = self.skew_head_ahead_of_utc(
+            root, project, load_graph(root).heads, hours=2, suffix="ingest-review"
+        )
+
+        second_report = artifacts / "second.md"
+        second_report.write_text("# second review\n", encoding="utf-8")
+
+        def admit(recorded_at: str | None) -> dict[str, Any]:
+            return ingest_review(
+                root,
+                snapshot_manifest=manifest,
+                artifact_file=second_report,
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                review_run_id="run-clock-ingest-review-2",
+                artifact_id="artifact-clock-ingest-review-2",
+                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/second.md",
+                findings=[
+                    {
+                        "producer_key": "CR-CLOCK-1",
+                        "fingerprint": digest("clock:ingest-review:finding-1"),
+                        "title": "a case that must be openable while the head is skewed",
+                    }
+                ],
+                expected_graph_heads=load_graph(root).heads,
+                recorded_at=recorded_at,
+            )
+
+        before = self.event_count_at(root)
+        refused = admit(None)
+        self.assertEqual("invalid", refused["status"], refused)
+        self.assertFalse(refused["appended"])
+        self.assertEqual(before, self.event_count_at(root))
+        self.assertIn("RECORDED_AT_PRECEDES_PARENT", refused["reasons"][0])
+        self.assertIn(skewed["event_id"], refused["reasons"][0])
+
+        accepted = admit(skewed["recorded_at"])
+        self.assertEqual("complete", accepted["status"], accepted)
+        self.assertTrue(accepted["appended"])
+        self.assertEqual(before + 1, self.event_count_at(root))
+        self.assertEqual("complete", lint(root)["status"])
+
+    def test_a_future_stamped_head_refuses_ingest_proposal_and_the_restatement_is_accepted(self) -> None:
+        """The same outage, for the operator's own no-review entry point.
+
+        ``ingest_proposal`` delegates to ``ingest_review`` internally, but it is
+        a distinct public entry point with its own signature and its own
+        ``INGRESS_SOURCE_KINDS`` pairing, so a caller reaching it through this
+        name specifically -- as `/impl-guide`'s own feature-request path does --
+        is what the ``ingest_review`` test above does not cover.
+        """
+
+        root, artifacts, manifest = self.real_snapshot_workspace("ingest-proposal")
+        project_id, project_key = "project-clock-ingest-proposal", "acme/clock-ingest-proposal"
+        repo_id, repo_key = "repo-clock-ingest-proposal", "github.com/acme/clock-ingest-proposal"
+        project = {"project_id": project_id, "project_key": project_key}
+
+        first_document = artifacts / "first-proposal.md"
+        first_document.write_text("# What to build\n\nExport bookings to CSV.\n", encoding="utf-8")
+        bootstrap = ingest_proposal(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=first_document,
+            project_id=project_id,
+            project_key=project_key,
+            repo_id=repo_id,
+            repo_key=repo_key,
+            proposal_run_id="run-clock-ingest-proposal-1",
+            artifact_id="artifact-clock-ingest-proposal-1",
+            document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/first-proposal.md",
+            items=[
+                {
+                    "producer_key": "PROP-CLOCK-1",
+                    "fingerprint": digest("clock:ingest-proposal:item-1"),
+                    "title": "Export bookings to CSV",
+                }
+            ],
+            expected_graph_heads="GENESIS",
+        )
+        self.assertEqual("complete", bootstrap["status"], bootstrap)
+
+        skewed = self.skew_head_ahead_of_utc(
+            root, project, load_graph(root).heads, hours=2, suffix="ingest-proposal"
+        )
+
+        second_document = artifacts / "second-proposal.md"
+        second_document.write_text("# What to build\n\nAdd a second thing.\n", encoding="utf-8")
+
+        def admit(recorded_at: str | None) -> dict[str, Any]:
+            return ingest_proposal(
+                root,
+                snapshot_manifest=manifest,
+                artifact_file=second_document,
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                proposal_run_id="run-clock-ingest-proposal-2",
+                artifact_id="artifact-clock-ingest-proposal-2",
+                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/second-proposal.md",
+                items=[
+                    {
+                        "producer_key": "PROP-CLOCK-2",
+                        "fingerprint": digest("clock:ingest-proposal:item-2"),
+                        "title": "a case that must be openable while the head is skewed",
+                    }
+                ],
+                expected_graph_heads=load_graph(root).heads,
+                recorded_at=recorded_at,
+            )
+
+        before = self.event_count_at(root)
+        refused = admit(None)
+        self.assertEqual("invalid", refused["status"], refused)
+        self.assertFalse(refused["appended"])
+        self.assertEqual(before, self.event_count_at(root))
+        self.assertIn("RECORDED_AT_PRECEDES_PARENT", refused["reasons"][0])
+        self.assertIn(skewed["event_id"], refused["reasons"][0])
+
+        accepted = admit(skewed["recorded_at"])
+        self.assertEqual("complete", accepted["status"], accepted)
+        self.assertTrue(accepted["appended"])
+        self.assertEqual(before + 1, self.event_count_at(root))
+        self.assertEqual("complete", lint(root)["status"])
+
+    def test_a_future_stamped_head_refuses_ingest_merged_review_and_the_restatement_is_accepted(
+        self,
+    ) -> None:
+        """The same outage, for the presentation-only merge receipt.
+
+        Distinct again: `merge_review_preflight` validates two already-admitted
+        source artifacts and their observation coverage rather than a snapshot
+        or an artifact's own ref set, so this is a third, independent shape of
+        admission for the same escape to prove itself against.
+        """
+
+        root, artifacts, manifest = self.real_snapshot_workspace("ingest-merged-review")
+        project_id = "project-clock-ingest-merged-review"
+        project_key = "acme/clock-ingest-merged-review"
+        repo_id, repo_key = "repo-clock-ingest-merged-review", "github.com/acme/clock-ingest-merged-review"
+        project = {"project_id": project_id, "project_key": project_key}
+
+        def register_source(name: str, heads: Iterable[str] | str) -> tuple[dict[str, Any], Path]:
+            report = artifacts / f"{name}.md"
+            report.write_text(f"# {name} review\n", encoding="utf-8")
+            result = ingest_review(
+                root,
+                snapshot_manifest=manifest,
+                artifact_file=report,
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                review_run_id=f"run-clock-merge-{name}",
+                artifact_id=f"artifact-clock-merge-{name}",
+                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/{name}.md",
+                findings=[
+                    {
+                        "producer_key": f"{name.upper()}-CLOCK-1",
+                        "fingerprint": digest(f"clock:merge:{name}"),
+                        "title": f"{name} finding",
+                    }
+                ],
+                expected_graph_heads=heads,
+            )
+            self.assertEqual("complete", result["status"], result)
+            return result, report
+
+        first_result, first_report = register_source("code", "GENESIS")
+        second_result, second_report = register_source("product", load_graph(root).heads)
+
+        skewed = self.skew_head_ahead_of_utc(
+            root, project, load_graph(root).heads, hours=2, suffix="ingest-merged-review"
+        )
+
+        source_artifacts = [
+            {
+                "artifact_id": result["artifact_id"],
+                "artifact_digest": result["artifact_digest"],
+                "source_run_id": result["review_run_id"],
+                "source_ref_set": manifest["ref_set"],
+                "source_file": str(report),
+            }
+            for result, report in ((first_result, first_report), (second_result, second_report))
+        ]
+        presentation_rows = [
+            {
+                "presentation_key": f"MR-{index:02d}",
+                "source_observations": [
+                    {
+                        "source_artifact_id": result["artifact_id"],
+                        "case_id": result["case_mapping"][0]["case_id"],
+                        "observation_id": result["case_mapping"][0]["observation_id"],
+                    }
+                ],
+            }
+            for index, result in enumerate((first_result, second_result), start=1)
+        ]
+
+        merged_file = artifacts / "merged.md"
+        merged_file.write_text("# merged\n", encoding="utf-8")
+
+        def admit(recorded_at: str | None) -> dict[str, Any]:
+            return ingest_merged_review(
+                root,
+                artifact_file=merged_file,
+                project_id=project_id,
+                project_key=project_key,
+                merge_run_id="run-clock-merged-review",
+                artifact_id="artifact-clock-merged-review",
+                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/merged.md",
+                source_ref_set=manifest["ref_set"],
+                source_artifacts=source_artifacts,
+                presentation_rows=presentation_rows,
+                expected_graph_heads=load_graph(root).heads,
+                recorded_at=recorded_at,
+            )
+
+        before = self.event_count_at(root)
+        refused = admit(None)
+        self.assertEqual("invalid", refused["status"], refused)
+        self.assertFalse(refused["appended"])
+        self.assertEqual(before, self.event_count_at(root))
+        self.assertIn("RECORDED_AT_PRECEDES_PARENT", refused["reasons"][0])
+        self.assertIn(skewed["event_id"], refused["reasons"][0])
+
+        accepted = admit(skewed["recorded_at"])
+        self.assertEqual("complete", accepted["status"], accepted)
+        self.assertTrue(accepted["appended"])
+        self.assertEqual(before + 1, self.event_count_at(root))
+        self.assertEqual("complete", lint(root)["status"])
 
     def test_the_pipeline_stamps_the_true_utc_instant_and_not_a_local_wall_clock(self) -> None:
         """The convention, guarded where the pipeline writes it.
