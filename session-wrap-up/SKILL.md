@@ -72,7 +72,7 @@ Open the existing CLAUDE.md. Read `references/claude-md-template.md` (relative t
 
 ### Discipline
 
-- **CLAUDE.md target size depends on project complexity:** ~100-150 lines for small projects (1-5 files), ~200-300 for medium (10-30 modules), up to ~500 for large (50+ modules). Hard cap: 500 lines. If a section exceeds ~30 lines, move details to `docs/` and keep a summary + link.
+- **CLAUDE.md target size depends on project complexity** — see `references/claude-md-template.md` (relative to this skill) for the byte budget and the reasoning behind it. Check with `wc -c CLAUDE.md`; the hard cap is 40,000 bytes. If a sub-section outgrows its cap, move details to `docs/` and keep a summary + link.
 - **Update, don't append.** Rewrite sections to incorporate new knowledge into existing text. If CLAUDE.md is growing, you're doing it wrong.
 - **Prune.** Completed next-steps? Remove. Resolved issues? Remove. Fixed gotchas? Remove. Stale information is worse than no information.
 - **Be concrete.** "Use error boundaries" is useless. "Wrap route pages in `ErrorBoundary` from `src/components/ErrorBoundary.tsx`" is actionable.

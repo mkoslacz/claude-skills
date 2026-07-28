@@ -893,7 +893,9 @@ For this toolkit's own repository the union is `.git`, `.review-lineage`,
 the integration receipts therefore sit **outside** the audited tree, and exactly
 three of this section's writes sit **inside** it:
 
-- `CLAUDE.md` — `### Update CLAUDE.md (mandatory)` below
+- `CLAUDE.md` — `### Update CLAUDE.md (mandatory)` below. Where a project gives
+  `CLAUDE.md` an overflow target (here `docs/pipeline-notes.md`), that file is in
+  scope on the same terms whenever the mandatory update spills into it
 - `version.txt`, or whatever manifest holds the version — `### Version bump` below
 - `CHANGELOG.md` — same step
 

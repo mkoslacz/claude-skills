@@ -8,3 +8,12 @@ __pycache__/
 
 # Claude Code agent worktrees are ephemeral harness state, never history.
 .claude/worktrees/
+
+# Python quality-gate caches and build artifacts (pyproject.toml, IMPL-2/IMPL-10).
+.ruff_cache/
+.mypy_cache/
+.coverage
+*.egg-info/
+
+# Node tools declare their deps here but are installed in the target prototype.
+node_modules/
