@@ -130,18 +130,9 @@ skill displays the toolkit version in its output, read from `version.txt`.
 mapping is recoverable at any time with
 `git log --format='%h %s' -- version.txt` plus `git show {commit}:version.txt`.
 
-**Changelog-only versions — six, deliberately untagged.** Each has a
-`CHANGELOG.md` entry but no commit ever set `version.txt` to it: the bump was
-squashed into the commit that landed the next version. Attaching a tag to the
-squashing commit would claim a release boundary that never existed, so they
-carry none.
-
-| Version | Bump squashed into | Which released |
-|---|---|---|
-| `1.8.0` | `c4405081d` | `1.9.0` |
-| `1.10.0`, `1.11.0`, `1.12.0` | `906c49828` | `1.12.1` |
-| `1.19.0`, `1.20.0` | `298218d0e` | `1.21.0` |
-
+**Six versions are deliberately untagged** — a `CHANGELOG.md` entry each, but no
+commit ever set `version.txt` to them; which squashed into which is in
+[docs/pipeline-notes.md](docs/pipeline-notes.md#quality-versioning-and-context-flow).
 Every other version is tagged, from `v1.0.0` onwards. Ask git rather than this
 sentence: `git tag --list 'v*' --sort=-version:refname | head -1` must equal
 `version.txt`.
@@ -188,7 +179,7 @@ Review skills have no runtime dependencies or build step, and `lineage/` stays s
 - design-prototype is the toolkit's only **build** skill and its only non-Markdown deliverable. It ships a working `.fig` ↔ HTML pipeline (`tools/`: decode/inspect/render for reading a design system out of a `.fig`; dump-frames/generate-fig for writing one) plus drop-in prototype material (`templates/`: the floating settings panel and the review-hub page). Two format facts carry the whole export: the data chunk must be **zstd** (deflate makes Figma hang silently at "0 of 1 files") and the schema chunk is copied **verbatim** from a real Figma export. Its design contract is that every demo state is a URL parameter — which is what makes a state linkable, reviewable and exportable — and that `?nopanel=1` export mode is a pure function of the URL, ignoring `localStorage` so a stale click cannot leak into the exported frames
 - legal-review is the newest skill and the only one whose deliverable is explicitly **not** a verdict: 24 areas across consumer law, data protection, accessibility and platform rules, a jurisdiction matrix built before the first check, an `Exposure` × `Confidence` model where `open` confidence demotes severity but `transposition-dependent` does not, and a report that splits into "fix now — engineering" and a one-page "ask counsel" table. Hard bans on invented articles, fine figures, drafted clauses and roadmap instruments as findings
 - Skill ownership is fenced explicitly: product-review asks *does this capability exist*, conversion-review *what does it cost at this funnel step*, ux-review *can the user understand and operate this*, legal-review *is it permitted, and what exactly is the question for counsel*, extended-code-review *is the implementation sound*
-- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `projection.py` (the read-only `project-cases` path), `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 13 files. Dependency-free stdlib, **354 offline `unittest` tests**, branch coverage **75.7%**
+- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `projection.py` (the read-only `project-cases` path), `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 13 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Dependency-free stdlib, a fully offline `unittest` suite, branch coverage **75.7%**
 - How the current pipeline and lineage design was arrived at — the 1.17.0 rewrite-from-execution-evidence and the 1.18.0 currency window — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#release-history)
 
 ## Known Issues & Tech Debt
@@ -197,8 +188,20 @@ Case IDs are authority; `CR-`/`IMPL-` keys are report-local. Read outcomes and
 attempt history from the graph, never from this file:
 
 ```bash
+# one case: attempts, earliest observation
 python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
+# every case on the graph — what both sections are derived against
+python3 references/lineage-v4.py project-cases --root .
 ```
+
+**Both sections are re-derived, never edited in place.** Run the second command,
+then the first per ID here: anything but `open` leaves *Open cases*, and an item
+under *Not graph cases* the full list matches becomes a bullet with its ID.
+`ambiguous` (divergent frontier) or `unavailable` (unknown ID) blocks it — say
+so, don't fall back to reading. **No test asserts these outcomes**: the ledger
+changes on every legitimate append, so one would fail on each; it belongs to the
+post-report procedure. Last re-derived 2026-07-28 over 64 cases — the 16 IDs
+heading a bullet all `open`, none moved.
 
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
 All 22 pipeline-review cases, all 16 code-review-v4 cases and 10 of the 13 v3
@@ -227,12 +230,12 @@ Opened by code review v5 — full text in
 - Function length closed by omission — `case_a3cdecf0dc328dfdf46bfea2` — medium. `ingest_review` **220** (grew from 217 during the round that closed its case), `cli.parser` 191, `_apply_artifact` 160, `_apply_verification` 156. Only `cli.parser` has a written justification
 - No byte budget for a `SKILL.md` — `case_5914e0e9bfbcdae01c0351c9` — medium. `conversion-review/SKILL.md` is 166,391 bytes, 4.2× the 40,000-byte cap the toolkit enforces on `CLAUDE.md`; four skills exceed it and the 17 total 650 KB. Fix with the mechanism that already worked: a stated cap plus per-area `references/` files the skill cites
 - Branch coverage has no threshold and no diff-coverage gate — `case_9e987f16332f253db77146b3` — medium. Measured (75.7%) but ungated. The stated reason for deferring — nothing had ever measured the package — expired when the first report ran
-- `CLAUDE.md` sits 6 bytes under its own hard cap — `case_e62765376dd99d6fec794b3e` — medium. Down from 48 after one round. Either raise the cap with a measured per-round allowance, or let the mandatory post-report update spill to `docs/pipeline-notes.md` by default
+- `CLAUDE.md` sits 58 bytes under its own hard cap — `case_e62765376dd99d6fec794b3e` — medium. 48, then 6, then 58 only because this round spilled to `docs/pipeline-notes.md`. Either raise the cap with a measured per-round allowance, or make that spill the default
 - `Match` is dropped at the merge boundary — `case_8d66cd3c051904aa0f6b7fdf` — medium. `merge-reviews`' findings schema has no such column, so a `regression` verdict is lost exactly where planning consumes reviews. Distinct from `case_373ae0f84de280040b83386e` — that one is the missing source, this is the missing sink
 - `install.sh` never verifies the 17 inner `references` symlinks — `case_d4b857a4dd58641ef91438b5` — medium. No test does either, while the failure is silent and `git status` reports clean. See the Gotcha below for why the check is main-tree only
-- `### Who runs this` omits `design-prototype` — `case_65e5d1a4174a939a0f61f6b4` — low. Ten graph-touching skills plus six outside is 16 of 17, the same drift IMPL-16 fixed one section above
-- `CLAUDE.md` said "`lineage/` is eight modules" while listing ten — `case_7320c2b3179dc25f9c0526eb` — low. Corrected above; the case stays open until a verification records it
-- `CLAUDE.md` filed an open graph case under *Not graph cases* — `case_455dd908d327f9933de929f4` — low. Corrected above. Re-derive that section against `project-cases` rather than by hand
+- `### Who runs this` omitted `design-prototype` — `case_65e5d1a4174a939a0f61f6b4` — low. Placed, with a criterion per side and a partition test; open until a verification records it
+- `CLAUDE.md` counted the `lineage/` modules by hand — `case_7320c2b3179dc25f9c0526eb` — low. List and count are now derived from `lineage/*.py` by a test; open until a verification records it
+- `CLAUDE.md` filed an open graph case under *Not graph cases* — `case_455dd908d327f9933de929f4` — low. Corrected, and the re-derivation is now a step in the preamble above; open until a verification records it
 - A timed-out frame leaves a truncated `job.out` — `case_544360841d535bf5075f8e5f` — low. `dump-frames.js` counts the kill as a failure but the partial file stays and `generate-fig.js` reads it as good. Write to a temporary path and rename on success
 
 ### Not graph cases — no review has observed these, so nothing can plan them
@@ -248,7 +251,7 @@ first — a scoped review, or a row in the next audit's findings table.
 
 ### Closed work — kept for the lessons, not the cases
 
-The pipeline review's 22 cases are `verified_resolved` on the graph and are not listed here. What that round proved — that a contract test must be mutation-probed against *the artifact the DoD names*, which mechanisms are validated and must not be "fixed", and the three cards that were rightly implemented against the code rather than against the card — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#lessons-from-closed-work).
+The pipeline review's 22 cases are `verified_resolved` and not listed here. What that round proved — mutation-probe against *the artifact the DoD names*, which mechanisms are validated and must not be "fixed", when to implement against the code rather than the card — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#lessons-from-closed-work).
 
 ## Project Intelligence
 
@@ -274,10 +277,10 @@ Nine more — the byte-identical CLI diff proving a refactor pure, directing too
 - **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other
 
 ### Tool & Workflow Notes
-All 36 entries live in [docs/pipeline-notes.md](docs/pipeline-notes.md) — open the one section you need, never the whole file.
+All 37 entries live in [docs/pipeline-notes.md](docs/pipeline-notes.md) — open the one section you need, never the whole file.
 
 - **[Lineage graph operation](docs/pipeline-notes.md#lineage-graph-operation)** — 11 entries. What actually moves `current_refs`, why `STALE_CODE_HEAD` is a missing record rather than a refused permission, what `V4` versions, the admission/planning window, and the legacy-ledger cutover
 - **[Implementation execution](docs/pipeline-notes.md#implementation-execution)** — 7 entries. Worktree isolation with `impl-save/{letter}` tag anchoring, why cherry-pick needs a committed base, exclusive file ownership and the deferrals it creates, per-card model routing, the `--goal` handoff
 - **[Review skill design decisions](docs/pipeline-notes.md#review-skill-design-decisions)** — 9 entries. Why conversion-review scores money only and how its ordering rule degenerates without analytics, ux-review's deliberately split PREPARATION, legal-review's counsel handoff, vault-review's cross-repo read-only rule
 - **[Skill mechanics and arguments](docs/pipeline-notes.md#skill-mechanics-and-arguments)** — 4 entries. Trigger matching against the `description` field, the optional argument each skill accepts, latest-changes-review's smart scope, kickstart's existing-project guard
-- **[Quality, versioning and context flow](docs/pipeline-notes.md#quality-versioning-and-context-flow)** — 5 entries. The three quality tiers and where each one runs, the versioning policy's reach across five skills, review agentization and its total-failure mode, who writes CLAUDE.md versus memory
+- **[Quality, versioning and context flow](docs/pipeline-notes.md#quality-versioning-and-context-flow)** — 6 entries. The three quality tiers and where each one runs, the versioning policy's reach across five skills, the six untagged changelog-only versions, review agentization and its total-failure mode, who writes CLAUDE.md versus memory
