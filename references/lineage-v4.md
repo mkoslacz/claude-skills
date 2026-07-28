@@ -1213,6 +1213,28 @@ For every flow, run:
 resolve → append exact immutable event(s) with --expect <frontier> → lint → resolve postflight
 ```
 
+**`start-impl`'s postflight `resolve` has a window, and the round's integration
+closes it.** `_resolve_start` gates `expected_head_set` twice: once against the
+graph's `current_refs` (`STALE_CODE_HEAD:expected_head_set`) and, for
+`mode: resume`, once against the attempt's own recorded `expected_head_set`
+(`ATTEMPT_EXPECTED_HEAD_MISMATCH`). Both must hold, so the postflight returns
+`complete` only while those two values are still equal — that is, **after the
+round's `attempt_started` and `attempt_progressed` events and before its
+`integration_recorded`**. Run it there. `integration_recorded` is the event that
+advances `current_refs` away from the head every attempt of the round opened at,
+and after it no value returns `complete`: the current head fails the attempt gate
+and the attempt's head fails the current-ref gate. That is the resolver correctly
+refusing to call a closed attempt current, not a defect to route around by
+guessing a ref set. Verifying a closed attempt against a carried-forward ref set
+is `impl-verify`'s flow and its `verified_ref_set`; `start-impl` may not verify
+(`| start-impl |` row above), so it has no business asking that question.
+
+Outside that window the real postflight of a `start-impl` run is the read-only
+set that does work at any frontier: `lint`, `verify-artifact` on the registered
+bytes, and `project-cases` for the affected cases. Report those. A `stale` from
+`resolve` after the integration is a misapplied check, not a finding, and
+reporting it as the run's result misstates a correct round.
+
 **Warnings are output, not noise.** A `complete` result carrying warnings is an
 authorization plus something the operator must be told, and the skill states it
 in one line rather than dropping it. In particular
@@ -1305,6 +1327,34 @@ Today those steps are `resolve`, `append` for the run event,
 `append` or `impl-verify-record` for the dependent events, then `lint` and
 `resolve`. The sequence is the contract, not the command spelling: if a step
 later moves to a different writer, the order above still holds.
+
+**`lint` and the postflight `resolve` run after the bytes are bound, so nothing
+they surface can enter the artifact that surfaced it.** `## Findings` is the only
+part of a document a later `ingest-findings` reads, and the digest is fixed
+before either step runs. A producing skill therefore names a collection deadline
+that is earlier than this order's last two steps, and the two texts are not in
+conflict — they govern different things. Stated in one direction so neither can
+be read alone:
+
+- **The two steps stay where the order puts them.** They confirm the append that
+  has just happened. Run earlier, against events that do not yet exist, they
+  would confirm nothing.
+- **A finding either step surfaces belongs to the next artifact this loop
+  produces that has a `## Findings` table** — the verification report, the next
+  round's implementation report, or, where the loop would otherwise close first,
+  a scoped review commissioned to observe it. It gets there the same way any
+  finding travels: as a row in the receiving artifact's own findings table with
+  the run and frontier that observed it, never as prose.
+- **Both steps are read-only, so a flow that can run one earlier should.** The
+  postflight `resolve` reads the graph and appends nothing, so a flow whose
+  intended frontier already exists may run it **against that frontier before its
+  document's bytes are finalized** — and then its result does reach the
+  `## Findings` table of the artifact being written. `start-impl` is that flow,
+  and its window is stated in `## Required preflight and postflight`.
+
+The deadline governs what a run observed **while executing**; this order governs
+what the graph **confirms after the append**. The second is not a source of
+findings about the document it confirms.
 
 **This does not apply to `ingest-review` or `ingest-merged-review`.** Those are
 atomic — one call takes the finalized bytes and materializes the run, the

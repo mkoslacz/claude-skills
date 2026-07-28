@@ -227,6 +227,35 @@ def start_impl_report_template(raw: str) -> str:
     return raw[start:end]
 
 
+def _anchor(marker: str) -> str:
+    """A heading only counts as a heading on its own line.
+
+    Both of these documents cite their own headings inside prose, and the first
+    version of :func:`section` sliced from the *citation* — which silently
+    widened three scopes and made a fourth start above the section it named.
+    An anchor that begins with ``#`` is therefore matched with its surrounding
+    newlines; anything else is matched literally.
+    """
+
+    return f"\n{marker}\n" if marker.startswith("#") else marker
+
+
+def section(raw: str, heading: str, next_heading: str) -> str:
+    """The normalized text between two headings, exclusive of the second.
+
+    These documents cite their own rules by heading, so a sentence pinned
+    against the whole file is satisfied by the cross-reference that quotes it.
+    Every assertion added for the "rules stated at the level they hold" round is
+    scoped through here instead, so deleting the instruction fails even while
+    the pointer to it survives.
+    """
+
+    opening, closing = _anchor(heading), _anchor(next_heading)
+    start = raw.index(opening)
+    end = raw.index(closing, start + len(opening))
+    return normalized(raw[start:end])
+
+
 def start_impl_lineage_block(raw: str) -> str:
     """The fenced `# Lineage` block of the implementation report template.
 
@@ -1983,6 +2012,89 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             union,
         )
 
+    # IMPL-3 — the same section stated a rule and then generalized from this
+    # repository's own union.  Everything below is scoped to the section, since
+    # the merge protocol cites it by heading three screens earlier.
+    def section_text(self) -> str:
+        return section(
+            self.raw,
+            "### The last snapshot follows the last in-scope write",
+            "### Final check",
+        )
+
+    def test_the_example_is_labelled_as_one_rather_than_stated_as_the_rule(self) -> None:
+        body = self.section_text()
+        self.assertIn(
+            "**The rule is the derivation; everything below it is a worked example.**",
+            body,
+            f"{START_IMPL_PATH}: the rule and the example are fused again",
+        )
+        self.assertIn(
+            "**Worked example, `docs/` excluded — this toolkit's own repository.**",
+            body,
+            f"{START_IMPL_PATH}: this repository's union is no longer marked as an example",
+        )
+
+    def test_the_variant_for_a_project_with_docs_in_scope_exists(self) -> None:
+        body = self.section_text()
+        self.assertIn(
+            "**Worked example, `docs/` in scope — a project whose runs pass no "
+            "exclusions of their own.**",
+            body,
+            f"{START_IMPL_PATH}: the defaults-only project has no worked variant",
+        )
+        self.assertIn(
+            "**Order that run's last round: merge → apply cross-file deferrals → "
+            "final check → update CLAUDE.md → version bump and changelog → write "
+            "the integration receipt and the implementation report → round commit "
+            "→ progress → integrate → register both on the ref set that commit "
+            "produced.**",
+            body,
+            f"{START_IMPL_PATH}: the variant states no ordering of its own",
+        )
+        self.assertIn(
+            "The round artifacts move ahead of the snapshot, and each is registered "
+            "on a ref set that already contains it.",
+            body,
+            f"{START_IMPL_PATH}: the variant no longer says what makes it correct",
+        )
+
+    def test_the_two_orderings_are_told_apart_by_the_readers_own_union(self) -> None:
+        # Distinguishability is the point: a reader who knows only their own
+        # exclusion set must be able to pick a side without knowing this repo's.
+        self.assertIn(
+            "One question settles which example you are in: **is the directory "
+            "this run writes its round artifacts to — the implementation report "
+            "and the integration receipts — inside your union or outside it?**",
+            self.section_text(),
+            f"{START_IMPL_PATH}: nothing tells the reader which example applies to them",
+        )
+
+    def test_the_variant_states_why_registration_is_never_an_in_scope_write(self) -> None:
+        self.assertIn(
+            "**Registering an artifact is never an in-scope write, in any project.**",
+            self.section_text(),
+            f"{START_IMPL_PATH}: the variant no longer says which steps move and which stay",
+        )
+
+    def test_registration_really_cannot_enter_any_audited_tree(self) -> None:
+        # The half prose cannot carry.  The variant leaves the registrations
+        # where they are *because* `.review-lineage` is undroppable; if a caller
+        # could drop it, the variant would be wrong rather than merely unproven.
+        from lineage.snapshot import _normalise_exclusions
+
+        for attempt in ([], ["docs"], [".review-lineage"], ["src", "docs/audits"]):
+            with self.subTest(exclusions=attempt):
+                self.assertIn(".review-lineage", _normalise_exclusions(attempt))
+
+    def test_the_self_reference_trap_of_the_variant_is_named(self) -> None:
+        self.assertIn(
+            "**A document inside the audited tree cannot print the digest of the "
+            "ref set that contains it**",
+            self.section_text(),
+            f"{START_IMPL_PATH}: the variant leaves its own fixpoint unstated",
+        )
+
 
 class WorktreeTeardownContractTests(ContractTextAssertions):
     """IMPL-13 — the round procedure removes the worktrees it created."""
@@ -2236,6 +2348,108 @@ class AgentBaseVerificationContractTests(ContractTextAssertions):
             "a commit whose content was edited during conflict resolution has a "
             "different patch id and reports `+`",
             "the replacement is presented as exact when it is conservative",
+        )
+
+    # IMPL-6 — the block was a recommendation carrying one round's anecdote.
+    # Scoped to the briefing section: the merge protocol and the report format
+    # both cite this rule, so an unscoped check survives its deletion.
+    def briefing(self) -> str:
+        return section(
+            self.raw,
+            "### The expected base in the agent briefing",
+            "### The ledger in the agent briefing",
+        )
+
+    def test_the_block_is_a_condition_of_a_correct_round(self) -> None:
+        self.assertIn(
+            "**A round in which any agent was not given and did not verify its "
+            "expected base is not a correct round.**",
+            self.briefing(),
+            f"{START_IMPL_PATH}: the expected base is a recommendation again",
+        )
+        self.assertIn(
+            "This is a condition, not a recommendation",
+            self.briefing(),
+            f"{START_IMPL_PATH}: nothing says the block is not advice",
+        )
+
+    def test_the_rate_is_stated_as_a_characteristic_across_three_runs(self) -> None:
+        briefing = self.briefing()
+        self.assertIn(
+            "**characteristic of the harness, not one round's anecdote**",
+            briefing,
+            f"{START_IMPL_PATH}: the rate reads as one round's anecdote again",
+        )
+        for measurement in ("**3 of 3** agents stale", "**5 of 6** agents stale",
+                            "**9 of 9** agents stale"):
+            with self.subTest(measurement=measurement):
+                self.assertIn(
+                    measurement,
+                    briefing,
+                    f"{START_IMPL_PATH}: one of the three measurements was dropped",
+                )
+
+    def test_the_harness_side_fix_is_named_as_out_of_reach_and_not_promised(self) -> None:
+        # Half of this defect cannot be fixed from this repository.  Saying so is
+        # the card's deliverable; promising the fix would be the failure.
+        briefing = self.briefing()
+        self.assertIn(
+            "**The durable fix is not available to this toolkit.**",
+            briefing,
+            f"{START_IMPL_PATH}: the block implies the toolkit could fix the base assignment",
+        )
+        self.assertIn(
+            "assigned by the Claude Code harness, and nothing in this repository "
+            "can set it or read it back",
+            briefing,
+            f"{START_IMPL_PATH}: no longer says who owns the unfixable half",
+        )
+        self.assertIn(
+            "What follows is the **mitigation**",
+            briefing,
+            f"{START_IMPL_PATH}: the block is presented as the fix rather than the mitigation",
+        )
+
+    def test_the_agents_field_and_the_orchestrators_check_are_one_rule(self) -> None:
+        self.assertIn(
+            "**`Started from base` and the orchestrator's pre-pick check are two "
+            "halves of one rule, not two instructions.**",
+            self.briefing(),
+            f"{START_IMPL_PATH}: the two halves are separate instructions again",
+        )
+        self.assertIn(
+            "the check without the field leaves a refusal with no diagnosis, and "
+            "the field without the check is a self-report nothing tests",
+            self.briefing(),
+            f"{START_IMPL_PATH}: no longer says why neither half is sufficient",
+        )
+
+    def test_started_from_base_is_a_field_of_the_report_format(self) -> None:
+        # Scoped to the fenced format block: the field is discussed in prose in
+        # three other places, so only the fence proves it is a *field*.
+        report_format = section(
+            self.raw,
+            "### Workstream report format (returned by each agent)",
+            "### Single-workstream fallback",
+        )
+        self.assertIn(
+            "Started from base: {the commit the agent verified BASE_OK against}",
+            report_format,
+            f"{START_IMPL_PATH}: the mandatory base field is not in the report format",
+        )
+        self.assertIn(
+            "`Started from base` is mandatory",
+            report_format,
+            f"{START_IMPL_PATH}: the field is optional again",
+        )
+
+    def test_the_merge_protocol_treats_a_missing_field_as_a_failed_check(self) -> None:
+        protocol = self.raw.partition("**How to merge after agents complete:**")[2]
+        protocol = normalized(protocol.partition("\nPrimary path — cherry-pick")[0])
+        self.assertIn(
+            "a report missing it fails this step as surely as a nonzero exit status",
+            protocol,
+            f"{START_IMPL_PATH}: a report with no stated base is picked anyway",
         )
 
 
@@ -2940,6 +3154,267 @@ class ProcessFindingCollectionContractTests(ContractTextAssertions):
             self.text,
             "eighteen such observations by the time this section was written",
             "the measurement that justifies collecting as you go was dropped",
+        )
+
+
+class StartImplPostflightWindowContractTests(ContractTextAssertions):
+    """IMPL-7 — `start-impl`'s postflight `resolve` has a window, now stated.
+
+    Route (a) of the card: documentation, not a third resolver mode.  The prose
+    pins are paired with a run against the real resolver, because a sentence
+    claiming a window and a window are different artifacts — and because the
+    sentence has to be derived from the code rather than the other way round.
+    `_resolve_start` gates `expected_head_set` against `current_refs` *and*
+    against the attempt's own recorded head, and the round's integration is
+    exactly what separates those two values.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.contract = section(
+            read_repository_file(CONTRACT_PATH),
+            "## Required preflight and postflight",
+            "### Artifact document names",
+        )
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def _round(self, h: LedgerHarness) -> tuple[str, str]:
+        case_id = "case-postflight-window"
+        h.open_case(case_id)
+        guide = h.guide("guide-postflight-window", h.base_refs, case_ids=[case_id])
+        h.start_attempt("attempt-postflight-window", guide, [case_id], h.base_refs)
+        return guide, case_id
+
+    def _resolve(self, h: LedgerHarness, guide: str, case_id: str, refs: list) -> dict[str, Any]:
+        from lineage.resolver import resolve
+
+        return resolve(
+            h.root,
+            h.request(
+                "start-impl",
+                [case_id],
+                guide_artifact_id=guide,
+                attempt_id="attempt-postflight-window",
+                mode="resume",
+                expected_head_set=refs,
+            ),
+        )
+
+    def test_the_contract_states_the_window_and_the_event_that_closes_it(self) -> None:
+        self.assertIn(
+            "**`start-impl`'s postflight `resolve` has a window, and the round's "
+            "integration closes it.**",
+            self.contract,
+            f"{CONTRACT_PATH}: the postflight window is unstated again",
+        )
+        self.assertIn(
+            "**after the round's `attempt_started` and `attempt_progressed` events "
+            "and before its `integration_recorded`**",
+            self.contract,
+            f"{CONTRACT_PATH}: the window has no stated bounds",
+        )
+
+    def test_the_contract_names_both_gates_that_produce_the_window(self) -> None:
+        for reason in ("`STALE_CODE_HEAD:expected_head_set`",
+                       "`ATTEMPT_EXPECTED_HEAD_MISMATCH`"):
+            with self.subTest(reason=reason):
+                self.assertIn(
+                    reason,
+                    self.contract,
+                    f"{CONTRACT_PATH}: the window is asserted without naming the gate",
+                )
+
+    def test_the_rejected_route_is_recorded_with_its_reason(self) -> None:
+        # Route (b) was a third resolver mode.  Saying why it was not taken is
+        # half the card; without it the next reader re-proposes it.
+        self.assertIn(
+            "Verifying a closed attempt against a carried-forward ref set is "
+            "`impl-verify`'s flow and its `verified_ref_set`; `start-impl` may not "
+            "verify",
+            self.contract,
+            f"{CONTRACT_PATH}: no reason is given for not adding a closed-attempt mode",
+        )
+
+    def test_the_contract_names_the_checks_that_work_outside_the_window(self) -> None:
+        self.assertIn(
+            "`lint`, `verify-artifact` on the registered bytes, and `project-cases` "
+            "for the affected cases",
+            self.contract,
+            f"{CONTRACT_PATH}: the real postflight outside the window is unnamed",
+        )
+
+    def test_the_skill_runs_its_postflight_inside_the_window(self) -> None:
+        protocol = section(
+            self.raw,
+            "**After merging all agents in a round:**",
+            "### Worktree loss incident reporting",
+        )
+        self.assertIn(
+            "**Run the postflight `resolve` here, before the integration**",
+            protocol,
+            f"{START_IMPL_PATH}: the postflight is not ordered into its window",
+        )
+        window = protocol.index("**Run the postflight `resolve` here, before the integration**")
+        integration = protocol.index("Then append the event with `record-integration`")
+        self.assertLess(
+            window,
+            integration,
+            f"{START_IMPL_PATH}: the postflight is ordered after the integration again",
+        )
+
+    def test_the_finalization_step_stops_demanding_a_resolve_that_always_fails(self) -> None:
+        finalization = section(
+            self.raw,
+            "### Implementation report and lineage postflight",
+            "```markdown\n# Lineage\n",
+        )
+        self.assertIn(
+            "**The order's last step is `resolve`, and for this flow it already ran.**",
+            finalization,
+            f"{START_IMPL_PATH}: the finalization step still ends on a resolve that cannot pass",
+        )
+        self.assertIn(
+            "the read-only three that work at any frontier: `lint`, "
+            "`verify-artifact` on the bytes just registered, and `project-cases` "
+            "for the cases this run touched",
+            finalization,
+            f"{START_IMPL_PATH}: the agent is left with no postflight it can actually run",
+        )
+
+    def test_inside_the_window_the_postflight_really_returns_complete(self) -> None:
+        h = self.harness()
+        guide, case_id = self._round(h)
+
+        opened = self._resolve(h, guide, case_id, h.base_refs)
+        self.assertEqual("complete", opened["status"], opened)
+
+        # `attempt_progressed` does not move `current_refs`, so the window is
+        # still open after it — which is what lets the skill run it at step 8.
+        h.progress_attempt("attempt-postflight-window", h.base_refs)
+        progressed = self._resolve(h, guide, case_id, h.base_refs)
+        self.assertEqual("complete", progressed["status"], progressed)
+
+    def test_after_the_integration_no_ref_set_returns_complete(self) -> None:
+        h = self.harness()
+        guide, case_id = self._round(h)
+        h.progress_attempt("attempt-postflight-window", h.base_refs)
+        integrated_refs = ref_set(h.primary_repo_id, h.primary_component, "postflight-integrated")
+        h.integrate(
+            "postflight-window",
+            operation="merge",
+            expected_refs=h.base_refs,
+            result_refs=integrated_refs,
+            attempt_ids=["attempt-postflight-window"],
+        )
+
+        current = self._resolve(h, guide, case_id, integrated_refs)
+        self.assertEqual("stale", current["status"], current)
+        self.assertIn("ATTEMPT_EXPECTED_HEAD_MISMATCH", current["reasons"])
+
+        opening = self._resolve(h, guide, case_id, h.base_refs)
+        self.assertEqual("stale", opening["status"], opening)
+        self.assertIn("STALE_CODE_HEAD:expected_head_set", opening["reasons"])
+
+
+class FinalizationFindingHomeContractTests(ContractTextAssertions):
+    """IMPL-8 — the finalization order and the collection deadline, reconciled.
+
+    The two texts contradicted each other: `start-impl` said to collect findings
+    "while the report is still editable — which is before it exists", and the
+    order it then mandates runs two steps after the bytes are bound.  The
+    resolution has to be readable from either file alone, so both halves are
+    pinned in the file that carries them.
+    """
+
+    def setUp(self) -> None:
+        self.contract = section(
+            read_repository_file(CONTRACT_PATH),
+            "### Artifact finalization order",
+            "## CAS, worktrees, and manual changes",
+        )
+        self.skill = section(
+            read_repository_file(START_IMPL_PATH),
+            "### Collect the process findings before you finalize",
+            "### Implementation report and lineage postflight",
+        )
+
+    def test_the_contract_names_the_contradiction_it_resolves(self) -> None:
+        self.assertIn(
+            "**`lint` and the postflight `resolve` run after the bytes are bound, "
+            "so nothing they surface can enter the artifact that surfaced it.**",
+            self.contract,
+            f"{CONTRACT_PATH}: the order no longer admits what its last two steps cost",
+        )
+
+    def test_the_contract_gives_those_findings_a_home(self) -> None:
+        self.assertIn(
+            "**A finding either step surfaces belongs to the next artifact this "
+            "loop produces that has a `## Findings` table**",
+            self.contract,
+            f"{CONTRACT_PATH}: findings from lint and the postflight have no destination",
+        )
+        self.assertIn(
+            "a scoped review commissioned to observe it",
+            self.contract,
+            f"{CONTRACT_PATH}: the case where the loop closes first is unhandled",
+        )
+
+    def test_the_contract_says_a_read_only_step_may_move_earlier(self) -> None:
+        self.assertIn(
+            "**Both steps are read-only, so a flow that can run one earlier should.**",
+            self.contract,
+            f"{CONTRACT_PATH}: the read-only escape is gone",
+        )
+        self.assertIn(
+            "against that frontier before its document's bytes are finalized",
+            self.contract,
+            f"{CONTRACT_PATH}: says a step may move but not against which frontier",
+        )
+
+    def test_the_contract_states_the_direction_rather_than_the_tension(self) -> None:
+        self.assertIn(
+            "The deadline governs what a run observed **while executing**; this "
+            "order governs what the graph **confirms after the append**.",
+            self.contract,
+            f"{CONTRACT_PATH}: the two texts are left contradicting each other",
+        )
+
+    def test_the_skill_carries_the_same_resolution(self) -> None:
+        self.assertIn(
+            "**This deadline and `### Artifact finalization order` do not "
+            "contradict each other, and this is the reconciliation.**",
+            self.skill,
+            f"{START_IMPL_PATH}: the collection step still implies an impossible deadline",
+        )
+        self.assertIn(
+            "A defect only `lint` can surface belongs to the next artifact with a "
+            "findings table",
+            self.skill,
+            f"{START_IMPL_PATH}: the skill states no home for what the append reveals",
+        )
+
+    def test_the_skill_says_its_own_postflight_is_not_in_that_position(self) -> None:
+        self.assertIn(
+            "it runs per round in its own window, before the integration, so its "
+            "result is already in hand when this report is written",
+            self.skill,
+            f"{START_IMPL_PATH}: the collection step and the postflight window disagree",
+        )
+
+    def test_the_order_itself_is_unchanged(self) -> None:
+        # The resolution is where the findings go, not a reordered contract.
+        # `tests/test_lineage_v4_code_product_contract.py` owns the exact string;
+        # this asserts only that the reconciliation did not quietly rewrite it.
+        self.assertIn(
+            "preflight complete → finalize the bytes → record the run → register "
+            "those exact bytes on the frontier the run left → append the events "
+            "that resolve the artifact → lint → postflight resolve",
+            self.contract,
+            f"{CONTRACT_PATH}: the finalization order was rewritten instead of reconciled",
         )
 
 
