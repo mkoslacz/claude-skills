@@ -403,7 +403,26 @@ if (!thumbed) fs.writeFileSync(path.join(stage, 'thumbnail.png'), Buffer.from('8
 for (const [hex, v] of images) fs.writeFileSync(path.join(stage, 'images', hex), v.bytes);
 // `outFig` is absolute (path.resolve, above), so running zip with `cwd: stage` — which
 // replaces the old `cd "${stage}" &&` — cannot change where the archive lands.
-fs.rmSync(outFig, { force: true });
-run('zip', ['-X', '-q', '-0', '-r', outFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'],
-  { cwd: stage });
+//
+// zip writes to a same-directory temp path — pid + a random suffix, mirroring
+// dump-frames.js's job.out handling (IMPL-16) — and only a clean exit ever promotes it
+// onto outFig via rename. There is no pre-emptive delete of outFig any more: the old
+// `rmSync(outFig)` here meant an interruption mid-zip left a corrupt .fig at outFig with
+// the previous good copy already gone — worse than never touching outFig until the
+// replacement is actually ready. The temp file stays beside outFig rather than under
+// os.tmpdir(), because a rename across filesystems is not atomic.
+const tmpFig = outFig + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
+const cleanupTmpFig = () => { try { fs.rmSync(tmpFig, { force: true }); } catch (e) { /* nothing left to remove */ } };
+try {
+  run('zip', ['-X', '-q', '-0', '-r', tmpFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'],
+    { cwd: stage });
+  // This is the only line in this file that ever touches outFig.
+  fs.renameSync(tmpFig, outFig);
+} catch (e) {
+  // Covers a non-zero zip exit (execFileSync throws) and a failed rename alike — either
+  // way the temp file is what's incomplete, never outFig.
+  cleanupTmpFig();
+  console.error('.fig export failed: ' + e.message);
+  process.exit(1);
+}
 console.log('wrote ' + outFig + ' — ' + fs.statSync(outFig).size + ' bytes, ' + pages.length + ' frames');
