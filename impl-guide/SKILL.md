@@ -496,6 +496,8 @@ Follow the pattern in: [existing code that does something similar, if any]
 
 #### Definition of Done
 - [ ] [Specific, verifiable criterion]
+- [ ] **(orchestrator-only)** [criterion no part of which the agent's worktree can satisfy]
+- [ ] **(orchestrator-confirms)** [criterion the agent satisfies in-process; the orchestrator runs the real one]
 - [ ] Existing tests pass
 - [ ] New tests cover the change
 - [ ] Linting / CI passes
@@ -511,6 +513,28 @@ Follow the pattern in: [existing code that does something similar, if any]
 - Blocked by: [IMPL-X] OR none
 - Blocks: [IMPL-Y] OR nothing
 ```
+
+**Mark a DoD item orchestrator-owned when satisfying it reads state the executing
+agent's worktree does not have** — the live lineage ledger, the main checkout's
+tags, another workstream's merged result. The criterion is the missing state, not
+the difficulty: a hard item the agent can reach is an ordinary item, and a graph
+command run against a ledger copy is reachable, so naming a command never places
+an item here by itself. The two markers say who runs what:
+
+- `**(orchestrator-only)**` — no part of it is the agent's to satisfy.
+- `**(orchestrator-confirms)**` — the agent satisfies its half in-process (a unit
+  test, a fixture, a dry run) and the orchestrator runs the same check against
+  the real state. Both halves are required, and the agent's half alone is not the
+  item.
+
+An item of this class left unmarked still reaches an agent `/start-impl` has
+forbidden to run it (`### The ledger in the agent briefing` there), so it gets
+invented around or quietly dropped: v5's IMPL-2 and IMPL-5 each required
+`lineage-v4.py lint --root .`, and both agents built an in-process equivalent and
+deferred the real check, which worked only because the orchestrator had been told
+to expect it. `/start-impl` collects the marked items and runs them itself; what
+it does with one whose state a run does not have at all is stated there, so a
+marker never makes a card unsatisfiable.
 
 ---
 
