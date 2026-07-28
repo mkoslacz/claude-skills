@@ -1,0 +1,24 @@
+{
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills",
+  "repo_id": "repo_claude_skills",
+  "repo_key": "github.com/mkoslacz/claude-skills",
+  "proposal_run_id": "run_prototype_loop_proposal_20260728",
+  "artifact_id": "art_prototype_loop_proposal_20260728",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/impl-guides/prototype-stakeholder-loop-art_prototype_loop_proposal_20260728.md",
+  "expected_graph_heads": ["evt_attempt_pc_c_start_impl_rules_started"],
+  "recorded_at": "2026-07-28T12:20:01Z",
+  "source_available": true,
+  "items": [
+    {
+      "producer_key": "PROP-46499d3755ad",
+      "fingerprint": "sha256:46499d3755adfbf0fb4dc3950a86130138082c23caffa04dea7b7df780dc2377",
+      "title": "Stakeholders can comment on the published static prototype, and the agent can answer and resolve those comments"
+    },
+    {
+      "producer_key": "PROP-2507c5ceff29",
+      "fingerprint": "sha256:2507c5ceff293f6bf09c5383a356472441b27828afc7cb952e414c1d7d34ba38",
+      "title": "The prototype's debug menu shows a browsable changelog of versions"
+    }
+  ]
+}
