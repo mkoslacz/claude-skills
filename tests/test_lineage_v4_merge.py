@@ -370,5 +370,86 @@ class MergedReviewTests(unittest.TestCase):
             self.assertIn(token, guide_skill)
 
 
+def merge_unified_findings_section(raw: str) -> str:
+    """The `## Unified Findings` section of merge-reviews' OUTPUT FORMAT template.
+
+    Scoped between its own heading and the next one (`## Open counsel
+    questions`) rather than searched for across the whole file: `## GUIDELINES`
+    deliberately restates both `Canonical case IDs` and the `Match` rule in its
+    own words, so an unscoped `assertIn` for either would still pass with the
+    schema row itself deleted. `test_the_guidelines_cross_reference_is_outside_this_scope`
+    below checks that this boundary is real.
+    """
+
+    start = raw.index("## Unified Findings")
+    end = raw.index("## Open counsel questions", start)
+    return raw[start:end]
+
+
+class MergeReviewsMatchColumnContractTests(unittest.TestCase):
+    """IMPL-11: `Match` is carried through the merge boundary (case_8d66cd3c051904aa0f6b7fdf).
+
+    `merge-reviews/SKILL.md` is markdown read by an agent, not code exercised by
+    the graph fixtures above, so this is pinned as a text contract the same way
+    `tests/test_lineage_v4_routing_contract.py` pins the routing preflight.
+    """
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        self.raw = (root / "merge-reviews" / "SKILL.md").read_text(encoding="utf-8")
+        self.section = merge_unified_findings_section(self.raw)
+
+    def test_unified_findings_header_carries_match(self) -> None:
+        self.assertIn(
+            "| # | Source | ID | Canonical case IDs | Area | Severity | Location | Problem | Recommendation | Match |",
+            self.section,
+        )
+
+    def test_worked_example_rows_each_show_a_match_value(self) -> None:
+        for row_ending in (
+            "| ... | ... | ... | new / related |",
+            "| ... | ... | ... | regression |",
+            "| ... | ... | ... | new |",
+        ):
+            with self.subTest(row_ending=row_ending):
+                self.assertIn(row_ending, self.section)
+
+    def test_match_is_carried_unchanged_and_asserts_nothing_about_case_state(self) -> None:
+        for fragment in (
+            "`Match` carries the row's source observation's ingress verdict unchanged",
+            "in the same order as `Canonical case IDs` for a grouped row",
+            "this is presentation grouping and asserts nothing about case state",
+            "it is display, not lifecycle, so it creates no case operation, `case_related`, or closure",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_all_three_match_sources_are_named(self) -> None:
+        for fragment in (
+            "`extended-code-review`'s `Match` column",
+            "`redo-code-review`'s `Status` column where the source is a delta report",
+            "`project-cases`' `last_ingress_match`",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_no_ingress_match_recorded_is_a_reason_never_a_blank_or_a_guess(self) -> None:
+        self.assertIn("NO_INGRESS_MATCH_RECORDED", self.section)
+        self.assertIn(
+            'e.g. "Match unpopulated — this source predates the `Match`/`Status` column and `project-cases` returned `NO_INGRESS_MATCH_RECORDED`."',
+            self.section,
+        )
+        self.assertIn("Never guess `new` for an absent value", self.section)
+
+    def test_the_guidelines_cross_reference_is_outside_this_scope(self) -> None:
+        # `## GUIDELINES` restates the same rule in its own words ("Never guess
+        # a `Match` verdict"). It must be absent from the scoped slice above —
+        # otherwise the scoping in this file would be decorative rather than
+        # load-bearing, exactly the failure mode this module's own docstring
+        # warns about.
+        self.assertNotIn("Never guess a `Match` verdict", self.section)
+        self.assertIn("Never guess a `Match` verdict", self.raw)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
