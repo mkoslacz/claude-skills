@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:71e1a09d30f929f465717899121ffe6e4df76b15d5d41231310ef12f721ac1ed",
+  "event_id": "evt_attempt_pc_d_proposal_root_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_planning_source_movement"
+  ],
+  "parents": [
+    "evt_planning_source_movement"
+  ],
+  "payload": {
+    "attempt_id": "attempt_pc_d_proposal_root",
+    "case_ids": [
+      "case_ccedc13f7ff8b2d1aff283e6"
+    ],
+    "evidence": "IMPL-4 implemented, cherry-picked as 3f3b8f5. proposal added as a fifth member of ROOT_BOOTSTRAP_SOURCE_KINDS in lineage/schema.py. Before the fix a caller could not declare it at all (UNKNOWN_ROOT_BOOTSTRAP_SOURCE_KIND:proposal), so a graph rooted on operator intent alone was indistinguishable from a full review: root_bootstrap None, lint complete, warnings []. After: ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal, surfaced by the resolver on the impl-guide and root-review flows and by lint, both verified on a throwaway fixture. The warning is distinguished by its source_kind suffix rather than by a bespoke code, which the comment argues from the cost of a second resolver branch. No other production file needed a change: every one of the fourteen consumers of ROOT_BOOTSTRAP_SOURCE_KINDS or root_bootstrap is generic over the string, enumerated in the report. A proposal joining an existing graph still carries no marker, asserted by test and protected by the pre-existing BOOTSTRAP_FLAG_REQUIRES_GENESIS guard. 5 new tests; mutation probe reverted the whole schema.py diff and 4 of 5 tests failed with the exact pre-fix errors. Merged into round-2 commit 9f04acb. Gates: 445 tests OK (baseline 435); ruff clean; mypy clean; coverage 76.7% vs fail_under=73; lineage lint complete. Unverified: no impl-verify has run.",
+    "evidence_digest": "sha256:584150b48916973dabf9d5085a0c6836b3c901731272dc739c22274b067798db",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:0b5138afcf3aa981db8e8c84e9cd032c8ef16a9b1b7e705a6d650f3c7cf1d227",
+        "head": "sha256:0b5138afcf3aa981db8e8c84e9cd032c8ef16a9b1b7e705a6d650f3c7cf1d227",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:0b5138afcf3aa981db8e8c84e9cd032c8ef16a9b1b7e705a6d650f3c7cf1d227"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T12:20:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
