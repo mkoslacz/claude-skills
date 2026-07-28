@@ -313,8 +313,20 @@ def ingest_findings(
     run_id: str,
     findings: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
+    recorded_at: str | None = None,
 ) -> dict[str, Any]:
     """Open cases from the findings table of an artifact already on the graph.
+
+    ``recorded_at`` is the ingress escape hatch for a ledger whose head is
+    stamped ahead of true UTC, and every ingress in this module takes it for the
+    same reason.  An ingress builds its whole event itself, so before this
+    parameter existed it was the one command with no way to act on the skew its
+    own refusal reports: ``_append_event`` rejects a *strict* inversion against
+    the maximum parent, ``utc_now()`` is what the ingress supplied, and a graph
+    whose head carries a future stamp could open no case until the wall clock
+    caught up.  Restating the parent's own instant is always legal — equality is
+    accepted — and never widens the skew.  ``utc_now()`` remains the default;
+    passing this is an explicit act by a caller that has read the refusal.
 
     The artifact carries its own ref set and digest, so this call takes neither
     a snapshot nor a file path: the bytes were bound when it was registered and
@@ -418,6 +430,8 @@ def ingest_findings(
                 "case_operations": operations,
             },
         }
+        if recorded_at is not None:
+            event["recorded_at"] = recorded_at
         appended = append_event(root, event, tuple(normalized_heads))
         postflight = lint(root)
         if postflight["status"] != "complete":
@@ -674,6 +688,7 @@ def ingest_review(
     bootstrap: dict[str, Any] | None = None,
     artifact_type: str = "review",
     run_type: str = "review",
+    recorded_at: str | None = None,
 ) -> dict[str, Any]:
     """Create a legal source artifact or return a safe blocked explanation.
 
@@ -752,6 +767,8 @@ def ingest_review(
             observed_movement=observed_movement,
             bootstrap_provenance=admission["bootstrap_provenance"],
         )
+        if recorded_at is not None:
+            event["recorded_at"] = recorded_at
         if bootstrapping:
             # Genesis and its receipt are one journaled transaction. Two
             # transactions left a gap in which a competitor could land, making
@@ -829,6 +846,7 @@ def ingest_proposal(
     expected_graph_heads: Iterable[str] | str | None,
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
+    recorded_at: str | None = None,
 ) -> dict[str, Any]:
     """Admit what the operator asked for, as cases, without an audit.
 
@@ -870,6 +888,7 @@ def ingest_proposal(
         bootstrap=bootstrap,
         artifact_type=artifact_type,
         run_type=run_type,
+        recorded_at=recorded_at,
     )
 
 
@@ -1136,6 +1155,7 @@ def ingest_merged_review(
     presentation_rows: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
     source_available: bool = True,
+    recorded_at: str | None = None,
 ) -> dict[str, Any]:
     """Append one atomic, presentation-only merge receipt after finalization."""
 
@@ -1198,6 +1218,8 @@ def ingest_merged_review(
                 "presentation_rows": preflight["presentation_rows"],
             },
         }
+        if recorded_at is not None:
+            event["recorded_at"] = recorded_at
         appended = append_event(root, event, admission_heads)
         postflight = lint(root)
         if postflight["status"] != "complete":

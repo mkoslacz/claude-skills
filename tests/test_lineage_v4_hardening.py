@@ -962,3 +962,53 @@ class LineageV4HardeningTests(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+class IngressRecordedAtEscapeTests(unittest.TestCase):
+    """A ledger head stamped ahead of true UTC must not freeze every ingress.
+
+    `_append_event` refuses only a strict `recorded_at` inversion against the
+    maximum parent, but an ingress builds its own event, so before `recorded_at`
+    was threaded through it had no way to act on the skew its own refusal
+    reported: no case could be opened until the wall clock passed the head's
+    stamp. Reproduced live on this repository's own graph, which carried a head
+    stamped ~1h50m ahead. Equality is accepted, so restating the parent's
+    instant is always legal and never widens the skew.
+    """
+
+    def test_every_ingress_accepts_a_caller_supplied_recorded_at(self) -> None:
+        import inspect
+
+        from lineage.ingress import (
+            ingest_findings,
+            ingest_merged_review,
+            ingest_proposal,
+            ingest_review,
+        )
+
+        # Containment, not equality: a new ingress added later must also carry
+        # the escape hatch, and this asserts the direction rather than a count.
+        required = {ingest_review, ingest_proposal, ingest_findings, ingest_merged_review}
+        missing = sorted(
+            fn.__name__
+            for fn in required
+            if "recorded_at" not in inspect.signature(fn).parameters
+        )
+        self.assertEqual([], missing, f"ingress functions with no recorded_at escape: {missing}")
+
+    def test_the_cli_passes_recorded_at_through_for_every_ingress(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / "lineage" / "cli.py").read_text(encoding="utf-8")
+        for handler in (
+            "run_ingest_review",
+            "run_ingest_proposal",
+            "run_ingest_findings",
+            "run_ingest_merged_review",
+        ):
+            start = source.index(f"def {handler}(")
+            end = source.find("\ndef ", start + 1)
+            body = source[start : end if end != -1 else len(source)]
+            self.assertIn(
+                'recorded_at=request.get("recorded_at")',
+                body,
+                f"{handler} drops recorded_at, so the CLI cannot reach the escape hatch",
+            )

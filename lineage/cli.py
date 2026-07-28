@@ -412,6 +412,7 @@ def run_ingest_review(args: argparse.Namespace) -> int:
         expected_graph_heads=request.get("expected_graph_heads"),
         source_available=request.get("source_available", True),
         bootstrap=request.get("bootstrap"),
+        recorded_at=request.get("recorded_at"),
     )
     emit(result)
     return EXIT_BY_STATUS[result["status"]]
@@ -443,6 +444,7 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         document_ref=request.get("document_ref"),
         items=request.get("items", []),
         expected_graph_heads=request.get("expected_graph_heads", request.get("expect")),
+        recorded_at=request.get("recorded_at"),
         source_available=request.get("source_available", True),
         bootstrap=request.get("bootstrap"),
     )
@@ -463,6 +465,7 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
         run_id=request.get("run_id"),
         findings=request.get("findings", []),
         expected_graph_heads=request.get("expected_graph_heads"),
+        recorded_at=request.get("recorded_at"),
     )
     emit(result)
     return EXIT_BY_STATUS[result["status"]]
@@ -485,6 +488,7 @@ def run_ingest_merged_review(args: argparse.Namespace) -> int:
         presentation_rows=request.get("presentation_rows", []),
         expected_graph_heads=request.get("expected_graph_heads"),
         source_available=request.get("source_available", True),
+        recorded_at=request.get("recorded_at"),
     )
     emit(result)
     return EXIT_BY_STATUS[result["status"]]
