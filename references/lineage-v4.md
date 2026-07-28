@@ -751,6 +751,12 @@ implementation report — had no cheap admission, and the contract's own warning
 came true: a skill that answers a missing base with "run a full review first"
 gets routed around.
 
+One vocabulary difference is load-bearing and this section is where it is
+missed: a proposal's list is carried under `items`, not `findings`, and may not
+be empty — a proposal with no item is the operator's list having gone missing,
+not a result. Every other ingress here uses `findings`, which is exactly why the
+wrong key is the natural guess.
+
 A partial bootstrap is an ordinary root in every mechanical respect: the same
 atomic `ingest-review` receipt, the same verified snapshot, the same finalized
 bytes, the same case operations. What separates it is a **marker on the root**

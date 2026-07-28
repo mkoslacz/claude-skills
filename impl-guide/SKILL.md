@@ -102,9 +102,13 @@ that changes what gets built.
    ```
 
    The request carries `project_id`, `project_key`, `repo_id`, `repo_key`,
-   `proposal_run_id`, `artifact_id`, a portable `document_ref`, every
-   `{producer_key, fingerprint, title}` item, and the exact
-   `expected_graph_heads`. The same failure handling as any ingress applies —
+   `proposal_run_id`, `artifact_id`, a portable `document_ref`, an `items` array
+   of `{producer_key, fingerprint, title}` objects — **the key is `items`, not
+   `findings`** — and the exact `expected_graph_heads`. A request naming the list
+   `findings` is refused with `PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items`,
+   any other unread key with `UNKNOWN_PROPOSAL_REQUEST_KEY:{key}`, and an empty
+   list with `PROPOSAL_HAS_NO_ITEMS`. All three append nothing.
+   The same failure handling as any ingress applies —
    including `STALE_CODE_HEAD:source_ref_set` on one head, which routes to
    `## Out-of-pipeline code movement` and then repeats the ingress unchanged.
 4. **Plan on the cases it opened**, from Step 2 onward, exactly as for a review
