@@ -361,8 +361,10 @@ For each round in the execution plan:
 5. Wait for ALL agents in the round to complete.
 6. **Merge worktree results** (see Worktree merge protocol below). That protocol
    applies the round's cross-file deferrals, commits, appends one
-   `attempt_progressed` per attempt and then one `integration_recorded` for the
-   round — in that order, for the reasons it gives.
+   `attempt_progressed` per attempt, runs this flow's postflight `resolve` in the
+   one window that returns `complete`, and then appends one
+   `integration_recorded` for the round — in that order, for the reasons it
+   gives.
 7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
@@ -461,14 +463,36 @@ history is missing. Round 1 of a fresh case is silent by design.
 
 ### The expected base in the agent briefing
 
-A worktree is not reliably created at the commit you are on. Measured on this
-toolkit's own run: of six agent worktrees across three rounds and three different
-declared bases, **five were created 24 commits behind** and one was current. All
-five recovered — and every one of them recovered because the expected base was in
-its prompt and it checked before writing. An agent that cannot check implements
-against a tree that no longer exists and produces a commit that cherry-picks
-cleanly onto contradictory code, which is the failure mode where nothing looks
-wrong afterwards.
+**A round in which any agent was not given and did not verify its expected base
+is not a correct round.** This is a condition, not a recommendation: a stale
+worktree is the normal case rather than the exception, and the block below is the
+only thing that has ever caught it.
+
+A worktree is not reliably created at the commit you are on, and the rate is a
+**characteristic of the harness, not one round's anecdote**. Three independent
+measurements, in three different runs:
+
+- **3 of 3** agents stale — one round in `discinventoryz`, each eleven commits
+  behind the declared base, including an agent launched many minutes after that
+  commit.
+- **5 of 6** agents stale — the previous run in the same repository, across three
+  rounds and three different declared bases: **five were created 24 commits
+  behind** and one was current.
+- **9 of 9** agents stale — this toolkit's own v5 remediation: all eight round-1
+  agents at one superseded commit and the round-2 agent at the round-1 base.
+
+Every one of those seventeen agents recovered, and every one recovered for the
+same reason: the expected base was in its prompt and it checked before writing.
+An agent that cannot check implements against a tree that no longer exists and
+produces a commit that cherry-picks cleanly onto contradictory code, which is the
+failure mode where nothing looks wrong afterwards.
+
+**The durable fix is not available to this toolkit.** It would be the harness
+returning each worktree's actual base commit in the agent result, so the
+orchestrator never has to trust an agent's self-report. The worktree's base is
+assigned by the Claude Code harness, and nothing in this repository can set it or
+read it back. What follows is the **mitigation**, and it is stated as one because
+it is one — do not read it as the problem being solved.
 
 Resolve the base once per round, after the previous round's integration has
 advanced the head (`#### When attempts come into existence`), and paste this
@@ -489,13 +513,19 @@ non-destructively:
 
 Do not use `git reset --hard`: it discards work silently, and a sandboxed agent
 may have it denied outright. Re-verify BASE_OK before touching a file, and report
-which commit you actually started from.
+the commit you actually started from as `Started from base` — it is a mandatory
+field of your workstream report, not a note.
 ```
 
-The last line is not bookkeeping. The orchestrator checks the same fact from the
-other side before picking the work (`**Before each pick, verify the commit's
-base.**`), and the agent's own answer is what tells the two apart when they
-disagree.
+**`Started from base` and the orchestrator's pre-pick check are two halves of one
+rule, not two instructions.** The agent states the base it built on; the
+orchestrator tests the same fact from the other side with `git merge-base
+--is-ancestor` before picking that commit (`**Before each pick, verify the
+commit's base.**` in `### Worktree merge protocol`). Neither half is sufficient
+alone: the check without the field leaves a refusal with no diagnosis, and the
+field without the check is a self-report nothing tests. A report that omits the
+field is incomplete — ask for it before picking, and treat its absence exactly
+like a failed ancestry test.
 
 **Memory does not follow an agent into a worktree.** `references/memory-schema.md`
 keys the memory directory to the project path, and a worktree agent runs under a
@@ -579,8 +609,11 @@ NOT removed by worktree cleanup — so the orchestrator can always cherry-pick i
 
 **How to merge after agents complete:**
 
-**Before each pick, verify the commit's base.** For every agent commit, in the
-order you intend to pick them:
+**Before each pick, verify the commit's base.** This is the orchestrator's half
+of the round-correctness condition stated in `### The expected base in the agent
+briefing`; the agent's half is the mandatory `Started from base` field, and a
+report missing it fails this step as surely as a nonzero exit status. For every
+agent commit, in the order you intend to pick them:
 
 ```bash
 git merge-base --is-ancestor <expected-base> <agent-commit>
@@ -591,7 +624,7 @@ sound. Nonzero means it did not — its worktree was created somewhere else, so 
 diff is against a tree that is not the one you are applying it to. **Do not pick
 it.** The branch here is not "resolve the conflicts more carefully", because a
 wrong-base commit is precisely the case that produces *no* conflicts: read the
-base the agent reported starting from, and either rebase its commit onto the
+`Started from base` the agent reported, and either rebase its commit onto the
 expected base and re-run the suite, or re-run the workstream from a correct
 worktree. Picking it unchecked is the one option that leaves nothing to notice
 afterwards.
@@ -668,7 +701,16 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    be integrated at all. An attempt whose workstream ended `blocked` or
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
-8. Compute that union before you write anything: `case_ids` must equal it exactly
+8. **Run the postflight `resolve` here, before the integration** — one per
+   attempt, `flow: start-impl`, `mode: resume`, `expected_head_set` equal to the
+   graph's current refs. This is the only window in which it can return
+   `complete`, and `## Required preflight and postflight`
+   (`references/lineage-v4.md`) says why: the next step advances `current_refs`
+   away from the head every attempt of this round opened at, and `_resolve_start`
+   requires those two values to be equal. Record the result now; after step 9 no
+   ref set returns `complete` and asking again produces a `stale` that describes
+   the check rather than the round.
+9. Compute that union before you write anything: `case_ids` must equal it exactly
    — not a subset, not a superset (`INTEGRATION_CASE_SCOPE_MISMATCH`) — and the
    receipt is registered from finalized bytes before the event is appended, so a
    receipt authored from a guess states a scope its own event contradicts,
@@ -693,10 +735,10 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    event: record the competing heads and use `reconciliation_recorded` first.
    Manual hotfix, rebase, revert, rollback, and override are also named events
    with a reason; they must never disappear behind a rewritten branch.
-9. A lost competing head is never recreated. Use the explicit
-   `single_head_recovery` reconciliation mode only with the surviving parent
-   snapshot, unavailable-head provenance, and an immutable recovery proof; it
-   cannot alter refs or close cases.
+10. A lost competing head is never recreated. Use the explicit
+    `single_head_recovery` reconciliation mode only with the surviving parent
+    snapshot, unavailable-head provenance, and an immutable recovery proof; it
+    cannot alter refs or close cases.
 
 ### Worktree loss incident reporting
 
@@ -734,6 +776,7 @@ A workstream report is a collection of per-card entries (same format as Progress
 ```
 Workstream {letter}: {name} — {status}
 Commit: {git rev-parse HEAD hash}
+Started from base: {the commit the agent verified BASE_OK against}
 
 {per-card entries — see PROGRESS TRACKING format}
 
@@ -746,6 +789,10 @@ Blocked: {list or none}
 The `Required sentences` line is not a courtesy note — it is the input the merge
 applies, and applying it before the attempt's progress event is what keeps a
 deferral attempt unnecessary (`#### Cross-file work an agent could not apply`).
+
+`Started from base` is mandatory for the same kind of reason: it is the agent's
+half of the round-correctness condition in `### The expected base in the agent
+briefing`, and the orchestrator's ancestry check is the other half.
 
 ### Single-workstream fallback
 
@@ -887,11 +934,19 @@ path it does not exclude as in scope. **The exclusion set is a per-project
 convention, not a constant**, so a run in another repository derives a different
 list from the same rule.
 
-For this toolkit's own repository the union is `.git`, `.review-lineage`,
-`__pycache__`, `.pytest_cache` and `.claude/worktrees` from the defaults, plus
-`docs/audits` and `docs/impl-guides` from the run. The implementation report and
-the integration receipts therefore sit **outside** the audited tree, and exactly
-three of this section's writes sit **inside** it:
+**The rule is the derivation; everything below it is a worked example.** Two are
+written out because a run's own artifacts fall on either side of the union
+depending on the project, and the ordering that keeps the rule differs between
+the two. One question settles which example you are in: **is the directory this
+run writes its round artifacts to — the implementation report and the
+integration receipts — inside your union or outside it?**
+
+**Worked example, `docs/` excluded — this toolkit's own repository.** The union
+is `.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and
+`.claude/worktrees` from the defaults, plus `docs/audits` and `docs/impl-guides`
+from the run. The implementation report and the integration receipts therefore
+sit **outside** the audited tree, and exactly three of this section's writes sit
+**inside** it:
 
 - `CLAUDE.md` — `### Update CLAUDE.md (mandatory)` below. Where a project gives
   `CLAUDE.md` an overflow target (here `docs/pipeline-notes.md`), that file is in
@@ -905,6 +960,34 @@ integrate.** The three mandatory writes move ahead of the commit whose tree the
 integration pins, which is what makes the rule hold by construction instead of by
 care. Every earlier round has no in-scope write left after its commit and keeps
 the ordinary order of the merge protocol.
+
+**Worked example, `docs/` in scope — a project whose runs pass no exclusions of
+their own.** Now the implementation report and the integration receipts are
+themselves in-scope writes, and the order above stops holding: both are written
+after the round commit whose tree the integration pins, so the run's last
+in-scope write lands after its last snapshot and produces exactly the
+`STALE_CODE_HEAD` this section exists to prevent. **Order that run's last round:
+merge → apply cross-file deferrals → final check → update CLAUDE.md → version
+bump and changelog → write the integration receipt and the implementation report
+→ round commit → progress → integrate → register both on the ref set that commit
+produced.** The round artifacts move ahead of the snapshot, and each is
+registered on a ref set that already contains it.
+
+Two consequences of that variant, both derived rather than specific to any one
+project:
+
+- **Registering an artifact is never an in-scope write, in any project.** It
+  appends to `.review-lineage`, and `_normalise_exclusions` unions that into
+  every exclusion set with no route for a caller to drop it. So only the *files*
+  move; the registrations stay exactly where `### Artifact finalization order`
+  puts them, which is what lets the report still be registered after the
+  integration it describes.
+- **A document inside the audited tree cannot print the digest of the ref set
+  that contains it** — writing the digest changes the bytes the digest covers.
+  Its Lineage block names the `integration_recorded` event ID instead, and the
+  event's own payload carries the exact heads. That is the same rule as
+  `### Artifact document names`: the graph event is the authority and the
+  document holds a reference to it.
 
 The alternative — snapshot again after the writes and record the difference as
 out-of-pipeline movement — is worse for the same reason `### Out-of-pipeline code
@@ -991,6 +1074,19 @@ Collecting writes no file, so this step sits outside `### The last snapshot
 follows the last in-scope write` and does not move in the ordering that section
 fixes. It has one deadline and it is the finalization below.
 
+**This deadline and `### Artifact finalization order` do not contradict each
+other, and this is the reconciliation.** That order ends `… → lint → postflight
+resolve`, so both steps run after this report's bytes are bound and nothing they
+surface can reach its `## Findings` table. Deliberate: they confirm the append
+that just happened, while this step collects what the run observed **while
+executing** — every category above is available long before the report exists. A
+defect only `lint` can surface belongs to the next artifact with a findings
+table, which `### Artifact finalization order` (`references/lineage-v4.md`) names
+and which this run must say out loud rather than let drop. And the postflight
+`resolve` is not in that position for this skill at all: it runs per round in its
+own window, before the integration, so its result is already in hand when this
+report is written (`### Implementation report and lineage postflight`).
+
 Measured on this toolkit's own run: eighteen such observations by the time this
 section was written, each one something the run worked around rather than
 something a reviewer could have found in the diff.
@@ -1018,6 +1114,21 @@ finished report registered from its finalized file so its raw bytes are bound,
 and the events that resolve it are each exact attempt plus all
 integration/reconciliation events. Write the whole summary before that
 registration, never after it: the digest covers what is on disk.
+
+**The order's last step is `resolve`, and for this flow it already ran.**
+`start-impl`'s postflight `resolve` belongs in the window
+`## Required preflight and postflight` (`references/lineage-v4.md`) states — after
+each round's attempt events and **before** that round's `integration_recorded` —
+because `_resolve_start` requires the request's `expected_head_set` to equal both
+the graph's `current_refs` and the attempt's own recorded head, and the
+integration is precisely what separates those two values. Run it per round, in
+that window, and record its `complete` there. Re-running it here returns `stale`
+whichever ref set you pass, and reporting that as this run's postflight result
+would call a correct round stale.
+
+So the checks that close a `start-impl` run are the read-only three that work at
+any frontier: `lint`, `verify-artifact` on the bytes just registered, and
+`project-cases` for the cases this run touched. Report those as the postflight.
 
 A passing linter proves graph integrity only; it does not make the attempt
 verified or released.
