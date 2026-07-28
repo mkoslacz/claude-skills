@@ -1,0 +1,387 @@
+{
+  "event_digest": "sha256:5401827695df85aeb1a4991f13032d3737ff9ca337bcb5385d215ea4e0781694",
+  "event_id": "evt_51e3c3e85df7608c1349340f",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_pc_r3_integration"
+  ],
+  "parents": [
+    "evt_pc_r3_integration"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:58f96c6e555ebc7edae07ac18468ac58170b7818b81318fe2dbc4704c4be5c42",
+    "artifact_id": "artifact_v5_impl_report_20260728",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_9bc8342adf64a2385d92377a",
+          "fingerprint": "sha256:865345c793b5665180eb536757bb5c486f5bdb203da0e81576d1a2b8c56cc6d8",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "This ledger's `recorded_at` values are local wall-clock (CEST) labelled `Z` — the head carried `10:05:01Z` whe…"
+        },
+        "case_id": "case_9bc8342adf64a2385d92377a",
+        "fingerprint": "sha256:865345c793b5665180eb536757bb5c486f5bdb203da0e81576d1a2b8c56cc6d8",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_9bc8342adf64a2385d92377a",
+          "observation_id": "obs_7d2485735ce95fc4f8a08323",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_6936be2c308236532164d862",
+          "fingerprint": "sha256:946c051d25799814c42e984fdc3d5deb7c6a58fa4968a8b85325e94a3ed9b051",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Every one of the nine worktree agents in this run was created at a stale base — all eight of round 1 at `3281b…"
+        },
+        "case_id": "case_6936be2c308236532164d862",
+        "fingerprint": "sha256:946c051d25799814c42e984fdc3d5deb7c6a58fa4968a8b85325e94a3ed9b051",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_6936be2c308236532164d862",
+          "observation_id": "obs_b7cd152f9cb14024ee6cf5b7",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_ef96cbdf569e0ba83acc4f46",
+          "fingerprint": "sha256:0b2b93ddb16bb18e24800158bee6a282fb2d037d1c1016dd1e41fd06f284a769",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "One intermittent test error was observed at baseline, in the first of seven runs, while the suite ran concurre…"
+        },
+        "case_id": "case_ef96cbdf569e0ba83acc4f46",
+        "fingerprint": "sha256:0b2b93ddb16bb18e24800158bee6a282fb2d037d1c1016dd1e41fd06f284a769",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_ef96cbdf569e0ba83acc4f46",
+          "observation_id": "obs_a2f8ff3177272f234b303868",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-11"
+      },
+      {
+        "case": {
+          "case_id": "case_5e5bea8df21e72c8da1663da",
+          "fingerprint": "sha256:6fddbf04cd3cffa1827478cf197f8d4e4ce263643f85f0aad296df6983311cd0",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "IMPL-15's DoD requires verifying that every item under *Not graph cases* matches no case, and names listing al…"
+        },
+        "case_id": "case_5e5bea8df21e72c8da1663da",
+        "fingerprint": "sha256:6fddbf04cd3cffa1827478cf197f8d4e4ce263643f85f0aad296df6983311cd0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_5e5bea8df21e72c8da1663da",
+          "observation_id": "obs_4c19d387d64bab8b49b713b7",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-12"
+      },
+      {
+        "case": {
+          "case_id": "case_dd27ddd2237154c4ffb3957f",
+          "fingerprint": "sha256:cad99efefdf853f6f670791e3529e0e3d8c15db5b80f6bcfe05f66bf26fb93fb",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The v5 review's snapshot manifest was never persisted, so its recorded head `sha256:756ac186…` cannot be re-de…"
+        },
+        "case_id": "case_dd27ddd2237154c4ffb3957f",
+        "fingerprint": "sha256:cad99efefdf853f6f670791e3529e0e3d8c15db5b80f6bcfe05f66bf26fb93fb",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_dd27ddd2237154c4ffb3957f",
+          "observation_id": "obs_f1f9f21e77aab51bfc3765f1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_c468e83cbcdf5e4271c73a7d",
+          "fingerprint": "sha256:f76001f4316c3157cb8c1699fef796e58c317e8210cb8bda82604e41a1d48b7c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Nothing states which exclusion set a run's snapshot uses. The v5 planning run used the defaults only; the root…"
+        },
+        "case_id": "case_c468e83cbcdf5e4271c73a7d",
+        "fingerprint": "sha256:f76001f4316c3157cb8c1699fef796e58c317e8210cb8bda82604e41a1d48b7c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_c468e83cbcdf5e4271c73a7d",
+          "observation_id": "obs_2faa5ef6eb3b9b552ff4cd28",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_3efc617e93080ef61837317f",
+          "fingerprint": "sha256:9c9de3940271f99f1c3270fe03251bdbc9234a3828e363837efd20bcbbfd9da2",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`.claude/settings.local.json` is inside the audited tree. It is gitignored globally, is machine-local, and is …"
+        },
+        "case_id": "case_3efc617e93080ef61837317f",
+        "fingerprint": "sha256:9c9de3940271f99f1c3270fe03251bdbc9234a3828e363837efd20bcbbfd9da2",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_3efc617e93080ef61837317f",
+          "observation_id": "obs_4567b5cf90ad6be6a64b4129",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_2800e438b1e2ebe4e3a46cd6",
+          "fingerprint": "sha256:286b6ffcb26394c98578185c146cbb560c2595888aedbf20bfbdbb9b2a5a70e5",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Running the project's own documented quality gates poisons the next snapshot: `ruff` and `mypy` write `.ruff_c…"
+        },
+        "case_id": "case_2800e438b1e2ebe4e3a46cd6",
+        "fingerprint": "sha256:286b6ffcb26394c98578185c146cbb560c2595888aedbf20bfbdbb9b2a5a70e5",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_2800e438b1e2ebe4e3a46cd6",
+          "observation_id": "obs_0ca46a2ea087e6761e5665b6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_878d272fd27199966986ebf6",
+          "fingerprint": "sha256:5253e1d243e561d72b4bfb2c17f31d355779d54f53afc7ad3c0eb1f6b34be8e6",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A DoD item may name a graph command an agent is forbidden to run. IMPL-2 and IMPL-5 both required `lineage-v4.…"
+        },
+        "case_id": "case_878d272fd27199966986ebf6",
+        "fingerprint": "sha256:5253e1d243e561d72b4bfb2c17f31d355779d54f53afc7ad3c0eb1f6b34be8e6",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_878d272fd27199966986ebf6",
+          "observation_id": "obs_764b88243ca73a557b7f0171",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_a8a75c45f063d8980ad93b19",
+          "fingerprint": "sha256:148fa0b06a0a424b26b3bfe3fb248503f3778528eca21cd4cf7dec67bff98beb",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Exclusive file ownership has no rule for a change that makes another workstream's file stop compiling. Workstr…"
+        },
+        "case_id": "case_a8a75c45f063d8980ad93b19",
+        "fingerprint": "sha256:148fa0b06a0a424b26b3bfe3fb248503f3778528eca21cd4cf7dec67bff98beb",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_a8a75c45f063d8980ad93b19",
+          "observation_id": "obs_ab7ba9e3c8e2ad5e475327c6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_d3e3a72af947628cfdd210f2",
+          "fingerprint": "sha256:67116ea31314dc3a1d344d0a437a74f90591b6ec14afb7841df3e4c54c71e03f",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The defect IMPL-16 fixed exists at a second site the card did not name. `generate-fig.js` calls `fs.rmSync(out…"
+        },
+        "case_id": "case_d3e3a72af947628cfdd210f2",
+        "fingerprint": "sha256:67116ea31314dc3a1d344d0a437a74f90591b6ec14afb7841df3e4c54c71e03f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_d3e3a72af947628cfdd210f2",
+          "observation_id": "obs_ce60f2b8c85060b10c08fffe",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-8"
+      },
+      {
+        "case": {
+          "case_id": "case_c6a0a430477788f097f59d8c",
+          "fingerprint": "sha256:9caf1f5b181bdf889d97559767efaffc372b695a26584ccbd0171395bd462cc7",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A fixture registered an artifact whose `document_ref` used the **project** key at a revision no ref set admitt…"
+        },
+        "case_id": "case_c6a0a430477788f097f59d8c",
+        "fingerprint": "sha256:9caf1f5b181bdf889d97559767efaffc372b695a26584ccbd0171395bd462cc7",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v5_impl_report_20260728",
+          "case_id": "case_c6a0a430477788f097f59d8c",
+          "observation_id": "obs_4f84052dba83898de756bea0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+            }
+          ],
+          "run_id": "run_v5_implementation_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v5_impl_report_20260728:finding-9"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+        "head": "sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:815b4afe30c572ee8ca897ac5819007c7d38afe8e08cccf3b0e9448ccce26168"
+      }
+    ],
+    "run_id": "run_v5_implementation_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T12:29:56Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
