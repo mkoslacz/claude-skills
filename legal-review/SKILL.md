@@ -165,279 +165,51 @@ The audit is a set of **deliberate, recorded walkthroughs**, plus a document rea
 
 For each area: rate **OK** | **needs improvement** | **problem** | **counsel question open**. The last is not a failure state — it is the honest verdict for anything turning on a national transposition or an unsettled practice.
 
-### Cluster A — Who you are and where you trade (areas 1-3)
+### Area index — checklists are in `references/`
 
-#### 1. Trader identification and mandatory disclosures
+The per-area checklists live in `references/`, one file per cluster, and every area belongs to exactly one file. Load the file for each cluster you are about to review; under an area filter load only the files whose ranges the filter touches. The index below is complete — an invocation with no area argument reads it to know which areas exist before opening anything.
 
-*Can a consumer find out who they are contracting with, and reach them, from any page?*
+**Cluster A — Who you are and where you trade (areas 1-3)** — `references/legal-review-areas-01-03.md`
 
-- Verify the trader's legal name, registered address, registration number, VAT identifier and (where applicable) authority registration are present and reachable from every page including checkout, per market. A footer link that 404s in one locale is a per-market finding.
-- Verify at least one electronic contact channel that permits **rapid, direct and efficient** communication is offered, and test that it works: send-address validity, a form that returns a confirmation, a stated response time. A contact form with no acknowledgement and no address is a finding.
-- Verify the identity shown to the consumer is the same entity across the footer, the T&C, the order confirmation, the invoice and the payment descriptor on the card statement. A descriptor naming a different entity is a chargeback driver as well as a disclosure defect (hand the money side to `/conversion-review`).
-- Verify the complaint procedure is described with its steps and its deadlines, and that the out-of-court dispute-resolution information required in the audited markets is present and current.
-- Marketplace: verify each seller's identity is disclosed on the offer page, and that the platform states plainly whether it or the seller is the consumer's counterparty — including what changes about the consumer's rights when it is the seller (area 23).
+1. Trader identification and mandatory disclosures
+2. Jurisdiction, counterparty class and applicability
+3. The document set, its versions and its acceptance record
 
-#### 2. Jurisdiction, counterparty class and applicability
+**Cluster B — Commercial practices (areas 4-9)** — `references/legal-review-areas-04-09.md`
 
-*Which obligations actually bite here, and does the product know which kind of customer it is talking to?*
+4. Misleading actions and omissions in the offer
+5. Blacklisted practices sweep
+6. Dark patterns and choice architecture
+7. Urgency, scarcity and claim substantiation
+8. Reviews, ratings and social proof authenticity
+9. Ranking, personalisation and paid placement
 
-- Confirm the jurisdiction matrix from PREPARATION against what the product does rather than what it says: which markets can complete a purchase, which currencies are chargeable, where inventory can be delivered or consumed, and what the geo/locale routing does to a user from an unlisted country.
-- Verify the choice-of-law and jurisdiction clauses in the T&C do not purport to deprive a consumer of the protection of their own country's mandatory rules, and check for the classic unfair-term shapes: exclusive foreign forum, unilateral amendment without notice or exit, blanket liability exclusion, automatic renewal without a stated exit.
-- Where the product serves both consumers and businesses, verify the two are distinguishable at the point of contracting and that B2B-only terms are not applied to consumer orders. An invoice-data field that silently converts a consumer into a trader is a finding.
-- Record the size- and role-based thresholds that switch obligations on or off for this product, with the assumption stated and marked for confirmation.
+**Cluster C — Price and money (areas 10-13)** — `references/legal-review-areas-10-13.md`
 
-#### 3. The document set, its versions and its acceptance record
+10. Total price, unavoidable charges and drip pricing
+11. Reference prices and discount announcements
+12. Payment: surcharges, currency, authorisation and refunds
+13. Subscriptions, auto-renewal and recurring charges
 
-*Do the published documents match the product, each other, and what was accepted?*
+**Cluster D — The contract (areas 14-17)** — `references/legal-review-areas-14-17.md`
 
-- Inventory every published document per market (T&C, privacy policy, cookie policy, withdrawal instructions and model form, complaint procedure, accessibility statement, cancellation and refund policy, loyalty and promotion rules) and record for each: URL, last-updated date, language, and whether a version identifier exists at all.
-- Verify each document is available in the market's language — not a source-language fallback and not machine translation of a legal text presented as authoritative.
-- Verify the acceptance record: what exactly the user accepted, which version, when, and whether the system can reproduce it for a specific order. A T&C acceptance that stores a boolean and no version cannot be evidenced later, and that is the finding.
-- Verify the change process: how users are notified of material changes, what notice period is given, and whether continued use is treated as acceptance of terms that materially change the bargain.
-- Diff the documents against the product on the three points that diverge most often: the cancellation and refund rules, the delivery or performance commitments, and who the counterparty is. Where the document and the running product disagree, record both verbatim — that pair is the finding, and it is usually the strongest evidence in the whole report.
+14. Pre-contractual information and the order button
+15. Withdrawal right, its exemptions and the model form
+16. Cancellation, refund and liability terms versus what the backend enforces
+17. Package travel and linked arrangements
 
-### Cluster B — Commercial practices (areas 4-9)
+**Cluster E — Data, consent and messaging (areas 18-21)** — `references/legal-review-areas-18-21.md`
 
-#### 4. Misleading actions and omissions in the offer
+18. Consent layer and ePrivacy
+19. Lawful basis, purpose limitation and what is actually collected
+20. Data-subject rights as product surfaces
+21. Direct marketing and the transactional boundary
 
-*Does the offer, read as a consumer reads it, say something untrue or leave out something decisive?*
+**Cluster F — Access and platform (areas 22-24)** — `references/legal-review-areas-22-24.md`
 
-- For each offer surface (tile, detail, comparison module, cart, checkout recap, confirmation), list every affirmative claim and trace it to the field or logic that produces it. Claims with no backing field are the first finding class.
-- Check the decisive omissions specifically: the total price and what is not in it, the main characteristics of what is sold, the identity of the trader, the payment and performance arrangements, and the existence or absence of a withdrawal right. These are the ones whose omission is treated as material.
-- Verify a badge or benefit line rendered above a mixed set of options is conditioned on the option actually selected. An unconditional "free cancellation" over a rate table containing a non-refundable rate is the canonical example, and it is `settled` as an observation even where the remedy is not.
-- Check the per-market truth of each claim: a differentiator true in the home market and false in a secondary one is a finding **in that market**, and it is invisible to anyone reviewing only the primary locale.
-- Verify that images, inclusions and specifications describe what is actually delivered — the room category actually booked, the variant actually shipped — and that stock or illustrative imagery is labelled where it could mislead about what is included.
-
-#### 5. Blacklisted practices sweep
-
-*Is the product doing any of the things that are prohibited in all circumstances, with no balancing test available?*
-
-Walk this list explicitly and record each as present / absent / not checked. These matter disproportionately because none of them admits a "but it converts" defence:
-
-- Bait advertising: advertising at a price without reasonable stock or availability at that price; and bait-and-switch — refusing to show or take orders for the advertised item and steering to an alternative.
-- Falsely stating an offer will be available only for a very limited time, in order to force an immediate decision (area 7 measures whether the timer is real).
-- Falsely claiming a code of conduct endorsement, certification, approval or authorisation.
-- Falsely describing a product as "free", "gratis" or "without charge" when the consumer pays anything beyond unavoidable response and collection costs.
-- Presenting rights given by law as a distinctive feature of the offer (a statutory conformity right sold as a "guarantee").
-- Persistent unwanted solicitation; creating a false impression of a prize or benefit that requires a payment to claim.
-- Submitting, commissioning or misrepresenting reviews or endorsements as coming from genuine consumers (area 8).
-- Marketplace and ticket resale: undisclosed paid placement in search results; resale of tickets acquired by automated means.
-
-#### 6. Dark patterns and choice architecture
-
-*Is the user's choice free, or engineered?*
-
-- Compare accept and reject paths anywhere a choice is offered — consent, marketing opt-in, add-ons, subscription cancellation, account deletion — on four measurable dimensions: click count, control size, contrast, and DOM/visual position. Record the numbers, not an impression. Asymmetry is the finding; the numbers are what make it undeniable.
-- Inventory every pre-selection in the flow and check the default in the **submitted payload** as well as the DOM — an unticked box that still posts a truthy default is the version that survives review.
-- Flag confirmshaming copy verbatim ("No thanks, I don't want to save money"), obstruction patterns (cancellation reachable only by phone or email while signup is one click), forced action (an unnecessary account as a condition of purchase), and nagging (a re-prompt after a recorded refusal).
-- Check the interface's honesty about state: a disabled control with no explanation, a countdown that does not count anything, a progress indicator that hides remaining steps, a "recommended" label with no mechanism behind it.
-- Verify that withdrawing a choice is as easy as making it, for every choice the product records — consent, marketing, subscription, account.
-
-#### 7. Urgency, scarcity and claim substantiation
-
-*Is every pressure element backed by a real, checkable value?*
-
-- Inventory every urgency, scarcity, popularity and social-pressure element and trace each rendered value to its source in code. `Math.random`, hardcoded constants, `setInterval`, session seeding and time-of-day derivation are the signatures; each is `settled` as an observation once found.
-- Reload in a fresh incognito session and observe: a countdown that resets, or expires without anything changing, is the strongest form of this finding because it is reproducible by anyone.
-- Verify scarcity counters reflect the real bookable or purchasable allotment for the **current selection**, not total capacity or a global number, and that claims are scope-qualified ("on our site", "at this rate", "for these dates").
-- Verify superlatives and guarantees ("best price", "lowest price guaranteed", "100% safe", "cheapest") have a stated, checkable mechanism, and that any price-match or best-price promise is honoured by a process that exists.
-- Where an unbacked mechanic drives real revenue, write the finding as a **migration path to a substantiated equivalent** — a real remaining allotment, a real dated deadline — and hand the conversion trade-off to `/conversion-review` rather than arguing it here.
-
-#### 8. Reviews, ratings and social proof authenticity
-
-*Is the proof real, and can the product prove it is real?*
-
-- Verify the product states how reviews are obtained and processed, and whether it takes steps to ensure they come from consumers who actually bought or used the item. The absence of that statement is itself a finding wherever reviews are displayed.
-- If the UI claims "verified", "from real guests" or equivalent, find the code path linking a review to a completed, non-cancelled order or stay. Absence is `settled`.
-- Inspect the review query, default sort and moderation rules for rating thresholds or flags that suppress negatives, and confirm the visible set matches the set the displayed average is computed from. Suppression is per-se prohibited.
-- Check for incentivised reviews and whether the incentive is disclosed; check that the review request is not gated behind a satisfaction pre-screen that only forwards happy customers.
-- Grep for fabricated proof: testimonial and avatar seed arrays, hardcoded counters, live-activity widgets with no backing data source.
-- Verify aggregate scores are attributed to the right unit (item vs property vs chain) and that third-party scores name and link their source with its own methodology.
-
-#### 9. Ranking, personalisation and paid placement
-
-*Does the user know why they are seeing this order, and what is paid?*
-
-- Read the ranking implementation and state what the default sort actually optimises. Where commission, bid, margin or supplier agreements weight the order, verify the main parameters are disclosed in a way the user can reach from the results.
-- Verify paid placement and advertising inside results are labelled as such, distinguishably, at every viewport.
-- Check for personalised pricing — a price that varies by user, device, history or segment rather than by market and time — in the pricing code and by comparing a clean profile against a seeded one. Where it exists, verify the required disclosure is rendered at the point the price is shown.
-- Verify a filter or sort labelled by an objective criterion actually sorts by it, and that "recommended" and "best match" defaults are described somewhere reachable.
-- Marketplace: verify the seller/offer selection logic behind a buy-box-style default is disclosed, and that supplier commercial relationships do not silently determine what appears to be a neutral recommendation.
-
-### Cluster C — Price and money (areas 10-13)
-
-#### 10. Total price, unavoidable charges and drip pricing
-
-*Does the consumer see the amount they will actually pay, before they invest effort?*
-
-- Build a price-tracking table for at least 3 complete paths: displayed total at result tile → detail → selection → cart → personal-data step → payment. Any increase after the first impression is the finding, named with its step and delta. *(If `/conversion-review` has run, reuse its table rather than rebuilding it — and say so.)*
-- For each added component, determine from the pricing module whether it was **mandatory and unavoidable**. Unavoidable charges belong in the headline price; optional ones must be genuinely optional and unticked.
-- Verify taxes and charges genuinely payable on site are a labelled line with a concrete amount and the market's correct wording, and distinguish consumer-payable local taxes from provider-side levies embedded in the rate — the second must never be rendered as a payable line.
-- Verify per-person versus per-stay and per-night versus total are unambiguous on every surface, in every market's language.
-- Verify the price shown to the consumer is the price charged, in the currency charged, and that any FX or dynamic-currency-conversion markup is disclosed before authorisation.
-
-#### 11. Reference prices and discount announcements
-
-*Is every crossed-out price backed by real history, on every surface?*
-
-- Enumerate **every** surface rendering a reference price, a strikethrough or a percentage badge: tiles, filters, detail, rate tables, cart, transactional email, ads and shopping feeds. Compliance is per surface, and the feed is the surface everyone forgets.
-- Trace the reference in code (`oldPrice`, `compareAtPrice`, `listPrice`, `msrp`, `wasPrice`) to a price-history store. Where the reference is computed **from** the discount (`total / (1 − discount)`), there is no history at all and the badge is unbacked by construction — this is the single most common finding in this area and it is `settled` once the expression is found.
-- Inspect the price-history writer for per-unit-per-market-per-currency rows and ≥30-day retention, and check its behaviour when the item was discounted for the whole window or is newly listed.
-- Recompute the advertised percentage against the lowest price in the preceding 30 days and record the divergence per market.
-- **State per market whether the price-indication obligation covers services as well as goods** — this decides whether a strikethrough on a booking, a ticket or a subscription is in scope at all, and it turns on national transposition. Write the observation and mark `transposition-dependent`; do not assert either way.
-- Verify eligibility conditions are stated at the point of the offer, that expired campaigns stop rendering everywhere including feeds and email, and flag permanent "sale" states.
-
-#### 12. Payment: surcharges, currency, authorisation and refunds
-
-*Does the money mechanic match what was disclosed and what is permitted?*
-
-- Verify no surcharge is applied to consumer cards or SEPA instruments where that is prohibited, and that any remaining surcharge for a permitted instrument does not exceed the trader's actual cost.
-- Verify the payment timing model (full prepay / deposit / pay-at-property / pay-later / instalments) is stated before the consumer commits and matches what the payment code does — authorisation versus capture, deposit split amounts, second-charge date — and name the merchant of record.
-- Verify additional payments beyond the main obligation require express consent and are never obtained by a pre-ticked default or an inferred agreement.
-- Verify refund timing and method: refunds to the original method within the stated period, no store-credit substitution without agreement, and the refund clock starting where the law puts it rather than where operations prefers.
-- Check strong-customer-authentication handling and exemption use against what the flow tells the user, and verify a failed authentication is not presented as the consumer's fault.
-
-#### 13. Subscriptions, auto-renewal and recurring charges
-
-> N/A where nothing recurs — print the N/A with its reason.
-
-*Can a consumer see, predict and stop a recurring charge as easily as they started it?*
-
-- Verify the recurring nature, the amount, the period and the first and subsequent charge dates are stated **before** commitment, adjacent to the control that creates the obligation — not only in the T&C.
-- Verify a trial that converts to a paid subscription discloses the conversion date and price at signup, and sends a reminder before it converts where required.
-- Verify cancellation is available through the same channel and with comparable effort as signup, is reachable while logged in without contacting anyone, and takes effect as described.
-- Verify price changes on an existing subscription are notified with a real exit opportunity before they take effect.
-- Verify the payment mandate matches the disclosure — the stored mandate's amount, frequency and end date against what the user was told — and that a failed renewal does not silently degrade or delete data the user still owns.
-
-### Cluster D — The contract (areas 14-17)
-
-#### 14. Pre-contractual information and the order button
-
-*At the moment of commitment, does the consumer have everything the law puts there — and does the button say what it does?*
-
-- Verify the final submit control carries unambiguous **obligation-to-pay** wording, resolved from the localised catalogue per market, with no hardcoded default and no source-language fallback. "Continue", "Confirm", "Finish" and their local equivalents are non-compliant; record the verbatim string per market from the string ledger.
-- Verify the recap immediately above that control states the main characteristics, the full total including all charges, the duration and, where applicable, the minimum term.
-- Verify the pre-contractual information set required in the audited markets is present *before* commitment and confirmed afterwards **on a durable medium** — and check what "durable medium" means in this product: a confirmation page the user cannot retrieve later is not one. *(the confirmation artifact requires a completed test order or supplied artifacts)*
-- Verify delivery restrictions and accepted payment means are disclosed at the latest at the start of the ordering process.
-- Verify nothing between the recap and the commit control introduces a new cost, consent or default, and that any A/B test or flag touching that control cannot serve a non-compliant variant. A running experiment on the order button is a finding until its variants are enumerated.
-
-#### 15. Withdrawal right, its exemptions and the model form
-
-*Is the right correctly described — neither denied where it exists nor promised where it does not?*
-
-- Determine per product class whether a withdrawal right exists at all, and record the reasoning. The exemptions are where products get this wrong in both directions.
-- **Accommodation, transport, car rental, catering and leisure services provided on a specific date or period are exempt** — verify the product neither promises a statutory 14-day withdrawal it does not owe (which creates an obligation it did not intend) nor presents its commercial cancellation policy as a statutory right, nor denies a right it does owe on a non-exempt line of business.
-- Where the right exists: verify the information about it, the model withdrawal form, the deadline calculation, who bears return costs, and the refund timing are all present and mutually consistent between the T&C, the pre-contract disclosure and the confirmation.
-- For digital content and services: verify the express consent to begin performance before the deadline, and the acknowledgement of losing the right, are collected as a distinct act rather than bundled into the T&C tick.
-- Verify the withdrawal path in the product actually works: the form is reachable, the address is valid, and a submitted request lands somewhere with an owner. *(never submit one on production — read the rendered path and settle the handling in code or from an operator-driven session)*
-
-#### 16. Cancellation, refund and liability terms versus what the backend enforces
-
-*Do the promises on the screen match the rules the system runs?*
-
-- For every terms string that carries a deadline — free cancellation, modification cut-off, balance due, refund window — find the computation that produces it and verify the rendered value is derived from it rather than written by hand. Multiple hardcoded copies of the same deadline across screens is a `settled` finding: it guarantees divergence, and one of the copies is already wrong.
-- Diff the terms text at selection, at the recap, on the confirmation page and in the confirmation email. Divergence between them is both an evidential problem and a disclosure one. *(confirmation surfaces require a completed test order or supplied artifacts)*
-- Verify the deadline is expressed as an absolute local date **and time** with its timezone unambiguous, and check the computation's timezone against the display's — a cutoff computed in UTC and shown as local silently moves the consumer's right by hours.
-- Check the liability and non-conformity terms against the mandatory minimum: no exclusion of statutory conformity rights, no shifting of the burden of proof inside the statutory period, no fee for exercising a statutory right.
-- Verify supplier- or stock-initiated changes (cancellation, downgrade, substitution, delay) trigger the disclosure and the remedy the terms promise, and that the refund path for them exists rather than being a support workflow.
-
-#### 17. Package travel and linked arrangements
-
-> Travel only. N/A elsewhere — print the N/A with its reason.
-
-*Does combining services create a package the product has not noticed it is selling?*
-
-- Determine from the booking flow and the code what combinations are possible in one transaction or through a click-through with data transfer — accommodation plus transport, plus car rental, plus a significant tourist service — and where each lands: package, linked travel arrangement, or single service.
-- Where a package is created: verify the standard information form is presented before commitment, the organiser is identified, insolvency protection is disclosed with the protecting body named, and the price-revision, transfer and termination rules are stated.
-- Where a linked travel arrangement is created: verify the specific information about the weaker protection is given, and that the flow does not present it as a package.
-- Verify the boundary logic against what marketing actually sells — a bundle promoted as one holiday and contracted as three separate services is the shape that fails here, and it is answerable only by reading both the campaign and the order model.
-- Mark this area `transposition-dependent` by default and route the boundary question to counsel with the exact combinations enumerated; the classification turns on facts this skill can gather but not on a judgement it should make.
-
-### Cluster E — Data, consent and messaging (areas 18-21)
-
-#### 18. Consent layer and ePrivacy
-
-*Is consent freely given, specific, informed and as easy to withdraw as to give — and does the product honour it?*
-
-- Load in a clean profile per market and record **every** tag, pixel, cookie and local-storage write occurring **before** any consent interaction, with its purpose. Non-essential storage before consent is `settled` and is the most reproducible finding in this report.
-- Measure both banner controls in the DOM: reject must take the same click count and comparable size, contrast and position as accept. Record the four numbers per market.
-- Verify there is no cookie wall on ordinary access, no pre-ticked non-essential toggles, no legitimate-interest tab used as a substitute for refused advertising consent, and no "continue browsing means consent".
-- **Verify a reject genuinely degrades the outgoing payloads** — identifiers dropped, no server-side forwarding of the same data through a first-party CNAME or a server container. A banner that records a refusal the backend ignores is worse than no banner, and it is settled from the network log.
-- Verify withdrawal is reachable in one action from the footer and from every marketing message, and that the withdrawn state persists across sessions and devices where the product identifies the user.
-- Verify the consent record stores purpose, timestamp, text version and source, and can be reproduced for one user — an unreproducible consent is, evidentially, no consent.
-
-#### 19. Lawful basis, purpose limitation and what is actually collected
-
-*Does what the system collects match what the notices say, and does anything justify it?*
-
-- Inventory what the product actually collects and transmits on the funnel path — form fields, analytics payloads, session replay, device and identity signals, third-party SDK transmissions — from the network log and the tag configuration, then diff that inventory against the privacy policy's stated purposes and recipients. The diff is the finding, in both directions.
-- Verify session replay and heatmap tooling masks payment fields and personal data, and check the actual masking in a recording configuration rather than in the vendor's marketing.
-- Check field-level capture before submit on checkout and lead forms — transmitting an identifier the user typed but never submitted is `settled` once observed in the network log.
-- Verify special-category and children's data are not collected incidentally (health or dietary notes in a free-text field, ages that identify a minor) without a basis and a handling rule, and check any age gate against what the product then does with the answer.
-- Verify international transfers and processors named in the policy match the ones the traffic actually reaches, and record every third-party recipient found in the network log that the policy does not name.
-- Verify retention is implemented rather than described: find the job or policy that deletes, and check it runs. A retention period stated in the policy with no deleting code is `settled`.
-
-#### 20. Data-subject rights as product surfaces
-
-*Can a user exercise their rights inside the product, or only by writing to an address?*
-
-- Verify the paths for access, export, rectification, deletion, objection and restriction exist and are reachable from the account, with the timescale stated. Where the only path is an email address, verify that address works and lands somewhere owned.
-- Verify a deletion request's actual scope in code: which stores, which backups, which downstream processors and marketing platforms, and what is retained under a legal obligation with that obligation named. A deletion that clears the primary database and leaves the CRM and the ESP is the standard failure.
-- Verify the export is machine-readable and contains what the account holds, not only the profile form.
-- Verify identity verification for these requests is proportionate — demanding an ID scan for a request answerable from a logged-in session is its own finding.
-- Verify guest orders are addressable: a consumer who never created an account still has rights, and a product that can only serve account holders cannot meet them.
-- Check the breach-detection and notification path exists with an owner and a clock, and note where a security defect found by `/extended-code-review` would trigger it.
-
-#### 21. Direct marketing and the transactional boundary
-
-*Is every message either consented, lawfully soft-opted-in, or genuinely transactional?*
-
-- Verify marketing consent is unbundled per channel and purpose, unticked, not a precondition of purchase, and stored with timestamp, source and text version.
-- Verify the soft opt-in path, where relied on, matches its conditions in the audited market: an existing customer relationship, similar products, the refusal opportunity offered at collection and in every message. Record which markets it is being relied on in — this is a per-market answer and is routinely copied across borders where it does not apply.
-- Verify every marketing message carries a working one-click unsubscribe that takes effect across all channels the user refused, and that suppression is honoured by every sending system rather than by one of three.
-- **Check the boundary in both directions.** A campaign dressed as transactional to escape consent is a finding. So is the opposite failure, which costs the business money rather than exposure: a resume-payment link, an order-state change or an alert the user explicitly asked for suppressed by a marketing unsubscribe or a frequency cap. Route the second to `/conversion-review` with the mechanism named.
-- Verify double opt-in behaviour where relied on, that unconfirmed addresses are excluded from sending, and that a stated signup incentive is honoured end to end.
-- Verify profiling used for marketing is disclosed, and that any automated decision with a legal or similarly significant effect on the user is identified and routed to counsel with its logic described.
-
-### Cluster F — Access and platform (areas 22-24)
-
-#### 22. Accessibility as a legal obligation
-
-> Craft-level accessibility across the whole interface is `/ux-review`'s. This area keeps the obligation: which services are in scope, whether the purchase path can be completed, and whether the required statement exists. Report a `/ux-review` row here only as a **re-prioritisation** with its ID, not as a new independent finding.
-
-*Is the service in scope, and can it be used by someone who cannot use a mouse or a small font?*
-
-- Determine scope first: the European Accessibility Act has applied to consumer e-commerce services since 28 June 2025. Record whether this product is a consumer e-commerce service in the audited markets and whether the **microenterprise exemption** applies, with the headcount and turnover assumption stated. Mark national transposition specifics `transposition-dependent`.
-- Traverse the entire purchase path with the keyboard only, up to and including moving focus to the final submit control **without activating it**, and record the exact component where it breaks. A break here is a completion blocker for a protected group and is the highest-exposure row this area produces.
-- Verify in the DOM what a screen reader would receive on the checkout form: programmatic labels, required state, errors associated with their field, and an accessible name on the submit control carrying the obligation-to-pay wording. (Browser automation cannot run a screen reader — check the semantics, do not claim a screen-reader test.)
-- Run an automated audit on the funnel templates and report violations **per template**. *(requires axe-core injectable via the browser's JS evaluation — production CSP frequently blocks it; if blocked, say the automated pass did not run)*
-- Verify the funnel stays usable at 200% zoom and 320px width, and that contrast on price, fee, total and primary controls meets the threshold.
-- Verify an accessibility statement exists, is reachable, names the conformity level and the feedback mechanism, and is current — and benchmark against the harmonised standard applicable at the audit date rather than a version quoted from memory.
-
-#### 23. Marketplace and intermediary duties
-
-> Marketplace / platform only. N/A for single-vendor products — print the N/A with its reason.
-
-*Does the platform meet the duties it acquires by intermediating?*
-
-- Verify seller identification and status (trader or non-trader) is disclosed on each offer, and that the consequence for the consumer's rights is stated where the seller is not a trader.
-- Verify the main ranking parameters are disclosed (area 9) and that paid placement is labelled.
-- Verify the terms with business users state the grounds for restriction, suspension and termination, the notice given, and the internal complaint-handling path — and that the running product actually offers that path rather than an inbox.
-- Verify the notice-and-action mechanism for illegal content or offers exists, is reachable, states what happens and by when, and produces a statement of reasons to the affected seller.
-- Verify advertising on the platform is identifiable as such with the payer identifiable, and that no recommender surface presents a commercial arrangement as an organic result.
-- Verify traceability duties for traders selling on the platform are met by the onboarding flow rather than asserted in the T&C.
-
-#### 24. Platform and scheme rules
-
-*Do the rules that are contractual rather than statutory also hold — and would breaking one take the product offline?*
-
-- Where the product ships a mobile app: check the store rules that bite on commerce — external purchase and link-out rules for digital goods, account-deletion-in-app requirements, subscription disclosure, the privacy manifest and tracking-permission behaviour, and the age rating against what the app actually contains. A store rejection is a faster and more certain outage than any regulator.
-- Check card-scheme and PSP acceptable-use terms against what is sold and how it is described: prohibited or restricted categories, the descriptor, the refund and chargeback handling, and the requirement that terms, contact details and delivery policy be reachable from the payment page.
-- Check any advertising-platform policy that gates the acquisition channel this product depends on — a landing page or claim that trips an ad platform's policy stops the funnel at the top without any legal process at all.
-- Verify cookie and consent behaviour against the consent-signal requirements of the ad and analytics platforms in use, where those are contractual conditions of continued use.
-- Record every rule in this area whose breach has an **immediate operational consequence** (delisting, account suspension, payment-processing termination) and say so plainly — these outrank slower statutory exposure in sequencing even when they are "only" contractual.
-
----
+22. Accessibility as a legal obligation
+23. Marketplace and intermediary duties
+24. Platform and scheme rules
 
 ## PRIORITIZATION
 

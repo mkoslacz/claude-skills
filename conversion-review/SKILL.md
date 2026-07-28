@@ -293,427 +293,52 @@ Other dimensions (entry types, remaining markets, accept-all consent, tablet, ap
 
 For each area: rate **OK** | **needs improvement** | **problem**. The rating goes in the Area verdicts table of the report; the findings carry the detail.
 
-### Cluster A — Measurement and activation enablers (areas 1-5)
-
-> These do not move conversion by themselves. They decide whether anything else in this report can be sized, sequenced or verified. Instrumentation gaps are P0 findings in their own right, and findings that depend on them carry `blocked-by`. **Complete this cluster before assigning reach to anything else** — if instrumentation is missing, every other reach figure becomes an assumption.
->
-> **PROTOTYPE mode overrides this cluster entirely** — see PROTOTYPE MODE rule 4. There is nothing to instrument yet, so the cluster produces one handoff paragraph and no findings. Running it as written on a prototype fills the top of the report with five guaranteed absences and frames the whole audit as a maturity complaint.
-
-#### 1. Funnel map and event instrumentation completeness
-
-*Is every funnel step defined, reachable and measurable with exactly one correctly-firing progression event?*
-
-- Build the explicit step list (entry → list → detail → cart/date-select → checkout → payment → confirmation), naming the route/component for each; verify against the routing config that no step is missing.
-- For each step, name its single progression event and grep the tracking wrapper for where it fires. A step with no event is a P0 measurement blocker.
-- Drive the flow with network logging: each event fires exactly once, carries an `item_id` matching catalogue IDs, price and currency; no re-fire on SPA re-render, back-navigation or confirmation refresh.
-- Check bypass paths: express wallets (Apple/Google Pay, PayPal), ad and email deep links, app webviews, guest vs logged-in, back-to-edit loops.
-- Verify failure events exist (payment declined, validation error, availability lost, session timeout) — a funnel with no error events cannot explain its own drop-off.
-- Count call sites per event name: events fired from several places with divergent payloads, and events in code that never fire, are both findings.
-- Inventory the declared micro-conversions (alert, saved search, wishlist, account, consent) and confirm each has both a UI entry point and an event.
-
-#### 2. Conversion truth: server-side confirmation, reconciliation and segmentation
-
-*Do the numbers the business optimises against match the orders that actually happened and stayed?*
-
-- Reconcile analytics purchase count and revenue against the order/booking table for one window. An unexplained gap beyond the consent + adblock floor invalidates every percentage in this report — say so in the header. *(requires order-table access)*
-- Verify the conversion event is emitted server-side or from a payment webhook, not only on confirmation-page render. Bank-redirect methods (BLIK, Przelewy24, bank transfer) routinely lose client-only tracking.
-- Check async payments: `pending → paid` transitions tracked, and the same `transaction_id` on webhook and browser return so they deduplicate.
-- Verify refunds and cancellations flow back with the original `transaction_id`, and state the free-cancellation lag so a fresh window is never compared with a matured one.
-- Check currency and value semantics per market: consistent, non-defaulted currency, stated gross/net convention.
-- Name **one** canonical source of truth for the conversion number and express every finding against it.
-- State the segmentation dimensions every number in this report is broken by — channel/source, new vs returning, market, device, and (travel) lead time, length of stay, season. A blended funnel number is not usable evidence; if analytics cannot produce these splits, that is a P0 measurement finding.
-- **Audit the denominator, not only the numerator.** Confirm what is filtered out of sessions before the rate is computed — known bots and spiders, internal and office IPs, monitoring and uptime pingers, prerender and preview traffic, load tests, and this audit's own walkthroughs — then look for the signature of unfiltered invalid traffic: a channel or campaign with near-zero engaged sessions, or one-pageview sessions at a share far above the rest of the mix. Decompose any conversion trend the business reports by channel and campaign over the same window before accepting it as a brief: a rate that fell because the traffic mix moved is a mix shift, not a product defect, and saying so before the report proposes anything is itself a finding. It is also the guardrail on every `SHIP+MEASURE` row — a before/after read across a period when the channel mix moved measures the media plan, not the fix. *(requires analytics)*
-- **Name the counting window and check it against the decision cycle.** State whether P0 is counted per session, per user or per decision cycle, and compare that with how long this category's purchase actually takes (sessions and days to purchase, devices per purchase). A session-scoped rate in a category researched over days undercounts every returning-user mechanic, makes the pre-conversion ladder in area 25 unmeasurable and systematically flatters the pressure tactics area 15 forbids. If only a session rate exists, record the bias in the header and mark ladder findings `INVESTIGATE` rather than dropping them. *(the window definition is answerable from the tracking config alone; the days-to-purchase and devices-per-purchase comparison requires analytics)*
-- Verify the item-level payload is rich enough for P1 work (category, supplier, discount, quantity; travel: lead time, length of stay, occupancy). Marketplace: state whether P0 is the request or the confirmed booking, and confirm a `request_id → confirmation` join exists.
-
-#### 3. Behavioural data granularity and activation capability
-
-*Can we judge the performance of every screen and every action from data — and can the marketing stack act on what users do?*
-
-- **Screen and action inventory:** every screen has a view event and every meaningful action an event, with stable naming and enough dimensions (screen, list, position, variant, market, device, auth state, channel) to rank screens against each other. If the worst-performing screen cannot be named from data, that is a P0 measurement finding — every prioritisation in this report degrades to assumption.
-- **Beyond clicks:** verify impressions/visibility of the primary CTA and of offer lists, scroll depth on decision surfaces, filter and sort usage, search terms including zero-result ones, and error occurrences. Without impressions you cannot compute per-position click-through, and you cannot detect that users only ever see one offer.
-- **Behavioural tooling:** session replay or heatmaps present and privacy-safe (PII and payment fields masked), or a documented reason they are absent. *(requires access to the tool or its config)*
-- **Identity:** a stable pseudonymous id survives across sessions and devices, joins to the CRM contact on login or purchase, reaches the purchase event, and is gated correctly by consent state. Without it, behaviour cannot be attributed to a person and no profile is possible.
-- **Event → profile:** verify the marketing-automation platform or CDP actually receives behavioural events (item viewed, search performed, cart or booking abandoned, price/availability alert set, payment failed) and stores them on a profile — not just email opens and clicks. Read the tag manager and any server-side SDK for what is really forwarded, and compare with what the platform's schema expects.
-- **Segmentation and triggers:** can the stack build a segment from behaviour (viewed the same offer twice, abandoned at payment, high intent without purchase, lapsed buyer) and fire a timely on-site or outbound treatment? Trace at least one trigger end to end, including its suppression rules (purchase completed, unsubscribe, frequency cap) — see the abandonment area for the lawfulness of the message itself. *(requires marketing-automation/CDP access; outbound triggers are traced in configuration and logs, or fired to a test profile on staging — never to a real recipient)*
-- **Campaign velocity without a release:** can marketing launch a genuinely time-boxed offer or an informational banner to a behavioural segment without a developer, and does the promised deadline and price hold through checkout? If every campaign needs a deploy, that is a conversion-velocity finding.
-- **Recommendation capability:** recently viewed, "continue where you left off", recommended offers — is there a real data-driven mechanism, or a static list dressed as personalisation? Verify each recommendation surface emits its own impression and click events so its contribution is measurable rather than assumed. Where a behavioural profile is stored but nothing consumes it — no ranking, default sort or recommendation surface reads it — record the absence as a capability gap and name the signals already collected: a profile nobody reads is a paid-for asset earning nothing.
-- **Outbound feed hygiene:** the product/offer feed used by ads, remarketing and comparison channels carries current price, availability and a deep link to the exact state. A stale feed spends money sending users into a dead end (hand the dead end to area 8).
-
-#### 4. Consent architecture, consent-click budget and measurement loss
-
-*How much of the funnel is missing or modelled — and how many interactions does the consent layer cost before anyone can buy?*
-
-> The lawfulness of this layer is `/legal-review`'s and is not scored here. What is scored here is what the layer costs: sessions lost at the banner, clicks spent before the first funnel action, and the share of the funnel that becomes modelled rather than observed — which is the number that decides whether any other finding in this report can be sized at all.
-
-- Load in a clean EEA-locale profile and record every tag, pixel and cookie firing **before** any consent interaction. Pre-consent non-essential tags are a data-quality finding here (they make the consent state unusable as an analysis dimension) and a legal side-note.
-- Measure both banner controls in the DOM: reject must take the same click count and comparable size, contrast and position as accept. Record the four numbers — asymmetry is what makes the acceptance rate, and therefore the size of the modelled blind spot, an artefact of the banner design rather than of user preference. A cookie wall, pre-ticked non-essential toggles or a legitimate-interest tab standing in for refused advertising consent are recorded and handed to `/legal-review`.
-- Verify a reject genuinely degrades outgoing payloads (identifiers dropped), and record whether consent mode is Basic or Advanced — this determines how much of the reported funnel is modelled rather than observed.
-- Obtain the consent acceptance rate per market and device; state the resulting blind spot in the header. *(requires analytics or CMP reporting)*
-- Verify server-side tagging (server container, first-party CNAME) still honours the consent choice.
-- Verify marketing consent is unbundled per channel and purpose, unticked, not a purchase precondition, and stored with timestamp, source and consent-text version.
-- **Consent-click budget.** Count every separate consent or acceptance interaction required to buy, per market and for a guest. Each one must be either legally necessary at that step (T&C acceptance where the law requires it) or a genuinely optional, unticked, non-blocking marketing consent; everything else is ballast. Flag consents asked but never used, duplicated acceptances across steps, re-asking a user whose choice is already stored, and optional consents styled as required. Per-purpose granular controls stay the primary mechanism; a "select all optional consents" shortcut is acceptable only when every purpose remains listed and unticked by default and an equally prominent one-click "reject all optional" sits beside it. This budget grows silently: legal ballast is copy-pasted per locale, so count it per market.
-- At 375px verify the banner does not cover the primary CTA, does not trap keyboard focus, and that rejecting breaks no checkout functionality; verify withdrawal is one click from the footer and from every marketing message.
-
-#### 5. Experimentation capability and the ship-vs-test decision
-
-*Can this team learn from changes — and for each finding, is testing worth it or is shipping the right call?*
-
-- Detect experiment/flag infrastructure in code and network traffic; record whether it is client-side, server-side or edge. For client-side tools, check flicker, layout shift and render-blocking — a testing tool taxes 100% of visitors to learn about a fraction.
-- Verify a variant/experiment dimension reaches analytics and the purchase event; otherwise results cannot be audited.
-- Compute the traffic reality: from this site's own weekly conversions at the relevant step, state the minimum detectable effect reachable in ~4 weeks. Where a step yields dozens of conversions per variant per week, say plainly that testing is unavailable and the decision is SHIP. *(requires analytics)*
-- **Read the archive before you propose anything.** Ask for every experiment run in the last 12-24 months with its variant, primary metric, outcome and sample — explicitly including the abandoned and inconclusive ones, which are the most informative and the least written up. It is one of the two permitted sources of an uplift number in this report — the other is this product's own analytics — cited with its window and sample. It stops you recommending a variant the team already shipped and rolled back, and the pattern of what they choose to test says what they believe about their users — check that belief against Cluster A. Any finding whose fix contradicts a past result says so in its detail block and states what is different now (traffic, market, surface, a defect fixed since). Where no archive exists, that absence is the finding: a team that cannot answer "what have we already tried" will re-run its own losses. *(requires the experiment platform or the team's own log — a spreadsheet counts)*
-- Apply the ship-vs-test rule to every finding (see the Decision column): defects and unpowerable traffic → SHIP; genuine trade-offs or expensive-to-reverse changes → TEST.
-- Check process hazards: sample-ratio mismatch check, pre-declared primary metric, duration covering whole weeks, no stopping at first significance.
-- Require guardrails on every proposed test — at minimum P0 conversion, plus AOV, refund/cancellation rate, acceptance rate, authorization rate, INP, support contacts, unsubscribes.
-- Anything touching checkout or payment needs a flagged rollout with a verified kill switch. If the team has never shipped an experiment, the output is a first-experiment plan, not a testing roadmap.
-
-### Cluster B — Entry and discovery (areas 6-9)
-
-#### 6. Entry intent match, landing continuity and value proposition
-
-*Does the first screen continue the promise that brought the user here, or restart the conversation?*
-
-- For each entry type walked, open the real URL in a clean profile and verify the first screen answers that intent without forcing a new search.
-- Verify the above-the-fold text states in words what is sold, for whom, and one checkable differentiator. If you cannot find such a sentence, quote what is actually there.
-- Grep the landing route for the query parameters it reads (destination, dates, category, filters, promo code) and compare with what marketing sends. Follow the full redirect chain (consent, geo/locale, canonical, app-link interception) and verify `gclid`/`fbclid`/`utm` survive into the landing URL **and** into the analytics session — a stripped tracking parameter makes every paid-channel number in this report wrong. Verify the price in the live ad or feed matches the landing-page price for the same parameters, and that the structured data rendered on offer pages (price, currency, availability, aggregate rating) matches the live page — a snippet quoting a price the page does not show pays for the click and loses the session at the fold.
-- List every blocker between arrival and first meaningful interaction (consent, geo/currency interstitial, app banner, newsletter modal, age gate) with its trigger and dismissal cost.
-- Verify locale/currency/market derives from URL or explicit choice rather than silently from IP, is changeable, and that changing it preserves the current page and search state.
-- Count competing above-the-fold CTAs per landing template; there must be one dominant next action matching that entry's intent stage.
-- Test live campaigns: a landing promising a discount must show the discounted price or a working pre-filled code. An expired code on an active campaign is critical.
-- Per locale, confirm the hero proposition is a real localised claim — not a source-language leak, an untranslated key, or a claim that is false in that market.
-
-#### 7. Search, filters, sorting and result relevance
-
-*Does a user with real intent reach a page worth opening — and can they get back to it?*
-
-- Verify the primary search captures the minimum intent in one interaction (travel: destination + dates + occupancy incl. child ages) and that missing parameters do not block searching. Then express the demand shapes this market really sends — more than one unit or room, group sizes above the form's maximum, pets, long or flexible dates, invoice/company bookings — and carry each through to a detail page and a price. A shape the funnel cannot express, or silently narrows (three rooms served and priced as one), never shows up as drop-off, only as absent revenue, so it loses every prioritisation contest against visible checkout friction unless it is stated here.
-- **Mine the query log before you invent queries.** Your own queries test the engine you imagined; the log names the demand that actually arrives. Request the top queries by volume for one window plus three cuts — **zero-result**, **refined** (a second query in the same session, so the first failed even though it returned rows) and **followed by exit** — and state the zero-result rate per market. Then classify each high-volume cluster into exactly one of three causes, because the fixes are unrelated: an **engine defect** (the inventory exists and was not found — synonym, diacritic, misspelling, local-language or landmark name, brand), a **demand shape the form cannot express** (bullet above), or a **genuine supply absence** (hand to area 28's liquidity check). Carry the top 3 clusters through to a detail page and a price yourself so the finding is reproduced rather than merely reported, and use the cluster volume as its Reach. *(requires site-search analytics or a query-log export; without it, the queries below test coverage you chose, not demand you receive)*
-- Run 5 realistic queries per walked market on production (10-15 on staging/local), covering exact match, misspelling, diacritic-free form, local-language variant and one long-tail. Record every plausible query returning zero results, with the query as evidence.
-- Verify filter, sort and pagination state lives in the URL and survives refresh, sharing and back-navigation from a detail page.
-- Verify applied filters render as removable chips with a clear-all, the result count updates visibly, and zero-yield options are disabled or count-annotated.
-- Determine whether filters run against **live availability** or static attributes — attribute-only filtering produces results that die on the detail page. Verify with an availability-dependent filter.
-- Read the ranking implementation and state what the default sort optimises. Where it weights commission, bid or margin rather than fit, size the cost: the top positions carry most of the opens, so a sort optimised against the user's stated intent spends the site's best inventory of attention on offers that convert worse — measure open rate and open-to-booking rate by position before accepting the current sort as neutral. Disclosure of the ranking parameters is a legal side-note.
-- Verify result cards carry what is needed to shortlist without opening: price for the searched dates/quantity with an explicit total-vs-per-unit label, rating with count, cancellation/return signal, filter-matching attributes.
-- Time the availability/pricing call itself — usually the slowest and most abandoned step. The browser tools give you one unthrottled sample from `read_network_requests`: report it as such, and check whether the site's own RUM measures this call at all. Test the date picker at 375px: range selection in one flow, visible check-in/out labels, confirm control not covered by the keyboard or a sticky footer.
-
-#### 8. Dead ends and recovery paths
-
-*When the exact thing asked for is unavailable, does the product offer a real bookable next-best option or a dead end?*
-
-- Reach each dead-end state deliberately: zero results, over-filtered, out of stock, no availability for these dates, offer invalidated at checkout, request rejected or expired, payment declined, session/hold expired. **Fault injection and any state requiring a submitted request: staging/local only. States requiring a submitted payment: operator-driven or from supplied artifacts — never driven by you.** On production, audit only the states reachable without crossing the stop-line.
-- For each, verify the user's context (dates, occupancy, filters, entered data) survives and a concrete next action is offered — not a generic error or a redirect home.
-- Verify within-item alternatives are exhausted first (other variants, room types, rate plans, nearby dates, relaxed length of stay) and that the blocking rule is named. On an over-filtered result set, the UI must name **which** filter is blocking, offer one-tap removal of exactly that filter, and surface the nearest-fit alternatives (adjacent dates, wider radius, relaxed occupancy) with their result counts — a bare "no results, change your filters" is a finding.
-- Verify alternative modules query **live** availability for the user's parameters and carry the full search context in their links. Click through the suggestions and count how many reach a working purchase flow.
-- Verify all dead-end surfaces share one alternative-generation mechanism rather than three inconsistent ones.
-- Verify a non-manipulative capture fallback exists (back-in-stock, availability or price alert, saved search) as a single field — and that the backend trigger actually fires.
-- Confirm dead-end states are instrumented as events. If not, the missing instrumentation is the finding.
-
-#### 9. Speed, stability and silent drop-off
-
-> Boundary with `/ux-review`: they own perceived speed, the skeleton-versus-spinner choice and layout shift as experience, on every screen. This area keeps measured field data at p75 per funnel template and the shift on the commit control, plus INP on the interactions that gate progression, the funnel-endpoint error and detection path, and third-party dependencies that can stop a funnel step converting.
-
-*Where does the funnel leak without anyone clicking?*
-
-- Report Core Web Vitals as **field data at p75 per funnel template** (landing, results, detail, cart, checkout). *(requires RUM, CrUX, or a PageSpeed Insights run supplied by the user)* The absence of RUM/web-vitals collection is itself the finding.
-- The browser tools provide no CPU/network throttling and no lab runner. Derive only what `read_network_requests` timings and a single unthrottled load actually show, label it "single unthrottled sample, diagnostic only", and never present it as p50/p75/p95 or as the conversion metric.
-- Identify the LCP element on results and detail pages; verify it is not lazy-loaded, not injected after hydration, and is priority-hinted where it is a hero image.
-- Measure INP on the interactions that gate progression: apply filter, open date picker, change quantity/occupancy, add to cart, each checkout Continue.
-- Read the browser console and the network log on every funnel template for uncaught exceptions and failed (4xx/5xx/timeout) calls, and name the component where the funnel throws — a step that breaks on one browser engine loses that segment entirely and produces no drop-off signal distinguishable from ordinary abandonment. Then state the detection path: whether client errors and funnel-endpoint error rates are collected per template, alerted on, and owned. If the answer is "a customer writes to support", that is a P0 measurement finding — it sets the expected duration of every outage, including ones this report's own fixes may cause. *(engine-specific repro is a sampling axis: spend an optional walkthrough on one social in-app browser or the oldest supported WebView, and name why that one)*
-- Check layout shift from late-arriving price, availability, consent or banner content — a CTA that moves under the thumb at the moment of commitment.
-- Verify long operations show immediate feedback and disable their CTA on submit. Double-submit protection on the pay button is verified from the code or the disabled-state attributes — never by submitting a payment. *(a live double-click test requires an operator-driven payment step)*
-- List every third-party request on checkout routes (tag managers, chat, A/B, review and payment widgets); none may block render or delay CTA interactivity.
-- **Then take each of them away.** For every third party on a funnel route (tag manager, CMP, chat, reviews, map, address autocomplete, wallet or payment SDK, fraud script), determine what happens when it is slow, blocked or unreachable: is there a timeout and a fallback, or does the CTA never enable, the total never render, the consent overlay never lift? Check the loading pattern (async/defer, no synchronous document.write, no awaited third-party promise gating a purchase action) and whether a domain blocked by an ad blocker or a corporate proxy breaks a funnel step rather than degrading it. Confirm by removing the vendor — a local hosts entry or a build without it — on staging or local *(requires staging/local control of the host or the build)*; on production settle it from the code and the loading attributes. A promise that never resolves throws no exception, so this class of outage never reaches the error rate the bullet above asks about — the funnel simply stops converting for everyone who cannot reach that vendor.
-
-### Cluster C — Decision surfaces (areas 10-16)
-
-#### 10. Viewport economics and attention hierarchy
-
-> Cross-cutting: apply to every funnel step. Boundary with `/ux-review`: they own information density and attention hierarchy anchored to each screen's job, on every screen; this area keeps, for named funnel steps only, the measured pixel share of the first viewport, the count of offers visible above the fold, and anything whose finding carries a money mechanism. **Ceding the interpretive frame with the verdict is what breaks this area** — a pixel share with no statement of what the fold was supposed to buy is a number that will be read as a leak whatever it says, so this area derives its own narrow frame (the next micro-conversion, below) and keeps it. The only question in this area is what the pixels the user sees first buy for the next funnel step — every finding names that step. Several bullets below (sticky chrome, ballast, the attention-hierarchy ranking, one dominant next action) exist in `/ux-review` too: here they are the **measured, per-step** version and are reported only with a money mechanism. Where both skills have run, the general verdict is theirs and is not restated here.
-
-*Does the first viewport of each step spend its space on what the user needs to take the **next funnel step** — or on chrome, ballast and undifferentiated detail?*
-
-**Write down what each step's first viewport is for, before you measure it.** One line per funnel step: *the next step is X; the control or information that produces X is Y.* This is not `/ux-review`'s Screen Job Map and it does not replace it — theirs is about the user's job on the screen, this is strictly about the next micro-conversion. Without it, "the fold is wasted" has no referent, and the measurement will simply rank whatever the layout already emphasises. Two examples that behave completely differently and are constantly confused:
-
-- **A results or listing step** exists to make the user open an offer. Its fold is spent well on offers and badly on anything else.
-- **An entry step whose next micro-conversion is a search** exists to capture intent. Its fold is spent well on the search control and on whatever makes the user trust it enough to use it. Offers above the fold on such a step are a *bonus*, not a requirement, and their absence is not a finding on its own — it is a finding only where the design's own thesis is that this step *is* the listing, or where the search control does not dominate the viewport it was given.
-
-- **A control that starts a micro-conversion is decisional content, not chrome.** The hero search, the date picker, the destination or category selector, the primary "start" CTA: each of them *is* the next funnel step, and counting them as chrome inverts the finding on every travel, marketplace and configurator entry page in existence. Chrome is what carries the user nowhere from here: header, nav, breadcrumbs, promo strip, app-install banner, consent bar, brand storytelling, footer intrusion. A search bar on a *results* page, where the next step is opening an offer rather than searching again, is chrome; the same component on the entry page is the CTA. Classify by the step's next micro-conversion, never by the component's name.
-- **Measure the fold, do not eyeball it.** For each funnel template at 375×812, record the share of the first viewport spent on chrome, on decisional content, and on the control that produces the next step — three numbers, not two — plus **how many offers or list items are at least partly visible**. On a step whose next micro-conversion is opening an offer, one item above the fold is a P0 finding: the user cannot perceive that there is a choice at all. On a step whose next micro-conversion is something else, that count is context, and reporting it as a leak requires the mechanism first.
-- **Sticky chrome is a recurring tax.** Measure the height of persistent headers/footers during scroll on results and checkout. Chrome that keeps consuming the viewport costs on every screen of every session.
-- **One dominant next action per screen, visible without scrolling** — on *every* funnel step: landing, list, detail, cart, each checkout step, and the empty/error/zero-result states. Where the next step needs data the user has not given, **that input is the CTA** and the whole of this area applies to it: it is measured as decisional content, it must dominate, and a competing element that outweighs it is the finding — not the absence of something else.
-- **Attention hierarchy vs real decision drivers.** Derive the category's actual decision drivers first (total price, availability, rating and review count, cancellation or return terms, delivery or check-in date, promotion) and verify the visual weight ranking matches them. Flag every surface where secondary detail — internal taxonomy, SKU or property codes, badge clutter, boilerplate — competes on equal footing with price and availability.
-- **Ballast belongs out of the way.** SEO copy blocks, legal appendices, brand storytelling, long FAQ and link farms on funnel pages must be collapsed, placed below the decision area, or moved off the funnel path entirely. The exception is pre-contractual information the law requires at that step (total price, terms, obligation-to-pay wording — see areas 13, 16 and 20): that stays where the law puts it. Everything else is ballast and is measured by how far it pushes the offer down.
-- **Density is measured here, not judged here.** The general verdict on dead space and undifferentiated walls is `/ux-review`'s. This area keeps the numbers per funnel step — offers or list items at least partly visible in the first viewport, the chrome share, the decisional share, and the share held by the control that produces the next step — each reported next to the step's stated next micro-conversion, never on its own.
-- **Repeat at desktop 1280×800 and at 200% zoom / 320px width.** The fold budget differs per viewport and the defects cluster on the smaller ones. Record the measurement, not an impression; if the optional fold-measurement pass was not budgeted, this repeat goes to NOT CHECKED rather than being estimated.
-
-#### 11. Detail page as a decision-support surface
-
-*Can the user answer every question that blocks the decision without leaving this page?*
-
-- List the category's blocking questions (price for the actual selection, availability, what is included/excluded, cancellation or return terms, delivery date or check-in times, location, key specs) and verify each is answerable without a page load or a tab the user must know to open.
-- Verify the buy/booking widget is above the fold at 375×812, becomes sticky on scroll, and shows the price for the user's actual selection — not a "from" price.
-- Audit decisive media: count, category-critical shots present, gallery usable on mobile, above-fold LCP image not lazy-loaded.
-- Verify cross-sell/upsell never pushes the primary CTA below the fold and is never injected between price and CTA.
-- Verify the top category-specific abandonment facts sit *before* the CTA: shipping cost and delivery date (retail); total incl. taxes and fees plus the free-cancellation deadline (travel).
-- Unavailable states offer a concrete next action rather than a disabled greyed button (hand to area 8).
-- Retail: size/fit guidance in the local sizing convention, per-product measurements, stock state matching the inventory source of truth including reserved-in-cart. Marketplace: if booking is not instant, this is stated **before** the CTA with expected response time and what happens to the user's money while pending.
-
-#### 12. Offer integrity: availability and price accuracy from search to payment
-
-> Applies wherever inventory or price is dynamic or supplier-fed. N/A for a fixed static catalogue.
-
-*Does the offer the user selected still exist, at the same price, at the moment they pay — and if not, what happens?*
-
-- Read the price-tracking table from the Walkthrough Protocol. For every step where the amount changed or the offer disappeared, identify the cause in code: which cache served the stale value, or which revalidation is missing.
-- Grep every caching layer on price and availability (CDN, search index, Redis, client store) and list TTLs. Flag any TTL longer than the supplier push interval and any layer not invalidated by a supplier webhook.
-- **Verify what the cache is keyed on, not only how long it lives.** For every cached funnel response record the cache key and the `Vary` / `Cache-Control` headers, and confirm that market, locale, currency, consent state, authentication and any member or personalised price are either part of the key or excluded from the cache entirely. Compare `age` / `x-cache` / CDN debug headers on the same URL from a fresh profile in each walked market and diff the rendered price and currency against an uncached request — on staging/local where available, since these probes fall outside the production request budget. *(the authenticated and member-price keying requires a handed-over session or the CDN/cache configuration)* Check too that geo or locale routing cannot pin a user to a market they did not choose, and that an error, empty result set or sold-out response cannot be stored and served after the underlying state recovers — a cached zero-result page for a high-demand query is invisible to every walkthrough that does not hit that edge node.
-- Verify an explicit revalidation against the source of truth on entering checkout and again before payment authorisation, with the result **diffed against what the user was shown** rather than silently overwritten.
-- Force the failure (mock the availability API or change a test calendar, staging only) and observe the user-facing result: dead end, or context-preserving recovery.
-- Check price-delta handling: a lower price applies automatically; a higher price shows old total, new total and delta and requires explicit user action. Silent upward re-pricing is the most expensive event in the funnel — it is discovered at the moment of commitment, when the user's only alternatives are leaving or paying more than they agreed to, and the abandonment it causes is indistinguishable in analytics from ordinary payment-step drop-off. Legal side-note as well.
-- Confirm results and the detail-page calendar read the same source at the same freshness; hunt the mismatch by diffing both API responses.
-- Check per-supplier last-successful-sync monitoring, and whether stale or failed-sync inventory is still ranked and served as bookable.
-- **Time is an operational input, not a display detail.** For every date-driven value establish the timezone it is *computed* in and compare it with the one it is *shown* in: availability and same-day cutoffs, check-in/check-out and delivery cutoffs, hold and reservation TTLs, cancellation deadlines (wording → area 13) and campaign start/end (→ area 22). Probe the boundaries rather than the middle: today's and tomorrow's availability late in the local evening, a stay or delivery window crossing a DST change (the night count and the total must not move by one), month-end and 29 February ranges. *(boundary probes require staging/local or a time-shiftable environment — they are outside the production request budget; on production settle the computation from the API payload timestamps and mark the rest INVESTIGATE)* Settle the computation in the code or in the API payload's timestamps, never from the rendered string — a cutoff evaluated in UTC or in the supplier's timezone makes a market unbookable for hours of every day, throws nothing, and shows up only as revenue that was never there.
-
-#### 13. Terms as decision inputs and objection handling
-
-*Are cancellation, return, delivery and payment terms answered on the same screen as the button — and do they match what the backend enforces?*
-
-- Enumerate the category's top objections (total cost, cancellation/return, delivery or arrival certainty, payment safety, is it as pictured, who do I contact) and locate the exact on-screen element answering each **on the decision screen**. Missing answers are findings. For objections this screen genuinely cannot answer, name the channel that can (host/seller Q&A, chat, phone, callback), its real median response time against the free-cancellation deadline and the typical booking window, and whether the answer is written back onto the offer. A channel proposed without a named unanswered objection is the banned generic trust fix.
-- Verify the cancellation deadline is an absolute local date and time, and return terms (window, who pays, method, refund timing) are text on the offer page and in the checkout summary — not only behind a modal, accordion or linked T&C.
-- Verify delivery/arrival is a concrete date derived from real cutoff and fulfilment data, shown on detail, cart and checkout, with per-line dates for mixed or backordered carts.
-- Trace every "free cancellation", "free returns", "price match" or guarantee badge to the underlying policy field. An unconditional badge over a mixed set of options wins the purchase and pays for it afterwards, in refund disputes, cancellations and support contacts — costs that land **after** the purchase event has been counted, so they never appear as a funnel loss and instead show up as an unexplained reversal rate (area 27). Legal side-note as well.
-- Verify payment-terms copy matches the payment code exactly (authorisation vs capture, deposit split amounts, second-charge date).
-- Diff the terms text shown at selection, at the recap, on the confirmation page and in the confirmation email — divergence between them is a common, high-cost trust defect. *(the confirmation page and email require a completed test order or user-supplied artifacts)*
-- Verify comparable options (refundable vs non-refundable, prepay vs pay-later) are shown side by side with the price difference stated, not defaulted silently.
-- Travel: what the user is actually asking at this screen is "can I get my money back, and until when". Verify that question is answered once, in one place, with one date — and that the answer the screen gives is the answer the backend enforces. Whether the policy is commercial or statutory, and how it must be described, is `/legal-review`'s; a mismatch between the two answers is a conversion finding here, because it is discovered at cancellation time and returns as a dispute rather than as a drop-off.
-
-#### 14. Social proof and review authenticity
-
-> Applies wherever reviews, ratings, testimonials or counters are displayed.
-
-*Is the proof real, recent, specific to this item and visible at the decision point — and can the code prove it?*
-
-- Verify reviews show count, distribution, dates and reviewer identity level; an average with no count or dates is weak proof. Record the newest review date on a sample of active items.
-- Inspect the reviews query and default sort for rating thresholds or moderation flags that suppress negatives, and confirm the visible set matches the set the average is computed from. Suppression does not remove the disappointment, it relocates it: the user decides against a signal the stay or the product will not match, and the cost returns as cancellations, returns and reversal reason codes (area 27) rather than as a lower conversion rate. Legal side-note as well.
-- If the UI claims "verified" or "from real guests", find the code path linking a review to a completed, non-cancelled order or stay. An unbacked claim is buying conversions the product cannot keep — it has to come off the page the first time anyone challenges it, taking its conversion with it — so treat it as borrowed rather than earned. Legal side-note as well.
-- Grep for fabricated proof: hardcoded counters, testimonial/seed arrays, stock avatars, live-activity widgets driven by `Math.random`, `setInterval` or static lists. These are findings AGAINST — recommend removal.
-- Verify the site publishes how reviews are obtained and processed, including whether incentivised reviews are included.
-- Verify proof is attributed to the right unit (item/room-type vs property vs chain) and that third-party scores name and link their source.
-- At mobile width, rating and count must sit in the same viewport as the primary CTA. Check the zero-review empty state uses a substitute rather than advertising the absence, and that the post-purchase review request is triggered by fulfilment and is **not** gated behind a satisfaction pre-screen.
-
-#### 15. Claim substantiation, defaults and dark patterns
-
-*Is every urgency, scarcity, "recommended" and default claim backed by real data — and would it survive the same user coming back tomorrow and looking at it twice?*
-
-- Inventory every urgency/scarcity/social-pressure element and trace each rendered value to its source in code. `Math.random`, hardcoded constants, session seeding or time-of-day derivation are findings AGAINST, and the money argument is not squeamishness: a fake signal is spent once and teaches every returning and repeat user to discount **every** scarcity message the product shows, including the true ones. It borrows conversion from the cohort that already knows the site — the cheapest and highest-converting traffic there is. Legal side-note as well.
-- Reload in a fresh incognito session and observe countdowns: a timer that resets, or expires without the price changing, is a banned practice. Any hold timer must map to a real backend TTL that reserves something.
-- Verify scarcity counters reflect the real bookable allotment for the current selection — not total capacity or a global counter — and that claims are scope-qualified ("on our site", "at this rate", "for these dates").
-- List every pre-selected default (shipping, insurance, flexible rate, add-on, donation, marketing checkbox); each must be the neutral or cheapest option. A pre-ticked paid extra is a finding AGAINST whatever it does to AOV (area 24) — check the DOM default **and** the submitted payload, since an unticked box can still send a truthy default.
-- Verify opt-out is symmetric with opt-in (same click count, comparable size and contrast); flag confirmshaming copy and greyed or hidden decline controls.
-- Verify "recommended", "most popular", "best value" labels and unfalsifiable superlatives ("best prices", "100% safe") derive from real data or a stated mechanism. An unbacked price guarantee is an invitation to leave and check: it sends the comparison shopper — who was about to buy — to a competitor's tab to test the claim, which is the most expensive lateral exit on the decision screen. Check for personalised or dynamic pricing in code; its disclosure is a legal side-note, but its effect on a returning user who sees a different price than last week is a conversion finding here.
-- Where an existing manipulative mechanic drives real revenue, write the finding as a **migration path to an honest equivalent** (real remaining allotment, a real dated deadline), not as bare removal.
-
-#### 16. Total price transparency and drip pricing
-
-*Does the user see the full amount they will actually pay before investing effort — and does it stay stable to the payment step?*
-
-- Read the price-tracking table and flag every increase after the first impression, naming the step and the delta. For each, determine from the pricing module whether the added component was mandatory and unavoidable — an unavoidable charge withheld from the headline price does not win the click, it defers the refusal to the step where the user has already spent the most effort, which is where abandonment is most expensive and least recoverable. Legal side-note as well.
-- Grep the pricing module for fee components (service, cleaning, booking, resort, handling, surcharge) and check which are excluded from the value rendered on listing tiles.
-- Verify taxes genuinely payable on site are a labelled line with a concrete amount and "payable at the property" wording, per market (PL opłata miejscowa/uzdrowiskowa, HU IFA, RO local tourist tax where levied, CZ poplatek z pobytu). Distinguish guest-payable-on-site taxes from provider-side levies embedded in the rate (e.g. HU turizmusfejlesztési hozzájárulás) — the second must never be rendered as a payable line.
-- Verify per-person vs per-stay and per-night vs total are unambiguous, and the total for the actual selection is visible on the same screen as the CTA **before any personal data is entered**.
-- Verify shipping cost, or the exact remaining amount to a free-shipping threshold, is shown before the payment step.
-- Verify no consumer card/SEPA surcharge is applied, and that any remaining surcharge does not exceed cost.
-- Change dates/occupancy/quantity mid-funnel and verify every surface (mini-cart, sticky CTA, summary) recomputes rather than showing a stale total. Verify the charged currency matches the displayed currency per market and that any FX/DCC markup is disclosed before authorisation.
-
-### Cluster D — Momentum, checkout, payment and commit (areas 17-23)
-
-#### 17. Forward momentum: preselection, smart defaults and interaction cost
-
-> Cross-cutting from search to commit. This area owns the *positive* duty to carry the user forward; the defaults area (15) owns the *prohibition* on carrying them somewhere they did not choose.
-
-*Does the product move the user forward with a sensible preselection — or stop them at every step to make choices it could have made for them?*
-
-- **Count the cost to convert.** For each walked path, record taps, screens, typed characters, decisions and page loads from entry to the rendered payment form; count the remaining steps to commit from the code, an operator-driven session or supplied artifacts, and label them as such. Report the number per path; it is the metric every finding in this area moves. A step that adds cost without adding information is a finding on its own.
-- **Preselect at every branch.** Variant, room type, quantity, occupancy, shipping method, payment method, suggested dates: the most likely option is preselected, stated in words ("selected: standard rate — change"), and the user continues with one action. An undifferentiated matrix of near-identical options with nothing chosen is a finding — it converts a decision the product could make into work the user must do.
-- **The preselection is never the more expensive option and never a paid extra.** The rule is *most likely, and neutral or cheapest*; anything else is a dark pattern (area 15) and, for paid extras and consents, a legal side-note as well. Where the likeliest option is also the pricier one, present both side by side with the difference stated rather than defaulting. Cancellation-bearing choices — refundable vs non-refundable, prepay vs pay-later, rate plan — are never preselected: they are shown side by side with the delta (areas 13 and 24).
-- **Route deeper, not sideways.** Result cards, ad and CRM landings, recommendation modules, app deep links and "back to results" all link to the deepest still-valid state (offer + dates/variant + occupancy/quantity), never to a generic page that restarts selection. Reconstruct each entry surface's URL — ad, feed and CRM links by copying their parameters, never by clicking the live ad (safety rule 7) — and record where it actually lands.
-- **Ask nothing you already know.** Verify that logged-in profile data (name, email, phone, address, traveller/guest details, invoice or company data, saved payment method), the search context (dates, occupancy, quantity, market), and the previous order are prefilled — visibly labelled as prefilled and editable. Re-asking a signed-in user for data the account already holds is a P0 friction finding, and so is losing the search context between steps.
-- **The known-user path must be short.** Passwordless, social or one-tap sign-in; "continue where you left off"; recognition of a returning device. A returning user should never have to re-enter their way back to a state the product already had.
-- **Forward beats backward in visual weight.** At each step compare the prominence of the forward control against Back / Edit / Change / Cancel / Save-for-later. Back must exist and preserve state (see area 18), but it is a secondary control: a step whose most prominent control leads backwards, or where change/edit affordances outnumber and outweigh the next step, is a finding.
-- **Justify every step, end to end.** List every screen and interstitial from entry to the rendered payment form and write what each one buys: data that fulfilment, payment or the law requires; a decision only the user can make; or a disclosure the law places there. A step that only displays, only confirms what was already chosen, or collects what an earlier step could have collected is a finding — as is a step that exists to serve tracking, upsell or a partner rather than the user. Then check the opposite failure: compressing everything onto one screen until the user cannot tell what they are committing to or what the total is. The target is the shortest flow that stays comprehensible, so state the minimum the category actually requires (accommodation: dates + occupancy + rate + guest identity + payment) and measure the real flow against it.
-- **Exit inventory per step.** For every funnel step, list every control that leaves it and classify it: forward, lateral (other offers, cross-sell, "see also", category browsing, sister brand), backward (back, edit, change), external (partner or supplier site, app-store banner, social, blog, help centre, external payment domain) or terminal (cancel, abandon, delete). Record count and prominence. The rule scales with intent: browsing tolerates lateral exits; once intent is expressed — dates selected, item in cart, checkout started — lateral, external and terminal exits fall to what the task and the law require (terms, privacy, help), opened in place or in an overlay that preserves state rather than navigating away. This never asks for the removal of a cancel/abandon affordance or for trapping the user — only of lateral and external exits; entrapment (scroll lock, undismissable overlay, unreachable cancel) is a `/ux-review` finding. Where the funnel legitimately crosses to a partner or supplier domain, verify the return path rather than assuming it — from the code, the provider configuration or supplied artifacts where the crossing is the payment redirect, never by initiating it. *(a live return-path walk requires an operator-driven payment step)*
-- **Defer what can be deferred.** Extras, invoice data, preferences, loyalty enrolment, notes to the seller or host belong after the commit or behind a collapsed section. Verify each deferred decision is genuinely offered later rather than silently dropped.
-- **Progress must be perceptible.** Every required interaction produces visible movement toward the goal. Flag steps that only confirm what the user already chose, modals that add a click without adding information, and interstitials inserted for tracking or upsell reasons between an intent and its fulfilment.
-
-#### 18. Checkout/booking flow structure and state persistence
-
-*Can the user finish without being derailed — and does the flow survive back, refresh, timeout and a failed payment?*
-
-- Count checkout steps and verify each has exactly one primary action. Flag information-only steps that could merge, and single-page checkouts rendering many inputs at once on mobile with no sectioning. State the tradeoff; do not assert a magic step count. The end-to-end step justification — including the steps before checkout — is area 17.
-- Verify a persistent order summary (item, dates or variant, quantity, itemised breakdown, total) is visible or one tap away on every step at 375px.
-- Verify a progress indicator names the remaining steps including payment, so the user can predict the cost of finishing.
-- Catalogue navigation leaks on checkout routes by inspecting components for header/footer/banner/cross-sell imports. The per-step exit inventory lives in area 17 — here verify specifically that the checkout template imports none of the site chrome that creates them.
-- On every step test back, refresh, idle timeout, login mid-checkout and a failed-payment retry: cart survives, entered fields are preserved, the user returns to the same step, and no applied discount is silently dropped.
-- Verify the primary CTA is reachable without scrolling past the fold at 375×812 on cart, checkout and detail, and that a sticky CTA shows the current total, not just a verb.
-- Verify T&C acceptance is a single unticked box, separate from marketing consent, and that nothing between the recap and the commit button introduces a new cost, consent or default.
-- Travel: a reservation hold or price lock must map to a real backend TTL with graceful expiry (fake timers → area 15).
-
-#### 19. Form friction, guest checkout and account walls
-
-*How much typing and how many decisions stand between intent and completion?*
-
-- Enumerate every input required to purchase and cross-check against the backend order DTO and validation schema. Flag every field not consumed by fulfilment, payment or a legal obligation, and every extra-data field not collapsed by default.
-- Verify a **guest path exists and is at least as prominent as sign-in** at the decision point (equal or larger control, first in DOM order). A hard account wall before payment is a P0 finding.
-- Verify optional account creation is offered post-purchase, or as a single pre-filled checkbox on the last step. Walk the returning-buyer collision branches too: an email that already exists from a guest purchase, an address first used with a social provider, and how long a reset, magic-link or OTP message takes to arrive inside the checkout session (deliverability → area 25).
-- Where autofill fails on the purchase path, count the typed characters it adds and carry that number into the cost-to-convert count of area 17. The `type` / `inputmode` / `autocomplete` token dump for every input is `/ux-review`'s. Data the product already holds must arrive prefilled — that check lives in area 17, and a form that re-asks for it is reported there.
-- Verify no entered value is lost after a session refresh, and after a declined payment *(requires an operator-driven payment step or supplied artifacts)*. Validation craft — inline/on-blur behaviour, the message naming the fix, focus moving to the first invalid field — is `/ux-review`'s.
-- Verify address and phone entry match each market's conventions (field order, no mandatory US-shaped State, valid postcode masks, diacritics accepted, country prefix pre-selected) — test one real local address format per walked market.
-
-#### 20. Commit-step clarity, microcopy and per-market copy integrity
-
-> Boundary with `/ux-review`: they own every label and every piece of microcopy anchored to a screen's job. This area keeps the commit step only — the submit control's obligation-to-pay wording, the recap and the three sentences beside the button, the payment-provider failure strings, and the money- and law-bearing strings per market.
-
-*At the moment of committing, does the user know exactly what the click causes — in every market's language?*
-
-- Verify the final submit control carries unambiguous **obligation-to-pay** wording resolved from the localised catalogue per market, with no hardcoded default. "Continue", "Confirm" and "Finish" fail the only test that matters at this step — the user cannot tell whether the click charges them — and the hesitation that produces is the last and most expensive one in the funnel. The wording as a legal obligation is `/legal-review`'s; the clarity is this skill's. Check running A/B tests and flags touching that control.
-- Verify the recap immediately above the button states the main characteristics, the full total incl. all charges, the term, and (travel) property, unit, rate plan, dates, occupancy and cancellation terms.
-- Verify three sentences sit adjacent to the commit button — what is charged now, whether and until when it is refundable, what happens next — derived from actual order data, not boilerplate.
-- Verify request-to-book, pending-acceptance or non-instant states are disclosed **before** payment details are entered, with expected response time and decline handling.
-- Capture the literal string of every checkout failure state — invalid card, declined, expired session, sold out at payment, 3DS abandonment, address validation. Validation and session states you can trigger yourself; the card/3DS states need an operator-driven payment step or supplied screenshots. *(requires operator-driven payment step for the payment-provider states)* Each string names the problem, the fix and the next action, distinguish a bank decline from a system failure, and never surface raw provider codes.
-- Verify security reassurance sits adjacent to the payment fields; audit trust marks for market recognition and live-resolving certificate links. Badge density above a handful reads as compensation.
-- Check the legally-loaded and money-bearing strings per market — the total, the cancellation deadline, the fulfilment date and the obligation-to-pay label: no missing key, no value identical to the source language (silent fallback), no raw key leaking, and output from a locale-aware currency/date formatter. General i18n catalogue integrity across the site is `/ux-review`'s.
-- Produce a copy-source map (i18n catalogue / CMS / flag payload / hardcoded) per funnel step, and flag hardcoded persuasion copy: it cannot be localised, corrected or tested.
-
-#### 21. Payment methods, authorization and the money model
-
-*Can the user pay the way this market pays — and does the charge actually succeed?*
-
-- Compare the offered method mix per market against how that market actually pays: PL (BLIK, Przelewy24/PayU, cards, Apple/Google Pay), HU (Barion, OTP SimplePay, cards), RO (Netopia, PayU, cards, cash on delivery in retail), CZ (GoPay, ComGate, cards). A cards-only checkout in a bank-transfer market is a P0 finding.
-- Check whether method availability is silently gated by currency, locale or cart contents (BLIK is PLN-only; wallets need the right domain verification) — a method that disappears without explanation reads as a broken checkout.
-- Pull authorization attempt → success rate per method and market from the PSP. The absence of that reporting is itself the finding: an authorization leak is invisible in web analytics. *(requires PSP reporting)*
-- Everything below that needs a submitted payment is audited from the rendered form, the payment provider's configuration, the code, or user-supplied artifacts — never by paying. *(requires operator-driven payment step or supplied artifacts)*
-- Read the merchant's own risk configuration — fraud rules, velocity and geo blocks, AVS/postcode strictness, 3DS exemption strategy, manual-review queue — and pull the volume it refuses or holds, split by market and card origin. Orders the business itself rejects appear neither in web analytics nor in the PSP's issuer-decline numbers, so state this rejection rate as its own funnel step: a rule blocking a whole market's card BINs, or a review queue slower than the reservation hold or the free-cancellation deadline, is a P0 leak on the merchant's side. *(requires risk-tool, PSP or order-table reporting; otherwise list the rules found in config and mark the volume INVESTIGATE)*
-- Check the 3DS/SCA path: challenge rate, abandonment at the challenge, and the return from the bank app or redirect (BLIK code TTL, a redirect landing on a dead session, a webview that cannot return). Verify soft declines are retried per scheme rules rather than shown as a hard failure.
-- Verify the payment timing model per rate plan (full prepay / deposit / pay-at-property / pay-later) is stated before the user commits, matches what the payment code does (authorisation vs capture, second-charge date), and name the merchant of record. Any change here carries a cancellation-rate guardrail — pay-later converts better and cancels more.
-- Verify a failed or abandoned payment never destroys the cart, the reservation hold or the applied discount, and that retry lands on the payment step with the order intact.
-
-#### 22. Promo codes, discounts and reference-price integrity
-
-> Applies wherever any discount, voucher, coupon or reference price is displayed.
-
-*Does the discount mechanic cost more purchases than it wins — and is every crossed-out price backed by real history?*
-
-- Record whether the promo field is expanded by default and where it sits relative to the pay CTA. An always-visible empty field next to the total is the highest-risk placement — it sends users off-site to hunt for codes. Flag any link out to a coupon or deals page from checkout.
-- Test the failure matrix (invalid, expired, ineligible, below minimum, already used, wrong market) and capture each literal error: it must say why it failed and what would make it valid. *(requires test codes from the client)*
-- Verify a code in a marketing URL auto-applies and persists, that entry is trimmed, case-insensitive and paste-friendly, and that stacking rules are stated before the second attempt.
-- Verify an applied discount survives login, cart edits, back-navigation and session timeout, that recalculation does not wipe entered form data, and that it appears as an explicit line in the summary — and in the confirmation page and email *(requires a completed test order or supplied artifacts)*.
-- Enumerate every surface rendering a reference price or discount badge (tiles, filters, detail, rate table, cart, email, ads and shopping feeds) — the check is **per surface**, and the feed is the one that keeps rendering an expired discount into paid channels long after the site stopped.
-- Verify the reference price is the trader's own lowest price in the preceding 30 days and recompute the advertised percentage against it. Where it is not — most often because the "was" price is derived from the discount rather than from history — the badge is not persuading anyone twice: a permanent strikethrough is read as the real price by returning users, so the mechanic costs margin on every order while moving nothing. The regulatory consequence, including whether the obligation covers services in each market, is a legal side-note.
-- Trace the reference in code (`oldPrice`, `compareAtPrice`, `listPrice`, `msrp`, `wasPrice`) to a price-history store, and inspect the writer job for per-unit-per-market-per-currency rows, ≥30-day retention, and correct behaviour when the item was discounted for the whole window.
-- Verify short-history items either omit the reference or state the actual shorter period; flag permanent "sale" states. Verify eligibility conditions are stated at the point of the offer, expired campaigns stop rendering everywhere, and site prices match shopping-feed prices.
-
-#### 23. Purchase-path accessibility as a conversion blocker
-
-> Scope: **only** the purchase path, and only as a completion blocker. General contrast, typography and semantics belong to `/ux-review`; accessibility as a legal obligation — scope, exemptions, the statement, the standard — belongs to `/legal-review`. Report an item here only when it stops or degrades a specific funnel step, and name the step. The money argument stands on its own and does not need the statute: a user who cannot complete the path does not convert, ever, at any traffic cost, and the segment is invisible in the drop-off data because it never produces a distinguishable signal. A purchase-path contrast, zoom or keyboard row is reported as a **conversion re-prioritisation of a `/ux-review` finding**, not as an independent finding — say so in the row's detail block so `/merge-reviews` has something to key on, and add a legal side-note pointing at `/legal-review`.
-
-*Can the full purchase path be completed without a mouse?*
-
-- Traverse the entire purchase path with the keyboard only — filters, date picker, occupancy, rate selection, add-ons, address form — up to and including moving focus to the final submit control **without activating it**, and record the exact component where it breaks. Payment-iframe traversal only where the payment step is operator-driven.
-- Verify in the DOM what a screen reader would get on the checkout form: programmatic labels on every input, required state exposed, errors associated with their field, and a submit control whose accessible name carries the obligation-to-pay wording. (Browser automation cannot run a screen reader — check the semantics, don't claim a screen-reader test.)
-- Run an automated audit on the funnel templates and report violations **per template**, not as a site-wide score. *(requires axe-core injectable via the browser's JS evaluation — production CSP frequently blocks it; if blocked, check the DOM semantics manually and state that the automated pass did not run)*
-- Verify errors are not colour-only, error text names the fix, and focus moves to the first invalid field — reported here as an EAA re-prioritisation of a `/ux-review` finding, not as an independent one.
-- Verify contrast ≥4.5:1 specifically on price, fee, total and primary CTAs, and that the funnel stays usable at 200% zoom and 320px width without losing function.
-- Audit third-party embeds in the funnel (payment widget, CMP, chat, reviews, map) — a consent overlay trapping focus blocks 100% of keyboard users at entry.
-- Verify an accessibility statement exists and is reachable; benchmark against the current EN 301 549 and the WCAG level it maps to (2.1 AA at the time of writing — verify the current harmonised version).
-
-### Cluster E — Secondary KPIs, lifecycle and supply (areas 24-28)
-
-> Every finding in this cluster names its P0 risk and is measured on **completion rate**, never on attach or opt-in rate alone.
-
-#### 24. Add-ons, upsell, cross-sell and threshold mechanics
-
-> Applies where add-ons, upsells, bundles or threshold benefits exist.
-
-*Do the AOV mechanics add value without inserting steps between intent and payment — and is every paid extra opt-in?*
-
-- Map every upsell/cross-sell/add-on surface and its funnel position. Flag any interstitial between add-to-cart and payment, and any modal that must be dismissed to continue.
-- Verify no paid extra is pre-selected in code, config, DOM or the submitted payload, on every walked market and viewport, and that the decline path is neutral and equally prominent. The attach revenue a pre-tick produces is not free AOV: it is paid for at the commit step, where a total the user did not assemble is the most common reason to re-open the summary and leave, and again after purchase in refunds and contacts. State both sides with the exchange rate. Legal side-note as well.
-- Verify each extra is removable in one action without resetting the step or losing data, and that the recomputed total with per-extra lines appears before payment.
-- Verify add-on relevance is rule-driven and filtered by product, date, market and eligibility rather than a static list shown to everyone.
-- Identify extras that need not be decided before payment, and check whether they are offered post-purchase and in transactional email instead.
-- Verify bundles state component prices and the saving, computed against current rather than inflated components.
-- Thresholds: the benefit is communicated before the cart, the progress indicator states the exact remaining amount, the evaluation basis in code (pre/post discount, incl./excl. tax) matches the message, the user is warned when an edit drops them below it, gap-closing suggestions are eligible, available and priced near the gap, and the benefit holds through payment into the confirmation.
-- Travel: free cancellation behaves as a P0 purchase condition, not an AOV lever — flexible vs non-refundable must be comparable on one screen with a concrete deadline. Insurance: pre-contractual information before purchase, and the main purchase is never gated on the insurance decision.
-
-#### 25. Pre-conversion path, abandonment recovery and interruptive lead capture
-
-*Does the product give the not-ready-now user something proportionate to commit to, can a user who left resume in one click — and does list-building cost purchases?*
-
-- **The pre-conversion ladder.** Most sessions will not buy today. Enumerate what the product offers a user who is interested but not ready — save/wishlist, saved search, price or availability alert, share or send-to-email, account, newsletter — and verify each rung is offered *where the intent actually dies* (dead end, price too high, dates unavailable, comparison stage, leaving the detail page — offered in place, never as an exit-intent overlay, and subject to the interruption rules below), costs one field or one tap, and asks for no more than that intent justifies. A product whose only two states are "buy now" or "leave with nothing" discards the majority of its traffic: each rung is `P1:retention`, but the absence of the whole ladder is a `P0` finding of Class `Leak` in its own right.
-- **Every rung is a measured micro-conversion.** Each needs its own event (area 1), its own downstream conversion rate to P0, and a stated value — otherwise no one can prioritise between rungs and every recommendation here is unfalsifiable. Report the ladder as rates: anonymous → identified → consented → returning → buyer. *(the rates require analytics; the event and value definitions are auditable from code)*
-- **The login value proposition.** Scope: login on the purchase path — any step from cart to payment — is this skill's, because it is a funnel leak sized against P0; login everywhere else, and login in products with no purchase funnel, is `/ux-review`'s. Verify the product says what logging in buys (saved data, member price, faster checkout, order/trip management) at the moment it asks, never blocks the purchase path with it, preserves the full context through the login round-trip, and reuses an identity the user already has (wallet, social, magic link) instead of demanding a new one.
-- **Nurture eligibility.** For each rung, verify the captured identifier lawfully enters a nurture or remarketing flow with a defined next message and suppression on purchase (mechanics in area 3, lawfulness in area 4). An alert nobody ever sends is worse than not capturing it — it spends consent and returns nothing. *(requires marketing-automation/CDP access — area 3 carries the tracing rules, including never firing to a real recipient)*
-
-- Verify cart/booking/search state survives reload, browser restart and (for logged-in users) a device switch; inspect the storage mechanism in code rather than assuming.
-- Verify a returning visitor is offered their last search, cart or viewed items rather than a generic homepage, and that recovery links from email restore the exact state (dates, occupancy, rate, extras, variant, quantity, applied code).
-- Inspect network traffic on checkout and lead forms for field-level capture before submit. Mailing an identifier the user typed but never submitted is the fastest way to generate spam complaints, and complaints are scored against the **sending domain** — so this practice degrades the deliverability of the transactional route that carries the resume-payment links and order-state messages this report depends on elsewhere. It trades a recoverable abandonment for an unrecoverable one. Legal side-note as well.
-- Verify abandonment messaging has an identifiable lawful basis, honours suppression lists and unsubscribes, is cancelled by a completed purchase or an emptied cart, and has bounded, readable delay and frequency caps.
-- Inventory every popup, overlay, sticky bar and push prompt with its trigger read from code or the tag manager. **None may fire on cart, checkout, payment or an active booking flow.**
-- Verify frequency capping persists across pageviews and sessions. Overlay operability — close affordance, scroll lock, Escape and backdrop dismissal, full-screen entry overlays on mobile — is `/ux-review`'s.
-- Before recommending anything that depends on a message arriving, verify the channel delivers: SPF, DKIM and DMARC aligned for every sending domain (transactional and ESP-hosted alike), the domain absent from the main blocklists, and a test send landing in the inbox rather than spam or Promotions on each walked market's dominant mailbox provider; where SMS carries the confirmation, its sender-ID registration. An undeliverable confirmation or recovery link is a Blocker, and it silently zeroes every alert, abandonment and double-opt-in mechanic proposed elsewhere in this report. *(the inbox-placement test requires a test mailbox; the DNS and blocklist checks do not)*
-- **Separate funnel-carrying messages from marketing before judging either.** Resume-payment links, request acceptances and declines, alerts the user explicitly asked for and order-state changes are the funnel, not campaigns: verify they are sent on a transactional route and are **not** suppressed by a marketing unsubscribe, a consent flag, a frequency cap or a global suppression list, and that each names a channel fallback (a push-only reminder reaches nobody who denied the permission, an email-only one nobody whose address has bounced). A resume-payment link dropped by the marketing platform's suppression rules is an invisible P0 leak — the order is already won and the message that turns it into money never arrives, so it looks like ordinary abandonment. Then check the opposite failure: a campaign dressed as transactional spends the transactional route's reputation on marketing volume, and when that route's inbox placement drops, the first messages to disappear are the ones carrying money — the resume-payment link and the confirmation. Legal side-note as well. *(requires marketing-automation/ESP configuration; never fire a message to a real recipient)*
-- Verify the stated signup incentive is honoured end to end (code arrives, is valid, conditions were stated before signup) and that double opt-in works with unconfirmed addresses excluded. *(requires a test mailbox; subscribing at all requires it to be on the allowed interaction list)*
-- Verify declining marketing never blocks, degrades or re-prompts inside the purchase path. Judge every capture surface on the completion rate of exposed vs unexposed sessions, not on opt-in volume.
-
-#### 26. Post-purchase surface, repeat purchase and member pricing
-
-> Requires a completed test order or user-supplied post-purchase artifacts (confirmation page, transactional emails). Without them this area is N/A — print the reason rather than inferring it.
-
-*Is the highest-trust moment used for the next conversion without polluting the receipt — and does membership help or gate?*
-
-- Verify the confirmation page reinforces the decision: what was bought, when it starts or arrives, what is cancellable and until when, where to find it again, and the next action. "Thank you" alone is a finding.
-- Verify a guest can create an account from the confirmation in one action with data pre-filled and the order attached (order lookup and self-service → area 27).
-- Verify transactional messages lead with receipt content and keep marketing visually and structurally separate; confirmation cross-sell must not reopen doubt about whether the order completed.
-- Verify review solicitation is triggered by fulfilment, suppressed for cancelled or refunded orders, and that referral rewards, share links and attribution work end to end.
-- Verify repeat-purchase mechanics reuse stored data (reorder/rebook with prior options, saved addresses, travellers, payment) where the product cycle justifies them, and that post-purchase marketing respects the consent actually captured, per channel, with an opt-out in every message.
-- Loyalty: anonymous users see that a member price exists with the saving quantified and a one-step path to unlock; unlocking never forces account creation inside the payment path; the member price applies on login without losing the cart.
-- Verify pricing precedence between member price, campaign price and promo code is explained in the UI — an unexplained precedence sends the user to search for the better combination instead of paying. Check how "personalised" codes are actually issued: a code given to every visitor is not personalisation, it is a permanent price cut being paid for twice — once in margin, and once in training every returning user to wait for the code before buying. Legal side-note on the reference-price consequence.
-- Marketplace: a pending supplier confirmation must be unmistakably distinct from a completed purchase, time-bounded, and clear about what happened to the money.
-
-#### 27. Post-conversion lifecycle: payment completion, order state and the gap to fulfilment
-
-> Boundary with area 26: that area owns the confirmation moment and the relationship (account, reviews, loyalty, repeat purchase). This area owns the state machine from "order placed" to "fulfilled" and the messages that carry it. Its first bullet is **P0, not P1** — an order that never gets paid is a lost conversion the analytics purchase event has usually already counted.
->
-> The message and self-service side requires a completed test order or user-supplied artifacts; the state machine, expiry jobs and reminder mechanics are auditable from the code without them. **Never modify, reschedule or cancel a live order** — audit the self-service path from the rendered controls and the code, or from an operator-driven session on a test order.
-
-*Once the user has committed, does the product carry the order to money and to fulfilment — or go quiet and let the conversion die?*
-
-- **Unpaid and pending orders are unfinished conversions.** For every asynchronous or deferred payment path (bank transfer, an abandoned PSP or BLIK redirect, pay-later, deposit, invoice), verify there is a defined expiry, at least one reminder before it carrying a **one-tap resume-payment link that restores the exact order**, an alternative method offered after a failure, and a measured recovery rate. Then size the pool sitting in unpaid states — it is usually the largest volume of already-won demand a business loses in silence. *(requires order-table or PSP reporting to size it; the mechanics are auditable from the code without it)*
-- **State communication.** Map the order/booking state machine in the code (placed → paid → supplier-confirmed → modified → ready/shipped/checked-in → completed → cancelled/refunded) and verify every transition the user cares about produces both a message and a visible status in the account and in the guest lookup. Silent transitions convert into support contacts and cancellations.
-- **Waiting is a designed state, not a gap.** Where the wait is long — supplier confirmation, delivery, or the weeks between booking and stay — verify deliberate contact (confirmation, pre-arrival or pre-delivery information, what to prepare, how to change) instead of silence, and that the cancellation deadline and any upcoming charge are announced *before* they happen.
-- **Second charges and balance payments** (deposit models, pay-at-property, renewals): the amount, date and method are stated at purchase, reminded before charging, retried on failure with a self-service fix path, and a failed balance payment never silently cancels the order.
-- **Supplier- or stock-initiated changes** (cancellation, downgrade, substitution, delay): the user learns from the product before they learn from the supplier, is offered a concrete alternative or a refund with a stated timeline, and the path is instrumented — this is a retention and P1 return/cancellation-rate driver.
-- **Reversal reason codes are the cheapest map of what the decision screen promised wrongly.** Pull cancellation and refund reasons, the PSP's chargeback reason codes and the merchant's own rejection reasons (area 21) as counts and as a share of orders for one window, then route them backwards into the funnel instead of treating them as an ops problem: *not as described* and *wrong dates, variant or occupancy* → areas 11 and 13; *unrecognised charge* or *charged twice* → areas 16 and 21; *never confirmed* → this area's state machine; *found it cheaper* → area 16 and the reference-price work in 22; *changed my mind within hours* → the commit-step recap in area 20. A reversal is revenue the purchase event already booked, so these findings compete on **net** revenue and routinely outrank a same-reach checkout friction. Where free cancellation makes the gross rate meaningless, read the reason **mix** rather than the rate and hold lead time constant (area 2). *(requires order-table, refund or PSP chargeback reporting; where only free-text reasons exist, cluster them and report counts per cluster)*
-- **Post-conversion upsell has its own window.** Extras, upgrades and cross-sell offered after the commitment must not reopen doubt about whether the order completed (area 26), must be timed to the journey (right after confirmation, before arrival or delivery, at a reminder), and are measured on incremental revenue net of cancellations — never on click-through alone.
-- **Self-service before support.** The order can be viewed, modified, rescheduled or cancelled without contacting anyone, guests included, with the refund consequence shown before confirming (terms in area 13). Support contacts per 100 orders, split by reason, is the cheapest available measure of how well this whole area works. *(requires support-ticket categories)*
-
-#### 28. Marketplace supply: booking model, acceptance rate and catalogue liquidity
-
-> Travel/marketplace only. N/A for single-vendor shops — print the N/A with its reason.
-
-*How much demand leaks between "user pressed book" and "confirmed and paid" — and is there enough well-presented supply for the demand received?*
-
-- Determine from code which booking modes exist (instant, request-to-book, hybrid) and what share of served inventory sits in each. The mode must be disclosed on the result card and detail page, not revealed at the last step.
-- Verify the request flow states a concrete deadline enforced by a real expiry job, states whether money was taken, held or untouched, sends an out-of-channel confirmation, and lets the user withdraw. **Submitting a request is staging-only** — on production, read the rendered copy up to the submit control and settle the rest in the code.
-- Force a decline and an expiry in staging: the user must receive ranked live alternatives, not a dead-end apology (mechanism → area 8).
-- Check auto-accept rules and their scope, and whether suppliers with poor response history are still served request-only without demotion or forced instant mode.
-- Verify acceptance rate and time-to-response are defined and monitored as **their own funnel step**, segmented by supplier, market and lead time — not folded into one conversion number. *(requires analytics or the booking database)*
-- Read the supplier-side path: push on new request, escalation reminders keyed to expiry, one-tap accept/decline, SLA fed back to the supplier. Check whether ranking consumes response rate, acceptance rate or instant-bookability; without it, unreliable supply competes on equal terms.
-- Run a catalogue-wide query for per-item content completeness (photos, description length per market language, amenities, geocoordinates, review count, forward calendar coverage) and check whether ranking demotes incomplete or stale-calendar inventory. *(requires catalogue query access)*
-- Measure liquidity: for a fixed basket of representative queries per market, list the destination/date/occupancy cells returning zero or very few results, and quantify untranslated or machine-translated listings per market. *(staging/local, or requires catalogue query access — the query volume exceeds the production pacing cap)*
-
----
+### Area index — checklists are in `references/`
+
+The per-area checklists live in `references/`, one file per cluster, and every area belongs to exactly one file. Load the file for each cluster you are about to review; under an area filter load only the files whose ranges the filter touches. The index below is complete — an invocation with no area argument reads it to know which areas exist before opening anything.
+
+**Cluster A — Measurement and activation enablers (areas 1-5)** — `references/conversion-review-areas-01-05.md`
+
+1. Funnel map and event instrumentation completeness
+2. Conversion truth: server-side confirmation, reconciliation and segmentation
+3. Behavioural data granularity and activation capability
+4. Consent architecture, consent-click budget and measurement loss
+5. Experimentation capability and the ship-vs-test decision
+
+**Cluster B — Entry and discovery (areas 6-9)** — `references/conversion-review-areas-06-09.md`
+
+6. Entry intent match, landing continuity and value proposition
+7. Search, filters, sorting and result relevance
+8. Dead ends and recovery paths
+9. Speed, stability and silent drop-off
+
+**Cluster C — Decision surfaces (areas 10-16)** — `references/conversion-review-areas-10-16.md`
+
+10. Viewport economics and attention hierarchy
+11. Detail page as a decision-support surface
+12. Offer integrity: availability and price accuracy from search to payment
+13. Terms as decision inputs and objection handling
+14. Social proof and review authenticity
+15. Claim substantiation, defaults and dark patterns
+16. Total price transparency and drip pricing
+
+**Cluster D — Momentum, checkout, payment and commit (areas 17-23)** — `references/conversion-review-areas-17-23.md`
+
+17. Forward momentum: preselection, smart defaults and interaction cost
+18. Checkout/booking flow structure and state persistence
+19. Form friction, guest checkout and account walls
+20. Commit-step clarity, microcopy and per-market copy integrity
+21. Payment methods, authorization and the money model
+22. Promo codes, discounts and reference-price integrity
+23. Purchase-path accessibility as a conversion blocker
+
+**Cluster E — Secondary KPIs, lifecycle and supply (areas 24-28)** — `references/conversion-review-areas-24-28.md`
+
+24. Add-ons, upsell, cross-sell and threshold mechanics
+25. Pre-conversion path, abandonment recovery and interruptive lead capture
+26. Post-purchase surface, repeat purchase and member pricing
+27. Post-conversion lifecycle: payment completion, order state and the gap to fulfilment
+28. Marketplace supply: booking model, acceptance rate and catalogue liquidity
 
 ## PRIORITIZATION
 

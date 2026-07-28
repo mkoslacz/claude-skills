@@ -6,6 +6,20 @@ Shared procedure for review and verification skills. Run after saving the report
 
 After saving the report, **apply the "Suggested CLAUDE.md Updates" directly to CLAUDE.md** — do not leave them as suggestions only.
 
+**Detail spills to `docs/pipeline-notes.md` by default.** This update is the
+single largest recurring writer to CLAUDE.md — measured at 7,119 added bytes in
+one round against 1,000-1,526 for an ordinary round — and it is what pushed the
+file to 6 bytes under its cap. So the default is: write the detail to
+`docs/pipeline-notes.md` (or the project's equivalent overflow document) and put
+a **one-line pointer with a link** in CLAUDE.md. Keeping the detail inline is the
+exception, taken only when a new session would act *wrongly* without it — a
+critical open issue, a changed convention, a gotcha that costs a debugging
+session. Everything else is a pointer. The byte budget, the 36,000-byte curation
+target and the derivation behind both are in `references/claude-md-template.md`.
+
+Check `wc -c CLAUDE.md` after applying. Over the curation target, curate in the
+same commit — back to the target, not to the cap.
+
 1. Read the current CLAUDE.md.
 2. Apply Known Issues Updates — use the skill-specific rules for what counts as RESOLVED vs ADD (defined in each skill's report format).
 3. Apply Project Intelligence Additions (merge into existing PI sub-sections).
