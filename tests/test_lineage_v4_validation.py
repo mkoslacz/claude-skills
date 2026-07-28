@@ -10,11 +10,12 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from lineage import GraphError, StaleGraphHead, create_snapshot
+from lineage import GraphError, SnapshotError, StaleGraphHead, create_snapshot
 from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import append_event
 from lineage.resolver import resolve
+from lineage.snapshot import DEFAULT_EXCLUSIONS, _normalise_exclusions
 
 from tests.lineage_test_support import LedgerHarness, digest, fixture, git_ref, ref_set
 
@@ -502,6 +503,150 @@ class LineageV4ValidationTests(unittest.TestCase):
             )
         self.assertEqual(0, verify_exit_code)
         self.assertIn('"status": "complete"', verify_output.getvalue())
+
+
+class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
+    """IMPL-4 — `case_8649476f85e85e6bd722eb35`.
+
+    Read `_normalise_exclusions` (`lineage/snapshot.py`) before trusting any
+    assertion below: it already unions caller-supplied exclusions with
+    `DEFAULT_EXCLUSIONS` (`for raw in (*DEFAULT_EXCLUSIONS, *caller_values)`,
+    then `sorted(set(normalised))`), so a caller cannot narrow them today.
+    The case stayed open anyway because the working code arrived through an
+    attemptless movement record, not an attempt, and the only existing
+    coverage —
+    `test_the_run_exclusions_really_leave_the_reports_outside_the_tree` in
+    `tests/test_lineage_v4_routing_contract.py` — is a positive union test
+    with no route that tries to narrow. These tests are that missing
+    negative coverage: one per route enumerated in the card, each asserting
+    the result still contains every member of `DEFAULT_EXCLUSIONS`
+    (containment, never equality against a hard-coded tuple) or that the
+    attempt is rejected outright.
+    """
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def assert_defaults_are_a_subset_of(self, result: list[str]) -> None:
+        self.assertLessEqual(set(DEFAULT_EXCLUSIONS), set(result))
+
+    def test_an_empty_list_still_yields_every_default(self) -> None:
+        self.assert_defaults_are_a_subset_of(_normalise_exclusions([]))
+
+    def test_none_still_yields_every_default(self) -> None:
+        # The CLI's `--exclude` omitted, which argparse passes through as
+        # `None` — the everyday shape of "no caller exclusions at all".
+        self.assert_defaults_are_a_subset_of(_normalise_exclusions(None))
+
+    def test_a_list_that_omits_every_default_still_yields_every_default(self) -> None:
+        result = _normalise_exclusions(["some/unrelated/path"])
+        self.assert_defaults_are_a_subset_of(result)
+        self.assertIn("some/unrelated/path", result)
+
+    def test_a_list_containing_only_some_defaults_still_yields_every_default(self) -> None:
+        # The caller names two of the five defaults and nothing else; the
+        # other three must not be dropped just because the caller did not
+        # repeat them.
+        result = _normalise_exclusions([".git", "__pycache__"])
+        self.assert_defaults_are_a_subset_of(result)
+
+    def test_a_value_that_normalizes_to_a_defaults_path_prefix_does_not_replace_it(self) -> None:
+        # ".claude" is a path-prefix of the default ".claude/worktrees" (the
+        # default sits inside it). A caller supplying the shorter path must
+        # not cause the code to treat the longer default as already covered
+        # and drop it — the two are distinct entries under this module's own
+        # matching rule (a bare name matches by kind anywhere; a path
+        # matches only at its own location).
+        result = _normalise_exclusions([".claude"])
+        self.assert_defaults_are_a_subset_of(result)
+        self.assertIn(".claude", result)
+        self.assertIn(".claude/worktrees", result)
+
+    def test_an_absolute_path_is_rejected_outright(self) -> None:
+        # Fail closed, not silently narrowed-but-accepted: an absolute path
+        # must never become part of the exclusion set.
+        with self.assertRaises(SnapshotError):
+            _normalise_exclusions(["/etc/passwd"])
+
+    def test_a_dotdot_segment_is_rejected_outright(self) -> None:
+        with self.assertRaises(SnapshotError):
+            _normalise_exclusions(["../secrets"])
+        # The same check must catch a `..` past the first segment, not only
+        # a leading one.
+        with self.assertRaises(SnapshotError):
+            _normalise_exclusions([".git/../secrets"])
+
+    def test_a_differently_spelled_separator_does_not_shadow_the_real_default(self) -> None:
+        # A backslash is not a POSIX path separator, so
+        # ".claude\\worktrees" is one opaque component, not two segments —
+        # it must not be treated as an alternate spelling of the real
+        # ".claude/worktrees" default. The real default must still be
+        # present, untouched, alongside the caller's odd (and harmless)
+        # extra entry.
+        result = _normalise_exclusions([".claude\\worktrees"])
+        self.assert_defaults_are_a_subset_of(result)
+        self.assertIn(".claude/worktrees", result)
+
+    def test_caller_passing_default_exclusions_back_produces_no_duplicates(self) -> None:
+        # Edge case named in the card: a caller that repeats
+        # `DEFAULT_EXCLUSIONS` verbatim, or re-spelled with a trailing
+        # separator, must not change the manifest by duplicating entries.
+        # Length is compared against `len(DEFAULT_EXCLUSIONS)` itself, never
+        # a hard-coded count, so this stays true if a default is ever added.
+        result = _normalise_exclusions(list(DEFAULT_EXCLUSIONS))
+        self.assertEqual(len(DEFAULT_EXCLUSIONS), len(result))
+        self.assert_defaults_are_a_subset_of(result)
+
+        respelled = _normalise_exclusions([f"{item}/" for item in DEFAULT_EXCLUSIONS])
+        self.assertEqual(len(DEFAULT_EXCLUSIONS), len(respelled))
+        self.assert_defaults_are_a_subset_of(respelled)
+
+    def test_review_lineage_has_no_admission_route_regardless_of_caller_input(self) -> None:
+        # Edge case named in the card: `.review-lineage` is this graph's own
+        # event log and has no caller-facing "include" route at all. Assert
+        # it by name here, not only as one member of the whole-tuple
+        # containment checks above.
+        attempts: list[list[str] | None] = [
+            [],
+            None,
+            [".review-lineage"],
+            ["some/unrelated/path"],
+            [".claude"],
+        ]
+        for attempt in attempts:
+            with self.subTest(attempt=attempt):
+                self.assertIn(".review-lineage", _normalise_exclusions(attempt))
+
+    def test_full_snapshot_still_excludes_ledger_and_bytecode_with_caller_exclusions_present(self) -> None:
+        # Integration scenario from the card: go through the real
+        # `create_snapshot` entry point, not just the private normaliser,
+        # against a tree with genuine ledger content (the harness's
+        # `init_ledger`) and genuine bytecode, while the caller supplies its
+        # own exclusion — mirroring every review skill's actual
+        # `--exclude docs/audits` call.
+        h = self.harness()
+        (h.root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        cache = h.root / "lineage" / "__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "snapshot.cpython-312.pyc").write_bytes(b"\x00")
+        audits_dir = h.root / "docs" / "audits"
+        audits_dir.mkdir(parents=True)
+        (audits_dir / "report.md").write_text("# report\n", encoding="utf-8")
+
+        manifest = create_snapshot(
+            h.root,
+            repo_id=h.primary_repo_id,
+            repo_key="github.com/acme/web",
+            component=h.primary_component,
+            exclusions=["docs/audits"],
+        )
+
+        paths = {entry["path"] for entry in manifest["entries"]}
+        self.assertEqual({"app.py"}, paths)
+        self.assertNotIn("docs/audits/report.md", paths)
+        self.assert_defaults_are_a_subset_of(manifest["exclusions"])
 
 
 if __name__ == "__main__":  # pragma: no cover
