@@ -418,6 +418,61 @@ def run_ingest_review(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
+# Every key `run_ingest_proposal` reads below, and nothing else.  A key outside
+# this set is refused rather than read past, because an unread key is
+# indistinguishable from an absent one: the operator's entire item list can
+# arrive, be dropped, and the command still report `complete` with an artifact
+# and a run on the graph and no case anywhere.
+#
+# A whitelist rather than a special case for `findings` alone.  `findings` is
+# the likeliest spelling of the mistake, not the only one, and this project has
+# recorded five times that a fix naming its sites leaves the defect live.  The
+# cost of the whitelist is bounded because this request document is written by
+# `/impl-guide` against a closed schema — it is not a hand-edited config file
+# that needs room for keys nobody reads.
+PROPOSAL_REQUEST_KEYS = frozenset({
+    "artifact_id",
+    "bootstrap",
+    "document_ref",
+    "expect",
+    "expected_graph_heads",
+    "items",
+    "project_id",
+    "project_key",
+    "proposal_run_id",
+    "recorded_at",
+    "repo_id",
+    "repo_key",
+    "source_available",
+})
+
+# The key every *other* ingress in this toolkit reads for its own list, mapped
+# to the one this command reads.  Naming the right key is the difference between
+# an operator who repairs the request and one who reads "unknown" and guesses.
+PROPOSAL_REQUEST_KEY_CORRECTIONS = {"findings": "items"}
+
+
+def proposal_request_key_reasons(request: dict[str, Any]) -> list[str]:
+    """Name every request key `ingest-proposal` would otherwise silently drop.
+
+    Two different mistakes, so two different reasons: a list under the name the
+    other ingresses use is answered by naming ``items``, anything else by
+    naming the key itself.  Collapsing them would leave the operator unable to
+    tell which mistake they made.
+    """
+
+    reasons = []
+    for key in sorted(request):
+        if key in PROPOSAL_REQUEST_KEYS:
+            continue
+        correction = PROPOSAL_REQUEST_KEY_CORRECTIONS.get(key)
+        if correction is None:
+            reasons.append(f"UNKNOWN_PROPOSAL_REQUEST_KEY:{key}")
+        else:
+            reasons.append(f"PROPOSAL_ITEMS_UNDER_WRONG_KEY:{key}:{correction}")
+    return reasons
+
+
 def run_ingest_proposal(args: argparse.Namespace) -> int:
     request = load_json(args.request)
     if not isinstance(request, dict):
@@ -431,6 +486,15 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
             "appended": False,
         })
         return EXIT_BY_STATUS["unavailable"]
+    unread_keys = proposal_request_key_reasons(request)
+    if unread_keys:
+        emit({
+            "status": "invalid",
+            "reasons": unread_keys,
+            "warnings": [],
+            "appended": False,
+        })
+        return EXIT_BY_STATUS["invalid"]
     result = ingest_proposal(
         args.root,
         snapshot_manifest=load_json(args.snapshot),
@@ -442,6 +506,12 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         proposal_run_id=request.get("proposal_run_id"),
         artifact_id=request.get("artifact_id"),
         document_ref=request.get("document_ref"),
+        # The default is what *reaches* the refusal, not what hides it. An
+        # absent `items` and an explicit `items: []` are the same operator
+        # mistake — no item was named — and `ingest_proposal` answers both with
+        # `PROPOSAL_HAS_NO_ITEMS`. Every key that could have carried the list
+        # under another name was refused above, so this `[]` can no longer mean
+        # "the list went somewhere this handler does not look".
         items=request.get("items", []),
         expected_graph_heads=request.get("expected_graph_heads", request.get("expect")),
         recorded_at=request.get("recorded_at"),

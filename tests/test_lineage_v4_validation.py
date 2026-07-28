@@ -3,14 +3,31 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
-from lineage import GraphError, SnapshotError, StaleGraphHead, create_snapshot
+from lineage import (
+    GraphError,
+    SnapshotError,
+    StaleGraphHead,
+    create_snapshot,
+    ingest_proposal,
+    ingest_review,
+    load_graph,
+)
+from lineage.cli import (
+    EXIT_BY_STATUS,
+    PROPOSAL_REQUEST_KEY_CORRECTIONS,
+    PROPOSAL_REQUEST_KEYS,
+    proposal_request_key_reasons,
+    run_ingest_proposal,
+)
 from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import append_event
@@ -647,6 +664,266 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
         self.assertEqual({"app.py"}, paths)
         self.assertNotIn("docs/audits/report.md", paths)
         self.assert_defaults_are_a_subset_of(manifest["exclusions"])
+
+
+class ProposalIngressRefusalTests(unittest.TestCase):
+    """A proposal that named no item is refused instead of reported complete.
+
+    Reproduced on a clean repository before this guard existed: a request whose
+    item list sat under `findings` — the key every other ingress in this toolkit
+    reads — returned `status: complete`, `appended: true`, `reasons: []`,
+    `warnings: []`, and left one artifact, one run, **zero cases and zero
+    observations** behind, with `lint` still `complete`
+    (docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md#7).
+
+    Two mistakes, two reasons, deliberately: `PROPOSAL_HAS_NO_ITEMS` for a list
+    that is empty, and `PROPOSAL_ITEMS_UNDER_WRONG_KEY` /
+    `UNKNOWN_PROPOSAL_REQUEST_KEY` for a list that arrived under a name the
+    request format does not read. One reason for both would leave the operator
+    unable to tell which of the two they did.
+    """
+
+    project_id = "project-proposal-refusal"
+    project_key = "example/proposal-refusal"
+    repo_id = "repo-proposal-refusal"
+    repo_key = "github.com/example/proposal-refusal"
+    component = "toolkit"
+
+    def workspace(self) -> tuple[Path, Path, dict[str, Any]]:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-proposal-refusal-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "repository"
+        root.mkdir()
+        (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        document = base / "proposal.md"
+        document.write_text("# What to build\n\nExport bookings to CSV.\n", encoding="utf-8")
+        manifest = create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
+        return root, document, manifest
+
+    def item(self, title: str = "Export bookings to CSV") -> dict[str, Any]:
+        from lineage.ingress import review_case_fingerprint
+
+        return {
+            "producer_key": "PROP-1",
+            "fingerprint": review_case_fingerprint(
+                "impl-guide-proposal", {"kind": "capability", "outcome": title.lower()}
+            ),
+            "title": title,
+        }
+
+    def request(self, manifest: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "repo_id": self.repo_id,
+            "repo_key": self.repo_key,
+            "proposal_run_id": "run-proposal-refusal",
+            "artifact_id": "artifact-proposal-refusal",
+            "document_ref": (
+                f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
+                ":docs/impl-guides/proposal.md"
+            ),
+            "items": [self.item()],
+            "expected_graph_heads": ["GENESIS"],
+        }
+        body.update(overrides)
+        return body
+
+    def run_cli(self, root: Path, document: Path, manifest: dict[str, Any], request: dict[str, Any]):
+        base = document.parent
+        request_path = base / "request.json"
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        snapshot_path = base / "snapshot.json"
+        snapshot_path.write_text(json.dumps(manifest), encoding="utf-8")
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            exit_code = cli_main([
+                "ingest-proposal",
+                "--root", str(root),
+                "--snapshot", str(snapshot_path),
+                "--request", str(request_path),
+                "--artifact-file", str(document),
+            ])
+        return exit_code, json.loads(captured.getvalue())
+
+    def assert_nothing_was_written(self, root: Path) -> None:
+        """No artifact, no run, no case — and no ledger at all on a root ingest.
+
+        The defect's whole cost was the events it *did* leave behind while
+        reporting success, so an empty-graph assertion is the subject here.
+        """
+
+        self.assertFalse((root / ".review-lineage").exists())
+
+    def test_a_proposal_with_an_empty_item_list_is_refused_and_writes_nothing(self) -> None:
+        root, document, manifest = self.workspace()
+        outcome = ingest_proposal(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=document,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            proposal_run_id="run-proposal-refusal",
+            artifact_id="artifact-proposal-refusal",
+            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/i.md",
+            items=[],
+            expected_graph_heads="GENESIS",
+        )
+
+        self.assertEqual("invalid", outcome["status"])
+        self.assertEqual(["PROPOSAL_HAS_NO_ITEMS"], outcome["reasons"])
+        self.assertFalse(outcome["appended"])
+        self.assert_nothing_was_written(root)
+
+    def test_a_review_with_no_findings_table_stays_legal(self) -> None:
+        """The refusal is scoped to the source kind, not to an empty list.
+
+        A review that found nothing is a real result the contract deliberately
+        admits; if this ever fails, the proposal guard has leaked onto the
+        review path.
+        """
+
+        root, document, manifest = self.workspace()
+        outcome = ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=document,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id="run-review-empty",
+            artifact_id="artifact-review-empty",
+            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/a.md",
+            findings=[],
+            expected_graph_heads="GENESIS",
+        )
+
+        self.assertEqual("complete", outcome["status"], outcome.get("reasons"))
+        self.assertTrue(outcome["appended"])
+
+    def test_the_refusal_follows_the_source_kind_not_the_entry_point(self) -> None:
+        """`ingest_review` with the proposal pair is refused the same way.
+
+        `ingest_proposal` only fills in the source kind and delegates, so a
+        guard placed there would be walked past by any caller that names the
+        pair itself — the "a fix that names its sites is incomplete" shape.
+        """
+
+        root, document, manifest = self.workspace()
+        outcome = ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=document,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id="run-proposal-direct",
+            artifact_id="artifact-proposal-direct",
+            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/i.md",
+            findings=[],
+            expected_graph_heads="GENESIS",
+            artifact_type="proposal",
+            run_type="proposal",
+        )
+
+        self.assertEqual("invalid", outcome["status"])
+        self.assertEqual(["PROPOSAL_HAS_NO_ITEMS"], outcome["reasons"])
+        self.assertFalse(outcome["appended"])
+        self.assert_nothing_was_written(root)
+
+    def test_items_under_the_findings_key_are_refused_with_the_right_key_named(self) -> None:
+        root, document, manifest = self.workspace()
+        request = self.request(manifest)
+        request["findings"] = [request.pop("items")]
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assert_nothing_was_written(root)
+
+    def test_any_other_unread_key_is_refused_under_its_own_reason(self) -> None:
+        """The whitelist, not a special case for `findings`.
+
+        `findings` is the likeliest spelling of this mistake, not the only one;
+        a misspelling the CLI reads past loses the list exactly as completely.
+        """
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, Items=[self.item()], propsal_run_id="typo")
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(
+            [
+                "UNKNOWN_PROPOSAL_REQUEST_KEY:Items",
+                "UNKNOWN_PROPOSAL_REQUEST_KEY:propsal_run_id",
+            ],
+            result["reasons"],
+        )
+        self.assertNotIn("PROPOSAL_HAS_NO_ITEMS", result["reasons"])
+        self.assert_nothing_was_written(root)
+
+    def test_the_whitelist_covers_every_key_the_handler_actually_reads(self) -> None:
+        """Derived from the handler's own source, not from a second hand list.
+
+        The whitelist is only worth having while it equals what
+        `run_ingest_proposal` reads. A key added to the handler and forgotten
+        here is refused for every caller; a key dropped from the handler and
+        left here goes back to being silently ignored. Reading the source
+        catches both, which a hand-maintained copy of the list cannot.
+        """
+
+        source = inspect.getsource(run_ingest_proposal)
+        read = set(re.findall(r'request\.get\("([^"]+)"', source))
+        read |= set(re.findall(r'"([^"]+)" (?:not )?in request', source))
+        # Guard the extraction itself: an empty match set would make the
+        # comparison below vacuous rather than false.
+        self.assertTrue(read)
+        self.assertEqual(read, set(PROPOSAL_REQUEST_KEYS))
+
+    def test_every_key_the_handler_reads_is_accepted_and_the_cases_still_open(self) -> None:
+        """The whitelist must not stand between a real request and its cases."""
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, source_available=True, bootstrap=None)
+        self.assertEqual([], proposal_request_key_reasons(request))
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertEqual("complete", result["status"], result.get("reasons"))
+        self.assertTrue(result["appended"])
+        self.assertEqual(1, len(result["case_mapping"]))
+        graph = load_graph(root)
+        self.assertEqual(1, len(graph.cases))
+        self.assertEqual(1, len(graph.observations))
+
+    def test_the_alias_map_only_holds_keys_the_handler_does_not_read(self) -> None:
+        """A correction must never shadow a key the request may legally carry.
+
+        `expect` is the counter-example that makes this worth asserting: it is
+        an accepted alias of `expected_graph_heads`, so it belongs in the
+        whitelist and must never appear as a correction.
+        """
+
+        self.assertEqual(
+            frozenset(), frozenset(PROPOSAL_REQUEST_KEY_CORRECTIONS) & PROPOSAL_REQUEST_KEYS
+        )
+        for wrong, correct in PROPOSAL_REQUEST_KEY_CORRECTIONS.items():
+            with self.subTest(key=wrong):
+                self.assertIn(correct, PROPOSAL_REQUEST_KEYS)
 
 
 if __name__ == "__main__":  # pragma: no cover

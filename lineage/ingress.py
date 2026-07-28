@@ -501,6 +501,21 @@ def _admit_review_ingress(
         )
     except (TypeError, GraphError) as exc:
         return {"status": "invalid", "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"], "warnings": []}
+    if (artifact_type, run_type) == INGRESS_SOURCE_KINDS["proposal"] and not normalized_findings:
+        # A review with no findings table is a legal result and stays one: the
+        # audit ran and found nothing worth a case.  A proposal with no items is
+        # not the same statement.  The document *is* the list of wanted
+        # outcomes, so an empty list means the list was lost on the way in —
+        # most often by arriving under a key the caller's request format does
+        # not read.  Admitting it registers an artifact and a run, opens no
+        # case, and reports `complete`, which is the operator's whole feature
+        # request disappearing into a graph that looks healthy.
+        #
+        # This sits here rather than in `ingest_proposal` because the two paths
+        # are distinguishable by the source kind, not by the entry point: a
+        # caller reaching `ingest_review` directly with the proposal pair would
+        # otherwise walk straight past the refusal.
+        return {"status": "invalid", "reasons": ["PROPOSAL_HAS_NO_ITEMS"], "warnings": []}
     try:
         ref_set = _validate_snapshot_identity(root, snapshot_manifest, repo_id=repo_id, repo_key=repo_key)
         artifact_digest = file_digest(artifact_file)
@@ -868,6 +883,12 @@ def ingest_proposal(
     An item is a wanted capability, not a defect.  It closes when it is built,
     which is why `/impl-verify` checks a proposal case against its stated
     outcome rather than against a root cause that never existed.
+
+    ``items`` may not be empty.  For a review, an empty findings table is a
+    result; for a proposal it is the operator's list having gone missing, so an
+    empty one is refused with ``PROPOSAL_HAS_NO_ITEMS`` and nothing is written.
+    The refusal is enforced by the shared admission against the source kind, so
+    it holds for any caller that materializes a proposal, not only this one.
     """
 
     artifact_type, run_type = INGRESS_SOURCE_KINDS["proposal"]
