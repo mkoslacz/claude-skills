@@ -95,6 +95,30 @@ def sha256(value: Any) -> str:
 
 
 def utc_now() -> str:
+    """Stamp an event at the true UTC instant, which is what ``Z`` promises.
+
+    **This ledger's stamping convention.**  ``recorded_at`` is an *instant*, so
+    its offset must be the writer's real offset and ``Z`` means UTC and nothing
+    else.  A writer that would rather record its wall clock carries the real
+    offset instead: :data:`RFC3339_PATTERN` already admits
+    ``2026-07-28T13:20:01+02:00``, and :func:`_instant` compares it as the same
+    moment as ``2026-07-28T11:20:01Z``.  What is never legal is wall-clock time
+    *labelled* ``Z``.
+
+    The alternative was weighed and rejected rather than skipped.  Declaring
+    local-as-``Z`` this ledger's convention would need a zone the event does not
+    carry, would let two hosts order the same pair of events differently, and
+    would make every already-correct stamp retroactively ambiguous — a permanent
+    cost, to avoid writing an offset the grammar already accepts.
+
+    Note what the convention implies about blame.  Every stamp this function
+    produces is correct, so the ~1h50m skew that froze the ingress described in
+    :func:`_require_recorded_at_not_before_parents` came entirely from
+    hand-authored ``--event`` documents.  "Make the pipeline write true UTC"
+    would have repaired nothing: it already does, and the offending writers were
+    people.
+    """
+
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
@@ -134,23 +158,37 @@ def _require_recorded_at_not_before_parents(
     worktree created.  Refusing the field outright would also remove the only
     remedy available when the *parent* is the one stamped wrongly.  That case is
     real here: this ledger's hand-authored events were written in local
-    wall-clock time labelled ``Z``, so its head can sit hours ahead of true UTC,
-    and :func:`seal_event`'s ``utc_now()`` default would then be refused until
-    the wall clock catches up.  Because equality is accepted, a writer blocked
-    that way can restate ``recorded_at`` as exactly the parent's value — the
-    minimal honest restatement, which does not extend the skew — and the error
-    below names that parent and both timestamps so the skew is legible without
-    reading the ledger.
+    wall-clock time labelled ``Z`` — against the convention :func:`utc_now`
+    states — so its head sat ~1h50m ahead of true UTC, and :func:`seal_event`'s
+    ``utc_now()`` default was refused for exactly that long.  Because equality is
+    accepted, a writer blocked that way can restate ``recorded_at`` as exactly
+    the parent's value — the minimal honest restatement, which does not extend
+    the skew — and the error below names that parent and both timestamps so the
+    skew is legible without reading the ledger.
 
-    That remedy is available to every CLI command that takes a whole ``--event``
-    document (``append``, ``register-artifact``, ``record-integration``,
-    ``impl-verify-record``).  ``ingest-review`` builds its own event and has no
-    such field, so a skewed parent blocks it until the wall clock passes that
-    parent's stamp.  The window is bounded by the skew and self-healing, and
-    accepting it is the trade: an unconditional refusal is what makes it
-    impossible to *add* an inversion by any route, and the inversions already on
-    this ledger were added by exactly the hand-authored path that keeps its
-    escape.
+    **What to do when you meet a head stamped in the future.**  The outage was
+    1h50m long because nobody had written this down, so:
+
+    1. Do not wait for the wall clock, and do not repair the parent.  An event's
+       digest is its identity, so restamping one mints a different event and
+       orphans everything below it.  Three inversions are already on this ledger
+       and they stay there.
+    2. Restate the parent's own ``recorded_at`` as yours.  Equality is accepted,
+       so this is always legal and never widens the skew.  **Every** writer can
+       do it: the four ingresses in :mod:`lineage.ingress` take a ``recorded_at``
+       argument, threaded from the CLI request, and every command taking a whole
+       ``--event`` document carries the field directly.
+    3. Read the pair you need for step 2 straight out of the refusal, which is
+       ``RECORDED_AT_PRECEDES_PARENT:{yours}:{parent event_id}:{parent stamp}``.
+       That is the whole reason it names them.
+    4. Then find who wrote the future stamp, because your restatement carries it
+       forward.  A stamp ahead of ``utc_now()`` is a data defect in the event
+       carrying it, never in the check that reported it.
+
+    Refusing rather than warning is what makes step 1 hold: an unconditional
+    refusal means no route can *add* an inversion, so the three on this ledger
+    stay the only three.  Every one of them arrived through the hand-authored
+    path that keeps its escape, which is the trade being made here.
     """
 
     parent_ids = set(event["parents"])

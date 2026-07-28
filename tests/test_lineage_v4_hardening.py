@@ -9,20 +9,22 @@ import json
 import tempfile
 import unittest
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from lineage import GraphError, LedgerError, StaleGraphHead, load_graph
+from lineage import GraphError, LedgerError, StaleGraphHead, ingest_findings, load_graph
 from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import (
     PROVENANCE_EVENT_WRITERS,
+    RFC3339_PATTERN,
     append_integration_event,
     append_lifecycle_event,
     append_verification_event,
     events_path,
     register_finalized_artifact,
+    utc_now,
     validate_document_ref,
     write_unchecked_event,
 )
@@ -960,10 +962,6 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertEqual("complete", lint(h.root)["status"])
 
 
-if __name__ == "__main__":  # pragma: no cover
-    unittest.main()
-
-
 class IngressRecordedAtEscapeTests(unittest.TestCase):
     """A ledger head stamped ahead of true UTC must not freeze every ingress.
 
@@ -974,7 +972,42 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
     stamp. Reproduced live on this repository's own graph, which carried a head
     stamped ~1h50m ahead. Equality is accepted, so restating the parent's
     instant is always legal and never widens the skew.
+
+    The first two tests below pin the *shape* of the escape — signature and CLI
+    passthrough — and were written beside the repair itself. Neither drives an
+    append, so between them a ledger could refuse every ingress while both
+    passed. `test_a_future_stamped_head_refuses_an_ingress...` is the
+    behavioural guard they lacked, and the rest pin the convention that decides
+    what a future stamp *is*.
     """
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def event_count(self, h: LedgerHarness) -> int:
+        directory = events_path(h.root)
+        return len(list(directory.glob("*.json"))) if directory.is_dir() else 0
+
+    @staticmethod
+    def docstring_of(name: str) -> str:
+        """Return one `lineage/model.py` function's docstring, whitespace-folded.
+
+        Two deliberate choices. The docstring is extracted by node rather than
+        searched for in the module text, because an unscoped `assertIn` passes
+        on any sentence appearing anywhere — including the sibling docstring
+        that cross-references this one — which this repository has twice
+        measured to pin nothing. And runs of whitespace are folded, so a pin is
+        on the sentence rather than on where the formatter chose to wrap it;
+        reflowing a paragraph is not a contract change.
+        """
+
+        source = (Path(__file__).resolve().parents[1] / "lineage" / "model.py").read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return " ".join((ast.get_docstring(node) or "").split())
+        raise AssertionError(f"lineage/model.py no longer defines {name}")
 
     def test_every_ingress_accepts_a_caller_supplied_recorded_at(self) -> None:
         import inspect
@@ -1012,3 +1045,190 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 body,
                 f"{handler} drops recorded_at, so the CLI cannot reach the escape hatch",
             )
+
+    def test_a_future_stamped_head_refuses_an_ingress_and_the_restatement_is_accepted(self) -> None:
+        """Drive the outage end to end: refused, then accepted, on one ledger.
+
+        This is the 1h50m block reproduced in miniature. A head two hours ahead
+        of true UTC is written past the CAS writer — the way the real one
+        arrived — and then the *same* ingress request is made twice: once with
+        the default `utc_now()`, which is refused and writes nothing, and once
+        restating the head's own instant, which opens the case. Nothing short of
+        an actual append distinguishes a working escape from a parameter that is
+        merely accepted and dropped.
+        """
+
+        h = self.harness()
+        run_id, artifact_id = h.run_and_artifact(
+            "clock-source",
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=h.base_refs,
+        )
+        artifact_digest = h.graph.artifacts[artifact_id]["content_digest"]
+
+        skewed_head = self.unchecked_head_ahead_of_utc(h, hours=2)
+        findings = [
+            {
+                "producer_key": f"{artifact_id}:finding-1",
+                "fingerprint": digest("clock:ingress:finding-1"),
+                "title": "a case that must be openable while the head is skewed",
+            }
+        ]
+
+        def admit(recorded_at: str | None) -> dict[str, Any]:
+            return ingest_findings(
+                h.root,
+                project_id=h.project["project_id"],
+                project_key=h.project["project_key"],
+                artifact_id=artifact_id,
+                artifact_digest=artifact_digest,
+                run_id=run_id,
+                findings=findings,
+                expected_graph_heads=list(h.heads),
+                recorded_at=recorded_at,
+            )
+
+        before = self.event_count(h)
+        refused = admit(None)
+        self.assertEqual("invalid", refused["status"], refused)
+        self.assertFalse(refused["appended"])
+        self.assertEqual(before, self.event_count(h))
+        reason = refused["reasons"][0]
+        self.assertIn("RECORDED_AT_PRECEDES_PARENT", reason)
+        # The documented remedy is "restate the parent's instant", so the value
+        # to restate and the event to blame both have to survive as far as the
+        # caller. An ingress returns reasons, not exceptions, and this is the
+        # only place the operator sees them.
+        self.assertIn(skewed_head["event_id"], reason)
+        self.assertIn(skewed_head["recorded_at"], reason)
+
+        accepted = admit(skewed_head["recorded_at"])
+        self.assertEqual("complete", accepted["status"], accepted)
+        self.assertTrue(accepted["appended"])
+        self.assertEqual({"new"}, {row["match"] for row in accepted["case_mapping"]})
+        self.assertEqual(before + 1, self.event_count(h))
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_the_pipeline_stamps_the_true_utc_instant_and_not_a_local_wall_clock(self) -> None:
+        """The convention, guarded where the pipeline writes it.
+
+        Every stamp the pipeline produces comes from `utc_now()`, so this is the
+        one assertion that stops "fix the skew" being read as "write local time
+        like the hand-authored events did". It is deliberately a tolerance
+        against `datetime.now(UTC)` rather than a string comparison: on a host
+        already running in UTC the two are equal and there is genuinely nothing
+        to catch, while on any offset host a local-as-`Z` regression fails by
+        the size of the offset.
+        """
+
+        stamp = utc_now()
+        self.assertTrue(RFC3339_PATTERN.fullmatch(stamp), stamp)
+        self.assertTrue(stamp.endswith("Z"), f"{stamp} does not claim UTC")
+        instant = datetime.fromisoformat(stamp)
+        self.assertIsNotNone(instant.tzinfo, f"{stamp} parsed to a naive instant")
+        self.assertLess(
+            abs((instant - datetime.now(UTC)).total_seconds()),
+            120,
+            f"{stamp} is not the true UTC instant — a wall clock labelled Z is the defect this guards",
+        )
+
+    def test_a_wall_clock_stamp_carrying_its_real_offset_is_compared_as_an_instant(self) -> None:
+        """The documented alternative to `Z` has to actually work.
+
+        The convention tells a writer who wants its own wall clock to carry the
+        real offset instead of relabelling it `Z`. That advice is only honest if
+        an offset stamp is both admitted by the grammar and *compared as an
+        instant*: the refused stamp below reads later than its parent as text
+        and earlier as a moment, so a comparison that ignored the offset would
+        accept it.
+        """
+
+        h = self.harness()
+        anchor = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=1)
+        parent = self.unchecked_head_ahead_of_utc(h, hours=1)
+        self.assertEqual(anchor.isoformat().replace("+00:00", "Z"), parent["recorded_at"])
+
+        def case_event(suffix: str, instant: datetime) -> dict[str, Any]:
+            raw = h.raw_event(
+                f"evt-case-offset-{suffix}",
+                "case_opened",
+                {
+                    "case_id": f"case-offset-{suffix}",
+                    "fingerprint": digest(f"clock:offset:{suffix}"),
+                    "title": f"offset {suffix}",
+                    "history_incomplete": False,
+                },
+            )
+            # The +02:00 spelling of an instant 30 minutes either side of the
+            # parent. Written as text these read 13:30 and 14:30 against a
+            # parent of 12:00, so both look later; as instants one is earlier.
+            raw["recorded_at"] = instant.astimezone(timezone(timedelta(hours=2))).isoformat()
+            return raw
+
+        with self.assertRaises(GraphError) as raised:
+            append_lifecycle_event(h.root, case_event("earlier", anchor - timedelta(minutes=30)), h.heads)
+        self.assertIn("RECORDED_AT_PRECEDES_PARENT", str(raised.exception))
+
+        later = append_lifecycle_event(h.root, case_event("later", anchor + timedelta(minutes=30)), h.heads)
+        self.assertTrue(later["recorded_at"].endswith("+02:00"), later["recorded_at"])
+        self.assertIn("case-offset-later", load_graph(h.root).cases)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_the_stamping_convention_and_the_future_head_procedure_are_written_down(self) -> None:
+        """The decision is only decided if a reader can find it.
+
+        The outage lasted 1h50m because the remedy existed in the code and
+        nowhere a blocked operator would look, and the refusal docstring then
+        spent a further round telling readers the ingress had no escape at all —
+        after the escape had shipped. Both halves are pinned here, scoped to the
+        exact function, and the second is an *absence*: what regressed last time
+        was stale advice surviving a change, not text going missing.
+        """
+
+        convention = self.docstring_of("utc_now")
+        self.assertIn("``Z`` means UTC and nothing else", convention)
+        self.assertIn("wall-clock time *labelled* ``Z``", convention)
+        # A decision recorded without its cost is a preference. The rejected
+        # alternative — local-as-`Z` as the stated convention — has to be on the
+        # record next to why it was rejected.
+        self.assertIn("rejected", convention)
+        self.assertIn("a zone the event does not carry", convention)
+
+        procedure = self.docstring_of("_require_recorded_at_not_before_parents")
+        self.assertIn("What to do when you meet a head stamped in the future", procedure)
+        self.assertIn("Restate the parent's own ``recorded_at`` as yours", procedure)
+        self.assertIn("do not repair the parent", procedure)
+        self.assertIn("data defect in the event", procedure)
+        self.assertNotIn(
+            "``ingest-review`` builds its own event and has no",
+            procedure,
+            "the docstring still claims the ingress has no recorded_at escape, which shipped one round ago",
+        )
+
+    def unchecked_head_ahead_of_utc(self, h: LedgerHarness, *, hours: int) -> dict[str, Any]:
+        """Put a head on the ledger stamped ahead of true UTC, past the writer.
+
+        The real skew arrived exactly this way — hand-authored event files whose
+        timestamp the writer never generated — so `_append_event` must be
+        bypassed to reproduce it. Nothing in production reaches this path.
+        """
+
+        instant = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=hours)
+        raw = h.raw_event(
+            "evt-head-ahead-of-utc",
+            "case_opened",
+            {
+                "case_id": "case-head-ahead-of-utc",
+                "fingerprint": digest("clock:head-ahead"),
+                "title": "a head stamped ahead of true UTC",
+                "history_incomplete": False,
+            },
+        )
+        raw["parents"] = list(h.heads)
+        raw["recorded_at"] = instant.isoformat().replace("+00:00", "Z")
+        return write_unchecked_event(h.root, raw)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

@@ -328,6 +328,13 @@ def ingest_findings(
     accepted — and never widens the skew.  ``utc_now()`` remains the default;
     passing this is an explicit act by a caller that has read the refusal.
 
+    A future-stamped head is a data defect, not a reason to reach for this
+    parameter routinely.  The stamping convention it breaks, and the four-step
+    procedure for meeting one, are stated once in :func:`lineage.model.utc_now`
+    and :func:`lineage.model._require_recorded_at_not_before_parents`; they are
+    referenced rather than repeated here, because a rule inlined at two sites
+    drifts at one of them.
+
     The artifact carries its own ref set and digest, so this call takes neither
     a snapshot nor a file path: the bytes were bound when it was registered and
     re-deriving that here would only invite a second, disagreeing answer. What
