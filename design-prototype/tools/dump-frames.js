@@ -8,6 +8,11 @@
 // middle of a several-thousand-pixel-tall frame.
 //
 // Pass frame ids to re-dump only those (the slow part is Chrome, ~2-6 s per frame).
+//
+// The child never writes job.out directly: it writes a same-directory temp file that is
+// renamed into place only after a clean, non-timed-out exit. A killed or crashed child
+// then leaves no job.out at all, rather than a truncated one that generate-fig.js would
+// read as a complete dump.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -50,7 +55,12 @@ if (!queue.length) { console.error('nothing to dump'); process.exit(1); }
 let ok = 0, fail = 0;
 function runOne(job) {
   return new Promise(resolve => {
-    const p = spawn(process.execPath, [path.join(__dirname, 'dump-dom.js'), job.url, job.out, String(job.width)], { stdio: 'ignore' });
+    // Same-directory temp name, not job.out: the child writes here, and only a clean
+    // exit ever promotes it. pid + a random suffix keep two concurrent runs (or two
+    // jobs that end up sharing an id) from renaming over each other's temp file.
+    const tmpOut = job.out + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
+    const cleanupTmp = () => { try { fs.unlinkSync(tmpOut); } catch (e) { /* nothing left to remove */ } };
+    const p = spawn(process.execPath, [path.join(__dirname, 'dump-dom.js'), job.url, tmpOut, String(job.width)], { stdio: 'ignore' });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, FRAME_TIMEOUT_MS);
     p.on('close', code => {
@@ -62,9 +72,26 @@ function runOne(job) {
       // report 0 — neither may ever be counted as ok.
       if (timedOut) {
         fail++;
+        cleanupTmp();
         console.log('  FAIL ' + job.id + '  (' + job.url + ')  timed out after ' + FRAME_TIMEOUT_MS + ' ms, killed');
-      } else if (code === 0 && fs.existsSync(job.out)) { ok++; console.log('  ok   ' + job.id); }
-      else { fail++; console.log('  FAIL ' + job.id + '  (' + job.url + ')'); }
+      } else if (code === 0 && fs.existsSync(tmpOut)) {
+        try {
+          // rename(2) within one directory is atomic on the platforms this tool targets;
+          // across filesystems it would not be, which is why the temp file lives beside
+          // its target instead of under, say, os.tmpdir(). This is the only line in this
+          // function that ever touches job.out.
+          fs.renameSync(tmpOut, job.out);
+          ok++; console.log('  ok   ' + job.id);
+        } catch (e) {
+          fail++;
+          cleanupTmp();
+          console.log('  FAIL ' + job.id + '  (' + job.url + ')  rename failed: ' + e.message);
+        }
+      } else {
+        fail++;
+        cleanupTmp();
+        console.log('  FAIL ' + job.id + '  (' + job.url + ')');
+      }
       resolve();
     });
   });
