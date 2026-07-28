@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:590df4a326e938c4252a3511f05b7a4f3107d4e92d1e47c6d1c2266271745bed",
+  "event_id": "evt_pd_r1_integration_artifact",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_pd_r1_integration_run"
+  ],
+  "parents": [
+    "evt_pd_r1_integration_run"
+  ],
+  "payload": {
+    "artifact_id": "art_pd_r1_integration_20260728",
+    "artifact_type": "integration_receipt",
+    "based_on": [],
+    "content_digest": "sha256:60d96fc2db65a2a2ef1c9b22da6d83495b5ac5c19d97da6432d1a4eb2078c721",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:94b249cf2ba90e430fdf8433d02c660c43a2603975eff52a1dd79ea3edcf7321:docs/impl-guides/process-debt-round1-art_pd_r1_integration_20260728.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:94b249cf2ba90e430fdf8433d02c660c43a2603975eff52a1dd79ea3edcf7321",
+        "head": "sha256:94b249cf2ba90e430fdf8433d02c660c43a2603975eff52a1dd79ea3edcf7321",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:94b249cf2ba90e430fdf8433d02c660c43a2603975eff52a1dd79ea3edcf7321"
+      }
+    ],
+    "run_id": "run_pd_r1_integration_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T19:40:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

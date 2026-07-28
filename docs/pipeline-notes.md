@@ -144,9 +144,11 @@ decides what to review next, not needed in every session.
 
 ## Gotchas — full list
 
-The most damaging gotchas stay in `CLAUDE.md`. These eleven are the overflow.
+The most damaging gotchas stay in `CLAUDE.md`. These twelve are the overflow.
 (The count said "nine" while ten bullets stood below it, and nothing pinned
 either number — the same enumeration drift this file records twice more.)
+
+- **A gate can carry two rules, and the second one may live in another skill's `SKILL.md`.** Pipeline-contract IMPL-3 was planned to relax `_apply_integration`'s attempt-head equality to the carry-forward traversal; that equality is also the middle of the three rules `start-impl/SKILL.md` composes into "open a round's attempts after the previous round's integration, never before", which that file calls "an ordering rule and not a preference". The relaxation was implemented, and the full suite named the collision — `tests/test_lineage_v4_routing_contract.py`'s round-ordering test went red. Two other sites had already recorded the decision in prose nobody re-read: `_resolve_start`'s docstring and `references/lineage-v4.md`'s `### Partial-bootstrap ingress`. Before relaxing any gate, grep the error string across `*/SKILL.md` as well as `lineage/` — a rule enforced by a predicate is often documented nowhere near it. **This is the mirror of the "fix that names its sites" gotcha:** one site, two purposes. "Find all occurrences" cannot catch it; only running the full suite did
 
 - **A marker phrase can be satisfied by prose that merely quotes it.** `tests/test_lineage_v4_function_length.py` requires an over-threshold function to declare `Deliberately left whole`. The first draft searched the whole docstring — and `cli.parser` is also *where the rule is written down*, so its explanatory prose contains the phrase and satisfied the check. Deleting the real declaration changed nothing; the mutation probe passed when it should have failed. This is the "a cross-reference satisfies an unscoped pin" failure arriving inside a marker instead of inside an assertion. The fix is the same as scoping between anchors: read the **summary line only**, where a declaration lives and where prose about the rule never lands
 

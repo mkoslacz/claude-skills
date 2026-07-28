@@ -79,6 +79,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python -m ruff check --cache-dir "${{ runner.temp }}/ruff-cache"
 
+      # No path argument, and for the opposite reason to Lint above: pyproject's
+      # [tool.mypy] files = ["lineage"] already scopes this, so adding one would
+      # override that scope and pull in tests/'s pre-existing errors the gate
+      # deliberately excludes. Two adjacent steps, two different reasons for the
+      # same missing argument.
       - name: Type check
         if: ${{ !cancelled() }}
         run: python -m mypy --cache-dir "${{ runner.temp }}/mypy-cache"

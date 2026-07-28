@@ -337,8 +337,24 @@ Finalize a report or guide before registration. `register-artifact` computes
 the raw-byte digest of a local finalized file and rejects a mismatch, and binds
 the document locator: its repository key must be a registered `repo_key` and its
 revision the `head` of one of the artifact's own admitted refs; later
-`verify-artifact` detects mutation. A digest embedded in its own document is
+`verify-artifact` detects mutation on one named path, and every `lint` detects
+it across the whole ledger. A digest embedded in its own document is
 not an artifact proof.
+
+`lint` re-reads every registered artifact whose `document_ref` resolves under
+`--root` and compares its bytes to the bound digest, reporting
+`ARTIFACT_BYTES_MUTATED:<ids>` as a **warning, not an error** — `complete` stays
+`complete`, because the graph is internally consistent and it is the local file
+that moved away from its digest. A document that is absent, moved or archived is
+neither an error nor a warning: it is counted `unavailable`, so an ordinary
+checkout without `docs/` is never fatal. Every result carries a
+`document_integrity` census — `verified`, `mutated`, `unavailable`,
+`other_repository` — summing to the number of registered artifacts, so a clean
+check is told apart from one that resolved nothing. A root whose graph registers
+more than one repository resolves nothing: the graph records which repositories
+exist, never which one the ledger's own directory is a checkout of. The check
+costs one read per artifact — measured at 2.2 ms over 62 artifacts, 0.1% of a
+lint — and has no opt-out.
 
 `project-cases` is the graph's only read path for per-case history. It returns,
 per case, the current `outcome`, `attempt_count` and the `attempts` list with

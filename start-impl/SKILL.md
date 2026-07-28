@@ -427,6 +427,14 @@ integration has already left. It starts cleanly and is refused at its own round'
 integration, after its work is done — which is why this is an ordering rule and
 not a preference.
 
+The same equality also closes a window: any writer advancing the head between an
+`attempt_started` and its round's integration strands every attempt open at that
+moment, and no value then satisfies both halves of the gate. Relaxing it is not
+the remedy — that would repeal the ordering rule above. Re-bind at the current
+head instead, following the numbered procedure under `### A concurrent head move
+strands every open attempt` in `references/lineage-v4.md`, and do not close out a
+stranded attempt before its replacement has integrated.
+
 #### Cross-file work an agent could not apply
 
 Exclusive file ownership means a card can require text in a file another
