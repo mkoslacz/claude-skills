@@ -105,6 +105,7 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - A `SKILL.md` has a stated byte budget (`references/skill-byte-budget.md`); over it, per-area checklists move to top-level `references/` as `{skill}-areas-{NN}-{NN}.md` and only the area index stays
 - When a finding names several measurements, the DoD binds each or says which are out of scope — v4 finding 11 named file size *and* function length, and the length half closed by omission
 - A budget's **exception** is stated by criterion, not by a measured byte count: `skill-byte-budget.md`'s `start-impl` carve-out quoted 69,474 bytes and the file was 76,688 six days later. The reasoning held; only the number rotted — the same enumeration-drift the derivation rule fixes elsewhere
+- **A finding's claim about a file is not evidence until someone re-opens the file.** Two cards this round were planned against premises that were false at the base: `legal-review`'s description was said to omit the self-delta sentence it has carried since its creation commit, and `project-cases` was said not to return subject text when `title` had been in `_project_case` from the start. The first claim propagated through three artifacts — integration receipt, implementation report finding, card — and none re-checked it. The contract guards a *fix* that names too few sites; nothing guards a *finding* that names a site which does not exist. Implementing agents catch it only because "card conflicts with the code → trust the code" sends them to the file
 - A card's DoD and its case are different things, and they can legitimately disagree. Pipeline-contract IMPL-1 fixed and guarded its defect while skipping the DoD bullet that asked it to inventory the sibling call sites: the case is `verified_resolved` on the defect, the card is ⚠️, and the gap travels as a finding. Marking such a case `unresolved` would map to evidence `failed` and force a re-attempt on something demonstrably fixed
 
 ## Versioning
@@ -183,7 +184,7 @@ Review skills have no runtime dependencies or build step, and `lineage/` stays s
 - design-prototype is the toolkit's only **build** skill and its only non-Markdown deliverable: a `.fig` ↔ HTML pipeline (`tools/`) plus drop-in prototype material (`templates/`). Its two format facts, its URL-parameter design contract and the `?nopanel=1` export rule are in [docs/pipeline-notes.md](docs/pipeline-notes.md#review-skill-design-decisions)
 - legal-review is the newest skill and the only one whose deliverable is explicitly **not** a verdict: 24 areas across consumer law, data protection, accessibility and platform rules, a jurisdiction matrix built before the first check, an `Exposure` × `Confidence` model where `open` confidence demotes severity but `transposition-dependent` does not, and a report that splits into "fix now — engineering" and a one-page "ask counsel" table. Hard bans on invented articles, fine figures, drafted clauses and roadmap instruments as findings
 - Skill ownership is fenced explicitly: product-review asks *does this capability exist*, conversion-review *what does it cost at this funnel step*, ux-review *can the user understand and operate this*, legal-review *is it permitted, and what exactly is the question for counsel*, extended-code-review *is the implementation sound*
-- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `projection.py` (the read-only `project-cases` path), `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 13 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Dependency-free stdlib, a fully offline `unittest` suite, branch coverage **76.7%** gated at `fail_under=73` plus a diff-coverage gate on PRs
+- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `projection.py` (the read-only `project-cases` path), `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 13 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Dependency-free stdlib, a fully offline `unittest` suite, branch coverage **77.5%** gated at `fail_under=73` plus a diff-coverage gate on PRs
 - How the current pipeline and lineage design was arrived at — the 1.17.0 rewrite-from-execution-evidence and the 1.18.0 currency window — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#release-history)
 
 ## Known Issues & Tech Debt
@@ -199,13 +200,19 @@ python3 references/lineage-v4.py project-cases --root .
 ```
 
 **Both sections are re-derived, never edited in place.** Run the second command,
-then the first per ID here: anything but `open` leaves *Open cases*, and an item
-under *Not graph cases* the full list matches becomes a bullet with its ID.
+then the first per ID here: anything but `open` leaves *Open cases*. For *Not
+graph cases*, match each subject against the `title` the same full-graph run
+returns for every case — that is the only subject text the graph holds, and
+`references/lineage-v4.md` `#### Matching a described subject to a case` states
+how to report it. A match becomes a bullet with its ID; a miss is reported with
+the number of titles compared. A case whose `absent` list carries
+`TITLE_TRUNCATED` is inconclusive, never a miss — name it by ID and settle it
+against its `earliest_observation` artifact.
 `ambiguous` (divergent frontier) or `unavailable` (unknown ID) blocks it — say
 so, don't fall back to reading. **No test asserts these outcomes**: the ledger
 changes on every legitimate append, so one would fail on each; it belongs to the
-post-report procedure. Last re-derived 2026-07-28 over **94** cases — 73
-`verified_resolved`, 21 `open`, and every open one at `attempt_count: 0`.
+post-report procedure. Last re-derived 2026-07-28 over **97** cases — 73
+`verified_resolved` and 24 `open`, of which 20 carry exactly one attempt.
 
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
 All 22 pipeline-review cases, all 16 code-review-v4 cases, 10 of the 13 v3
@@ -215,9 +222,10 @@ against `sha256:44699a9c…` — v5 by
 [`artifact_v5_verify_report_20260728`](docs/impl-guides/v5-remediation-verify-artifact_v5_verify_report_20260728.md)
 and the pipeline contract by
 [`artifact_pc_verify_report_20260728`](docs/impl-guides/pipeline-contract-verify-artifact_pc_verify_report_20260728.md).
-**What is left open is entirely unplanned work**: no open case has an attempt,
-so none can be verified — `/impl-guide` is the next step for all of them, not
-`/impl-verify`.
+**Every open case that any guide planned now has an attempt, and none is
+verified.** `/impl-verify` is the next step for all 20 — the first time in this
+project's history that it is, since an attempt is what it needs and previously
+none existed.
 
 **An engineering verdict in a report changes no case outcome — only a
 `verification_recorded` event does.** One earlier verification run was BLOCKED
@@ -227,34 +235,26 @@ pipeline, not because it has authority.
 
 ### Open cases on the graph
 
-**21 cases, none with an attempt.** They divide into two groups and neither is
-blocked on verification.
+**24 cases: 20 attempted and awaiting verification, 4 not attempted.**
 
-**17 process cases (`attempt_count: 0`)** — opened by the findings tables of
-`artifact_v5_impl_report_20260728` and `artifact_pc_impl_report_20260728`, and
-planned by neither round. They are *unplanned*, not unverifiable: `impl-verify`
-closes nothing without an attempt, so the route is `/impl-guide` over both source
-artifacts first. Three of the seventeen are already fixed in the tree
-incidentally, which changes the card's cost to a carry-and-guard attempt but does
-not close them — the contract still needs an attempt over the case. The per-case
-triage, verified in the code at `sha256:44699a9c…` rather than inferred, is the
-two tables in
-[docs/impl-guides/impl-verify-handover-20260728.md](docs/impl-guides/impl-verify-handover-20260728.md#prompt-3--the-17-cases-these-two-runs-did-not-plan).
+**20 process cases, `attempt_count: 1`** — the 17 opened by the findings tables
+of `artifact_v5_impl_report_20260728` and `artifact_pc_impl_report_20260728`,
+plus the 3 opened when both verification reports' findings were admitted. All
+were planned across four guides and implemented in the 2026-07-28 process-debt
+round, whose three integration receipts are
+[round 1](docs/impl-guides/process-debt-round1-art_pd_r1_integration_20260728.md),
+[round 2](docs/impl-guides/process-debt-round2-art_pd_r2_integration_20260728.md)
+and [round 3](docs/impl-guides/process-debt-round3-art_pd_r3_integration_20260728.md).
+Read each case's attempt from the graph, never from a report: two of the twenty
+were implemented against the card's *rejected* route after the suite refused the
+preferred one, and two more had half their card's premise proved false at the
+base and carry a regression guard instead of a repair.
 
 **4 capability cases** — `case_064fdb1c5143b09e75a4552e`,
 `case_3907d37f34ef2ca7352cecfd`, `case_be1f9051273bfbc33cb232ce`,
 `case_d1906ee0a7f8e27c1a0eaadb`, opened from
 `art_prototype_loop_proposal_20260728_r2`. They belong to the concurrent
 prototype stakeholder-loop flow and close on its own guide, not on this one.
-
-**One finding is observed but not yet a case.** The pipeline-contract verification
-of 2026-07-28 carries a row its `## Findings` table has not yet handed to
-`ingest-findings`: IMPL-1's site inventory left `run_ingest_findings` and
-`run_ingest_merged_review` unexamined. Admitting it is part of the same
-`/impl-guide` step above. The other row — `ingest_findings` over the length
-threshold, and `cli.parser`'s docstring claiming to be the only function over it
-— became `case_1eda1e9a0463317ed38d741c` and was attempted by
-`attempt_v5v_a_function_length`.
 
 ### Not graph cases — no review has observed these, so nothing can plan them
 
@@ -289,7 +289,7 @@ The pipeline review's 22 cases are `verified_resolved` and not listed here. What
 - **The snapshot deliberately does not read `.gitignore`, so a gitignored cache still moves the code head.** `lineage/snapshot.py`'s own docstring says so, and installing the quality gate made it bite: `.coverage`, `.ruff_cache/` and `.mypy_cache/` are generated inside the audited tree, are ignored by git, and would enter the ref set — making the recorded head depend on when someone last ran the linter. **Fixed at the source, not by cleanup**: the gate commands under Environment & Setup now redirect all three outside the tree, so running the published commands verbatim cannot move the head; only a bare, undocumented invocation still writes in-tree and needs deleting before a `snapshot`. The durable fix is *not* to add them to `DEFAULT_EXCLUSIONS`: that constant is an input to every ref set already on the ledger, so changing it makes historical refs unreproducible. Since 1.24 the durable route does exist and it is not that constant: record the path in `.review-lineage/snapshot-exclusions.json`, which `create_snapshot` unions in and `verify_snapshot` deliberately ignores, so a recorded set changes new heads only
 - **Line-number citations are already ~75% stale before anyone moves code.** Splitting `model.py` required updating 16 `model.py:NNN` / `cli.py:NNN` citations, and **12 were wrong at the base commit** — `model.py:509`, described as "inside `_apply_artifact`", was a dataclass comment; `:2514` pointed at `directory.mkdir`. Two arguments recorded in this very file rested on them. Cite the **symbol**, not the line; a symbol reference cannot drift on a move. Grep both `(model|cli)\.py:[0-9]+` **and** bare `` `:NNN` `` continuations — the second form sits on a different line from its anchor and survived the first sweep
 
-Twelve more — a gate carrying a second rule documented in another skill's `SKILL.md`, a marker phrase satisfied by prose that merely quotes it, the byte-identical CLI diff proving a refactor pure, directing tool caches outside the audited tree instead of deleting them after, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the silent-symlink history, the `fs.readFileSync` `length` trap, and three install/settings facts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
+Fourteen more — a defect surviving a large suite on a boundary no test crosses, a two-commit refactor halved by a single-commit pick, a gate carrying a second rule documented in another skill's `SKILL.md`, a marker phrase satisfied by prose that merely quotes it, the byte-identical CLI diff proving a refactor pure, directing tool caches outside the audited tree instead of deleting them after, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the silent-symlink history, the `fs.readFileSync` `length` trap, and three install/settings facts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
 
 ### Things That Look Wrong But Aren't
 - **Skills are globally installed** (`~/.claude/skills/` and `~/.codex/skills/`): available in every project, not per-repo — intentional

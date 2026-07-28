@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.24.0] - 2026-07-28
+
+### Added
+- `lint` verifies the bytes of every registered artifact whose document resolves under its root, reporting `ARTIFACT_BYTES_MUTATED` as a warning and carrying a `document_integrity` census on every result. An absent or archived document is `unavailable` and warns about nothing. Measured at 1.8 ms over 63 artifacts against a 1946 ms graph load — 0.09%, no opt-out
+- A project records its snapshot exclusion set in `.review-lineage/snapshot-exclusions.json`, with a reason per entry. `create_snapshot` unions it in; `verify_snapshot` deliberately ignores it, so a recorded set changes new heads only and can never reach backwards into a ref set already on the graph. `DEFAULT_EXCLUSIONS` is untouched
+- A run's snapshot manifest is persisted beside the run that produced it, so a recorded head can be re-derived rather than guessed
+- `project-cases` reports `TITLE_TRUNCATED` for a title an ingesting skill cut short — 20 of 97 titles at this ref, detected by the ellipsis rather than a length threshold
+- `impl-guide` marks DoD items only the orchestrator can run, and `start-impl` collects them at a named merge step instead of relying on agent initiative
+- Exclusive file ownership gains a rule for a change that breaks another owner's file: apply the minimal edit and name the collision in the workstream report
+- `start-impl` captures full baseline output outside the audited tree, so a one-in-seven flake is identifiable the first time it appears
+
+### Changed
+- Request-key whitelists now cover `run_ingest_review`, `run_ingest_findings` and `run_ingest_merged_review`. A misnamed key is refused with a reason naming the expected one instead of silently producing zero cases or an empty presentation projection. `findings: []` stays legal for a review; `presentation_rows: []` stays legal for a merge of sources that found nothing
+- The published quality-gate commands carry their cache redirection and the type-checker's scope caveat, so the copy-paste form cannot move the head it is about to record
+- `impl-verify` and `merge-reviews` descriptions and step lists name capabilities and refusals their bodies already had
+- The `start-impl` byte-budget carve-out is stated by criterion rather than by a measured count, after that count went stale twice inside one round
+
+### Fixed
+- `generate-fig.js` writes the `.fig` export to a temporary path and renames on a clean exit, so an interrupted export can no longer destroy the previous good file
+- `ingest_findings` split at the admission seam its sibling already used; `cli.parser`'s docstring states the length rule as a criterion rather than a count a sixth function would falsify
+- `legacy_detached_verify_preflight` compares against the canonical exclusion set rather than the defaults, so recording a convention cannot make that flow unreachable
+
+### Notes
+- Two cards were planned against premises that were false at the base and shipped a regression guard instead of a repair; one shipped its card's explicitly rejected route after the suite proved the preferred one repeals a documented ordering rule. Read each case's attempt from the graph, not from its card
+
 ## [1.23.0] - 2026-07-28
 
 The v5 code review's 16 findings, implemented in two rounds and nine attempts.

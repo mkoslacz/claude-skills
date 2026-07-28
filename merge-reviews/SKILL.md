@@ -203,9 +203,10 @@ Use the output format below. The report must be compatible with what `/impl-guid
      --artifact-file docs/audits/merged-review-vN.md
    ```
 
-3. The command appends exactly one atomic `review_merged` event or appends nothing. Retain its detached receipt: merge run/artifact IDs, output digest, full raw source set, presentation projection, event ID/digest, and graph heads.
-4. Run `python3 references/lineage-v4.py lint --root .` and `verify-artifact` on the final merged bytes. A mismatch, stale frontier, unavailable source, or parallel graph head is blocked; do not retry by selecting another file.
-5. Display the report and receipt. It proves a local merge presentation only; it proves no implementation, verification, integration, deployment, or live outcome.
+3. **The request's list keys are `source_artifacts` and `presentation_rows`.** Any unread key is refused with `UNKNOWN_MERGED_REVIEW_REQUEST_KEY:{key}`, and a sibling run identifier with `MERGED_REVIEW_VALUE_UNDER_WRONG_KEY:{key}:merge_run_id`; both append nothing. Neither `findings` nor `items` gets a correction here, because this command reads two lists and naming the wrong one is worse than naming the key you wrote. This matters most for `presentation_rows`: where every source found nothing the coverage rule accepts zero rows, so before this refusal existed a misspelling produced a `complete` merge carrying an empty presentation projection.
+4. The command appends exactly one atomic `review_merged` event or appends nothing. Retain its detached receipt: merge run/artifact IDs, output digest, full raw source set, presentation projection, event ID/digest, and graph heads.
+5. Run `python3 references/lineage-v4.py lint --root .` and `verify-artifact` on the final merged bytes. A mismatch, stale frontier, unavailable source, or parallel graph head is blocked; do not retry by selecting another file.
+6. Display the report and receipt. It proves a local merge presentation only; it proves no implementation, verification, integration, deployment, or live outcome.
 
 ---
 

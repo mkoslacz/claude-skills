@@ -1,0 +1,41 @@
+{
+  "event_digest": "sha256:37b76c8f23eba0f03ce215487d942474232d4c33dd8e02e916239c346c844955",
+  "event_id": "evt_progress_attempt_pcp_b_artifact_integrity",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_progress_attempt_pcp_a_ingress_keys"
+  ],
+  "parents": [
+    "evt_progress_attempt_pcp_a_ingress_keys"
+  ],
+  "payload": {
+    "attempt_id": "attempt_pcp_b_artifact_integrity",
+    "case_ids": [
+      "case_bdd3428725abb0ddeef96fbc"
+    ],
+    "evidence_digest": "sha256:82d6069dab430306e2c6e8e75f10609790cc47f6ff8030b2fe0d415b000ae929",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1ea82fe479554c88047d9262cab78f31a9998cc8edcf133b62af77c329552258",
+        "head": "sha256:1ea82fe479554c88047d9262cab78f31a9998cc8edcf133b62af77c329552258",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:1ea82fe479554c88047d9262cab78f31a9998cc8edcf133b62af77c329552258"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T21:10:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

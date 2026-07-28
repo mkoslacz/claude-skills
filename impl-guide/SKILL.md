@@ -232,8 +232,15 @@ any `/start-impl` on it is a graphless root run too.
    `findings_observed` event against that already-registered artifact, using
    the producer scheme its type owns in `### Partial-bootstrap ingress`. Run it
    **before** the planning preflight, so the plan names cases that exist rather
-   than cases it is about to invent. It is idempotent: a report already admitted
-   returns `FINDINGS_ALREADY_ADMITTED` and appends nothing. A `guide` is refused
+   than cases it is about to invent. **The key is `findings`, and the run key is
+   `run_id`** — a request naming the table `items` is refused with
+   `FINDINGS_VALUE_UNDER_WRONG_KEY:items:findings`, a sibling run identifier with
+   `FINDINGS_VALUE_UNDER_WRONG_KEY:{key}:run_id`, and any other unread key with
+   `UNKNOWN_FINDINGS_REQUEST_KEY:{key}`. All of them append nothing. It is
+   idempotent: a report already admitted
+   returns `FINDINGS_ALREADY_ADMITTED` and appends nothing — but so does a
+   request whose findings list is empty, so read that warning as "nothing was
+   retained", never as "your table is on the graph". A `guide` is refused
    as a source by name — a card states intent nobody observed against code, and
    minting a case from one would reconstruct lineage from a plan.
 

@@ -14,7 +14,7 @@ Operational knowledge for this toolkit's own pipeline — overflow from `CLAUDE.
 - [Release history](#release-history) — 2 entries. Why the pipeline skills and the admission window have their present shape.
 - [Lessons from closed work](#lessons-from-closed-work) — what the 22-case pipeline round proved about mutation-probing, validated mechanisms, and deviating from a card.
 - [Unobserved debt — not graph cases](#unobserved-debt--not-graph-cases) — 7 entries no review has recorded, so `/impl-guide` cannot plan them.
-- [Gotchas — full list](#gotchas--full-list) — 10 entries that overflowed CLAUDE.md's five.
+- [Gotchas — full list](#gotchas--full-list) — the entries that overflowed CLAUDE.md's. Count them in the section rather than trusting a number here; three separate figures in this file have already rotted.
 
 ## Lineage graph operation
 
@@ -144,7 +144,10 @@ decides what to review next, not needed in every session.
 
 ## Gotchas — full list
 
-The most damaging gotchas stay in `CLAUDE.md`. These twelve are the overflow.
+The most damaging gotchas stay in `CLAUDE.md`. These fourteen are the overflow.
+
+- **A defect can survive a large suite by living on a boundary no test crosses.** `run_ingest_findings` and `run_ingest_merged_review` read past any unrecognized request key, and a 554-test suite never saw it: no test invoked either handler through `cli_main`. The library functions below them were well covered; the CLI layer where the defect lived was covered **not at all**. Coverage percentage cannot show this — the uncovered thing was a call path, not a line. When a defect class lives in request handling, check which *boundary* the tests enter through before trusting a coverage figure
+- **A two-commit refactor meets a single-commit cherry-pick and loses half.** The procedure tells an agent to split a shared-mechanism change into a behaviour-preserving refactor commit and then the fix, and tells it to tag the last one. `### Worktree merge protocol`'s default pick is `git cherry-pick impl-save/{letter}` — one commit. Measured: the round-1 pick took the docstring and the new test and left the split behind, and only the card's own derived AST check caught it. Check `git rev-list --count {base}..impl-save/{letter}` before every pick, and use the range form whenever it exceeds 1
 (The count said "nine" while ten bullets stood below it, and nothing pinned
 either number — the same enumeration drift this file records twice more.)
 

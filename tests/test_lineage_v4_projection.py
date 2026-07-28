@@ -29,6 +29,7 @@ from lineage.projection import (
     NO_ATTEMPT_RECORDED,
     NO_INGRESS_MATCH_RECORDED,
     NO_OBSERVATION_RECORDED,
+    TITLE_TRUNCATED,
     project_cases,
 )
 
@@ -548,6 +549,159 @@ class CaseProjectionOrderingTests(unittest.TestCase):
         row = case_row(project_cases(h.root), "case-cross-repo")
 
         self.assertEqual(other_refs, row["earliest_observation"]["ref_set"])
+
+
+def subject_matching_section(raw: str) -> str:
+    """Slice `#### Matching a described subject to a case` out of the contract.
+
+    Scoped between the heading and the next one, because the enumeration above
+    it cross-references this subsection by name — an unscoped `assertIn` would
+    be satisfied by that pointer while the rule itself was gone.
+    """
+    start = raw.index("\n#### Matching a described subject to a case\n")
+    end = raw.index("\n## Routing preflight\n", start)
+    return raw[start:end]
+
+
+class SubjectToCaseMatchingTests(unittest.TestCase):
+    """The one consumer that arrives without a case ID and must find one.
+
+    Every other `project-cases` caller passes `--case-id`. The Known Issues
+    re-derivation asks the reverse — *does a case already exist for this
+    described subject* — and `title` is the only text on the graph that can
+    answer it: no event type carries a `problem` or a `location` field.
+    """
+
+    def setUp(self) -> None:
+        self.h = LedgerHarness()
+        self.addCleanup(self.h.close)
+
+    def test_a_subject_is_matchable_from_projection_output_alone(self) -> None:
+        # The honest check named by the contract: read every title from the
+        # full-graph form and match the subject, with no source report opened.
+        self.h.open_case("case-symlink", title="Broken symlinks are silent in a worktree checkout")
+        self.h.open_case("case-unrelated", title="Cherry-pick mints a new hash")
+
+        result = project_cases(self.h.root)
+
+        hits = [row["case_id"] for row in result["cases"] if "symlink" in row["title"].lower()]
+        self.assertEqual(["case-symlink"], hits)
+        # And the negative half is answerable too, with a denominator.
+        misses = [r for r in result["cases"] if "monorepo guidance" in r["title"]]
+        self.assertEqual([], misses)
+        self.assertEqual(2, len(result["cases"]))
+
+    def test_a_truncated_title_is_flagged_inconclusive_not_returned_as_a_miss(self) -> None:
+        # The false negative this marker exists to prevent: the wording that
+        # would have matched sits in the part the ingesting skill dropped.
+        self.h.open_case(
+            "case-cut-short",
+            title="A DoD item may name a graph command an agent is forbidden to…",
+        )
+
+        row = case_row(project_cases(self.h.root), "case-cut-short")
+
+        self.assertIn(TITLE_TRUNCATED, row["absent"])
+
+    def test_three_dot_truncation_is_flagged_as_well(self) -> None:
+        # Nothing in this package writes the ellipsis, so both forms an
+        # ingesting skill might use have to count.
+        self.h.open_case("case-dots", title="The resolver refuses a dynamic ref because...")
+
+        self.assertIn(TITLE_TRUNCATED, case_row(project_cases(self.h.root), "case-dots")["absent"])
+
+    def test_a_complete_title_is_never_flagged_however_long_it_is(self) -> None:
+        # The predicate is the ellipsis, never a length threshold. Measured on
+        # this project's own ledger, one *untruncated* title is exactly as long
+        # as the 20 truncated ones, so a threshold would misreport it — and
+        # would break the moment a skill chose a different width.
+        cut = "A DoD item may name a graph command an agent is forbidden to run. IMPL-2 and IMPL-5 both required `lineage-v4.…"
+        whole = "A DoD item may name a graph command an agent is forbidden to run, and IMPL-2 with IMPL-5 both required it here."
+        self.assertEqual(len(cut), len(whole))
+        self.h.open_case("case-cut", title=cut)
+        self.h.open_case("case-whole", title=whole)
+
+        result = project_cases(self.h.root)
+
+        self.assertIn(TITLE_TRUNCATED, case_row(result, "case-cut")["absent"])
+        self.assertNotIn(TITLE_TRUNCATED, case_row(result, "case-whole")["absent"])
+
+    def test_the_marker_does_not_disturb_the_other_three_absences(self) -> None:
+        # `absent` is additive: a consumer testing membership for its own
+        # reason must not start seeing a different answer.
+        self.h.open_case("case-bare", title="No attempt, no observation, no verdict, and cut…")
+
+        row = case_row(project_cases(self.h.root), "case-bare")
+
+        for marker in (NO_ATTEMPT_RECORDED, NO_OBSERVATION_RECORDED, NO_INGRESS_MATCH_RECORDED):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, row["absent"])
+        self.assertIn(TITLE_TRUNCATED, row["absent"])
+
+    def test_title_is_returned_for_every_case(self) -> None:
+        # The field the contract's enumeration omitted for two rounds while the
+        # code returned it, which is what made the check look unanswerable.
+        self.h.open_case("case-titled", title="A stated title")
+
+        self.assertEqual("A stated title", case_row(project_cases(self.h.root), "case-titled")["title"])
+
+
+class SubjectMatchingContractTests(unittest.TestCase):
+    """`references/lineage-v4.md` states the check the graph can actually run."""
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        self.raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        self.section = subject_matching_section(self.raw)
+
+    def test_title_is_named_in_the_project_cases_enumeration(self) -> None:
+        self.assertIn(
+            "It returns,\nper case, the case `title`, the current `outcome`, `attempt_count` and the",
+            self.raw,
+        )
+
+    def test_the_graph_stores_no_problem_or_location_text(self) -> None:
+        for fragment in (
+            "`title` is the only subject text the graph stores.",
+            "No event type carries a\n`problem` or a `location` field",
+            "never what it was about",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_comparison_is_stated_as_wording_not_identity(self) -> None:
+        for fragment in (
+            "**The comparison is of wording, and the answer is reported as such.**",
+            "a subject filed as unobserved has no finding row anywhere",
+            "claiming it would be false precision",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_negative_answer_must_carry_a_denominator(self) -> None:
+        self.assertIn("with the number of titles compared", self.section)
+        self.assertIn(
+            "a re-derivation naming no\ndenominator is indistinguishable from one that skipped",
+            self.section,
+        )
+
+    def test_a_truncated_title_is_inconclusive_never_a_miss(self) -> None:
+        for fragment in (
+            "reports `TITLE_TRUNCATED` in that case's\n`absent` list",
+            "**inconclusive, never a miss**",
+            "settle it by opening that case's\n`earliest_observation` artifact",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_enumeration_cross_reference_is_outside_this_scope(self) -> None:
+        # The `project-cases` enumeration points forward to this subsection by
+        # name. That pointer must sit outside the scoped slice, or every
+        # assertion above could be satisfied by the cross-reference alone —
+        # the exact failure this repository has hit twice.
+        pointer = "Asking the reverse question — does a case already\nexist for this described subject"
+        self.assertIn(pointer, self.raw)
+        self.assertNotIn(pointer, self.section)
 
 
 if __name__ == "__main__":  # pragma: no cover
