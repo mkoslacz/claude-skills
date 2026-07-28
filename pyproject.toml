@@ -177,16 +177,52 @@ disable_error_code = ["arg-type", "type-var"]
 [tool.coverage.run]
 branch = true
 source = ["lineage"]
+# `__main__.py` is a three-line subprocess entry point (`from .cli import
+# main`, the `if __name__` guard, `raise SystemExit(main())`). Every test
+# exercises `lineage.cli.main` directly rather than through `python3 -m
+# lineage`, so this file can only ever read 0.0% short of spawning a real
+# subprocess per test. Omitted from collection so `fail_under` gates what
+# tests can actually reach, instead of a number chased by adding a subprocess
+# test for three lines of glue.
+omit = ["lineage/__main__.py"]
 
 [tool.coverage.report]
-# No `fail_under`. Before this card nothing had ever measured this package, so
-# any threshold written here would be a habit rather than a decision. The first
-# real per-module figures are recorded in the implementation report; a floor
-# should be set from those numbers, slightly below the measured value, in a
-# follow-up that can also say which modules are allowed to sit lower.
+# fail_under replaces the deferral this comment used to carry. Before
+# case_9e987f16332f253db77146b3 (art_code_review_v5_20260728, finding 9)
+# nothing had ever measured this package, so any number here would have been a
+# habit rather than a decision. Re-measured while implementing that finding,
+# with `lineage/__main__.py` already omitted above: TOTAL 75.7%,
+# `projection_handlers.py` 69.8%, `legacy_bootstrap.py` 73.2%,
+# `resolver.py` 74.7%.
+#
+# fail_under = 73 — 2.7 points below the measured TOTAL, not at it: a floor
+# pinned to the current number fails on the next honest refactor rather than
+# on a regression. This package has already produced a swing that size in a
+# single round — the model.py split that created `projection_handlers.py`
+# moved roughly 1,650 lines out in one round and left that new file at
+# 69.8%, well below where the extracted code sat inside the monolith. 2.7
+# points is enough room to absorb one more module split without a false
+# failure (see `case_a3cdecf0dc328dfdf46bfea2`'s long functions — `ingest_review`,
+# `cli.parser`, `_apply_artifact`, `_apply_verification` — for what that next
+# split is likely to be), while still catching an actual regression: deleted
+# tests or a materially undertested new module move TOTAL by more than that in
+# one round on a ~4,000-statement package.
+#
+# `fail_under` gates the blended TOTAL only; coverage.py has no per-file floor,
+# so a module below this number does not fail the build by itself as long as
+# TOTAL clears it. Three modules sit furthest from the package's typical range
+# and are named here rather than chased individually:
+#   - `legacy_bootstrap.py` (73.2%) serves one archival path that is never on
+#     a normal flow (recorded as tech debt, not a finding, in review area 9).
+#   - `projection_handlers.py` (69.8%) arrived there by being extracted out of
+#     `model.py` this round, not by being tested less — its absolute count of
+#     untested branches did not grow, only its share of a smaller file did.
+#   - `resolver.py` (74.7%) is close to TOTAL and not a special case; named
+#     here only because the source finding called it out by figure.
 show_missing = false
 skip_empty = true
 # Per-module rather than a single package average: `legacy_bootstrap.py` is
 # 1,523 lines serving one archival path and scores far below the rest, so a
 # package-wide number would flatter every other module.
 precision = 1
+fail_under = 73
