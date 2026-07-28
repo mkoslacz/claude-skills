@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:2aa1efe84ad22c8f4998d5a27f67c175e90d6d7dc3c350bfc8d9a872b7470b18",
+  "event_id": "evt_attempt_v4_e_license_progress_r1",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v4_d_contract_index_progress_r1"
+  ],
+  "parents": [
+    "evt_attempt_v4_d_contract_index_progress_r1"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v4_e_license",
+    "case_ids": [
+      "case_eaf6f72478eaafcc763c6c62"
+    ],
+    "evidence": "IMPL-9 implemented and cherry-picked as 1693c59. LICENSE added at the repo root holding canonical MIT text fetched live from choosealicense.com's own template rather than reproduced from memory; diffed against that template, exactly one line differs (the copyright line, 'Copyright (c) 2026 Mateusz Koslacz' with the correct non-ASCII spelling), UTF-8 confirmed by round-trip. README.md gained a License section; no badge, because the README uses none. design-prototype/tools/package.json from Workstream C carries \"license\": \"MIT\", verified consistent at the merged tree. python3 -m unittest discover -s tests -t . -> 354 tests, OK.",
+    "evidence_digest": "sha256:adbcc7c9e7b123295e20ac59c78df48b28c4b754f5d53a576e2911ad94b4d24b",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "head": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T00:20:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

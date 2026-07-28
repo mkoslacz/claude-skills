@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:a7f8b1b2bb55fce908e5a65a3af2e15f591b1390d3085bca2f691c2ccb57e774",
+  "event_id": "evt_attempt_v4_f_test_stdout_progress_r1",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v4_e_license_progress_r1"
+  ],
+  "parents": [
+    "evt_attempt_v4_e_license_progress_r1"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v4_f_test_stdout",
+    "case_ids": [
+      "case_7b5ea1ca058c5a202bb15e6b"
+    ],
+    "evidence": "IMPL-13 implemented and cherry-picked as 3a70662. The three main([...]) calls in tests/test_lineage_v4_projection.py now go through one run_cli helper wrapping contextlib.redirect_stdout, and each asserts on the captured JSON payload rather than only the exit code. lineage/cli.py unchanged. The whole tests/ tree was swept for main([ and cli_main( : 13 further sites exist and every one already captured stdout, so none was deferred. Measured by the orchestrator at the merged tree: stdout from python3 -m unittest discover -s tests -t . 2>/dev/null went from 2,825 bytes to 0. Mutation-probed by changing projection.py's MISSING_REF string; the new assertion went red and the file was restored byte-identical. python3 -m unittest discover -s tests -t . -> 354 tests, OK.",
+    "evidence_digest": "sha256:7a571526a0a7b5b7c397851987e69d1b81d6c4fea4dd80bdadb2a8b68f755289",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "head": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T00:20:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

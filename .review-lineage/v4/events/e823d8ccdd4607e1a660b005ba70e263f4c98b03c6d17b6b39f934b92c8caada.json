@@ -1,0 +1,46 @@
+{
+  "event_digest": "sha256:e823d8ccdd4607e1a660b005ba70e263f4c98b03c6d17b6b39f934b92c8caada",
+  "event_id": "evt_attempt_v4_c_node_tools_progress_r1",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v4_b_quality_gate_progress_r1"
+  ],
+  "parents": [
+    "evt_attempt_v4_b_quality_gate_progress_r1"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v4_c_node_tools",
+    "case_ids": [
+      "case_04a142f9e124f1ce592d90c0",
+      "case_817f0e54deaf061ee2cca3ad",
+      "case_313bed4d000ace0cdfd0fed5",
+      "case_be52143cce277140a89eafed",
+      "case_c108fef233f55bab990a0279"
+    ],
+    "evidence": "IMPL-3, 4, 5, 14, 15 implemented and cherry-picked as 68a0c78. All three execSync sites replaced by one execFileSync helper; rm -f -> fs.rmSync; cd -> cwd option. Injection demonstrated both ways against the pre-fix line: donor$(touch PWNED_A).fig executed the command before and does not after, failing instead with unzip status 9 on the literal name. dump-frames.js child bounded at 90 s (derived from dump-dom.js's own 60 s navigation bound plus launch/settle headroom), overridable via FRAME_TIMEOUT_MS or manifest frameTimeoutMs, timer cleared on close, timedOut checked before the exit code so a truncated job.out cannot count ok; demonstrated with a stub child that never exits (base version still hung at 25 s). package.json + committed lockfile declaring kiwi-schema/pako/puppeteer-core with node >= 22; no node_modules committed. Magic-byte read is 8 bytes not 5,242,880, descriptor closure measured against a leaking control. Four empty catches found in tools/ where the report claimed one; all fixed. python3 -m unittest discover -s tests -t . -> 354 tests, OK.",
+    "evidence_digest": "sha256:c5c15f91d09e82c1b71a16a7110c5c61364ce23a7fdf291ddacf4ca4dab2147e",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "head": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T00:20:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

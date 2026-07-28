@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:efce800461b30d3946d83420dd0a726b8e35b412e9b70da2b32fe9058be8e38e",
+  "event_id": "evt_attempt_v4_a_shared_refs_progress_r1",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v4_g_claudemd_release_started"
+  ],
+  "parents": [
+    "evt_attempt_v4_g_claudemd_release_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v4_a_shared_refs",
+    "case_ids": [
+      "case_1122c119a6d24c153dab0f24",
+      "case_50d66abd355ac13756d14412"
+    ],
+    "evidence": "IMPL-1 + IMPL-12 implemented and cherry-picked as 3fc2b8b. references/untrusted-content.md created and cited by 16 of 17 skills (kickstart excluded: it reads only operator-authored input); references/version-display.md created and cited by all 17, collapsing five drifted variants to one. Verified at the merged tree: `grep -l references/untrusted-content.md */SKILL.md` = 16, `grep -l references/version-display.md */SKILL.md` = 17, `[ -L {skill}/references ]` = 17/17 intact. Both DoD greps mutation-probed (16->15 and 1->2 variants) and both went red. python3 -m unittest discover -s tests -t . -> 354 tests, OK.",
+    "evidence_digest": "sha256:34ca7a57f9c824863900a4ee585f94b4a529ce411a724198cc233f09bb5fa24f",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "head": "sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:25c0922cb49005162743147fa631791bc18c929714b0affe82c51ef90c583d7e"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T00:20:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
