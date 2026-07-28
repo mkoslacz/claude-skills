@@ -439,6 +439,223 @@ def ingest_findings(
     }
 
 
+def _admit_review_ingress(
+    root: Path | str,
+    *,
+    snapshot_manifest: dict[str, Any] | None,
+    artifact_file: Path | str,
+    project_id: str,
+    project_key: str,
+    repo_id: str,
+    repo_key: str,
+    review_run_id: str,
+    artifact_id: str,
+    document_ref: str,
+    findings: Iterable[dict[str, Any]],
+    expected_graph_heads: Iterable[str] | str | None,
+    source_available: bool,
+    bootstrap: dict[str, Any] | None,
+    artifact_type: str,
+    run_type: str,
+) -> dict[str, Any]:
+    """Normalize the request and settle the admission, or explain the refusal.
+
+    This is the preflight/validation half of :func:`ingest_review`, split from
+    its event-construction half.  A refusal comes back in the preflight's own
+    ``status``/``reasons``/``warnings`` shape so the caller re-emits it
+    unchanged; ``complete`` carries the material the receipt is built from.
+
+    Nothing here writes.  The append stays in :func:`ingest_review` so the
+    ingress remains one transaction — this helper may only read and refuse.
+    """
+
+    if (artifact_type, run_type) not in INGRESS_SOURCE_KINDS.values():
+        return {
+            "status": "invalid",
+            "reasons": [f"INVALID_INGRESS_SOURCE_KIND:{artifact_type}/{run_type}"],
+            "warnings": [],
+        }
+    if not source_available:
+        return {"status": "unavailable", "reasons": ["SOURCE_UNAVAILABLE"], "warnings": []}
+    if snapshot_manifest is None:
+        return {"status": "unavailable", "reasons": ["SOURCE_SNAPSHOT_REQUIRED"], "warnings": []}
+    try:
+        normalized_findings = list(findings)
+        normalized_expected_heads = list(normalize_heads(expected_graph_heads))
+        normalized_bootstrap = (
+            validate_root_bootstrap(bootstrap, "bootstrap") if bootstrap is not None else None
+        )
+    except (TypeError, GraphError) as exc:
+        return {"status": "invalid", "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"], "warnings": []}
+    try:
+        ref_set = _validate_snapshot_identity(root, snapshot_manifest, repo_id=repo_id, repo_key=repo_key)
+        artifact_digest = file_digest(artifact_file)
+    except SnapshotError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
+    request = {
+        "project_id": project_id,
+        "project_key": project_key,
+        "repo_id": repo_id,
+        "repo_key": repo_key,
+        "source_ref_set": ref_set,
+        "review_run_id": review_run_id,
+        "artifact_id": artifact_id,
+        "document_ref": document_ref,
+        "expected_graph_heads": normalized_expected_heads,
+    }
+    # `ref_set` came out of `_validate_snapshot_identity`, which rebuilt the
+    # manifest against the tree, so this ingress knows its ref set rather than
+    # asserting it.
+    preflight = root_review_preflight(root, request, source_ref_set_verified=True)
+    if preflight["status"] != "complete":
+        return preflight
+    # The frontier the caller asserted and the preflight validated is the only
+    # value that may authorize this write.  Re-reading heads here would let an
+    # event that landed in between be silently accepted.
+    admission_heads = tuple(normalized_expected_heads)
+    bootstrapping = admission_heads == (GENESIS,)
+    if normalized_bootstrap is not None and not bootstrapping:
+        # The marker describes how a graph *started*.  Accepting it on a later
+        # ingest would let any re-review restate the root's provenance, and the
+        # warning it raises is only trustworthy while nobody can add it after
+        # the fact.
+        return {
+            "status": "invalid",
+            "reasons": ["BOOTSTRAP_FLAG_REQUIRES_GENESIS"],
+            "warnings": [],
+        }
+    return {
+        "status": "complete",
+        "reasons": [],
+        # A carried head is surfaced, never swallowed: suppressing it would hide
+        # that this repository's code arrived without an integration.
+        "warnings": list(preflight.get("warnings", [])),
+        "ref_set": ref_set,
+        "artifact_digest": artifact_digest,
+        "findings": normalized_findings,
+        "bootstrap_provenance": normalized_bootstrap,
+        "admission_heads": admission_heads,
+        "bootstrapping": bootstrapping,
+    }
+
+
+def _ingress_projection_base(
+    root: Path | str,
+    *,
+    bootstrapping: bool,
+    project_id: str,
+    project_key: str,
+    repo_id: str,
+    repo_key: str,
+    ref_set: list[dict[str, Any]],
+) -> Graph:
+    """Return the graph this admission is validated against, without writing.
+
+    On the bootstrap path that is the graph the initialization *would* produce.
+    Validating the whole admission against it before any event file exists is
+    what stopped `project_registered` / `repository_registered` being left
+    behind whenever the findings turned out to be malformed.
+    """
+
+    if not bootstrapping:
+        return load_graph(root)
+    return build_graph(
+        list(
+            _expected_initialization_events(
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                initial_ref_set=ref_set,
+                initiative_id=None,
+            )
+        )
+    )
+
+
+def _observed_head_movement(
+    prepared_graph: Graph, ref_set: list[dict[str, Any]], *, bootstrapping: bool
+) -> dict[str, Any] | None:
+    """Describe the head this ingress must carry, or ``None`` if it need not.
+
+    The head this ingress is standing on may be behind the tree it just
+    verified — the ordinary state after any session that wrote a file.
+    Carrying it here, inside the same atomic event, is what stops every flow
+    from having to append a movement record first.  The conditions are checked
+    again by the writer; deciding them twice is deliberate, because a caller
+    must never be able to talk the graph into a move.
+    """
+
+    if (
+        bootstrapping
+        or len(prepared_graph.heads) != 1
+        or not prepared_graph.current_refs
+        or ref_set_matches_current(ref_set, prepared_graph.current_refs)
+    ):
+        return None
+    expected_head_set = [
+        dict(value)
+        for _, value in sorted(prepared_graph.current_refs.items(), key=lambda item: item[0])
+    ]
+    if ref_sets_equal(expected_head_set, ref_set):
+        return None
+    return {"expected_head_set": expected_head_set, "result_ref_set": ref_set}
+
+
+def _review_ingested_event(
+    *,
+    project_id: str,
+    project_key: str,
+    review_run_id: str,
+    run_type: str,
+    artifact_id: str,
+    artifact_type: str,
+    document_ref: str,
+    artifact_digest: str,
+    ref_set: list[dict[str, Any]],
+    operations: list[dict[str, Any]],
+    observed_movement: dict[str, Any] | None,
+    bootstrap_provenance: dict[str, str] | None,
+) -> dict[str, Any]:
+    """Build the one ``review_ingested`` receipt, run/artifact/cases together."""
+
+    # Annotated rather than inferred: the literal's values are heterogeneous,
+    # so mypy joins them down to a read-only Collection and then rejects the
+    # optional payload keys added just below.
+    event: dict[str, Any] = {
+        "event_id": _stable_id("evt_", review_run_id + "\x00" + artifact_id),
+        "event_type": "review_ingested",
+        "project": {"project_id": project_id, "project_key": project_key},
+        "scope": _scope(ref_set),
+        "payload": {
+            "run": {
+                "run_id": review_run_id,
+                "run_type": run_type,
+                "ref_set": ref_set,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            "artifact": {
+                "artifact_id": artifact_id,
+                "artifact_type": artifact_type,
+                "document_ref": document_ref,
+                "content_digest": artifact_digest,
+                "ref_set": ref_set,
+                "run_id": review_run_id,
+                "based_on": [],
+            },
+            "case_operations": operations,
+        },
+    }
+    if observed_movement is not None:
+        event["payload"]["observed_movement"] = observed_movement
+    if bootstrap_provenance is not None:
+        event["payload"]["bootstrap_provenance"] = bootstrap_provenance
+    return event
+
+
 def ingest_review(
     root: Path | str,
     *,
@@ -470,151 +687,71 @@ def ingest_review(
     nothing has invented the assertion it is supposed to be checking.  An
     absent value (``None``) is answered with ``MISSING_REF:expected_graph_heads``
     and writes nothing.
+
+    The admission, the projection base, the head-movement decision and the
+    receipt are each built by a helper above; what stays here is the single
+    atomic write and the mapping from a failed write back to a status.
     """
 
-    if (artifact_type, run_type) not in INGRESS_SOURCE_KINDS.values():
-        return {
-            "status": "invalid",
-            "reasons": [f"INVALID_INGRESS_SOURCE_KIND:{artifact_type}/{run_type}"],
-            "warnings": [],
-            "appended": False,
-        }
-    if not source_available:
-        return {"status": "unavailable", "reasons": ["SOURCE_UNAVAILABLE"], "warnings": [], "appended": False}
-    if snapshot_manifest is None:
-        return {"status": "unavailable", "reasons": ["SOURCE_SNAPSHOT_REQUIRED"], "warnings": [], "appended": False}
+    admission = _admit_review_ingress(
+        root,
+        snapshot_manifest=snapshot_manifest,
+        artifact_file=artifact_file,
+        project_id=project_id,
+        project_key=project_key,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        review_run_id=review_run_id,
+        artifact_id=artifact_id,
+        document_ref=document_ref,
+        findings=findings,
+        expected_graph_heads=expected_graph_heads,
+        source_available=source_available,
+        bootstrap=bootstrap,
+        artifact_type=artifact_type,
+        run_type=run_type,
+    )
+    if admission["status"] != "complete":
+        return {**admission, "appended": False}
+    ref_set = admission["ref_set"]
+    artifact_digest = admission["artifact_digest"]
+    admission_heads = admission["admission_heads"]
+    bootstrapping = admission["bootstrapping"]
     try:
-        normalized_findings = list(findings)
-        normalized_expected_heads = list(normalize_heads(expected_graph_heads))
-        normalized_bootstrap = (
-            validate_root_bootstrap(bootstrap, "bootstrap") if bootstrap is not None else None
+        prepared_graph = _ingress_projection_base(
+            root,
+            bootstrapping=bootstrapping,
+            project_id=project_id,
+            project_key=project_key,
+            repo_id=repo_id,
+            repo_key=repo_key,
+            ref_set=ref_set,
         )
-    except (TypeError, GraphError) as exc:
-        return {"status": "invalid", "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"], "warnings": [], "appended": False}
-    try:
-        ref_set = _validate_snapshot_identity(root, snapshot_manifest, repo_id=repo_id, repo_key=repo_key)
-        artifact_digest = file_digest(artifact_file)
-    except SnapshotError as exc:
-        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
-    except GraphError as exc:
-        return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
-    request = {
-        "project_id": project_id,
-        "project_key": project_key,
-        "repo_id": repo_id,
-        "repo_key": repo_key,
-        "source_ref_set": ref_set,
-        "review_run_id": review_run_id,
-        "artifact_id": artifact_id,
-        "document_ref": document_ref,
-        "expected_graph_heads": normalized_expected_heads,
-    }
-    # `ref_set` came out of `_validate_snapshot_identity`, which rebuilt the
-    # manifest against the tree, so this ingress knows its ref set rather than
-    # asserting it.
-    preflight = root_review_preflight(root, request, source_ref_set_verified=True)
-    if preflight["status"] != "complete":
-        return {**preflight, "appended": False}
-    # The frontier the caller asserted and the preflight validated is the only
-    # value that may authorize this write.  Re-reading heads here would let an
-    # event that landed in between be silently accepted.
-    admission_heads = tuple(normalized_expected_heads)
-    bootstrapping = admission_heads == (GENESIS,)
-    if normalized_bootstrap is not None and not bootstrapping:
-        # The marker describes how a graph *started*.  Accepting it on a later
-        # ingest would let any re-review restate the root's provenance, and the
-        # warning it raises is only trustworthy while nobody can add it after
-        # the fact.
-        return {
-            "status": "invalid",
-            "reasons": ["BOOTSTRAP_FLAG_REQUIRES_GENESIS"],
-            "warnings": [],
-            "appended": False,
-        }
-    try:
-        if bootstrapping:
-            # Validate the whole admission against the graph the bootstrap
-            # *would* produce, before any event file exists.  Initializing
-            # first left `project_registered` / `repository_registered` behind
-            # whenever the findings turned out to be malformed.
-            bootstrap_events = list(
-                _expected_initialization_events(
-                    project_id=project_id,
-                    project_key=project_key,
-                    repo_id=repo_id,
-                    repo_key=repo_key,
-                    initial_ref_set=ref_set,
-                    initiative_id=None,
-                )
-            )
-            prepared_graph = build_graph(bootstrap_events)
-        else:
-            bootstrap_events = []
-            prepared_graph = load_graph(root)
-        # The head this ingress is standing on may be behind the tree it just
-        # verified — the ordinary state after any session that wrote a file.
-        # Carrying it here, inside the same atomic event, is what stops every
-        # flow from having to append a movement record first.  The conditions
-        # are checked again by the writer; deciding them twice is deliberate,
-        # because a caller must never be able to talk the graph into a move.
-        observed_movement = None
-        if (
-            not bootstrapping
-            and len(prepared_graph.heads) == 1
-            and prepared_graph.current_refs
-            and not ref_set_matches_current(ref_set, prepared_graph.current_refs)
-        ):
-            expected_head_set = [
-                dict(value)
-                for _, value in sorted(
-                    prepared_graph.current_refs.items(), key=lambda item: item[0]
-                )
-            ]
-            if not ref_sets_equal(expected_head_set, ref_set):
-                observed_movement = {
-                    "expected_head_set": expected_head_set,
-                    "result_ref_set": ref_set,
-                }
+        observed_movement = _observed_head_movement(
+            prepared_graph, ref_set, bootstrapping=bootstrapping
+        )
         operations, mapping = _prepare_case_operations(
             prepared_graph,
             artifact_id=artifact_id,
             run_id=review_run_id,
             ref_set=ref_set,
-            findings=normalized_findings,
+            findings=admission["findings"],
             artifact_type=artifact_type,
         )
-        # Annotated rather than inferred: the literal's values are heterogeneous,
-        # so mypy joins them down to a read-only Collection and then rejects the
-        # optional payload keys added just below.
-        event: dict[str, Any] = {
-            "event_id": _stable_id("evt_", review_run_id + "\x00" + artifact_id),
-            "event_type": "review_ingested",
-            "project": {"project_id": project_id, "project_key": project_key},
-            "scope": _scope(ref_set),
-            "payload": {
-                "run": {
-                    "run_id": review_run_id,
-                    "run_type": run_type,
-                    "ref_set": ref_set,
-                    "input_artifact_ids": [],
-                    "status": "completed",
-                },
-                "artifact": {
-                    "artifact_id": artifact_id,
-                    "artifact_type": artifact_type,
-                    "document_ref": document_ref,
-                    "content_digest": artifact_digest,
-                    "ref_set": ref_set,
-                    "run_id": review_run_id,
-                    "based_on": [],
-                },
-                "case_operations": operations,
-            },
-        }
-        if observed_movement is not None:
-            event["payload"]["observed_movement"] = observed_movement
-        if normalized_bootstrap is not None:
-            event["payload"]["bootstrap_provenance"] = normalized_bootstrap
+        event = _review_ingested_event(
+            project_id=project_id,
+            project_key=project_key,
+            review_run_id=review_run_id,
+            run_type=run_type,
+            artifact_id=artifact_id,
+            artifact_type=artifact_type,
+            document_ref=document_ref,
+            artifact_digest=artifact_digest,
+            ref_set=ref_set,
+            operations=operations,
+            observed_movement=observed_movement,
+            bootstrap_provenance=admission["bootstrap_provenance"],
+        )
         if bootstrapping:
             # Genesis and its receipt are one journaled transaction. Two
             # transactions left a gap in which a competitor could land, making
@@ -649,9 +786,10 @@ def ingest_review(
     return {
         "status": "complete",
         "reasons": [],
-        # A carried head is surfaced, never swallowed: suppressing it would hide
-        # that this repository's code arrived without an integration.
-        "warnings": list(preflight.get("warnings", [])),
+        # A carried head is surfaced, never swallowed: the admission already
+        # collected it, and suppressing it would hide that this repository's
+        # code arrived without an integration.
+        "warnings": list(admission["warnings"]),
         "appended": True,
         "review_run_id": review_run_id,
         "artifact_id": artifact_id,

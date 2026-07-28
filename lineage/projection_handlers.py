@@ -218,90 +218,13 @@ class ProjectionHandlers:
         guide_source_artifact_ids: tuple[str, ...] | None = None
         source_artifact_ids: tuple[str, ...] | None = None
         if artifact_type == "merged_review":
-            raw_source_ids = payload.get("source_artifact_ids")
-            if not isinstance(raw_source_ids, list) or len(raw_source_ids) < 2:
-                raise _error("MISSING_REF:merged_review.source_artifact_ids")
-            source_artifact_ids = tuple(
-                sorted({require_id(item, "merged_review.source_artifact_ids") for item in raw_source_ids})
+            source_artifact_ids = self._merged_review_source_artifact_ids(
+                payload, run=run, based_on_ids=based_on_ids, ref_set=ref_set
             )
-            if len(source_artifact_ids) != len(raw_source_ids):
-                raise _error("DUPLICATE_MERGED_SOURCE_ARTIFACT")
-            if tuple(sorted(based_on_ids)) != source_artifact_ids:
-                raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_MISMATCH")
-            if run is None or tuple(sorted(run["input_artifact_ids"])) != source_artifact_ids:
-                raise _error("MERGED_REVIEW_INPUT_MISMATCH")
-            for source_artifact_id in source_artifact_ids:
-                source_artifact = self._artifact(source_artifact_id)
-                if source_artifact["artifact_type"] != "review":
-                    raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_TYPE_MISMATCH")
-                source_run_id = source_artifact.get("run_id")
-                if source_run_id is None or self._run(source_run_id)["run_type"] != "review":
-                    raise _error("MERGED_REVIEW_SOURCE_RUN_TYPE_MISMATCH")
-                if not ref_sets_equal(source_artifact["ref_set"], ref_set):
-                    raise _error("MERGED_REVIEW_SOURCE_REF_MISMATCH")
         elif artifact_type == "guide":
-            raw_case_ids = payload.get("case_ids")
-            if not isinstance(raw_case_ids, list) or not raw_case_ids:
-                raise _error("MISSING_REF:guide.case_ids")
-            guide_case_ids = tuple(sorted({require_id(case_id, "guide.case_ids") for case_id in raw_case_ids}))
-            if len(guide_case_ids) != len(raw_case_ids):
-                raise _error("DUPLICATE_CASE_IN_GUIDE")
-            for case_id in guide_case_ids:
-                case = self._case(case_id)
-                if case["outcome"] in INACTIVE_OUTCOMES:
-                    raise _error(f"CASE_NOT_ACTIVE:{case_id}")
-            raw_source_ids = payload.get("source_artifact_ids")
-            if not isinstance(raw_source_ids, list) or not raw_source_ids:
-                raise _error("MISSING_REF:guide.source_artifact_ids")
-            guide_source_artifact_ids = tuple(sorted({require_id(item, "guide.source_artifact_ids") for item in raw_source_ids}))
-            if len(guide_source_artifact_ids) != len(raw_source_ids):
-                raise _error("DUPLICATE_SOURCE_ARTIFACT_IN_GUIDE")
-            if tuple(sorted(based_on_ids)) != guide_source_artifact_ids:
-                raise _error("GUIDE_SOURCE_ARTIFACT_MISMATCH")
-            if run is None or tuple(sorted(run["input_artifact_ids"])) != guide_source_artifact_ids:
-                raise _error("GUIDE_PLANNING_INPUT_MISMATCH")
-            for source_artifact_id in guide_source_artifact_ids:
-                source_artifact = self._artifact(source_artifact_id)
-                if source_artifact["artifact_type"] not in {"review", "merged_review", "verification_report", "legacy"}:
-                    raise _error("GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH")
-                if not ref_sets_equal(source_artifact["ref_set"], ref_set):
-                    raise _error("GUIDE_SOURCE_REF_MISMATCH")
-            merged_source_artifacts = [
-                source_artifact_id
-                for source_artifact_id in guide_source_artifact_ids
-                if self._artifact(source_artifact_id)["artifact_type"] == "merged_review"
-            ]
-            for merged_artifact_id in merged_source_artifacts:
-                merged_artifact = self._artifact(merged_artifact_id)
-                raw_sources = merged_artifact.get("source_artifact_ids") or ()
-                if not set(raw_sources).issubset(guide_source_artifact_ids):
-                    raise _error("GUIDE_MERGED_SOURCE_SET_MISMATCH")
-            for case_id in guide_case_ids:
-                case = self._case(case_id)
-                observed = any(
-                    observation["case_id"] == case_id
-                    and observation["artifact_id"] in guide_source_artifact_ids
-                    and self._artifact(observation["artifact_id"])["artifact_type"] != "merged_review"
-                    and ref_sets_equal(observation["ref_set"], ref_set)
-                    for observation in self.observations.values()
-                )
-                if not observed and not case["history_incomplete"]:
-                    raise _error("GUIDE_CASE_SOURCE_OBSERVATION_MISSING")
-                for merged_artifact_id in merged_source_artifacts:
-                    projections = [
-                        projection
-                        for (artifact_id, _), projection in self.merge_projections.items()
-                        if artifact_id == merged_artifact_id and case_id in projection["case_ids"]
-                    ]
-                    if not projections and not case["history_incomplete"]:
-                        raise _error("GUIDE_CASE_MERGE_PROJECTION_MISSING")
-                    if projections and not any(
-                        source["case_id"] == case_id
-                        and source["source_artifact_id"] in guide_source_artifact_ids
-                        for projection in projections
-                        for source in projection["source_observations"]
-                    ):
-                        raise _error("GUIDE_CASE_MERGE_SOURCE_OBSERVATION_MISSING")
+            guide_case_ids, guide_source_artifact_ids = self._guide_cases_and_source_artifact_ids(
+                payload, run=run, based_on_ids=based_on_ids, ref_set=ref_set
+            )
         self.artifact_edges[artifact_id] = set(targets)
         self.artifacts[artifact_id] = {
             "artifact_type": artifact_type,
@@ -314,6 +237,144 @@ class ProjectionHandlers:
             "source_artifact_ids": source_artifact_ids if artifact_type == "merged_review" else guide_source_artifact_ids,
             "retrieval_handle": payload.get("retrieval_handle"),
         }
+
+    def _merged_review_source_artifact_ids(
+        self,
+        payload: dict[str, Any],
+        *,
+        run: dict[str, Any] | None,
+        based_on_ids: tuple[str, ...],
+        ref_set: list[dict[str, Any]],
+    ) -> tuple[str, ...]:
+        """Validate what a ``merged_review`` requires beyond a bare artifact.
+
+        Split out of :meth:`_apply_artifact` per artifact type.  It reads and
+        raises only; the artifact is written by the caller after every type's
+        cascade has passed, so a rejection here still leaves no partial state.
+        """
+
+        raw_source_ids = payload.get("source_artifact_ids")
+        if not isinstance(raw_source_ids, list) or len(raw_source_ids) < 2:
+            raise _error("MISSING_REF:merged_review.source_artifact_ids")
+        source_artifact_ids = tuple(
+            sorted({require_id(item, "merged_review.source_artifact_ids") for item in raw_source_ids})
+        )
+        if len(source_artifact_ids) != len(raw_source_ids):
+            raise _error("DUPLICATE_MERGED_SOURCE_ARTIFACT")
+        if tuple(sorted(based_on_ids)) != source_artifact_ids:
+            raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_MISMATCH")
+        if run is None or tuple(sorted(run["input_artifact_ids"])) != source_artifact_ids:
+            raise _error("MERGED_REVIEW_INPUT_MISMATCH")
+        for source_artifact_id in source_artifact_ids:
+            source_artifact = self._artifact(source_artifact_id)
+            if source_artifact["artifact_type"] != "review":
+                raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_TYPE_MISMATCH")
+            source_run_id = source_artifact.get("run_id")
+            if source_run_id is None or self._run(source_run_id)["run_type"] != "review":
+                raise _error("MERGED_REVIEW_SOURCE_RUN_TYPE_MISMATCH")
+            if not ref_sets_equal(source_artifact["ref_set"], ref_set):
+                raise _error("MERGED_REVIEW_SOURCE_REF_MISMATCH")
+        return source_artifact_ids
+
+    def _guide_cases_and_source_artifact_ids(
+        self,
+        payload: dict[str, Any],
+        *,
+        run: dict[str, Any] | None,
+        based_on_ids: tuple[str, ...],
+        ref_set: list[dict[str, Any]],
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Validate what a ``guide`` requires beyond a bare artifact.
+
+        Split out of :meth:`_apply_artifact` per artifact type.  It reads and
+        raises only; the artifact is written by the caller after every type's
+        cascade has passed, so a rejection here still leaves no partial state.
+        """
+
+        raw_case_ids = payload.get("case_ids")
+        if not isinstance(raw_case_ids, list) or not raw_case_ids:
+            raise _error("MISSING_REF:guide.case_ids")
+        guide_case_ids = tuple(sorted({require_id(case_id, "guide.case_ids") for case_id in raw_case_ids}))
+        if len(guide_case_ids) != len(raw_case_ids):
+            raise _error("DUPLICATE_CASE_IN_GUIDE")
+        for case_id in guide_case_ids:
+            case = self._case(case_id)
+            if case["outcome"] in INACTIVE_OUTCOMES:
+                raise _error(f"CASE_NOT_ACTIVE:{case_id}")
+        raw_source_ids = payload.get("source_artifact_ids")
+        if not isinstance(raw_source_ids, list) or not raw_source_ids:
+            raise _error("MISSING_REF:guide.source_artifact_ids")
+        guide_source_artifact_ids = tuple(sorted({require_id(item, "guide.source_artifact_ids") for item in raw_source_ids}))
+        if len(guide_source_artifact_ids) != len(raw_source_ids):
+            raise _error("DUPLICATE_SOURCE_ARTIFACT_IN_GUIDE")
+        if tuple(sorted(based_on_ids)) != guide_source_artifact_ids:
+            raise _error("GUIDE_SOURCE_ARTIFACT_MISMATCH")
+        if run is None or tuple(sorted(run["input_artifact_ids"])) != guide_source_artifact_ids:
+            raise _error("GUIDE_PLANNING_INPUT_MISMATCH")
+        for source_artifact_id in guide_source_artifact_ids:
+            source_artifact = self._artifact(source_artifact_id)
+            if source_artifact["artifact_type"] not in {"review", "merged_review", "verification_report", "legacy"}:
+                raise _error("GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH")
+            if not ref_sets_equal(source_artifact["ref_set"], ref_set):
+                raise _error("GUIDE_SOURCE_REF_MISMATCH")
+        merged_source_artifacts = [
+            source_artifact_id
+            for source_artifact_id in guide_source_artifact_ids
+            if self._artifact(source_artifact_id)["artifact_type"] == "merged_review"
+        ]
+        for merged_artifact_id in merged_source_artifacts:
+            merged_artifact = self._artifact(merged_artifact_id)
+            raw_sources = merged_artifact.get("source_artifact_ids") or ()
+            if not set(raw_sources).issubset(guide_source_artifact_ids):
+                raise _error("GUIDE_MERGED_SOURCE_SET_MISMATCH")
+        self._require_guide_case_observations(
+            guide_case_ids,
+            guide_source_artifact_ids=guide_source_artifact_ids,
+            merged_source_artifact_ids=merged_source_artifacts,
+            ref_set=ref_set,
+        )
+        return guide_case_ids, guide_source_artifact_ids
+
+    def _require_guide_case_observations(
+        self,
+        guide_case_ids: tuple[str, ...],
+        *,
+        guide_source_artifact_ids: tuple[str, ...],
+        merged_source_artifact_ids: list[str],
+        ref_set: list[dict[str, Any]],
+    ) -> None:
+        """Require every planned case to be observed by this guide's own sources.
+
+        A case with ``history_incomplete`` is exempt on both counts, which is
+        the only reason a legacy-reconciled case can be planned at all.
+        """
+
+        for case_id in guide_case_ids:
+            case = self._case(case_id)
+            observed = any(
+                observation["case_id"] == case_id
+                and observation["artifact_id"] in guide_source_artifact_ids
+                and self._artifact(observation["artifact_id"])["artifact_type"] != "merged_review"
+                and ref_sets_equal(observation["ref_set"], ref_set)
+                for observation in self.observations.values()
+            )
+            if not observed and not case["history_incomplete"]:
+                raise _error("GUIDE_CASE_SOURCE_OBSERVATION_MISSING")
+            for merged_artifact_id in merged_source_artifact_ids:
+                projections = [
+                    projection
+                    for (artifact_id, _), projection in self.merge_projections.items()
+                    if artifact_id == merged_artifact_id and case_id in projection["case_ids"]
+                ]
+                if not projections and not case["history_incomplete"]:
+                    raise _error("GUIDE_CASE_MERGE_PROJECTION_MISSING")
+                if projections and not any(
+                    source["case_id"] == case_id
+                    and source["source_artifact_id"] in guide_source_artifact_ids
+                    for projection in projections
+                    for source in projection["source_observations"]
+                ):
+                    raise _error("GUIDE_CASE_MERGE_SOURCE_OBSERVATION_MISSING")
 
     def _apply_observed_movement(
         self, movement: Any, source_ref_set: Any
@@ -1221,6 +1282,64 @@ class ProjectionHandlers:
             raise _error("VERIFY_RUN_REF_MISMATCH")
         if not ref_set_matches_current(verified_ref_set, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:verify")
+        self._require_attempts_delivered(attempts, verified_ref_set)
+        outcome, results, legacy_reconciled = self._verified_case_results(payload, attempts)
+        self._require_verify_observation_coverage(
+            results,
+            verify_artifact_id=verify_artifact_id,
+            verify_run_id=verify_artifact["run_id"],
+            verified_ref_set=verified_ref_set,
+        )
+        for attempt in attempts:
+            attempt["evidence_state"] = {
+                "passed": "verified",
+                "partial": "failed",
+                "failed": "failed",
+                "flaky": "flaky",
+                "environmental": "environmental",
+                "inconclusive": "inconclusive",
+            }[outcome]
+        for case_id, result in results:
+            case = self.cases[case_id]
+            if result == "resolved":
+                if outcome not in {"passed", "partial"}:
+                    raise _error("RESOLUTION_REQUIRES_PASSED_VERIFY")
+                if case["history_incomplete"] and not legacy_reconciled:
+                    raise _error("LEGACY_CASE_REQUIRES_RECONCILIATION")
+                case["outcome"] = VERIFIED_OUTCOME_BY_KIND[case.get("kind", "defect")]
+                case["evidence_state"] = "verified"
+            else:
+                case["outcome"] = "open"
+                case["evidence_state"] = {
+                    "unresolved": "failed",
+                    "flaky": "flaky",
+                    "environmental": "environmental",
+                    "inconclusive": "inconclusive",
+                }[result]
+            case["verification_records"].append(
+                {
+                    "event_id": self.active_event_id,
+                    "verification_run_id": verification_run_id,
+                    "verify_artifact_id": verify_artifact_id,
+                    "guide_artifact_id": guide_artifact_id,
+                    "attempt_ids": tuple(normalized_attempt_ids),
+                    "verified_ref_set": verified_ref_set,
+                    "outcome": outcome,
+                    "case_result": result,
+                }
+            )
+
+    def _require_attempts_delivered(
+        self, attempts: list[dict[str, Any]], verified_ref_set: list[dict[str, Any]]
+    ) -> None:
+        """Require every verified attempt to have actually delivered this ref set.
+
+        Two shapes qualify and no third: the attempt's own last implemented
+        progress landed exactly here, or one of its integration records landed
+        on a head carried into here and still has both its proof run and proof
+        artifact on the graph.
+        """
+
         carried_heads = heads_carried_into(self.head_moves, verified_ref_set)
         for attempt in attempts:
             exact_attempt_ref = attempt["result_ref_set"]
@@ -1244,6 +1363,18 @@ class ProjectionHandlers:
             )
             if not exact_candidate and not integrated_candidate:
                 raise _error("VERIFY_REF_ATTEMPT_MISMATCH")
+
+    def _verified_case_results(
+        self, payload: dict[str, Any], attempts: list[dict[str, Any]]
+    ) -> tuple[str, list[tuple[str, str]], bool]:
+        """Validate what a verification claims, and return the claim.
+
+        The run-level ``outcome`` is derived from the per-case results and then
+        compared with the one the caller stated, so the two can never disagree
+        on the graph.  ``resolved`` additionally requires ``impl-verify`` as the
+        emitter — this is where that gate lives.
+        """
+
         outcome = require_string(payload.get("outcome"), "verify.outcome")
         if outcome not in VERIFY_OUTCOMES:
             raise _error("INVALID_VERIFICATION_OUTCOME")
@@ -1286,12 +1417,29 @@ class ProjectionHandlers:
         legacy_reconciled = payload.get("legacy_reconciled", False)
         if not isinstance(legacy_reconciled, bool):
             raise _error("INVALID_LEGACY_RECONCILED")
+        return outcome, results, legacy_reconciled
+
+    def _require_verify_observation_coverage(
+        self,
+        results: list[tuple[str, str]],
+        *,
+        verify_artifact_id: str,
+        verify_run_id: Any,
+        verified_ref_set: list[dict[str, Any]],
+    ) -> None:
+        """Require each claimed case result to rest on exactly one observation.
+
+        The verification report has to have *looked* at each case at this ref
+        set, and the observation it recorded has to say the same thing the case
+        result says — otherwise a claim could close a case the report never saw.
+        """
+
         observation_statuses = {
             case_id: [
                 observation["status"]
                 for observation in self.observations.values()
                 if observation["artifact_id"] == verify_artifact_id
-                and observation["run_id"] == verify_artifact["run_id"]
+                and observation["run_id"] == verify_run_id
                 and observation["case_id"] == case_id
                 and ref_sets_equal(observation["ref_set"], verified_ref_set)
             ]
@@ -1301,44 +1449,6 @@ class ProjectionHandlers:
             expected_observation = {"resolved": "not_observed", "unresolved": "persists"}.get(result, result)
             if observation_statuses[case_id] != [expected_observation]:
                 raise _error("VERIFY_OBSERVATION_COVERAGE_MISMATCH")
-        for attempt in attempts:
-            attempt["evidence_state"] = {
-                "passed": "verified",
-                "partial": "failed",
-                "failed": "failed",
-                "flaky": "flaky",
-                "environmental": "environmental",
-                "inconclusive": "inconclusive",
-            }[outcome]
-        for case_id, result in results:
-            case = self.cases[case_id]
-            if result == "resolved":
-                if outcome not in {"passed", "partial"}:
-                    raise _error("RESOLUTION_REQUIRES_PASSED_VERIFY")
-                if case["history_incomplete"] and not legacy_reconciled:
-                    raise _error("LEGACY_CASE_REQUIRES_RECONCILIATION")
-                case["outcome"] = VERIFIED_OUTCOME_BY_KIND[case.get("kind", "defect")]
-                case["evidence_state"] = "verified"
-            else:
-                case["outcome"] = "open"
-                case["evidence_state"] = {
-                    "unresolved": "failed",
-                    "flaky": "flaky",
-                    "environmental": "environmental",
-                    "inconclusive": "inconclusive",
-                }[result]
-            case["verification_records"].append(
-                {
-                    "event_id": self.active_event_id,
-                    "verification_run_id": verification_run_id,
-                    "verify_artifact_id": verify_artifact_id,
-                    "guide_artifact_id": guide_artifact_id,
-                    "attempt_ids": tuple(normalized_attempt_ids),
-                    "verified_ref_set": verified_ref_set,
-                    "outcome": outcome,
-                    "case_result": result,
-                }
-            )
 
     def _apply_case_outcome(self, payload: dict[str, Any]) -> None:
         outcome = require_string(payload.get("outcome"), "case_outcome.outcome")
