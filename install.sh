@@ -17,6 +17,40 @@ TARGETS=()
 [ -n "$SKIP_CLAUDE" ] || TARGETS+=("$HOME/.claude/skills")
 [ -n "$SKIP_CODEX" ]  || TARGETS+=("$HOME/.codex/skills")
 
+# Every skill's shared rules resolve through its own inner `references`
+# symlink (`references/foo.md` inside SKILL.md, made real by `{skill}/references
+# -> ../references`). This check is about the repository, not an install
+# target, so it runs regardless of SKIP_CLAUDE/SKIP_CODEX and before any
+# linking — installing a skill whose references can't resolve would silently
+# ship a broken skill to both agents.
+broken_refs=()
+for skill in "$REPO_DIR"/*/; do
+  [ -f "$skill/SKILL.md" ] || continue
+  skill_name="$(basename "$skill")"
+  if [ ! -L "$skill/references" ] || [ ! -e "$skill/references" ]; then
+    broken_refs+=("$skill_name")
+  fi
+done
+
+if [ "${#broken_refs[@]}" -gt 0 ]; then
+  echo "ERROR: the following skill(s) have a missing or non-resolving 'references' symlink:" >&2
+  for name in "${broken_refs[@]}"; do
+    echo "  - $name/references" >&2
+  done
+  echo "" >&2
+  echo "Repair each with:" >&2
+  for name in "${broken_refs[@]}"; do
+    echo "  rm -f \"$REPO_DIR/$name/references\" && ln -s ../references \"$REPO_DIR/$name/references\"" >&2
+  done
+  echo "" >&2
+  echo "(If this is a Claude Code isolation: \"worktree\" checkout, or any other" >&2
+  echo "core.symlinks=false checkout, this is expected: the symlinks are genuinely" >&2
+  echo "materialized as regular files here, so installing from this checkout would" >&2
+  echo "really ship broken references. Run install.sh from a normal checkout instead" >&2
+  echo "of repairing this one.)" >&2
+  exit 1
+fi
+
 total=0
 for SKILLS_DIR in "${TARGETS[@]}"; do
   echo "→ $SKILLS_DIR"
