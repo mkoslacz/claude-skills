@@ -5,6 +5,105 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.23.0] - 2026-07-28
+
+The v5 code review's 16 findings, implemented in two rounds and nine attempts.
+Two themes: every cross-record check in the ledger writer now runs at the append
+that makes it authoritative rather than being deferred, and the mechanisms this
+toolkit prescribes to the projects it audits — a stated byte budget, a gated
+coverage floor, an absence test for a multi-site rule — are now applied to
+itself.
+
+### Added
+
+- **A stated byte budget for `SKILL.md`** — `references/skill-byte-budget.md`
+  caps a skill at **88,000 bytes**, argued from two agreeing derivations
+  (combined per-invocation share against a 200,000-token context, and a
+  demonstrated floor plus a maintenance allowance measured over 11 rounds of git
+  history), and names per-area `references/` files as the overflow target.
+  `start-impl` is a written exception with its reason: it is one procedure, not
+  an area list [IMPL-8]
+- **A coverage floor and a diff-coverage gate.** `fail_under = 73` in
+  `pyproject.toml`, chosen *below* the measured total so the next honest refactor
+  does not fail, with the three below-floor modules named and their reasons
+  recorded. A separate `pull_request` step reports changed-line coverage using
+  `coverage json` plus `git diff` — stdlib only, no new dependency — and checks
+  missing **branches** as well as missing lines [IMPL-9]
+- **`tests/test_shared_reference_integrity.py`** — absence tests asserting every
+  `*/SKILL.md` cites `references/untrusted-content.md` (bar the named `kickstart`
+  exclusion) and that the version-display citation has exactly one variant across
+  all skills. Containment assertions throughout; no expected skill count appears
+  as a literal [IMPL-6]
+- **`install.sh` verifies the inner `references` symlinks**, failing with a
+  per-skill list and a repair command. The matching test **skips**, with a stated
+  reason, inside a `core.symlinks=false` checkout — where all 17 links
+  materialize as regular files and `git status` still reports clean [IMPL-12]
+- **A `Match` column at the merge boundary.** `merge-reviews` now carries each
+  row's ingress verdict unchanged, so a `regression` survives to where planning
+  consumes reviews. Names all three sources and requires
+  `NO_INGRESS_MATCH_RECORDED` to be printed with its reason rather than left
+  blank [IMPL-11]
+
+### Changed
+
+- **Graph genesis is one transaction.** `ingest_review` on an empty ledger
+  journals the bootstrap events and the review receipt as a single batch, holding
+  both locks from the CAS through the last file write, with the postflight `lint`
+  inside the locks and an abort that removes exactly this call's files. A
+  competitor landing mid-sequence can no longer leave `project_registered` +
+  `repository_registered` behind an `appended: false` [IMPL-1]
+- **`register-artifact` binds the document locator**, not just the bytes: the
+  repository key must be registered and the revision must be the head of one of
+  the artifact's own admitted refs. Deliberately write-time only — the bare
+  `validate_document_ref` on the projection path stays bare, because binding
+  there would retro-validate every historical locator on every `load_graph`
+  [IMPL-2]
+- **The provenance boundary sits behind the name callers reach.** `append_event`
+  left `lineage/__init__.py`'s `__all__`; `append_lifecycle_event`, which carries
+  the full refusal set, is the public writer. An AST-based containment test
+  asserts no module reaches the unguarded writer outside a named exception list
+  [IMPL-3]
+- **An append whose `recorded_at` precedes its parents is refused**, compared as
+  parsed instants against the **maximum** parent, equality accepted. Write-time
+  only: the three historical inversions on this ledger still project, and a test
+  proves it [IMPL-5]
+- **The three largest skills split by area** — `conversion-review` 166,391 →
+  82,473, `legal-review` 78,578 → 46,337, `ux-review` 72,034 → 39,854; all 17
+  skills 665,211 → 516,872 bytes. Content moved, not summarized: heading
+  set-difference verified zero for each, every moved group byte-identical, and
+  each of the 70 areas cites exactly one existing file. The area index stays in
+  `SKILL.md` [IMPL-8]
+- **The `CLAUDE.md` cap gained a curation target and a default spill route.** The
+  40,000-byte hard cap is unchanged; a 36,000 target plus a 4,000 allowance comes
+  from measured per-round growth (+406, +446, +2,760), and the mandatory
+  post-report update now spills to `docs/pipeline-notes.md` **by default** rather
+  than by exception [IMPL-10]
+- **Four long functions bound, all four accounted for.** `ingest_review` 223 →
+  144 (split at the preflight/construction seam, still one atomic write),
+  `_apply_artifact` 160 → 83, `_apply_verification` 156 → 84, and `cli.parser`
+  stays whole at 209 with its justification moved into its own docstring. Purity
+  proved by byte-identical `lint`, `project-cases` and `resolve` output over the
+  repository's own ledger, plus a fixture covering the ingest paths those three
+  commands cannot reach. Functions ≥150 lines in `lineage/`: 4 → 1 [IMPL-7]
+- **Three hand-maintained enumerations now carry a criterion and a check** —
+  `### Who runs this` states what places a skill on each side and a test asserts
+  the two lists partition every `*/SKILL.md`; `CLAUDE.md`'s `lineage/` module
+  list is checked against the filesystem; the Known Issues sections carry a named
+  re-derivation step with its exact command, and the reason no test performs it
+  [IMPL-13, IMPL-14, IMPL-15]
+
+### Fixed
+
+- **A timed-out frame dump can no longer be read as complete.** `dump-frames.js`
+  writes to a same-directory temp path and renames only on a clean, non-timed-out
+  exit; every failure path removes the temp file and leaves any existing
+  `job.out` untouched. The temp name carries the pid and a random suffix so two
+  concurrent runs cannot collide [IMPL-16]
+- **The snapshot exclusion union is now guarded by tests.** No production change
+  was required — `_normalise_exclusions` was already incapable of narrowing — so
+  the work is 11 negative tests, one per narrowing route, all containment
+  assertions against the live `DEFAULT_EXCLUSIONS` [IMPL-4]
+
 ## [1.22.0] - 2026-07-28
 
 The v4 code review's 16 findings, implemented in two rounds and eight attempts.
