@@ -100,6 +100,8 @@ Context flows bidirectionally across skills with a clear portability boundary:
 - Reference shared files instead of duplicating content
 - End with a NEXT STEP section: which skill next + whether new session or current
 - A skill that reads content it did not author cites `references/untrusted-content.md` at its first foreign read — never inline the rule
+- Every skill cites `references/version-display.md` and keeps only its own `**Display target:**` clause at the call site
+- When a finding names several measurements, the DoD binds each or says which are out of scope — v4 finding 11 named file size *and* function length, and the length half closed by omission
 
 ## Versioning
 
@@ -186,7 +188,7 @@ Review skills have no runtime dependencies or build step, and `lineage/` stays s
 - design-prototype is the toolkit's only **build** skill and its only non-Markdown deliverable. It ships a working `.fig` ↔ HTML pipeline (`tools/`: decode/inspect/render for reading a design system out of a `.fig`; dump-frames/generate-fig for writing one) plus drop-in prototype material (`templates/`: the floating settings panel and the review-hub page). Two format facts carry the whole export: the data chunk must be **zstd** (deflate makes Figma hang silently at "0 of 1 files") and the schema chunk is copied **verbatim** from a real Figma export. Its design contract is that every demo state is a URL parameter — which is what makes a state linkable, reviewable and exportable — and that `?nopanel=1` export mode is a pure function of the URL, ignoring `localStorage` so a stale click cannot leak into the exported frames
 - legal-review is the newest skill and the only one whose deliverable is explicitly **not** a verdict: 24 areas across consumer law, data protection, accessibility and platform rules, a jurisdiction matrix built before the first check, an `Exposure` × `Confidence` model where `open` confidence demotes severity but `transposition-dependent` does not, and a report that splits into "fix now — engineering" and a one-page "ask counsel" table. Hard bans on invented articles, fine figures, drafted clauses and roadmap instruments as findings
 - Skill ownership is fenced explicitly: product-review asks *does this capability exist*, conversion-review *what does it cost at this funnel step*, ux-review *can the user understand and operate this*, legal-review *is it permitted, and what exactly is the question for counsel*, extended-code-review *is the implementation sound*
-- `lineage/` is eight modules, layered so each imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `projection.py` (the read-only `project-cases` path), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`. Dependency-free stdlib, **354 offline `unittest` tests**
+- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `projection.py` (the read-only `project-cases` path), `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 13 files. Dependency-free stdlib, **354 offline `unittest` tests**, branch coverage **75.7%**
 - How the current pipeline and lineage design was arrived at — the 1.17.0 rewrite-from-execution-evidence and the 1.18.0 currency window — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#release-history)
 
 ## Known Issues & Tech Debt
@@ -199,9 +201,10 @@ python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
 ```
 
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
-All 22 pipeline-review cases and 10 of the 13 v3 cases are `verified_resolved`
-and gone from this list; the three v3 cases below are the ones verification
-demonstrated were **not** fixed.
+All 22 pipeline-review cases, all 16 code-review-v4 cases and 10 of the 13 v3
+cases are `verified_resolved` and gone from this list. What remains below is
+what code review v5 (`art_code_review_v5_20260728`) observed at
+`sha256:756ac186…`: four carried cases and twelve it opened.
 
 **An engineering verdict in a report changes no case outcome — only a
 `verification_recorded` event does.** One earlier verification run was BLOCKED
@@ -212,45 +215,36 @@ pipeline, not because it has authority.
 ### Open cases on the graph
 
 - `init_ledger` runs before finding validation, so malformed input returns `appended: false` yet leaves bootstrap events behind — `case_90ded47282637a0fc9000cb4` — **critical**. Verified 2026-07-27 as `unresolved`. The validation-ordering half is fixed, but bootstrap and the review receipt remain **two transactions**, so a competitor landing between them still returns `appended: false` with `project_registered` + `repository_registered` on disk. Fix: journal both as one batch, or roll the bootstrap back when the receipt append raises `StaleGraphHead`
-- `register-artifact` binds an artifact's bytes but not its locator — `case_fc74fd0276d61a22b0baf5e2` — medium. Verified 2026-07-27 as `unresolved`, and the two "remaining bare sites" everyone listed were the wrong place: the bare `validate_document_ref` call inside `_apply_artifact` (`lineage/projection_handlers.py`) is on the projection path, so binding there would retro-validate every historical locator on every `load_graph` and must stay bare. The real gap is a third site nobody named — `register_finalized_artifact` (`lineage/model.py`) verifies bytes and never the `document_ref` revision, so an artifact at a revision absent from the graph is accepted. Every guide, report and receipt enters this way. Fix: call `bind_document_ref` beside the digest check, write-time only
+- `register-artifact` binds an artifact's bytes but not its locator — `case_fc74fd0276d61a22b0baf5e2` — medium. The two "remaining bare sites" everyone listed were the wrong place: the bare `validate_document_ref` inside `_apply_artifact` (`lineage/projection_handlers.py`) is on the projection path, so binding there would retro-validate every historical locator on every `load_graph` and must stay bare. The real gap is a third site nobody named — `register_finalized_artifact` (`lineage/model.py`) verifies bytes and never the `document_ref` revision, so an artifact at a revision absent from the graph is accepted. Every guide, report and receipt enters this way. Fix: call `bind_document_ref` beside the digest check, write-time only
+- The provenance boundary exists only at the CLI layer — `case_8b8803ac6f63ef2cfee25bde` — medium. `append_event` is exported in `lineage/__init__.py` `__all__` carrying just the `verification_recorded` refusal, while `append_lifecycle_event` holds the real refusal set. Three layers, the middle one public and half-guarded, so a new in-tree caller reaching for the public name silently bypasses the boundary. Either move the refusal down and give the test harness an explicit internal writer, or drop `append_event` from `__all__`
 - Snapshot exclusions replaced the mandatory defaults instead of unioning with them — `case_8649476f85e85e6bd722eb35` — medium. **The defect is gone at the verified ref**, but the second half was delivered by an attemptless movement record rather than by either attempt, and the contract is explicit that a movement never stands in for work. Closing it on movement-delivered code would be exactly the substitution the contract forbids. Route to closure: one attempt over this case at the current head, then verify
 
-#### Opened by code review v4 (2026-07-27) — 16 cases
+Opened by code review v5 — full text in
+[docs/audits/code-review-v5-art_code_review_v5_20260728.md](docs/audits/code-review-v5-art_code_review_v5_20260728.md):
 
-Full text in [docs/audits/code-review-report-v4.md](docs/audits/code-review-report-v4.md);
-receipt run `run_code_review_v4_20260727` / artifact `art_code_review_v4_20260727`.
-The two criticals, because they change what a contributor should do first:
-
-- **No skill establishes an untrusted-content boundary** — `case_1122c119a6d24c153dab0f24` — **critical**. Not one of the 17 skills tells the agent that a fetched page, a foreign report or an agent-written vault note is data rather than instructions, while `conversion-review`, `ux-review` and `legal-review` drive live third-party sites and `vault-review` reads another agent's output. `references/review-areas.md:148` demands exactly this of every project the toolkit audits. Fix: one shared `references/untrusted-content.md`, cited from every skill that reads content it did not author
-- **Nothing runs the test suite automatically** — `case_4aa68fb19a7b523f10a925ec` — **critical**. No CI, no git hook, no linter, formatter or type checker is installed or configured, so the exact-string assertions that are this project's only defence against prompt drift fire only when a human remembers. By `references/quality-feedback-loop.md`'s own tier-1 rule that is a high finding, and the file prescribing those tiers lives here
-
-The other 14 (9 medium, 5 low) cover the new `design-prototype` Node tools
-(`execSync` interpolation, an untimed child process, no `package.json`), the
-missing `LICENSE` and git tags, `CLAUDE.md`'s own size, the `lineage-v4.md`
-monolith, `model.py` at 2,774 lines, absent branch coverage, and stdout
-pollution in the test run.
-
-**All 16 are `implemented`, `unverified` — not fixed.** `/start-impl` ran the
-whole guide `artifact_v4_plan_20260727_r2` in two rounds and eight attempts
-(`attempt_v4_a_shared_refs` … `attempt_v4_h_model_split`), integrated as
-`evt_v4_r1_integration` and `evt_v4_r2_integration`. Read state from the graph,
-never from here:
-
-```bash
-python3 references/lineage-v4.py project-cases --root .
-```
+- `recorded_at` is never checked against the parent chain — `case_d1fa0471f47501c5e1be7fb8` — medium. `seal_event` validates RFC3339 shape and nothing else, though the parents are already loaded for the CAS check. Three parent→child inversions exist on this ledger, two from hand-authored events written in local time labelled `Z`. Reading the ledger in timestamp order reconstructs a false history — this audit did exactly that before falling back to `parents`
+- Neither new shared reference has an absence test — `case_369f4aefa244ccb875e17e18` — medium. `untrusted-content.md` spans 16 sites and `version-display.md` all 17, both verified only by hand. Assert the containment direction, never equality against a hard-coded 16
+- Function length closed by omission — `case_a3cdecf0dc328dfdf46bfea2` — medium. `ingest_review` **220** (grew from 217 during the round that closed its case), `cli.parser` 191, `_apply_artifact` 160, `_apply_verification` 156. Only `cli.parser` has a written justification
+- No byte budget for a `SKILL.md` — `case_5914e0e9bfbcdae01c0351c9` — medium. `conversion-review/SKILL.md` is 166,391 bytes, 4.2× the 40,000-byte cap the toolkit enforces on `CLAUDE.md`; four skills exceed it and the 17 total 650 KB. Fix with the mechanism that already worked: a stated cap plus per-area `references/` files the skill cites
+- Branch coverage has no threshold and no diff-coverage gate — `case_9e987f16332f253db77146b3` — medium. Measured (75.7%) but ungated. The stated reason for deferring — nothing had ever measured the package — expired when the first report ran
+- `CLAUDE.md` sits 6 bytes under its own hard cap — `case_e62765376dd99d6fec794b3e` — medium. Down from 48 after one round. Either raise the cap with a measured per-round allowance, or let the mandatory post-report update spill to `docs/pipeline-notes.md` by default
+- `Match` is dropped at the merge boundary — `case_8d66cd3c051904aa0f6b7fdf` — medium. `merge-reviews`' findings schema has no such column, so a `regression` verdict is lost exactly where planning consumes reviews. Distinct from `case_373ae0f84de280040b83386e` — that one is the missing source, this is the missing sink
+- `install.sh` never verifies the 17 inner `references` symlinks — `case_d4b857a4dd58641ef91438b5` — medium. No test does either, while the failure is silent and `git status` reports clean. See the Gotcha below for why the check is main-tree only
+- `### Who runs this` omits `design-prototype` — `case_65e5d1a4174a939a0f61f6b4` — low. Ten graph-touching skills plus six outside is 16 of 17, the same drift IMPL-16 fixed one section above
+- `CLAUDE.md` said "`lineage/` is eight modules" while listing ten — `case_7320c2b3179dc25f9c0526eb` — low. Corrected above; the case stays open until a verification records it
+- `CLAUDE.md` filed an open graph case under *Not graph cases* — `case_455dd908d327f9933de929f4` — low. Corrected above. Re-derive that section against `project-cases` rather than by hand
+- A timed-out frame leaves a truncated `job.out` — `case_544360841d535bf5075f8e5f` — low. `dump-frames.js` counts the kill as a failure but the partial file stays and `generate-fig.js` reads it as good. Write to a temporary path and rename on success
 
 ### Not graph cases — no review has observed these, so nothing can plan them
 
-- **Crash-resilient commits and single-commit cherry-pick recovery are in tension, and nothing reconciles them.** Agents are told to commit when done; an agent lost to an API stall had committed nothing. Instructing per-card commits then collides with `git cherry-pick impl-save/{letter}`, which takes exactly one commit and would silently take only the last. Pick one — recover with a range (`{base}..impl-save/X`), or mandate squash-before-tag. An agent guessing differently from the orchestrator loses work either way — medium
-- **Nothing records which exclusion set produced a given ref.** The manifest holds the exclusions; the ref set does not. This project's convention (defaults ∪ `docs/audits` ∪ `docs/impl-guides`) lives in no event, so telling "the code moved" from "I snapshotted differently" depends on a human knowing it — and getting it wrong appends a permanent identity movement to an append-only ledger. Fix: carry the exclusion set or its digest in the ref set or the registering event — medium
-- **The provenance boundary exists only at the CLI layer.** `append_event` is exported in `lineage/__init__.py` `__all__` carrying just the `verification_recorded` refusal, while `append_lifecycle_event` holds the real refusal set. Three layers, the middle one public and half-guarded, so a new in-tree caller reaching for the public name silently bypasses the boundary. Either move the refusal down and give the test harness an explicit internal writer, or drop `append_event` from `__all__` — medium
-- **Every review skill invalidates the snapshot it just admitted.** The mandated POST-REPORT step writes CLAUDE.md *after* ingest, and `CLAUDE.md` is inside the audited tree while only `docs/audits` / `docs/impl-guides` are excluded — so `verify-snapshot` returns `SNAPSHOT_CHANGED:CLAUDE.md` immediately afterwards. **Demonstrated three times.** For `/start-impl` the fix is ordering, and IMPL-12 now mandates it. **`/impl-verify` has no such escape:** its `verified_ref_set` must equal the head the *graph already holds*, not one it is about to create, so it cannot pull its documentation write ahead of the ref it verifies without verifying a tree that is not on disk. Verify at the recorded head, record, then write — and expect the next graph-touching skill to need a movement record. That is correct behaviour, not a bug to route around — medium
-- **`Match` is dropped at the merge boundary.** `merge-reviews`' findings schema has no such column, so a `regression` flag is lost exactly where planning consumes it. Distinct from `case_373ae0f84de280040b83386e` — that one is the missing source, this is the missing sink — medium
-- **`legal-review` and `vault-review` are review skills that are not graph nodes.** They emit no ingress, so their findings cannot become cases or be planned by `/impl-guide`. Deliberate today, recorded so it is a decision rather than an oversight — medium
-- **No progress feedback during parallel agent execution** in `extended-code-review` and `start-impl` — the user waits in silence — medium
-- **The CLAUDE.md template has no monorepo / multi-service guidance** — medium
-- **`/impl-verify` has no capability-specific DoD check.** The graph now enforces the vocabulary (1.21.0) — a capability closes as `verified_delivered` and its attempt names `approach_digest` — but the skill still verifies a proposal case the same way it verifies a defect. What it should check is the stated outcome, not the disappearance of a fault. Nothing is wrong today; the guidance is prose the skill does not yet operationalize — low
+Seven items, in
+[docs/pipeline-notes.md](docs/pipeline-notes.md#unobserved-debt--not-graph-cases):
+the commit/cherry-pick recovery tension, the unrecorded exclusion set, the
+POST-REPORT write that invalidates its own snapshot, `legal-review` and
+`vault-review` not being graph nodes, silent parallel agent execution, the
+template's missing monorepo guidance, and `/impl-verify`'s missing
+capability-specific DoD check. Getting one planned means getting it **observed**
+first — a scoped review, or a row in the next audit's findings table.
 
 ### Closed work — kept for the lessons, not the cases
 
@@ -273,7 +267,7 @@ The pipeline review's 22 cases are `verified_resolved` on the graph and are not 
 - **The snapshot deliberately does not read `.gitignore`, so a gitignored cache still moves the code head.** `lineage/snapshot.py`'s own docstring says so, and installing the quality gate made it bite: `.coverage`, `.ruff_cache/` and `.mypy_cache/` are generated inside the audited tree, are ignored by git, and would enter the ref set — making the recorded head depend on when someone last ran the linter. Delete them before any `snapshot`. The durable fix is *not* to add them to `DEFAULT_EXCLUSIONS`: that constant is an input to every ref set already on the ledger, so changing it makes historical refs unreproducible
 - **Line-number citations are already ~75% stale before anyone moves code.** Splitting `model.py` required updating 16 `model.py:NNN` / `cli.py:NNN` citations, and **12 were wrong at the base commit** — `model.py:509`, described as "inside `_apply_artifact`", was a dataclass comment; `:2514` pointed at `directory.mkdir`. Two arguments recorded in this very file rested on them. Cite the **symbol**, not the line; a symbol reference cannot drift on a move. Grep both `(model|cli)\.py:[0-9]+` **and** bare `` `:NNN` `` continuations — the second form sits on a different line from its anchor and survived the first sweep
 
-Seven more — a pinned sentence colliding with changed behaviour, why an inlined reference drifts while an extracted one does not, the byte-cap fix, the `fs.readFileSync` `length` trap, and three install/settings facts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
+Nine more — the byte-identical CLI diff proving a refactor pure, directing tool caches outside the audited tree instead of deleting them after, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the `fs.readFileSync` `length` trap, and three install/settings facts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
 
 ### Things That Look Wrong But Aren't
 - **Skills are globally installed** (`~/.claude/skills/` and `~/.codex/skills/`): available in every project, not per-repo — intentional

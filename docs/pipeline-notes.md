@@ -13,7 +13,8 @@ Operational knowledge for this toolkit's own pipeline — overflow from `CLAUDE.
 - [Quality, versioning and context flow](#quality-versioning-and-context-flow) — 5 entries. The tiered quality loop, the versioning policy's reach, review agentization, and who writes CLAUDE.md.
 - [Release history](#release-history) — 2 entries. Why the pipeline skills and the admission window have their present shape.
 - [Lessons from closed work](#lessons-from-closed-work) — what the 22-case pipeline round proved about mutation-probing, validated mechanisms, and deviating from a card.
-- [Gotchas — full list](#gotchas--full-list) — 7 entries that overflowed CLAUDE.md's five.
+- [Unobserved debt — not graph cases](#unobserved-debt--not-graph-cases) — 7 entries no review has recorded, so `/impl-guide` cannot plan them.
+- [Gotchas — full list](#gotchas--full-list) — 9 entries that overflowed CLAUDE.md's five.
 
 ## Lineage graph operation
 
@@ -122,14 +123,33 @@ IMPL-6's guide-published digest formula double-encoded; IMPL-11 inherited a
 deadline from the source review that `allowed_transitions["implemented"]`
 contradicts. When a card and the code disagree, write the test that decides it.
 
+## Unobserved debt — not graph cases
+
+Real problems that no review has written into a findings table. They therefore
+have **no case**, and `/impl-guide` cannot plan them — a card built on one of
+these would be a plan serving as its own evidence. To act on any of them, get it
+observed first: a scoped review, or a row in the next audit's findings table.
+Listed here rather than in `CLAUDE.md` because they are looked up when someone
+decides what to review next, not needed in every session.
+
+- **Crash-resilient commits and single-commit cherry-pick recovery are in tension, and nothing reconciles them.** Agents are told to commit when done; an agent lost to an API stall had committed nothing. Instructing per-card commits then collides with `git cherry-pick impl-save/{letter}`, which takes exactly one commit and would silently take only the last. Pick one — recover with a range (`{base}..impl-save/X`), or mandate squash-before-tag. An agent guessing differently from the orchestrator loses work either way — medium
+- **Nothing records which exclusion set produced a given ref.** The manifest holds the exclusions; the ref set does not. This project's convention (defaults ∪ `docs/audits` ∪ `docs/impl-guides`) lives in no event, so telling "the code moved" from "I snapshotted differently" depends on a human knowing it — and getting it wrong appends a permanent identity movement to an append-only ledger. Fix: carry the exclusion set or its digest in the ref set or the registering event — medium
+- **Every review skill invalidates the snapshot it just admitted.** The mandated POST-REPORT step writes CLAUDE.md *after* ingest, and `CLAUDE.md` is inside the audited tree while only `docs/audits` / `docs/impl-guides` are excluded — so `verify-snapshot` returns `SNAPSHOT_CHANGED:CLAUDE.md` immediately afterwards. **Demonstrated four times.** For `/start-impl` the fix is ordering, and IMPL-12 now mandates it. **`/impl-verify` has no such escape:** its `verified_ref_set` must equal the head the *graph already holds*, not one it is about to create, so it cannot pull its documentation write ahead of the ref it verifies without verifying a tree that is not on disk. Verify at the recorded head, record, then write — and expect the next graph-touching skill to need a movement record. That is correct behaviour, not a bug to route around — medium
+- **`legal-review` and `vault-review` are review skills that are not graph nodes.** They emit no ingress, so their findings cannot become cases or be planned by `/impl-guide`. Deliberate today, recorded so it is a decision rather than an oversight — medium
+- **No progress feedback during parallel agent execution** in `extended-code-review` and `start-impl` — the user waits in silence — medium
+- **The CLAUDE.md template has no monorepo / multi-service guidance** — medium
+- **`/impl-verify` has no capability-specific DoD check.** The graph now enforces the vocabulary (1.21.0) — a capability closes as `verified_delivered` and its attempt names `approach_digest` — but the skill still verifies a proposal case the same way it verifies a defect. What it should check is the stated outcome, not the disappearance of a fault. Nothing is wrong today; the guidance is prose the skill does not yet operationalize — low
+
 ## Gotchas — full list
 
-The five most damaging gotchas stay in `CLAUDE.md`. These seven are the overflow.
+The five most damaging gotchas stay in `CLAUDE.md`. These eight are the overflow.
 
+- **The cheapest proof that a refactor is pure is a byte-identical CLI diff against the base tree, and it is stronger than the suite.** IMPL-11 moved 20 projection handlers out of `model.py` and split `cli.main` into 21 handlers. `git archive {base} lineage references | tar -x -C {tmpdir}`, copy `.review-lineage/` in, then run `lint`, `project-cases` and `resolve` on both trees and diff: identical, including a 110,983-byte `project-cases` dump. The 354-test suite passing proves less, because it was written before the split and cannot see an output shape it never asserted. Do this whenever a card says "pure refactor, no behaviour changes"
 - **A pinned sentence and a changed behaviour will collide, and the code wins.** `test_lineage_v4_routing_contract.py` pins the movement procedure's step-3 sentence verbatim; the same round's writer change rewrote that step to use `record-integration`. The test failed, correctly. The resolution is always to update the assertion to the new true sentence — never to keep prose that describes a command the code refuses. Parallel workstreams make this routine: one agent pins a statement while another invalidates it
 - **A line-based size cap does not bind a file written in paragraphs — fixed 2026-07-27.** `references/claude-md-template.md` capped CLAUDE.md at 500 lines; this file passed that cap at 314 lines while carrying 62,972 bytes — 200 bytes per line, and the largest per-session context cost in the repository. The cap is now stated in bytes and checked with `wc -c CLAUDE.md`. Any budget meant to control context cost has to be stated in bytes or tokens, because a line is not a unit of cost — and the same trap applies to every "max N lines" rule the toolkit ships
 - **An extracted shared reference stays identical; an inlined one drifts.** Measured at the v4 audit: `post-report-apply.md`, cited by 8 skills, has one version. The version-display paragraph, copied into all 17 SKILL.md files instead of extracted, has **five** distinct variants by content hash. The `references/` mechanism works — every duplication finding is somewhere it was not used
 - **`fs.readFileSync` accepts no `length` option.** `design-prototype/tools/generate-fig.js:56` passes one; Node silently ignores it and reads the whole file (verified on v25.8.2: 4096 of 4096 bytes). An option name that reads like a bound but is not is worse than no bound at all
+- **Direct quality-gate caches outside the audited tree rather than deleting them afterwards.** `snapshot.py` deliberately does not read `.gitignore`, so `.coverage`, `.ruff_cache/` and `.mypy_cache/` enter a ref set even though git ignores them. Deleting them post-hoc works only if nothing snapshots in between; `--cache-dir <scratch>` on `ruff`/`mypy` and `COVERAGE_FILE=<scratch>` on `coverage` make the problem structurally impossible, which is what the v5 audit did to run all four gates against a snapshot it then ingested unchanged
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
 - **install.sh is idempotent**: safe to run multiple times. uninstall.sh only removes symlinks pointing into this repo
 - **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Baseline allowlist (`references/baseline-allowlist.md`) + session-wrap-up Phase 4 ensure `.claude/settings.json` stays populated. Step 7 also promotes useful project-specific commands back to the shared baseline after user confirmation — the baseline grows organically from real usage

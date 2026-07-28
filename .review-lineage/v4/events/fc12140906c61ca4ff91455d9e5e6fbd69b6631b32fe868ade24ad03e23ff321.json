@@ -1,0 +1,44 @@
+{
+  "event_digest": "sha256:fc12140906c61ca4ff91455d9e5e6fbd69b6631b32fe868ade24ad03e23ff321",
+  "event_id": "evt_v4_verify_artifact",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_v4_verify_run"
+  ],
+  "parents": [
+    "evt_v4_verify_run"
+  ],
+  "payload": {
+    "artifact_id": "artifact_v4_verify_report_20260728",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "artifact_v4_plan_20260727_r2",
+      "artifact_v4_impl_report_20260728",
+      "art_code_review_v4_20260727"
+    ],
+    "content_digest": "sha256:648628082a8e30015f6b74e320416a7707ffb11971cf54cf00b230cc377db472",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-verify-artifact_v4_verify_report_20260728.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+      }
+    ],
+    "run_id": "run_v4_verify_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T09:00:12Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
