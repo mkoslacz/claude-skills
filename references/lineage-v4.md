@@ -357,23 +357,27 @@ costs one read per artifact — measured at 2.2 ms over 62 artifacts, 0.1% of a
 lint — and has no opt-out.
 
 `project-cases` is the graph's only read path for per-case history. It returns,
-per case, the current `outcome`, `attempt_count` and the `attempts` list with
-each attempt's `hypothesis_id`, `hypothesis_digest`, `root_cause_digest` and
-`evidence_state`; `earliest_observation` (artifact, run and ref set of the
-review that first recorded the case); and `last_ingress_match`, the most recent
-ingress verdict. It appends nothing and takes no writer lock, so it is safe
-against a live ledger. Restrict it with `--case-id` (repeatable); an unknown ID
-answers `unavailable` rather than being silently absent from a longer list.
-Like `lint`, a divergent frontier answers `ambiguous` and returns no case rows —
-after a split the materialized state belongs to one branch only.
+per case, the case `title`, the current `outcome`, `attempt_count` and the
+`attempts` list with each attempt's `hypothesis_id`, `hypothesis_digest`,
+`root_cause_digest` and `evidence_state`; `earliest_observation` (artifact, run
+and ref set of the review that first recorded the case); and
+`last_ingress_match`, the most recent ingress verdict. It appends nothing and
+takes no writer lock, so it is safe against a live ledger. Restrict it with
+`--case-id` (repeatable); an unknown ID answers `unavailable` rather than being
+silently absent from a longer list. Like `lint`, a divergent frontier answers
+`ambiguous` and returns no case rows — after a split the materialized state
+belongs to one branch only. Asking the reverse question — does a case already
+exist for this described subject — is `#### Matching a described subject to a
+case` below.
 
 Absence is stated, never omitted: a case with no attempts reports
 `attempt_count: 0` with an empty list, and `absent` carries
 `NO_ATTEMPT_RECORDED`, `NO_OBSERVATION_RECORDED` or `NO_INGRESS_MATCH_RECORDED`
-for each value the graph does not hold. A consumer prints an empty cell with
-that reason. Because a review ingest is atomic, a non-`complete` ingress
-appended nothing, so a missing verdict is never `new`. Filling any of these
-three values from a previous report instead is the banned carry-forward.
+for each value the graph does not hold, and `TITLE_TRUNCATED` where it holds
+only the head of one. A consumer prints an empty cell with that reason. Because
+a review ingest is atomic, a non-`complete` ingress appended nothing, so a
+missing verdict is never `new`. Filling any of these values from a previous
+report instead is the banned carry-forward.
 
 The graph's identity is portable:
 
@@ -394,6 +398,40 @@ The Obsidian vault receives only a brain-memory session-contract V3
 receipt/pointer after durable work. It never gets an event mirror, mutable
 registry, or copied report body. This contract does not change MCP corpora,
 `extraPaths`, SSH, or permissions.
+
+#### Matching a described subject to a case
+
+Every `project-cases` consumer named above arrives holding a case ID and asks
+what happened to it. One arrives from the other end — a subject described in
+prose, no ID, asking whether the graph already has a case for it. That is the
+check behind the *Not graph cases* list, whose whole claim is that no case
+matches, and it is answered against `title`.
+
+`title` is the only subject text the graph stores. No event type carries a
+`problem` or a `location` field, so an observation records where it was made —
+artifact, run, ref set — and never what it was about. Nothing else can be
+compared, so the check is stated against `title` or it cannot be run at all.
+
+**The comparison is of wording, and the answer is reported as such.** A
+fingerprint would settle it exactly, but a fingerprint is a digest of a finding
+row, and a subject filed as unobserved has no finding row anywhere — that
+absence is what makes it unobserved. Exactness is unavailable at this end of the
+question, and claiming it would be false precision.
+
+So the honest form of the check is: run the full-graph `project-cases --root .`,
+read every `title`, and for each subject report **matched** with the case ID, or
+**no title describes this subject** with the number of titles compared. The
+count is what makes the negative checkable — a re-derivation naming no
+denominator is indistinguishable from one that skipped.
+
+A title an ingesting skill cut short reports `TITLE_TRUNCATED` in that case's
+`absent` list. Such a case is **inconclusive, never a miss**: the wording that
+would have matched may be in the part that was dropped. Report it by ID
+alongside the answer, and settle it by opening that case's
+`earliest_observation` artifact. Concluding "no case exists" over an unread
+`TITLE_TRUNCATED` case is the false negative this marker exists to prevent, and
+it fails in the one direction that costs — planning work the graph already
+tracks.
 
 ## Routing preflight
 
