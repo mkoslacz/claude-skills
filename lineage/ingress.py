@@ -303,6 +303,115 @@ def root_review_preflight(
     }
 
 
+def _admit_findings_ingress(
+    root: Path | str,
+    *,
+    project_id: str,
+    project_key: str,
+    artifact_id: str,
+    artifact_digest: str,
+    findings: Iterable[dict[str, Any]],
+    expected_graph_heads: Iterable[str] | str | None,
+) -> dict[str, Any]:
+    """Normalize the request and settle the admission, or explain the refusal.
+
+    This is the preflight/validation half of :func:`ingest_findings`, split at
+    the seam :func:`_admit_review_ingress` already uses for
+    :func:`ingest_review`: a refusal comes back in the preflight's own
+    ``status``/``reasons``/``warnings`` shape so the caller re-emits it
+    unchanged, and ``complete`` carries the material the receipt is built from.
+
+    Nothing here writes.  The append stays in :func:`ingest_findings` so the
+    ingress remains one transaction — this helper may only read and refuse.
+
+    The graph it loaded is handed back rather than left for the caller to read
+    again, so one projection stands behind both these checks and the case
+    operations prepared from them.  That is economy, not the safety property:
+    what makes the write safe is the CAS against the frontier the caller
+    asserted, which is checked by the writer either way.  ``project`` travels
+    out separately because it is validated here and the receipt needs it after
+    the narrowing this function did.
+    """
+
+    try:
+        normalized_heads = list(normalize_heads(expected_graph_heads))
+        normalized_findings = list(findings)
+    except (TypeError, GraphError) as exc:
+        return {
+            "status": "invalid",
+            "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"],
+            "warnings": [],
+        }
+    if not normalized_heads:
+        return {"status": "unavailable", "reasons": ["MISSING_REF:expected_graph_heads"], "warnings": []}
+    if normalized_heads == [GENESIS]:
+        # A finding needs an artifact to belong to, and an empty graph has none.
+        # The route in that state is the partial-bootstrap ingest, which creates
+        # the artifact and its cases together.
+        return {"status": "invalid", "reasons": ["FINDINGS_INGRESS_REQUIRES_EXISTING_ARTIFACT"], "warnings": []}
+    try:
+        graph = load_graph(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    # The caller states the identity it believes it is writing under; the graph
+    # owns the envelope, which may carry an initiative the caller never saw.
+    # Checking the stated fields and then emitting the recorded envelope keeps a
+    # wrong caller out without letting this ingress reinvent project identity.
+    if not graph.project:
+        return {"status": "unavailable", "reasons": ["MISSING_REF:project"], "warnings": []}
+    if graph.project.get("project_id") != project_id or graph.project.get("project_key") != project_key:
+        return {"status": "invalid", "reasons": ["PROJECT_IDENTITY_MISMATCH"], "warnings": []}
+    artifact = graph.artifacts.get(artifact_id)
+    if artifact is None:
+        return {"status": "unavailable", "reasons": [f"MISSING_REF:artifact:{artifact_id}"], "warnings": []}
+    if artifact["content_digest"] != artifact_digest:
+        return {"status": "stale", "reasons": ["FINDINGS_OBSERVED_ARTIFACT_DIGEST_MISMATCH"], "warnings": []}
+    ref_set = artifact["ref_set"]
+    if not ref_set_is_current_or_carried_forward(ref_set, graph.current_refs, graph.head_moves):
+        return {"status": "stale", "reasons": ["STALE_CODE_HEAD:artifact.ref_set"], "warnings": []}
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "graph": graph,
+        "project": dict(graph.project),
+        "ref_set": ref_set,
+        "artifact_type": artifact["artifact_type"],
+        "findings": normalized_findings,
+        "admission_heads": normalized_heads,
+    }
+
+
+def _findings_observed_event(
+    *,
+    project: dict[str, str],
+    artifact_id: str,
+    artifact_digest: str,
+    run_id: str,
+    ref_set: list[dict[str, Any]],
+    operations: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the one ``findings_observed`` receipt, every retained case together."""
+
+    return {
+        "event_id": _stable_id(
+            "evt_",
+            run_id + "\x00" + artifact_id + "\x00findings\x00"
+            + "\x00".join(operation["producer_key"] for operation in operations),
+        ),
+        "event_type": "findings_observed",
+        "project": project,
+        "scope": _scope(ref_set),
+        "payload": {
+            "artifact_id": artifact_id,
+            "artifact_digest": artifact_digest,
+            "run_id": run_id,
+            "ref_set": ref_set,
+            "case_operations": operations,
+        },
+    }
+
+
 def ingest_findings(
     root: Path | str,
     *,
@@ -352,53 +461,34 @@ def ingest_findings(
     Atomic for the same reason `ingest-review` is: a crash halfway through
     would leave some findings with cases and the rest without, and nothing
     afterwards could tell that apart from a report that only had three.
+
+    The admission and the receipt are each built by a helper above; what stays
+    here is the single atomic write and the mapping from a failed write back to
+    a status.
     """
 
-    try:
-        normalized_heads = list(normalize_heads(expected_graph_heads))
-        normalized_findings = list(findings)
-    except (TypeError, GraphError) as exc:
-        return {
-            "status": "invalid",
-            "reasons": [str(exc) if isinstance(exc, GraphError) else "INVALID_REVIEW_FINDINGS"],
-            "warnings": [],
-            "appended": False,
-        }
-    if not normalized_heads:
-        return {"status": "unavailable", "reasons": ["MISSING_REF:expected_graph_heads"], "warnings": [], "appended": False}
-    if normalized_heads == [GENESIS]:
-        # A finding needs an artifact to belong to, and an empty graph has none.
-        # The route in that state is the partial-bootstrap ingest, which creates
-        # the artifact and its cases together.
-        return {"status": "invalid", "reasons": ["FINDINGS_INGRESS_REQUIRES_EXISTING_ARTIFACT"], "warnings": [], "appended": False}
-    try:
-        graph = load_graph(root)
-    except LedgerError as exc:
-        return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
-    # The caller states the identity it believes it is writing under; the graph
-    # owns the envelope, which may carry an initiative the caller never saw.
-    # Checking the stated fields and then emitting the recorded envelope keeps a
-    # wrong caller out without letting this ingress reinvent project identity.
-    if not graph.project:
-        return {"status": "unavailable", "reasons": ["MISSING_REF:project"], "warnings": [], "appended": False}
-    if graph.project.get("project_id") != project_id or graph.project.get("project_key") != project_key:
-        return {"status": "invalid", "reasons": ["PROJECT_IDENTITY_MISMATCH"], "warnings": [], "appended": False}
-    artifact = graph.artifacts.get(artifact_id)
-    if artifact is None:
-        return {"status": "unavailable", "reasons": [f"MISSING_REF:artifact:{artifact_id}"], "warnings": [], "appended": False}
-    if artifact["content_digest"] != artifact_digest:
-        return {"status": "stale", "reasons": ["FINDINGS_OBSERVED_ARTIFACT_DIGEST_MISMATCH"], "warnings": [], "appended": False}
-    ref_set = artifact["ref_set"]
-    if not ref_set_is_current_or_carried_forward(ref_set, graph.current_refs, graph.head_moves):
-        return {"status": "stale", "reasons": ["STALE_CODE_HEAD:artifact.ref_set"], "warnings": [], "appended": False}
+    admission = _admit_findings_ingress(
+        root,
+        project_id=project_id,
+        project_key=project_key,
+        artifact_id=artifact_id,
+        artifact_digest=artifact_digest,
+        findings=findings,
+        expected_graph_heads=expected_graph_heads,
+    )
+    if admission["status"] != "complete":
+        return {**admission, "appended": False}
+    graph = admission["graph"]
+    ref_set = admission["ref_set"]
+    normalized_heads = admission["admission_heads"]
     try:
         operations, mapping = _prepare_case_operations(
             graph,
             artifact_id=artifact_id,
             run_id=run_id,
             ref_set=ref_set,
-            findings=normalized_findings,
-            artifact_type=artifact["artifact_type"],
+            findings=admission["findings"],
+            artifact_type=admission["artifact_type"],
         )
         # An observation is identified by (artifact, producer_key), so a finding
         # already admitted from this artifact cannot be admitted again. Dropping
@@ -420,23 +510,14 @@ def ingest_findings(
                 "graph_heads": list(normalized_heads),
             }
         operations = retained
-        event = {
-            "event_id": _stable_id(
-                "evt_",
-                run_id + "\x00" + artifact_id + "\x00findings\x00"
-                + "\x00".join(operation["producer_key"] for operation in operations),
-            ),
-            "event_type": "findings_observed",
-            "project": dict(graph.project),
-            "scope": _scope(ref_set),
-            "payload": {
-                "artifact_id": artifact_id,
-                "artifact_digest": artifact_digest,
-                "run_id": run_id,
-                "ref_set": ref_set,
-                "case_operations": operations,
-            },
-        }
+        event = _findings_observed_event(
+            project=admission["project"],
+            artifact_id=artifact_id,
+            artifact_digest=artifact_digest,
+            run_id=run_id,
+            ref_set=ref_set,
+            operations=operations,
+        )
         if recorded_at is not None:
             event["recorded_at"] = recorded_at
         appended = append_event(root, event, tuple(normalized_heads))
