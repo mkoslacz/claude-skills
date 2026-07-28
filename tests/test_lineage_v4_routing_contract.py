@@ -268,6 +268,21 @@ def start_impl_lineage_block(raw: str) -> str:
     return raw[start:end]
 
 
+def frontmatter_description(raw: str) -> str:
+    """The normalized YAML frontmatter `description` field, closing fence excluded.
+
+    Several of these skills reuse a phrase from their own frontmatter inside
+    the body prose on its own account — impl-verify's body already says
+    "detached legacy assessment" describing its own mechanics, on no account
+    tied to the frontmatter — so an unscoped `in` check against the whole
+    file would pass even if the frontmatter itself never named the capability.
+    Scoping to this slice is what makes a pin against it load-bearing rather
+    than decorative, the same reasoning :func:`section` documents for headings.
+    """
+
+    return section(raw, "description: >", "\n---\n")
+
+
 class ContractTextAssertions(unittest.TestCase):
     """`assertIn` against a whole SKILL.md dumps the file into the failure.
 
@@ -566,6 +581,148 @@ class SkillInvocationContractTests(ContractTextAssertions):
                         sentence,
                         "restates the routing procedure instead of pointing at it",
                     )
+
+
+class SkillDescriptionCapabilityContractTests(ContractTextAssertions):
+    """IMPL-4, pipeline-contract process round (`case_f1ef2bc72386ee83175e9953`).
+
+    Two skills' bodies documented a capability their frontmatter `description`
+    never named for the router or the operator to read. `impl-verify` never
+    mentioned its detached legacy assessment mode — fixed here. The source
+    report also claimed `legal-review` never mentioned the self-delta re-run
+    its two parallel siblings, `ux-review` and `conversion-review`, state
+    verbatim in their own descriptions — that claim does not hold at this
+    base: the sentence has been in `legal-review/SKILL.md` since the skill's
+    own creation, so this suite pins it as a regression guard rather than as
+    evidence of a fix, the same "carry, don't repair" shape `CLAUDE.md`
+    documents for the triage that planned this card.
+    """
+
+    SELF_DELTA_SENTENCE = "Re-running when a previous report exists produces a delta report."
+
+    def setUp(self) -> None:
+        self.impl_verify_raw = read_repository_file(skill_path("impl-verify"))
+        self.legal_review_raw = read_repository_file(skill_path("legal-review"))
+        self.ux_review_raw = read_repository_file(skill_path("ux-review"))
+        self.conversion_review_raw = read_repository_file(skill_path("conversion-review"))
+
+    # -- impl-verify: detached legacy assessment -----------------------------
+
+    def test_impl_verify_description_names_the_detached_legacy_assessment(self) -> None:
+        self.assert_states(
+            skill_path("impl-verify"),
+            frontmatter_description(self.impl_verify_raw),
+            "detached legacy assessment",
+            "frontmatter description no longer names the detached legacy assessment mode",
+        )
+
+    def test_impl_verify_description_denies_graph_closure_for_the_detached_mode(self) -> None:
+        self.assert_states(
+            skill_path("impl-verify"),
+            frontmatter_description(self.impl_verify_raw),
+            "never lineage-graph closure",
+            "frontmatter description no longer denies that the detached mode produces closure",
+        )
+
+    def test_impl_verify_frontmatter_scope_excludes_the_body(self) -> None:
+        # Proves the scope above is load-bearing: "Detached legacy fallback" is
+        # a body-only heading, so if `frontmatter_description` ever leaked past
+        # the closing fence, the two pins above would keep passing without the
+        # frontmatter naming anything — the vacuous-pin failure mode this
+        # module's own docstring and `references/lineage-v4.md` both warn about.
+        body_only_heading = "Detached legacy fallback — explicit historical assessment only"
+        self.assert_silent_on(
+            skill_path("impl-verify"),
+            frontmatter_description(self.impl_verify_raw),
+            body_only_heading,
+            "frontmatter scope leaked past the closing fence into the body",
+        )
+        self.assert_states(
+            skill_path("impl-verify"),
+            self.impl_verify_raw,
+            body_only_heading,
+            "the body no longer carries the section this scope test assumes",
+        )
+
+    def test_impl_verify_pre_existing_triggers_all_survive(self) -> None:
+        for trigger in (
+            '"impl verify"',
+            '"check implementation"',
+            '"verify"',
+            '"is everything implemented"',
+            '"verify the plan"',
+            '"is the plan done"',
+            '"implementation audit"',
+            '"implementation check"',
+        ):
+            with self.subTest(trigger=trigger):
+                self.assert_states(
+                    skill_path("impl-verify"),
+                    frontmatter_description(self.impl_verify_raw),
+                    trigger,
+                    "dropped a pre-existing trigger while adding the detached-legacy sentence",
+                )
+        self.assert_states(
+            skill_path("impl-verify"),
+            frontmatter_description(self.impl_verify_raw),
+            "a continued flow on the lineage graph never auto-detects `latest`",
+            "dropped the pre-existing Argument sentence while adding the detached-legacy sentence",
+        )
+
+    # -- legal-review: self-delta re-run (carry-and-guard, not a repair) ----
+
+    def test_legal_review_description_names_the_self_delta_rerun(self) -> None:
+        self.assert_states(
+            skill_path("legal-review"),
+            frontmatter_description(self.legal_review_raw),
+            self.SELF_DELTA_SENTENCE,
+            "frontmatter description no longer names the self-delta re-run",
+        )
+
+    def test_legal_review_wording_matches_its_parallel_siblings_verbatim(self) -> None:
+        for skill, raw in (
+            ("ux-review", self.ux_review_raw),
+            ("conversion-review", self.conversion_review_raw),
+        ):
+            with self.subTest(sibling=skill):
+                self.assert_states(
+                    skill_path(skill),
+                    frontmatter_description(raw),
+                    self.SELF_DELTA_SENTENCE,
+                    "sibling no longer states the sentence this pin assumes as the shared wording",
+                )
+
+    def test_legal_review_pre_existing_triggers_all_survive(self) -> None:
+        for trigger in (
+            '"legal review"',
+            '"compliance review"',
+            '"compliance audit"',
+            '"legal audit"',
+            '"consumer law review"',
+            '"regulatory review"',
+            '"dark patterns audit"',
+            '"gdpr audit"',
+            '"cookie audit"',
+            '"consent audit"',
+            '"is this legal"',
+            '"are we compliant"',
+            '"przegląd prawny"',
+            '"audyt prawny"',
+            '"audyt zgodności"',
+            '"przegląd compliance"',
+            '"audyt RODO"',
+            '"audyt cookies"',
+            '"czy to jest legalne"',
+            '"czy to jest zgodne z prawem"',
+            '"ciemne wzorce"',
+        ):
+            with self.subTest(trigger=trigger):
+                self.assert_states(
+                    skill_path("legal-review"),
+                    frontmatter_description(self.legal_review_raw),
+                    trigger,
+                    "dropped a pre-existing trigger",
+                )
 
 
 class AttemptlessMovementRouteTests(unittest.TestCase):
