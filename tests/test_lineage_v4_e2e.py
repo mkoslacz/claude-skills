@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from lineage import (
-    append_event,
     append_verification_event,
     create_snapshot,
     ingest_merged_review,
@@ -28,7 +27,11 @@ from lineage import (
     verify_finalized_artifact,
 )
 from lineage.linter import lint
-from lineage.model import graph_heads
+# `append_event` is package-internal: it refuses only the verification closure,
+# so it is reached through `lineage.model` rather than the package surface. This
+# harness needs that layer deliberately — it appends `integration_recorded`
+# without the receipt-bytes proof, to build states the public writers refuse.
+from lineage.model import append_event, graph_heads
 from lineage.snapshot import file_digest
 
 

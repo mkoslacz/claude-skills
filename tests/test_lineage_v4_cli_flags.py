@@ -25,7 +25,7 @@ from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.snapshot import file_digest
 
-from tests.lineage_test_support import LedgerHarness, git_ref, ref_set
+from tests.lineage_test_support import LedgerHarness, ref_set
 
 
 def run_cli(*argv: str) -> tuple[int, str]:
@@ -151,7 +151,13 @@ class LineageV4CliFlagsTests(unittest.TestCase):
                 {
                     "artifact_id": "artifact-cli-flags",
                     "artifact_type": "integration_receipt",
-                    "document_ref": f"repo:acme/review-lineage@{git_ref('cli-flags')}:docs/cli-flags.md",
+                    # `register_finalized_artifact` binds the locator: its
+                    # repository key must be a registered `repo_key` and its
+                    # revision the `head` of one admitted ref.
+                    "document_ref": (
+                        f"repo:{h.graph.repositories[h.primary_repo_id]['repo_key']}"
+                        f"@{moved[0]['head']}:docs/cli-flags.md"
+                    ),
                     "content_digest": content_digest,
                     "ref_set": moved,
                     "run_id": "run-cli-flags",
