@@ -9,7 +9,7 @@
 
 ## Why this review exists
 
-Seven of the eight rows below were **observed by executing the toolkit**, not by reading it.
+Seven of the nine rows below were **observed by executing the toolkit**, not by reading it.
 Rows 1–7 were collected in `docs/audits/pipeline-defects-20260728.md`: rows 1–4 from a
 `/start-impl` session in `github.com/mkoslacz/discinventoryz` (guide `guide-v4-04`, three
 attempts, two rounds, two integrations), rows 5–7 from `ingest-proposal` runs on a clean test
@@ -23,8 +23,16 @@ re-verified here** before being carried, by the command or the read recorded in
 `## Verification` below — the contract's own mechanism, since "carrying a finding forward means
 writing it as a row in the receiving artifact's own findings table".
 
-Row 8 is new and was observed by this toolkit's own `/start-impl` run of the v5 remediation
-guide earlier today.
+Rows 8 and 9 are new and were observed by this toolkit's own `/start-impl` run of the v5
+remediation guide earlier today.
+
+**Row 9 was observed by this review being blocked from existing.** Admission was refused with
+`RECORDED_AT_PRECEDES_PARENT`, and unblocking it required a code change that could not go
+through the pipeline, because the pipeline could open no case for it. That change is recorded as
+out-of-pipeline movement (`artifact_ingress_clock_move_20260728`); the contract says a movement
+never stands in for work, so row 9 exists precisely so a real attempt can carry it afterwards.
+This review is therefore registered at a ref that already contains the repair — and row 7 was
+**re-reproduced after it** to confirm the repair did not touch the defect beside it.
 
 ## Carrying rule applied
 
@@ -57,6 +65,7 @@ the cell would change the fingerprint and open a different case.
 | 6 | Contract defect | low | `lineage/schema.py`, `ROOT_BOOTSTRAP_SOURCE_KINDS` wobec `references/lineage-v4.md`, `### Partial-bootstrap ingress` | Graf zrootowany wyłącznie na `proposal` — czyli na dokumencie, który **nie zaobserwował ani jednej linii kodu** — nie dostaje markera ani ostrzeżenia; `proposal` nie należy do `ROOT_BOOTSTRAP_SOURCE_KINDS` (`{verification_report, implementation_report, delta_review, session_note}`), więc nie może zadeklarować `bootstrap`. Odtworzone: ingest na `GENESIS` → `complete`, `lint` → `complete`, `warnings: []`. Relacja jest przez to odwrócona: graf zrootowany na raporcie weryfikacyjnym, który kod **widział**, niesie `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE` na zawsze, a graf zrootowany na czystej intencji operatora milczy. Ostrzeżenie ma mówić „ten graf widzi mniej, niż myślisz" — a nie widzi go dokładnie ten root, który widzi najmniej | Dopuścić `proposal` jako źródło bootstrapu z własnym `source_kind`, tak żeby graf zrootowany na intencji niósł ostrzeżenie **mocniejsze** niż partial: nie „widzi tylko jedną tabelę znalezisk", lecz „nie ma w nim żadnej obserwacji kodu". Nie mieszać tego z sytuacją, w której proposal dochodzi do istniejącego grafu — tam żaden marker nie jest potrzebny |
 | 7 | Contract defect | medium | `lineage/cli.py`, `run_ingest_proposal` (`items=request.get("items", [])`) wobec `lineage/ingress.py`, `ingest_proposal` | Żądanie `ingest-proposal` niosące klucz **`findings`** zamiast **`items`** kończy się `status: complete`, `appended: true`, zarejestrowanym artefaktem, zarejestrowanym runem, zainicjalizowanym grafem — i **zerem case'ów**, bez ostrzeżenia i bez błędu. Odtworzone na czystym repozytorium: `cases: 0`, `observations: 0`, `lint` → `complete`, `warnings: []`. `findings` jest kluczem, którego używa **każdy inny ingress** tego toolkitu i którym posługuje się sekcja `### Partial-bootstrap ingress` kontraktu, więc pomyłka jest domyślna, a nie egzotyczna. Skutek: feature request operatora znika bez śladu, a graf wygląda na zdrowo zrootowany. Dla proposala pusta lista pozycji **nigdy** nie jest sensowna — w odróżnieniu od review bez tabeli znalezisk, które kontrakt świadomie dopuszcza | Odrzucić pustą listę pozycji dla `ingest-proposal` osobnym powodem (np. `PROPOSAL_HAS_NO_ITEMS`) zamiast domyślnego `[]`, i odrzucić żądanie niosące nierozpoznany klucz `findings` z podpowiedzią zamiast po cichu go ignorować. Alternatywnie ujednolicić nazwę klucza z resztą ingressów |
 | 8 | Contract defect | medium | `references/lineage-v4.md`, `### Artifact finalization order` wobec `start-impl/SKILL.md`, `### Collect the process findings before you finalize` | The finalization order ends `… → register those exact bytes → append the events that resolve the artifact → lint → postflight resolve`, so **two mandatory steps run after the artifact's bytes are digested**. Any defect those steps surface is structurally unrecordable in the artifact that surfaced it: `## Findings` is the only part `ingest-findings` reads, and the digest is already bound. `start-impl/SKILL.md` names the deadline ("do this while the report is still editable — which is before it exists") but does not reconcile it with the order it then mandates, so the instruction and the procedure contradict each other. Reproduced by this repository's own v5 remediation run: the postflight `resolve` returned `stale` in both directions, that observation could not enter the implementation report it belonged to, and reaching a case required this separate review | State in `### Artifact finalization order` that findings from `lint` and the postflight `resolve` belong to the **next** artifact, and name where they go — or move both steps before finalization for the flows that can (the postflight is read-only, so nothing prevents running it against the intended frontier before the bytes are written). Whichever is chosen, `start-impl`'s collection step must stop implying a deadline the order it mandates cannot honour |
+| 9 | Contract defect | medium | `lineage/ingress.py`, `ingest_review` / `ingest_proposal` / `ingest_findings` / `ingest_merged_review` wobec `lineage/model.py`, `_require_recorded_at_not_before_parents` | An ingress builds its whole event, so it supplied `utc_now()` and had no way to state `recorded_at`. Against a ledger head stamped ahead of true UTC — which this one was, by ~1h50m, because its events carry local wall-clock time labelled `Z` — every ingress is refused with `RECORDED_AT_PRECEDES_PARENT` and **no case can be opened on the graph at all** until the wall clock catches up. The three ingress commands are the only ones with no escape: `append`, `register-artifact` and `record-integration` take a whole event document and can restate the parent's instant, which equality accepts. Reproduced by this review's own admission being refused. The repair (an optional caller `recorded_at` on all four ingresses) had to be delivered as **out-of-pipeline movement**, because opening a case for it required the ingress it had disabled | The repair is in the tree at `artifact_ingress_clock_move_20260728` and this row exists so an attempt can carry it, not so it can be re-done — a movement record never stands in for work. The attempt should additionally decide the half the movement did not: whether the pipeline should keep writing local-time-as-`Z` at all, since that convention is what turned a correct write-time check into a two-hour outage. A skew this large is a data defect; the check merely surfaced it |
 
 ## Verification — how each row was re-confirmed in this repository
 
@@ -70,6 +79,7 @@ the cell would change the fingerprint and open a different case.
 | 6 | `ingest-proposal` on a clean throwaway repository, rooted on `GENESIS` | Confirmed. 1 case (`kind: capability`), 1 observation, `lint: complete`, `warnings: []`, and `Graph.root_bootstrap` is `None` — no marker on a graph that observed no code |
 | 7 | Same clean repository, request carrying `findings` instead of `items` | Confirmed exactly. `status: complete`, `appended: true`, `reasons: []`, `warnings: []`; graph holds **1 artifact, 1 run, 0 cases, 0 observations**, `lint: complete` |
 | 8 | This repository's v5 remediation run | Confirmed. The postflight `resolve` was the last step of the finalization order and its result could not reach `artifact_v5_impl_report_20260728`, whose bytes were already bound at `sha256:58f96c6e…` |
+| 9 | This review's own admission, against the live graph | Confirmed. `ingest-review` refused with `RECORDED_AT_PRECEDES_PARENT:2026-07-28T10:28:34Z:evt_v5_impl_report:2026-07-28T12:20:01Z`; `inspect.signature` showed none of the four ingresses took `recorded_at`, while `append`, `register-artifact` and `record-integration` all accept a whole event document. Block measured at 1h50m27s |
 
 ## What this review did not do
 
@@ -86,7 +96,7 @@ the cell would change the fingerprint and open a different case.
 None yet. Every row here is an observation; what belongs in `CLAUDE.md` is what an
 implementation round changes, and `/impl-verify` is the only gate that may record a case as
 resolved. The Known Issues section is re-derived from the graph by the step already written
-into its preamble, and these eight cases will appear there through that derivation.
+into its preamble, and these nine cases will appear there through that derivation.
 
 ## Follow-up
 

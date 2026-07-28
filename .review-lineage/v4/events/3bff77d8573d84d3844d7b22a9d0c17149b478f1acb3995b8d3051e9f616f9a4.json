@@ -1,0 +1,320 @@
+{
+  "event_digest": "sha256:3bff77d8573d84d3844d7b22a9d0c17149b478f1acb3995b8d3051e9f616f9a4",
+  "event_id": "evt_38cb2f2678667c697668348c",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_ingress_clock_movement"
+  ],
+  "parents": [
+    "evt_ingress_clock_movement"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:07511f77e7063aa3e82bfd5115932f53f88d1902b12ef729e5880695c0c06885",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+          "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+        }
+      ],
+      "run_id": "run_pipeline_contract_review_20260728"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_d98d7956c532dca83879cbeb",
+          "fingerprint": "sha256:37171de347639e21a4a3d15b32ff1de4ea366c23cb16fec1ca901a62cdd175f6",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Finalization order mandates two steps whose findings the artifact can no longer carry"
+        },
+        "case_id": "case_d98d7956c532dca83879cbeb",
+        "fingerprint": "sha256:37171de347639e21a4a3d15b32ff1de4ea366c23cb16fec1ca901a62cdd175f6",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_d98d7956c532dca83879cbeb",
+          "observation_id": "obs_896b18da025b3357acaa224f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A02-37171de34763"
+      },
+      {
+        "case": {
+          "case_id": "case_f8e9f3e75e592052cd528d63",
+          "fingerprint": "sha256:8692dde04c4084bc75df67843fa8f25f8dcd560ddc48e7bc7c6f0990dbb86242",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "start-impl's mandated postflight resolve cannot return complete after a round integrates"
+        },
+        "case_id": "case_f8e9f3e75e592052cd528d63",
+        "fingerprint": "sha256:8692dde04c4084bc75df67843fa8f25f8dcd560ddc48e7bc7c6f0990dbb86242",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_f8e9f3e75e592052cd528d63",
+          "observation_id": "obs_10fe75996723eb69f4d5f7c1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A02-8692dde04c40"
+      },
+      {
+        "case": {
+          "case_id": "case_a6b0bce734baae55e9159d6b",
+          "fingerprint": "sha256:cc7af17ea8bda42bd82aa2e0120f55eb64050f04ee4890464194c56b323cb578",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Every ingress freezes against a ledger head stamped ahead of true UTC"
+        },
+        "case_id": "case_a6b0bce734baae55e9159d6b",
+        "fingerprint": "sha256:cc7af17ea8bda42bd82aa2e0120f55eb64050f04ee4890464194c56b323cb578",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_a6b0bce734baae55e9159d6b",
+          "observation_id": "obs_2bc570c3954171481564193c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A02-cc7af17ea8bd"
+      },
+      {
+        "case": {
+          "case_id": "case_ccedc13f7ff8b2d1aff283e6",
+          "fingerprint": "sha256:da5b037368a7b831772835ae4c4c451e19ef0fdf35a032c3a9bb99d0043d55c0",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A proposal-rooted graph carries no partial-root marker at all"
+        },
+        "case_id": "case_ccedc13f7ff8b2d1aff283e6",
+        "fingerprint": "sha256:da5b037368a7b831772835ae4c4c451e19ef0fdf35a032c3a9bb99d0043d55c0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_ccedc13f7ff8b2d1aff283e6",
+          "observation_id": "obs_f89b0edab83591f6bced500f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A12-da5b037368a7"
+      },
+      {
+        "case": {
+          "case_id": "case_40a1ac6ae1dfc09d36735a9e",
+          "fingerprint": "sha256:c6e81f81d3cf15260d8fa79cf2152070c54d669af627013ab2ee9733bbbc07ee",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "ingest-proposal silently drops every item when the request uses the findings key"
+        },
+        "case_id": "case_40a1ac6ae1dfc09d36735a9e",
+        "fingerprint": "sha256:c6e81f81d3cf15260d8fa79cf2152070c54d669af627013ab2ee9733bbbc07ee",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_40a1ac6ae1dfc09d36735a9e",
+          "observation_id": "obs_3cb0bb3824372da896bab39c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A15-c6e81f81d3cf"
+      },
+      {
+        "case": {
+          "case_id": "case_fa4f0ab3619a5de7ab2df284",
+          "fingerprint": "sha256:d3e4e771776428e56d4676373e3fb3a5f89e2cc204b503bc66a9e5c8ef35c4d6",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "version-display.md resolves version.txt to a directory that does not hold it"
+        },
+        "case_id": "case_fa4f0ab3619a5de7ab2df284",
+        "fingerprint": "sha256:d3e4e771776428e56d4676373e3fb3a5f89e2cc204b503bc66a9e5c8ef35c4d6",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_fa4f0ab3619a5de7ab2df284",
+          "observation_id": "obs_2a08fda16b77c1f76e4709e2",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A18-d3e4e7717764"
+      },
+      {
+        "case": {
+          "case_id": "case_6ad6dcb032d8fef38b269043",
+          "fingerprint": "sha256:e3d043720ded3ca2986b4b789a59c6335b9b484acf3dfdaabfc185b9912b3129",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The last-snapshot section's example contradicts its own rule under default-only exclusions"
+        },
+        "case_id": "case_6ad6dcb032d8fef38b269043",
+        "fingerprint": "sha256:e3d043720ded3ca2986b4b789a59c6335b9b484acf3dfdaabfc185b9912b3129",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_6ad6dcb032d8fef38b269043",
+          "observation_id": "obs_6c3e784fb8bec514fc40bd0f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A18-e3d043720ded"
+      },
+      {
+        "case": {
+          "case_id": "case_3ff383243314b9fc364b4e8e",
+          "fingerprint": "sha256:3626b97d10b5c9db02b5ad0f1e48546c58873d73d71940f43f166ae7f04e8512",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "impl-guide's description hides the operator-proposal path from routing"
+        },
+        "case_id": "case_3ff383243314b9fc364b4e8e",
+        "fingerprint": "sha256:3626b97d10b5c9db02b5ad0f1e48546c58873d73d71940f43f166ae7f04e8512",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_3ff383243314b9fc364b4e8e",
+          "observation_id": "obs_4a0a168b14119e7fab91f1b6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A20-3626b97d10b5"
+      },
+      {
+        "case": {
+          "case_id": "case_3f494f79934aee6a720b11ce",
+          "fingerprint": "sha256:655857f19872873db69b4d48184359b3a9e0c0e4f51b73a75d14e04114d2237c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Expected base is a recommendation, not a round-correctness condition"
+        },
+        "case_id": "case_3f494f79934aee6a720b11ce",
+        "fingerprint": "sha256:655857f19872873db69b4d48184359b3a9e0c0e4f51b73a75d14e04114d2237c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pipeline_contract_20260728",
+          "case_id": "case_3f494f79934aee6a720b11ce",
+          "observation_id": "obs_67f11bf17449b75fb70376d0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+            }
+          ],
+          "run_id": "run_pipeline_contract_review_20260728",
+          "status": "open"
+        },
+        "producer_key": "CR-A20-655857f19872"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+          "head": "sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b"
+        }
+      ],
+      "run_id": "run_pipeline_contract_review_20260728",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T12:20:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
