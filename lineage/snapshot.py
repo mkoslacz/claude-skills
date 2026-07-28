@@ -4,7 +4,8 @@ The graph must be able to name a dirty worktree without falling back to a
 branch name or an absolute path.  This module deliberately snapshots bytes,
 the executable bit, symlink targets and the complete in-scope path set.  It
 does not interpret ``.gitignore``: an ignored source file is still part of the
-actual worktree unless the caller explicitly excludes it in the manifest.
+actual worktree unless the caller explicitly excludes it in the manifest, or
+the repository has recorded it as an exclusion (:func:`recorded_exclusions`).
 """
 
 from __future__ import annotations
@@ -29,6 +30,11 @@ DEFAULT_EXCLUSIONS = (
     ".pytest_cache",
     ".claude/worktrees",
 )
+# Where a project records the exclusions that are *its* convention rather than
+# every project's.  It sits inside `.review-lineage` — a `DEFAULT_EXCLUSIONS`
+# member — so recording a convention can never move the head it governs.
+RECORDED_EXCLUSIONS_PATH = ".review-lineage/snapshot-exclusions.json"
+RECORDED_EXCLUSIONS_SCHEMA = "review-lineage/v4-snapshot-exclusions"
 
 
 class SnapshotError(ValueError):
@@ -87,6 +93,71 @@ def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
             raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
         normalised.append(candidate.as_posix())
     return sorted(set(normalised))
+
+
+def recorded_exclusions(root: Path | str) -> tuple[str, ...]:
+    """Return the exclusion set this repository recorded, or an empty tuple.
+
+    Which paths a project treats as generated output or machine-local state is
+    a property of that project, not of this module, and not of whichever skill
+    happens to take the snapshot.  Measured on this toolkit's own ledger before
+    this function existed: one run snapshotted with the defaults only and four
+    with the defaults plus two `docs/` directories, so two recorded heads of one
+    unchanged tree disagreed and nothing on the graph said why.  Recording the
+    set once ends the per-run choice.
+
+    The file is deliberately *not* a graph event.  Authority stays with each
+    manifest, which records the effective set it was built with; this file only
+    decides what a **new** snapshot starts from, so editing it can never reach
+    backwards into a ref set already recorded.
+
+    Every entry must carry its own ``reason``.  The exclusion and the argument
+    for it belong in the same place — a reason that lives only in the guide that
+    added the entry is gone by the time the next reader asks why a path is
+    outside the audited tree.
+    """
+
+    path = Path(root).joinpath(*RECORDED_EXCLUSIONS_PATH.split("/"))
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ()
+    except OSError as exc:
+        raise SnapshotError("RECORDED_EXCLUSIONS_UNREADABLE") from exc
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SnapshotError("INVALID_RECORDED_EXCLUSIONS") from exc
+    if not isinstance(document, dict) or document.get("schema") != RECORDED_EXCLUSIONS_SCHEMA:
+        raise SnapshotError("INVALID_RECORDED_EXCLUSIONS")
+    entries = document.get("exclusions")
+    if not isinstance(entries, list):
+        raise SnapshotError("INVALID_RECORDED_EXCLUSIONS")
+    collected: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise SnapshotError("INVALID_RECORDED_EXCLUSION")
+        value = entry.get("path")
+        if not isinstance(value, str) or not value:
+            raise SnapshotError("INVALID_RECORDED_EXCLUSION")
+        reason = entry.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise SnapshotError("RECORDED_EXCLUSION_WITHOUT_REASON")
+        collected.append(value)
+    return tuple(collected)
+
+
+def canonical_exclusions(root: Path | str) -> list[str]:
+    """The set a snapshot of this repository uses when the call adds nothing.
+
+    `DEFAULT_EXCLUSIONS` is what every project excludes; this is what *this*
+    project excludes.  Anywhere the word "canonical" means "not hand-picked at
+    call time", it means this function and not the bare tuple — a recorded
+    convention is exactly as canonical as a default, and strictly more so than
+    an `--exclude` typed into one invocation.
+    """
+
+    return _normalise_exclusions(recorded_exclusions(root))
 
 
 def _is_excluded(relative: PurePosixPath, exclusions: set[str]) -> bool:
@@ -183,8 +254,20 @@ def create_snapshot(
     repo_key: str,
     component: str,
     exclusions: Iterable[str] | None = None,
+    apply_recorded_exclusions: bool = True,
 ) -> dict[str, Any]:
-    """Create a deterministic manifest for the exact tree visible to a review."""
+    """Create a deterministic manifest for the exact tree visible to a review.
+
+    The effective set is ``DEFAULT_EXCLUSIONS`` union the repository's recorded
+    convention union whatever this call adds — three additive layers, none of
+    which can narrow another.
+
+    ``apply_recorded_exclusions=False`` drops the middle layer and exists for
+    exactly one caller: :func:`verify_snapshot`, which must rebuild an old
+    manifest with the set *that* manifest was built from.  Consulting today's
+    convention there would make recording one retroactively invalidate every
+    ref set already on the graph.
+    """
 
     root_path = Path(root).resolve()
     if not root_path.is_dir():
@@ -194,7 +277,8 @@ def create_snapshot(
     if not isinstance(repo_key, str) or not repo_key:
         raise SnapshotError("INVALID_REPOSITORY_KEY")
     normalised_component = _normalise_component(component)
-    normalised_exclusions = _normalise_exclusions(exclusions)
+    recorded = recorded_exclusions(root_path) if apply_recorded_exclusions else ()
+    normalised_exclusions = _normalise_exclusions([*recorded, *(() if exclusions is None else exclusions)])
     repository = {"repo_id": repo_id, "repo_key": repo_key}
     core = _core(repository, normalised_component, normalised_exclusions, _entries(root_path, normalised_exclusions))
     core_bytes = _canonical_json(core)
@@ -230,6 +314,10 @@ def verify_snapshot(root: Path | str, manifest: dict[str, Any]) -> dict[str, Any
         repo_key=repository.get("repo_key"),
         component=manifest.get("component"),
         exclusions=manifest.get("exclusions"),
+        # A manifest is rebuilt with the set it recorded, never with the set the
+        # repository happens to record today.  This is the whole reason a
+        # recorded convention cannot reach backwards into an old ref set.
+        apply_recorded_exclusions=False,
     )
     expected_entries = manifest.get("entries")
     if not isinstance(expected_entries, list):

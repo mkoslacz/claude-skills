@@ -32,9 +32,47 @@ from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import append_event
 from lineage.resolver import resolve
-from lineage.snapshot import DEFAULT_EXCLUSIONS, _normalise_exclusions
+from lineage.snapshot import (
+    DEFAULT_EXCLUSIONS,
+    RECORDED_EXCLUSIONS_PATH,
+    RECORDED_EXCLUSIONS_SCHEMA,
+    _normalise_exclusions,
+    canonical_exclusions,
+    recorded_exclusions,
+    verify_snapshot,
+)
 
 from tests.lineage_test_support import LedgerHarness, digest, fixture, git_ref, ref_set
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+CONTRACT_PATH = "references/lineage-v4.md"
+
+
+def read_repository_file(relative_path: str) -> str:
+    return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
+
+
+def normalized(text: str) -> str:
+    """Collapse every run of whitespace so a re-wrap is not a contract change."""
+
+    return " ".join(text.split())
+
+
+def section(raw: str, heading: str, next_heading: str) -> str:
+    """The normalized text between two headings, exclusive of the second.
+
+    `references/lineage-v4.md` cites its own headings and rules in prose, so an
+    unscoped `assertIn` over the whole file is satisfied by the cross-reference
+    that quotes a rule rather than by the rule itself. Every contract pin below
+    is scoped through here, and a heading only counts on its own line — slicing
+    from a citation silently widens the scope past the section it names.
+    """
+
+    opening = f"\n{heading}\n"
+    closing = f"\n{next_heading}\n"
+    start = raw.index(opening)
+    end = raw.index(closing, start + len(opening))
+    return normalized(raw[start:end])
 
 
 class LineageV4ValidationTests(unittest.TestCase):
@@ -924,6 +962,566 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         for wrong, correct in PROPOSAL_REQUEST_KEY_CORRECTIONS.items():
             with self.subTest(key=wrong):
                 self.assertIn(correct, PROPOSAL_REQUEST_KEYS)
+
+
+class SnapshotProvenanceContractTests(unittest.TestCase):
+    """IMPL-1 — `case_dd27ddd2237154c4ffb3957f`.
+
+    A `ref_set` on the graph is the digest of a tree and nothing else: which
+    paths, which exclusion set and which component it covered live only in the
+    manifest. The v5 review's manifest was never written, four reconstructions
+    of its head matched none, and "what did that digest describe" became
+    permanently unanswerable. These pins are scoped to the sections that state
+    the rule, because both sections are cited by name elsewhere in the same
+    file and an unscoped assertion would be satisfied by the citation.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(CONTRACT_PATH)
+        self.bootstrap = section(
+            self.raw,
+            "### Bootstrap, snapshots, and finalized bytes",
+            "### Incompatible pre-hardening V4 ledgers",
+        )
+        self.finalization = section(
+            self.raw,
+            "### Artifact finalization order",
+            "## CAS, worktrees, and manual changes",
+        )
+
+    def assert_states(self, text: str, fragment: str, explanation: str) -> None:
+        self.assertTrue(fragment in text, f"{CONTRACT_PATH}: {explanation}\nmissing: {fragment}")
+
+    def test_the_persistence_rule_is_its_own_named_subsection(self) -> None:
+        # Raw, not normalized: a heading only exists on its own line, and the
+        # scoping helper above depends on that spelling.
+        self.assertIn("\n#### The manifest is persisted, not scratch\n", self.raw)
+        self.assertEqual(1, self.raw.count("\n#### The manifest is persisted, not scratch\n"))
+
+    def test_the_rule_names_the_path(self) -> None:
+        self.assert_states(
+            self.bootstrap,
+            "**Write it to `.review-lineage/pending/<run_id>.snapshot.json` and leave it there.**",
+            "the manifest path is no longer named where snapshots are described",
+        )
+
+    def test_the_rule_says_why_a_head_without_a_manifest_is_not_evidence(self) -> None:
+        self.assert_states(
+            self.bootstrap,
+            "A head whose manifest was never written therefore cannot be re-derived by anyone, "
+            "including the run that recorded it",
+            "the reason for persisting the manifest is gone",
+        )
+
+    def test_writing_the_manifest_there_is_argued_not_assumed(self) -> None:
+        self.assert_states(
+            self.bootstrap,
+            "`.review-lineage` is a `DEFAULT_EXCLUSIONS` member, so writing the manifest inside "
+            "it cannot move the head the manifest describes",
+            "nothing says why writing the manifest into the ledger is safe",
+        )
+
+    def test_the_bound_flows_are_derived_rather_than_left_to_interpretation(self) -> None:
+        self.assert_states(
+            self.bootstrap,
+            "**Which flows this binds, derived rather than listed:** every command that takes a "
+            "manifest already reads one off disk.",
+            "the rule no longer says which flows it binds",
+        )
+        for command in (
+            "`ingest-review`",
+            "`ingest-proposal`",
+            "`legacy-bootstrap-preflight`",
+            "`bootstrap-legacy-ledger`",
+            "`legacy-detached-verify-preflight`",
+        ):
+            with self.subTest(command=command):
+                self.assert_states(
+                    self.bootstrap, command, "a manifest-consuming command left the bound list"
+                )
+
+    def test_a_manifest_for_an_unrecorded_head_is_named_as_clutter(self) -> None:
+        self.assert_states(
+            self.bootstrap,
+            "**A manifest for a head no event ever recorded is clutter, not evidence.**",
+            "the rule no longer says when a manifest is removed",
+        )
+
+    def test_the_rule_refuses_to_imply_the_back_catalogue_is_recoverable(self) -> None:
+        self.assert_states(
+            self.bootstrap,
+            "**The rule is forward-looking only.** A run whose manifest was never written cannot "
+            "acquire one.",
+            "the rule reads as if old heads could still get a manifest",
+        )
+        self.assert_states(
+            self.bootstrap,
+            "a manifest that was not the input to that digest is a fabricated provenance record",
+            "reconstructing a manifest for an old head is no longer forbidden",
+        )
+
+    def test_the_finalization_order_states_the_manifest_requirement_itself(self) -> None:
+        # Scoped to `### Artifact finalization order` on purpose: the card
+        # requires the requirement to be *in* that order, and the section above
+        # already states it, so a whole-file assertion would pass with this
+        # section untouched.
+        self.assert_states(
+            self.finalization,
+            "**Before the first step, and outliving every one of them: the snapshot manifest is "
+            "on disk at `.review-lineage/pending/<run_id>.snapshot.json`.**",
+            "the finalization order no longer requires the manifest",
+        )
+        self.assert_states(
+            self.finalization,
+            "the chain ending is not a reason to delete it",
+            "the finalization order no longer says the manifest outlives it",
+        )
+
+    def test_a_manifest_written_at_the_stated_path_cannot_move_the_head(self) -> None:
+        # The edge case the card names: `.review-lineage/pending/` is inside a
+        # default exclusion, so persisting the manifest there is free. Asserted
+        # against the real walker, not against the exclusion list, because the
+        # matching rule for a path entry is what actually decides this.
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-manifest-path-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+
+        before = create_snapshot(root, repo_id="repo-web", repo_key="github.com/acme/web", component="web")
+
+        pending = root / ".review-lineage" / "pending"
+        pending.mkdir(parents=True)
+        (pending / "run_v5_review_20260728.snapshot.json").write_text(
+            json.dumps(before), encoding="utf-8"
+        )
+
+        after = create_snapshot(root, repo_id="repo-web", repo_key="github.com/acme/web", component="web")
+        self.assertEqual(before["snapshot_digest"], after["snapshot_digest"])
+
+    def test_cli_snapshot_leaves_a_verifiable_manifest_at_the_stated_path(self) -> None:
+        # The card's integration scenario, run against a throwaway root rather
+        # than this repository's ledger: a snapshot taken through the CLI
+        # leaves a manifest at the stated path, and that manifest still
+        # verifies after it exists.
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-manifest-cli-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest_path = root / ".review-lineage" / "pending" / "run_example_20260728.snapshot.json"
+        manifest_path.parent.mkdir(parents=True)
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exit_code = cli_main(
+                [
+                    "snapshot",
+                    "--root",
+                    str(root),
+                    "--repo-id",
+                    "repo-web",
+                    "--repo-key",
+                    "github.com/acme/web",
+                    "--component",
+                    "web",
+                    "--output",
+                    str(manifest_path),
+                ]
+            )
+        self.assertEqual(0, exit_code)
+        self.assertTrue(manifest_path.is_file())
+
+        verify_output = io.StringIO()
+        with contextlib.redirect_stdout(verify_output):
+            verify_exit_code = cli_main(
+                ["verify-snapshot", "--root", str(root), "--manifest", str(manifest_path)]
+            )
+        self.assertEqual(0, verify_exit_code)
+        self.assertIn('"status": "complete"', verify_output.getvalue())
+
+
+class RecordedSnapshotExclusionsTests(unittest.TestCase):
+    """IMPL-2 — `case_c468e83cbcdf5e4271c73a7d`.
+
+    Nothing stated which exclusion set a run's snapshot uses, so each skill
+    chose one. Measured on this repository at the base commit: the same tree at
+    the same instant digests to `sha256:0df4e773…` under the defaults (242
+    entries) and `sha256:13b011ec…` with the two `docs/` directories excluded
+    (158 entries), and nothing on the graph says which lens produced a recorded
+    head. The set is now a recorded property of the repository, read by
+    `create_snapshot` itself.
+    """
+
+    def root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-recorded-exclusions-")
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def record(self, root: Path, entries: list[dict[str, str]]) -> None:
+        path = root / RECORDED_EXCLUSIONS_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": entries}),
+            encoding="utf-8",
+        )
+
+    def write_raw(self, root: Path, raw: str) -> None:
+        path = root / RECORDED_EXCLUSIONS_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(raw, encoding="utf-8")
+
+    def snapshot(self, root: Path, **kwargs: Any) -> dict[str, Any]:
+        return create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web", **kwargs
+        )
+
+    def test_a_project_that_recorded_nothing_gets_exactly_the_defaults(self) -> None:
+        root = self.root()
+        self.assertEqual((), recorded_exclusions(root))
+        self.assertEqual(sorted(DEFAULT_EXCLUSIONS), canonical_exclusions(root))
+
+    def test_a_project_with_a_recorded_set_derives_it_without_being_asked(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        generated = root / "docs" / "audits"
+        generated.mkdir(parents=True)
+        (generated / "report.md").write_text("# report\n", encoding="utf-8")
+        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+
+        # No `exclusions` argument at all — the everyday CLI shape with no
+        # `--exclude`. The derivation has to happen without the caller naming it.
+        manifest = self.snapshot(root)
+
+        self.assertEqual({"app.py"}, {entry["path"] for entry in manifest["entries"]})
+        self.assertIn("docs/audits", manifest["exclusions"])
+        self.assertLessEqual(set(DEFAULT_EXCLUSIONS), set(manifest["exclusions"]))
+
+    def test_a_recorded_set_that_omits_every_default_still_yields_every_default(self) -> None:
+        root = self.root()
+        self.record(root, [{"path": "some/unrelated/path", "reason": "not a default"}])
+        self.assertLessEqual(set(DEFAULT_EXCLUSIONS), set(canonical_exclusions(root)))
+
+    def test_the_recorded_set_is_additive_to_what_the_call_adds(self) -> None:
+        root = self.root()
+        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+
+        manifest = self.snapshot(root, exclusions=["docs/impl-guides"])
+
+        for expected in ("docs/audits", "docs/impl-guides", *DEFAULT_EXCLUSIONS):
+            with self.subTest(exclusion=expected):
+                self.assertIn(expected, manifest["exclusions"])
+
+    def test_two_snapshots_of_one_tree_under_one_recorded_set_agree(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+
+        first = self.snapshot(root)
+        second = self.snapshot(root)
+
+        self.assertEqual(first["snapshot_digest"], second["snapshot_digest"])
+        self.assertEqual(first["ref_set"], second["ref_set"])
+
+    def test_recording_a_set_does_not_invalidate_a_manifest_taken_before_it(self) -> None:
+        # The DoD's historical-reproducibility criterion, as behaviour rather
+        # than as a sentence. A manifest recorded before the convention existed
+        # covers `docs/audits/report.md`; recording an exclusion for that
+        # directory afterwards must leave the old manifest verifiable, because
+        # verification rebuilds with the set the manifest itself carries.
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        generated = root / "docs" / "audits"
+        generated.mkdir(parents=True)
+        (generated / "report.md").write_text("# report\n", encoding="utf-8")
+
+        historical = self.snapshot(root)
+        self.assertIn("docs/audits/report.md", {entry["path"] for entry in historical["entries"]})
+
+        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+
+        self.assertEqual("complete", verify_snapshot(root, historical)["status"])
+
+    def test_a_manifest_taken_under_the_recorded_set_verifies_against_itself(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        generated = root / "docs" / "audits"
+        generated.mkdir(parents=True)
+        (generated / "report.md").write_text("# report\n", encoding="utf-8")
+        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+
+        manifest = self.snapshot(root)
+
+        self.assertEqual("complete", verify_snapshot(root, manifest)["status"])
+
+    def test_the_recorded_file_is_no_route_to_admit_the_ledger(self) -> None:
+        # The edge case the card names: `.review-lineage` has no include side,
+        # and a recorded convention must not become one.
+        root = self.root()
+        self.record(root, [{"path": ".review-lineage", "reason": "trying to admit the ledger"}])
+        ledger = root / ".review-lineage" / "v4" / "events"
+        ledger.mkdir(parents=True)
+        (ledger / "event.json").write_text("{}\n", encoding="utf-8")
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+
+        manifest = self.snapshot(root)
+
+        self.assertEqual({"app.py"}, {entry["path"] for entry in manifest["entries"]})
+        self.assertIn(".review-lineage", manifest["exclusions"])
+
+    def test_an_entry_without_a_reason_is_refused(self) -> None:
+        # The reason is what makes the exclusion answerable where a reader
+        # meets it, so an entry that omits it fails closed rather than
+        # silently excluding a path nobody can account for.
+        root = self.root()
+        self.record(root, [{"path": "docs/audits"}])
+        with self.assertRaises(SnapshotError) as refusal:
+            recorded_exclusions(root)
+        self.assertEqual("RECORDED_EXCLUSION_WITHOUT_REASON", str(refusal.exception))
+
+        self.record(root, [{"path": "docs/audits", "reason": "   "}])
+        with self.assertRaises(SnapshotError):
+            recorded_exclusions(root)
+
+    def test_a_malformed_recorded_file_fails_closed(self) -> None:
+        root = self.root()
+        cases: list[tuple[str, str]] = [
+            ("not json at all", "INVALID_RECORDED_EXCLUSIONS"),
+            ('{"schema": "something/else", "exclusions": []}', "INVALID_RECORDED_EXCLUSIONS"),
+            (json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA}), "INVALID_RECORDED_EXCLUSIONS"),
+            (json.dumps([{"path": "docs/audits", "reason": "r"}]), "INVALID_RECORDED_EXCLUSIONS"),
+            (
+                json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": ["docs/audits"]}),
+                "INVALID_RECORDED_EXCLUSION",
+            ),
+            (
+                json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": [{"reason": "r"}]}),
+                "INVALID_RECORDED_EXCLUSION",
+            ),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.write_raw(root, raw)
+                with self.assertRaises(SnapshotError) as refusal:
+                    recorded_exclusions(root)
+                self.assertEqual(expected, str(refusal.exception))
+
+    def test_an_unreadable_recorded_file_is_distinguished_from_an_absent_one(self) -> None:
+        # Absence is the normal case and returns the empty set; anything else
+        # that stops the file being read is a refusal, because silently
+        # treating an unreadable convention as "no convention" would produce a
+        # head under a narrower set than the project recorded.
+        root = self.root()
+        (root / RECORDED_EXCLUSIONS_PATH).mkdir(parents=True)
+        with self.assertRaises(SnapshotError) as refusal:
+            recorded_exclusions(root)
+        self.assertEqual("RECORDED_EXCLUSIONS_UNREADABLE", str(refusal.exception))
+
+    def test_a_recorded_path_still_goes_through_the_same_validation(self) -> None:
+        # A recorded entry is not a privileged one: an absolute path or a `..`
+        # segment is rejected exactly as a caller-supplied one is.
+        root = self.root()
+        for value in ("/etc/passwd", "../secrets"):
+            with self.subTest(path=value):
+                self.record(root, [{"path": value, "reason": "should not be reachable"}])
+                with self.assertRaises(SnapshotError):
+                    canonical_exclusions(root)
+
+    def test_cli_snapshot_picks_up_the_recorded_set_with_no_exclude_flag(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        generated = root / "docs" / "impl-guides"
+        generated.mkdir(parents=True)
+        (generated / "guide.md").write_text("# guide\n", encoding="utf-8")
+        self.record(root, [{"path": "docs/impl-guides", "reason": "generated planning output"}])
+        manifest_path = root / ".review-lineage" / "pending" / "run_example.snapshot.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exit_code = cli_main(
+                [
+                    "snapshot",
+                    "--root",
+                    str(root),
+                    "--repo-id",
+                    "repo-web",
+                    "--repo-key",
+                    "github.com/acme/web",
+                    "--component",
+                    "web",
+                    "--output",
+                    str(manifest_path),
+                ]
+            )
+        self.assertEqual(0, exit_code)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertIn("docs/impl-guides", manifest["exclusions"])
+        self.assertEqual({"app.py"}, {entry["path"] for entry in manifest["entries"]})
+
+    def test_a_no_exclude_snapshot_equals_the_set_the_detached_flow_compares_against(self) -> None:
+        # `legacy_detached_verify_preflight` accepts a manifest only when its
+        # exclusions equal the canonical set exactly. Before the recorded
+        # convention existed that was `sorted(DEFAULT_EXCLUSIONS)`, so a project
+        # that recorded anything would have had no reachable way to produce an
+        # acceptable snapshot — the flow demands the plain `snapshot` command,
+        # which now derives the recorded set on its own. The two must agree.
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+
+        manifest = self.snapshot(root)
+
+        self.assertEqual(canonical_exclusions(root), manifest["exclusions"])
+
+    def test_no_module_still_treats_the_bare_defaults_as_the_canonical_set(self) -> None:
+        # An absence test across every file that could hold the pattern, not a
+        # presence test in the one file that was changed. `DEFAULT_EXCLUSIONS`
+        # is what *every* project excludes; "canonical" now means the recorded
+        # union, and a second comparison against the bare tuple would be a
+        # silently different rule.
+        offenders = [
+            path.name
+            for path in sorted((REPOSITORY_ROOT / "lineage").glob("*.py"))
+            if "sorted(DEFAULT_EXCLUSIONS)" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual([], offenders)
+
+    def test_the_contract_states_the_derivation_and_its_fallback(self) -> None:
+        raw = read_repository_file(CONTRACT_PATH)
+        self.assertIn("\n#### The exclusion set is recorded once per repository, not chosen per run\n", raw)
+        bootstrap = section(
+            raw,
+            "### Bootstrap, snapshots, and finalized bytes",
+            "### Incompatible pre-hardening V4 ledgers",
+        )
+        for fragment in (
+            "effective exclusions = DEFAULT_EXCLUSIONS ∪ what the repository recorded ∪ what this "
+            "call adds",
+            "**A repository that has recorded nothing gets `DEFAULT_EXCLUSIONS` and nothing else.**",
+            "The recorded set is repository-wide and is not per component",
+            "**Recording a set cannot change a ref set already on the graph.**",
+            "the tuple *is* consulted when an old manifest is rebuilt, so adding an entry silently "
+            "makes every historical ref set containing that path unverifiable",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, bootstrap)
+
+
+class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):
+    """IMPL-3 — `case_3efc617e93080ef61837317f`.
+
+    `.claude/settings.local.json` is written by the agent harness whenever a
+    permission changes, so with it in scope a permission granted mid-run moves
+    the recorded code head. Measured on this repository at the base commit: it
+    was one of 242 entries in a defaults-only snapshot of the working tree.
+    """
+
+    def root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-machine-local-")
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def repository_recorded_set(self) -> list[dict[str, str]]:
+        document = json.loads(read_repository_file(RECORDED_EXCLUSIONS_PATH))
+        return list(document["exclusions"])
+
+    def test_this_repository_records_the_harness_file_with_its_reason(self) -> None:
+        entries = {entry["path"]: entry["reason"] for entry in self.repository_recorded_set()}
+        self.assertIn(".claude/settings.local.json", entries)
+        self.assertTrue(entries[".claude/settings.local.json"].strip())
+        # Read back through the production reader, so a file this test accepts
+        # is a file `create_snapshot` accepts.
+        self.assertIn(".claude/settings.local.json", recorded_exclusions(REPOSITORY_ROOT))
+
+    def test_the_fix_did_not_go_through_the_immutable_defaults(self) -> None:
+        # `DEFAULT_EXCLUSIONS` is an input to every ref set already on this
+        # ledger, so an entry added there makes historical refs unverifiable.
+        # The recorded set exists precisely so this fix does not need it.
+        self.assertNotIn(".claude/settings.local.json", DEFAULT_EXCLUSIONS)
+        self.assertNotIn(".claude/settings.local.json", _normalise_exclusions(None))
+
+    def test_a_tree_differing_only_in_the_harness_file_yields_one_digest(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        claude = root / ".claude"
+        claude.mkdir()
+        (claude / "settings.json").write_text('{"permissions": {}}\n', encoding="utf-8")
+        path = root / RECORDED_EXCLUSIONS_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": RECORDED_EXCLUSIONS_SCHEMA,
+                    "exclusions": [
+                        {"path": ".claude/settings.local.json", "reason": "machine-local"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        before = create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
+        )
+        (claude / "settings.local.json").write_text(
+            '{"permissions": {"allow": ["Bash(ls:*)"]}}\n', encoding="utf-8"
+        )
+        after = create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
+        )
+
+        self.assertEqual(before["snapshot_digest"], after["snapshot_digest"])
+        self.assertEqual(before["ref_set"], after["ref_set"])
+
+    def test_the_committed_settings_file_still_participates_in_the_digest(self) -> None:
+        # The edge case the card names: `.claude/settings.json` is project
+        # state and is reviewable. Excluding the machine-local sibling must not
+        # take it with it.
+        root = self.root()
+        claude = root / ".claude"
+        claude.mkdir()
+        (claude / "settings.json").write_text('{"permissions": {}}\n', encoding="utf-8")
+        path = root / RECORDED_EXCLUSIONS_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "schema": RECORDED_EXCLUSIONS_SCHEMA,
+                    "exclusions": [
+                        {"path": ".claude/settings.local.json", "reason": "machine-local"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        before = create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
+        )
+        self.assertIn(
+            ".claude/settings.json", {entry["path"] for entry in before["entries"]}
+        )
+        (claude / "settings.json").write_text('{"permissions": {"deny": []}}\n', encoding="utf-8")
+        after = create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
+        )
+
+        self.assertNotEqual(before["snapshot_digest"], after["snapshot_digest"])
+
+    def test_the_contract_states_the_reason_where_the_reader_meets_it(self) -> None:
+        bootstrap = section(
+            read_repository_file(CONTRACT_PATH),
+            "### Bootstrap, snapshots, and finalized bytes",
+            "### Incompatible pre-hardening V4 ledgers",
+        )
+        self.assertIn(
+            "the agent harness rewrites it whenever a permission changes — so without the "
+            "exclusion, granting a permission mid-run moves the recorded code head",
+            bootstrap,
+        )
+        self.assertIn(
+            "`.claude/settings.json` is committed project state, is reviewable, and stays in scope",
+            bootstrap,
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

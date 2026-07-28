@@ -148,6 +148,89 @@ missing, added, differently typed, or mode/target-mutated in-scope entry. An
 absolute workspace path, branch name, hostname, or `.` component is never part
 of the authority.
 
+#### The manifest is persisted, not scratch
+
+**Write it to `.review-lineage/pending/<run_id>.snapshot.json` and leave it
+there.** A `ref_set` on the graph records the digest of a tree, never the tree:
+which paths, which exclusion set and which component that digest covered exist
+nowhere else. A head whose manifest was never written therefore cannot be
+re-derived by anyone, including the run that recorded it — the digest stops
+being evidence and becomes a number. The run that produced the head names the
+file, so the manifest sits beside its own run rather than in a shared pile.
+
+`.review-lineage` is a `DEFAULT_EXCLUSIONS` member, so writing the manifest
+inside it cannot move the head the manifest describes.
+
+**Which flows this binds, derived rather than listed:** every command that takes
+a manifest already reads one off disk. `snapshot --output` writes that file, and
+`ingest-review`, `ingest-proposal`, `legacy-bootstrap-preflight`,
+`bootstrap-legacy-ledger` and `legacy-detached-verify-preflight` all take
+`--snapshot <that same path>`. None of them builds a manifest of its own, so
+there is nothing extra to persist anywhere: the rule is that `--output` is the
+canonical path rather than a temporary one, and that the file is not deleted
+afterwards.
+
+Two limits, so the rule is not read as more than it is:
+
+- **A manifest for a head no event ever recorded is clutter, not evidence.**
+  Delete it when the flow that took it ends without an append; a stray manifest
+  invites a later reader to treat an abandoned digest as a recorded one.
+- **The rule is forward-looking only.** A run whose manifest was never written
+  cannot acquire one. Reconstructing a plausible manifest for an old head is
+  forbidden — a manifest that was not the input to that digest is a fabricated
+  provenance record, and the back-catalogue is not recoverable by trying
+  candidate exclusion sets until one matches.
+
+#### The exclusion set is recorded once per repository, not chosen per run
+
+Which paths a project treats as generated output or machine-local state is a
+property of that project. It is **not** a decision for whichever skill happens
+to take the snapshot, and a skill that decides it per run makes two heads of one
+unchanged tree disagree with nothing on the graph saying why. The set is
+recorded in `.review-lineage/snapshot-exclusions.json` and `create_snapshot`
+unions it in by itself:
+
+```text
+effective exclusions = DEFAULT_EXCLUSIONS ∪ what the repository recorded ∪ what this call adds
+```
+
+Three additive layers, and no layer can narrow another. `DEFAULT_EXCLUSIONS` is
+mandatory for every project and has no override at all. Each recorded entry
+carries a `path` **and** a `reason`, and the reader refuses an entry without
+one: the argument for an exclusion belongs where the next person meets the
+exclusion, not in the guide that added it.
+
+- **A repository that has recorded nothing gets `DEFAULT_EXCLUSIONS` and nothing
+  else.** That is the entire fallback — not the last set someone passed, and not
+  whatever the caller supplies. The file is absent in most projects and in every
+  project registered before it existed; absence is the normal case, not an error.
+- **A component that needs more still passes `--exclude`, additively.** The
+  recorded set is repository-wide and is not per component, because it names
+  generated output and machine-local state — properties of the working tree, not
+  of a component's scope. A component needing an extra path adds it at the call
+  and the recorded set still applies underneath.
+- **The set is not a route to admit `.review-lineage`.** It goes through
+  `_normalise_exclusions` like everything else, and that function has no
+  include side by design.
+
+**Recording a set cannot change a ref set already on the graph.** A manifest
+records the effective set it was built with, and `verify_snapshot` rebuilds it
+with *that* set — it passes `apply_recorded_exclusions=False` for this exact
+reason — so an old head is still re-derived from its own inputs. That asymmetry
+is also why the durable fix is never to edit `DEFAULT_EXCLUSIONS`: the tuple
+*is* consulted when an old manifest is rebuilt, so adding an entry silently
+makes every historical ref set containing that path unverifiable.
+
+`.claude/settings.local.json` is the first entry this repository recorded, and
+it shows what the mechanism is for. It sits inside the audited tree, is
+machine-local, and the agent harness rewrites it whenever a permission changes —
+so without the exclusion, granting a permission mid-run moves the recorded code
+head and the run's own snapshot stops describing the tree it reviewed. It was
+one of exactly three entries separating one implementation run's tree from
+committed `HEAD`. `.claude/settings.json` is committed project state, is
+reviewable, and stays in scope; `.claude/worktrees` is already a default and is
+not repeated.
+
 There is exactly one legal genesis — `Graph._require_project`
 (`lineage/model.py`) raises `PROJECT_REGISTERED_FIRST` on any first
 event other than `project_registered` — and the normal project never invokes it
@@ -223,10 +306,12 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 ```
 
 The snapshot must use the active fresh root's exact repository/component scope
-and only the canonical default exclusions — `DEFAULT_EXCLUSIONS` in
-`lineage/snapshot.py` is the source of truth, today `.git`,
-`.review-lineage`, `__pycache__`, `.pytest_cache` and `.claude/worktrees`; a
-hand-picked component or `--exclude` set is rejected. An entry without a
+and only the canonical exclusion set — `canonical_exclusions` in
+`lineage/snapshot.py` is the source of truth, and it is `DEFAULT_EXCLUSIONS`
+unioned with whatever this repository recorded; a hand-picked component or an
+extra `--exclude` on top is rejected. Read the set from that function rather
+than from a list written here: a list written here is a copy that stops being
+true the moment the tuple or the recorded file changes. An entry without a
 separator is a directory *name* and is excluded at any depth; one with a
 separator names a single location.
 
@@ -1349,6 +1434,15 @@ order is fixed:
 ```text
 preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
 ```
+
+**Before the first step, and outliving every one of them: the snapshot manifest
+is on disk at `.review-lineage/pending/<run_id>.snapshot.json`.** The order above
+binds a document to a frontier and to a ref set; the manifest is the only record
+of what that ref set's digest described. A flow that finalizes bytes against a
+head whose manifest was thrown away has produced an artifact whose source nobody
+can re-derive, and no later event can supply the missing input. The manifest is
+written by the `snapshot` that precedes the preflight rather than by any step in
+the chain above, and the chain ending is not a reason to delete it.
 
 `artifact_registered` carries a `run_id` that must already resolve, so the run
 event is appended first and the artifact is registered afterwards with

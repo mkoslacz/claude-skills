@@ -1,0 +1,17 @@
+{
+  "schema": "review-lineage/v4-snapshot-exclusions",
+  "exclusions": [
+    {
+      "path": ".claude/settings.local.json",
+      "reason": "Machine-local harness state, not source. The agent harness rewrites this file whenever a permission changes, so without the exclusion a permission granted mid-run moves the recorded code head and the run's own snapshot stops describing the tree it reviewed. `.claude/settings.json` is committed project state and deliberately stays in scope."
+    },
+    {
+      "path": "docs/audits",
+      "reason": "Generated review output. A review writes its report here, so leaving it in scope means every review invalidates the source snapshot it was taken against. Recorded once instead of passed as `--exclude docs/audits` by each review skill, which is how two heads of one unchanged tree came to disagree."
+    },
+    {
+      "path": "docs/impl-guides",
+      "reason": "Generated planning, implementation, integration and verification output, for the same reason as `docs/audits`. `start-impl` writes its report here after the snapshot that its own integration records."
+    }
+  ]
+}
