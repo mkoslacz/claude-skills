@@ -39,8 +39,21 @@ VERIFY_OUTCOMES = frozenset({"passed", "partial", "failed", "flaky", "environmen
 # states intent nobody observed against code.  A review is absent too, including
 # a scoped one: narrowing a review's area list is a scope statement, not a lesser
 # kind of evidence, so it produces an ordinary full root and no warning.
+#
+# `proposal` is the one member that observed no code at all: it is the
+# operator's own intent, finalized and hashed, never a reading of the tree.
+# The other four saw *some* code and less than a full review would; leaving
+# `proposal` out of this set was the actual defect, because it inverted the
+# relation the marker exists to state — the root with the least evidence
+# carried no warning, while every partial-but-real observation carried one
+# forever.  It is admitted here under the same mechanism rather than a second
+# one: a reader already tells it apart from the other four by the
+# `source_kind` value itself (`ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal`
+# is never the string any other kind produces), and a bespoke warning code
+# would cost a second resolver/linter branch for a distinction the value
+# already carries.
 ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
-    {"verification_report", "implementation_report", "delta_review", "session_note"}
+    {"verification_report", "implementation_report", "delta_review", "session_note", "proposal"}
 )
 
 # Operations that carry earlier work forward. `revert` and `rollback` exist to
