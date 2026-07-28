@@ -19,10 +19,16 @@ while (off + 4 <= buf.length) {
 console.log('magic', JSON.stringify(magic), 'version', version, 'chunks', chunks.map(c => c.length));
 
 const zlib = require('zlib');
+// Chunk 0 is deflate-raw and chunk 1 is zstd, so each codec is tried in turn and the
+// first two failing is the normal path — nothing is reported until all three have.
+// Collecting the reasons means a genuinely undecodable chunk says which codecs it
+// defeated and how, instead of the caller guessing from a bare "inflate failed".
 function inflate(b) {
-  try { return pako.inflateRaw(b); } catch (e) {}
-  try { return pako.inflate(b); } catch (e) {}
-  try { return new Uint8Array(zlib.zstdDecompressSync(b)); } catch (e) { console.error('zstd fail:', e.message); }
+  const tried = [];
+  try { return pako.inflateRaw(b); } catch (e) { tried.push('deflate-raw: ' + e.message); }
+  try { return pako.inflate(b); } catch (e) { tried.push('deflate: ' + e.message); }
+  try { return new Uint8Array(zlib.zstdDecompressSync(b)); } catch (e) { tried.push('zstd: ' + e.message); }
+  console.error('could not decompress a ' + b.length + '-byte chunk — ' + tried.join('; '));
   return null;
 }
 const schemaBytes = inflate(chunks[0]);

@@ -348,7 +348,14 @@ const outDir = path.join(dir, 'render');
 fs.mkdirSync(outDir, { recursive: true });
 // symlink images dir for relative refs
 const imgLink = path.join(outDir, 'images');
-if (!fs.existsSync(imgLink)) { try { fs.symlinkSync(path.join(dir, 'images'), imgLink); } catch (e) {} }
+if (!fs.existsSync(imgLink)) {
+  try { fs.symlinkSync(path.join(dir, 'images'), imgLink); }
+  catch (e) {
+    // Non-fatal: the HTML still renders, but every raster asset will be a broken image.
+    console.warn('could not link ' + imgLink + ' → ' + path.join(dir, 'images') + ' — ' +
+      e.message + '; rendered pages will show broken images');
+  }
+}
 
 for (const fid of frameIds) {
   emitted = 0;

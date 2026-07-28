@@ -14,7 +14,20 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const pako = require('pako');
 const { decodeBinarySchema, compileSchema } = require('kiwi-schema');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+
+/* ---------- external binaries ----------
+   Every system binary goes through here, and every argument is passed as an array
+   element rather than interpolated into a command string. Paths in this file come
+   from the manifest, which a prototype author writes: as a shell string a path
+   containing `"` or `$(…)` would break out of the quoting and run as a command,
+   while as an array element it reaches the binary as a literal filename. There is
+   no shell in this path at all, so shell redirections (`>/dev/null`) are expressed
+   through `stdio` instead. Stdout is discarded — these binaries are run for their
+   side effects; stderr goes to the terminal so a fatal failure still says why. */
+function run(bin, args, opts) {
+  return execFileSync(bin, args, { stdio: ['ignore', 'ignore', 'inherit'], ...opts });
+}
 
 /* ---------- manifest ---------- */
 const manifestPath = path.resolve(process.argv[2] || 'prototype.json');
@@ -53,10 +66,17 @@ function schemaSource() {
   }
   // Both a .fig export (a ZIP) and an extracted canvas.fig end in .fig — tell them
   // apart by content, not by name: a raw canvas starts with the fig-kiwi magic.
-  const head = fs.readFileSync(p, { length: 8 });
-  if (head.toString('latin1', 0, 8) === 'fig-kiwi') return fs.readFileSync(p);
+  // Read exactly the eight magic bytes. readFileSync takes no size option; the one this
+  // line used to pass read like a bound, was silently ignored, and pulled in the whole
+  // donor file (measured: 5,242,880 of 5,242,880 bytes on node v25.8.2).
+  const head = Buffer.alloc(8);
+  const fd = fs.openSync(p, 'r');
+  let headLen = 0;
+  try { headLen = fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+  // A file shorter than eight bytes cannot carry the magic; compare only what was read.
+  if (headLen === 8 && head.toString('latin1', 0, 8) === 'fig-kiwi') return fs.readFileSync(p);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'figschema-'));
-  execSync(`unzip -o -j "${p}" canvas.fig -d "${tmp}" >/dev/null`);
+  run('unzip', ['-o', '-j', p, 'canvas.fig', '-d', tmp]);
   return fs.readFileSync(path.join(tmp, 'canvas.fig'));
 }
 const src = schemaSource();
@@ -359,12 +379,31 @@ fs.writeFileSync(path.join(stage, 'meta.json'), JSON.stringify({
 }));
 let thumbed = false;
 if (M.thumbnail) {
+  const source = rel(M.thumbnail);
   try {
-    execSync(`sips -Z 400 "${rel(M.thumbnail)}" --out "${stage}/thumbnail.png" >/dev/null 2>&1`);
+    // stderr is captured rather than inherited so a real sips failure can be quoted below.
+    run('sips', ['-Z', '400', source, '--out', path.join(stage, 'thumbnail.png')],
+      { stdio: ['ignore', 'ignore', 'pipe'] });
     thumbed = fs.existsSync(path.join(stage, 'thumbnail.png'));
-  } catch (e) { }
+  } catch (e) {
+    // Two different failures used to look identical here. `sips` is macOS-only, so on
+    // Linux it is simply absent (ENOENT) and the stub thumbnail is the expected result;
+    // anything else is a real failure on a real binary and reads differently.
+    if (e.code === 'ENOENT') {
+      console.warn('  thumbnail: `sips` not found — it ships with macOS only. ' +
+        'Using the stub thumbnail; the .fig is still valid.');
+    } else {
+      const why = (e.stderr && e.stderr.toString().trim()) || e.message;
+      console.warn('  thumbnail: sips failed on ' + source + ' — ' + why +
+        '\n  Using the stub thumbnail; the .fig is still valid.');
+    }
+  }
 }
 if (!thumbed) fs.writeFileSync(path.join(stage, 'thumbnail.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
 for (const [hex, v] of images) fs.writeFileSync(path.join(stage, 'images', hex), v.bytes);
-execSync(`cd "${stage}" && rm -f "${outFig}" && zip -X -q -0 -r "${outFig}" canvas.fig meta.json thumbnail.png images`);
+// `outFig` is absolute (path.resolve, above), so running zip with `cwd: stage` — which
+// replaces the old `cd "${stage}" &&` — cannot change where the archive lands.
+fs.rmSync(outFig, { force: true });
+run('zip', ['-X', '-q', '-0', '-r', outFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'],
+  { cwd: stage });
 console.log('wrote ' + outFig + ' — ' + fs.statSync(outFig).size + ' bytes, ' + pages.length + ' frames');

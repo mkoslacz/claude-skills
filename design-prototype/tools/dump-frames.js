@@ -25,6 +25,11 @@ const only = new Set(args);
 const DUMPS = path.resolve(ROOT, M.dumpDir || 'tools/dumps');
 const PAGES = path.resolve(ROOT, M.pagesDir || '.');
 const JOBS = +(process.env.JOBS || M.jobs || 3);
+// A frame takes ~2-6 s of Chrome, and dump-dom.js already bounds its own navigation at
+// 60 s (dump-dom.js:22); 90 s is that inner bound plus headroom for browser launch, the
+// font-settle wait and the JSON write, so this fires only when the child has failed to
+// honour its own timeout — never on a merely slow render.
+const FRAME_TIMEOUT_MS = +(process.env.FRAME_TIMEOUT_MS || M.frameTimeoutMs || 90000);
 fs.mkdirSync(DUMPS, { recursive: true });
 
 const queue = [];
@@ -46,8 +51,19 @@ let ok = 0, fail = 0;
 function runOne(job) {
   return new Promise(resolve => {
     const p = spawn(process.execPath, [path.join(__dirname, 'dump-dom.js'), job.url, job.out, String(job.width)], { stdio: 'ignore' });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, FRAME_TIMEOUT_MS);
     p.on('close', code => {
-      if (code === 0 && fs.existsSync(job.out)) { ok++; console.log('  ok   ' + job.id); }
+      // Clear first: an uncleared timer keeps the event loop alive past the last frame.
+      clearTimeout(timer);
+      // `timedOut` is checked before the exit code, not alongside it. A killed child
+      // exits with a null code so it would already fail the test below, but it may also
+      // have left a truncated dump behind, and a child that races the kill could still
+      // report 0 — neither may ever be counted as ok.
+      if (timedOut) {
+        fail++;
+        console.log('  FAIL ' + job.id + '  (' + job.url + ')  timed out after ' + FRAME_TIMEOUT_MS + ' ms, killed');
+      } else if (code === 0 && fs.existsSync(job.out)) { ok++; console.log('  ok   ' + job.id); }
       else { fail++; console.log('  FAIL ' + job.id + '  (' + job.url + ')'); }
       resolve();
     });
