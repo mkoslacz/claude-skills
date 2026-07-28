@@ -414,6 +414,11 @@ def run_ingest_review(args: argparse.Namespace) -> int:
             "appended": False,
         })
         return EXIT_BY_STATUS["unavailable"]
+    # After the frontier check, exactly as `run_ingest_proposal` orders it: a
+    # caller who stated no frontier is answered about the frontier first.
+    unread_keys = review_request_key_reasons(request)
+    if unread_keys:
+        return emit_unread_request_key_refusal(unread_keys)
     result = ingest_review(
         args.root,
         snapshot_manifest=load_json(args.snapshot),
@@ -497,6 +502,54 @@ def emit_unread_request_key_refusal(reasons: list[str]) -> int:
         "appended": False,
     })
     return EXIT_BY_STATUS["invalid"]
+
+
+# Every key `run_ingest_review` reads, and nothing else.
+#
+# The empty half of the proposal's rule deliberately does **not** come across.
+# A review that found nothing is a real result the contract admits, so
+# `findings: []` stays legal here while `items: []` stays illegal there; only
+# the unknown-key half is shared.  What made the review path the same defect is
+# that a list arriving under a name this handler does not read is
+# indistinguishable from no list at all — reproduced on a clean graph as
+# `status: complete`, `appended: true`, one artifact, one run, zero cases
+# (docs/impl-guides/pipeline-contract-impl-artifact_pc_impl_report_20260728.md#3).
+REVIEW_REQUEST_KEYS = frozenset({
+    "artifact_id",
+    "bootstrap",
+    "document_ref",
+    "expected_graph_heads",
+    "findings",
+    "project_id",
+    "project_key",
+    "recorded_at",
+    "repo_id",
+    "repo_key",
+    "review_run_id",
+    "source_available",
+})
+
+# Keys a *sibling* ingress reads that this one does not, mapped to the spelling
+# this one expects.  `items` is `ingest-proposal`'s list; `expect` is the
+# abbreviated frontier alias `run_ingest_proposal` accepts and this handler
+# never did.  Both are cross-command confusion, and naming the expected key is
+# the difference between an operator who repairs the request and one who reads
+# "unknown" and guesses.  An unrecognized key outside this map has no expected
+# spelling to name, so its reason names the offending key instead — that is the
+# most actionable answer available, not an omission.
+REVIEW_REQUEST_KEY_CORRECTIONS = {"items": "findings", "expect": "expected_graph_heads"}
+
+
+def review_request_key_reasons(request: dict[str, Any]) -> list[str]:
+    """Name every request key `ingest-review` would otherwise silently drop."""
+
+    return unread_request_key_reasons(
+        request,
+        read_keys=REVIEW_REQUEST_KEYS,
+        corrections=REVIEW_REQUEST_KEY_CORRECTIONS,
+        unknown_reason="UNKNOWN_REVIEW_REQUEST_KEY",
+        misplaced_reason="REVIEW_VALUE_UNDER_WRONG_KEY",
+    )
 
 
 # Every key `run_ingest_proposal` reads, and nothing else.

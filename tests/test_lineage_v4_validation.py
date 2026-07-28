@@ -25,8 +25,13 @@ from lineage.cli import (
     EXIT_BY_STATUS,
     PROPOSAL_REQUEST_KEY_CORRECTIONS,
     PROPOSAL_REQUEST_KEYS,
+    REVIEW_REQUEST_KEY_CORRECTIONS,
+    REVIEW_REQUEST_KEYS,
     proposal_request_key_reasons,
+    review_request_key_reasons,
     run_ingest_proposal,
+    run_ingest_review,
+    unread_request_key_reasons,
 )
 from lineage.cli import main as cli_main
 from lineage.linter import lint
@@ -962,6 +967,301 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         for wrong, correct in PROPOSAL_REQUEST_KEY_CORRECTIONS.items():
             with self.subTest(key=wrong):
                 self.assertIn(correct, PROPOSAL_REQUEST_KEYS)
+
+
+class ReviewIngressRefusalTests(unittest.TestCase):
+    """IMPL-1 — `case_81ea1b57ec63ff54ac0b1381`.
+
+    `run_ingest_review` read past any unrecognized request key exactly as
+    `run_ingest_proposal` did before its own whitelist. Reproduced on a clean
+    graph at `bc0d7cf`: a review request naming its list `items` returned
+    `status: complete`, `appended: true`, `reasons: []`, and left **one
+    artifact, one run, zero cases and zero observations** behind
+    (docs/impl-guides/pipeline-contract-impl-artifact_pc_impl_report_20260728.md#3).
+
+    Only the unknown-key half crosses over. A review that found nothing is a
+    real result the contract admits, so `findings: []` stays legal here while
+    `items: []` stays illegal on the proposal path — the guard is about the
+    key, never about emptiness.
+    """
+
+    project_id = "project-review-refusal"
+    project_key = "example/review-refusal"
+    repo_id = "repo-review-refusal"
+    repo_key = "github.com/example/review-refusal"
+    component = "toolkit"
+
+    def workspace(self) -> tuple[Path, Path, dict[str, Any]]:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-review-refusal-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "repository"
+        root.mkdir()
+        (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        document = base / "review.md"
+        document.write_text("# Review\n\nOne finding.\n", encoding="utf-8")
+        manifest = create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
+        return root, document, manifest
+
+    def finding(self, title: str = "Unbounded retry") -> dict[str, Any]:
+        from lineage.ingress import review_case_fingerprint
+
+        return {
+            "producer_key": "CR-1",
+            "fingerprint": review_case_fingerprint(
+                "extended-code-review", {"area": 3, "outcome": title.lower()}
+            ),
+            "title": title,
+        }
+
+    def request(self, manifest: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "repo_id": self.repo_id,
+            "repo_key": self.repo_key,
+            "review_run_id": "run-review-refusal",
+            "artifact_id": "artifact-review-refusal",
+            "document_ref": (
+                f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
+                ":docs/audits/code-review-report-v1.md"
+            ),
+            "findings": [self.finding()],
+            "expected_graph_heads": ["GENESIS"],
+        }
+        body.update(overrides)
+        return body
+
+    def run_cli(
+        self,
+        root: Path,
+        document: Path,
+        manifest: dict[str, Any],
+        request: dict[str, Any],
+        command: str = "ingest-review",
+    ) -> tuple[int, Any]:
+        base = document.parent
+        request_path = base / "request.json"
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        snapshot_path = base / "snapshot.json"
+        snapshot_path.write_text(json.dumps(manifest), encoding="utf-8")
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            exit_code = cli_main([
+                command,
+                "--root", str(root),
+                "--snapshot", str(snapshot_path),
+                "--request", str(request_path),
+                "--artifact-file", str(document),
+            ])
+        return exit_code, json.loads(captured.getvalue())
+
+    def assert_nothing_was_written(self, root: Path) -> None:
+        """The defect's whole cost was the events it left while reporting success."""
+
+        self.assertFalse((root / ".review-lineage").exists())
+
+    def test_findings_under_the_proposal_key_are_refused_with_the_right_key_named(self) -> None:
+        """The reproduced defect: the list arrives under `items` and vanishes."""
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest)
+        request["items"] = [request.pop("findings")]
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["REVIEW_VALUE_UNDER_WRONG_KEY:items:findings"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assert_nothing_was_written(root)
+
+    def test_the_abbreviated_frontier_alias_is_refused_naming_the_canonical_key(self) -> None:
+        """`expect` is `ingest-proposal`'s alias and this handler never read it.
+
+        Stated alone it is answered by the frontier check; stated beside the
+        canonical key it would have been read past, so it is the second
+        cross-command spelling worth a correction rather than an `UNKNOWN`.
+        """
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, expect=["GENESIS"])
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(
+            ["REVIEW_VALUE_UNDER_WRONG_KEY:expect:expected_graph_heads"], result["reasons"]
+        )
+        self.assert_nothing_was_written(root)
+
+    def test_any_other_unread_key_is_refused_under_its_own_reason(self) -> None:
+        """The whitelist, not a special case for `items` alone.
+
+        A key a *future* version will read is refused today, which is correct;
+        the reason names it so the operator can act rather than guess.
+        """
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, Findings=[self.finding()], revie_run_id="typo")
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(
+            [
+                "UNKNOWN_REVIEW_REQUEST_KEY:Findings",
+                "UNKNOWN_REVIEW_REQUEST_KEY:revie_run_id",
+            ],
+            result["reasons"],
+        )
+        self.assert_nothing_was_written(root)
+
+    def test_an_empty_findings_list_is_still_a_legal_review_result(self) -> None:
+        """The proposal's `PROPOSAL_HAS_NO_ITEMS` rule must not follow the whitelist over.
+
+        Driven through the CLI rather than the library, because the CLI is where
+        the whitelist sits and where copying the empty-list half would land. A
+        review that found nothing registers its artifact, its run and its exact
+        tree, and opens no case; that is the result, not a mistake.
+        """
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, findings=[])
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertEqual("complete", result["status"], result.get("reasons"))
+        self.assertTrue(result["appended"])
+        self.assertEqual([], result["reasons"])
+        self.assertEqual([], result["case_mapping"])
+        graph = load_graph(root)
+        self.assertEqual(1, len(graph.artifacts))
+        self.assertEqual(1, len(graph.runs))
+        self.assertEqual(0, len(graph.cases))
+        self.assertEqual(0, len(graph.observations))
+
+    def test_the_whitelist_covers_every_key_the_handler_actually_reads(self) -> None:
+        """Derived from the handler's own source, not from a second hand list.
+
+        The whitelist is only worth having while it equals what
+        `run_ingest_review` reads. A key added to the handler and forgotten here
+        is refused for every caller; a key dropped from the handler and left
+        here goes back to being silently ignored. Reading the source catches
+        both, which a hand-maintained copy of the list cannot.
+        """
+
+        source = inspect.getsource(run_ingest_review)
+        read = set(re.findall(r'request\.get\("([^"]+)"', source))
+        read |= set(re.findall(r'"([^"]+)" (?:not )?in request', source))
+        # Guard the extraction itself: an empty match set would make the
+        # comparison below vacuous rather than false.
+        self.assertTrue(read)
+        self.assertEqual(read, set(REVIEW_REQUEST_KEYS))
+
+    def test_every_key_the_handler_reads_is_accepted_and_the_cases_still_open(self) -> None:
+        """The whitelist must not stand between a real review and its cases."""
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, source_available=True, bootstrap=None)
+        self.assertEqual([], review_request_key_reasons(request))
+
+        exit_code, result = self.run_cli(root, document, manifest, request)
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertEqual("complete", result["status"], result.get("reasons"))
+        self.assertTrue(result["appended"])
+        self.assertEqual(1, len(result["case_mapping"]))
+        graph = load_graph(root)
+        self.assertEqual(1, len(graph.cases))
+        self.assertEqual(1, len(graph.observations))
+
+    def test_the_alias_map_only_holds_keys_the_handler_does_not_read(self) -> None:
+        """A correction must never shadow a key the request may legally carry.
+
+        Asserted by containment in both directions rather than against a count:
+        wiring `expect` into this handler later must fail here and force the
+        map to be updated, not silently shadow a key the handler now reads.
+        """
+
+        self.assertEqual(
+            frozenset(), frozenset(REVIEW_REQUEST_KEY_CORRECTIONS) & REVIEW_REQUEST_KEYS
+        )
+        for wrong, correct in REVIEW_REQUEST_KEY_CORRECTIONS.items():
+            with self.subTest(key=wrong):
+                self.assertIn(correct, REVIEW_REQUEST_KEYS)
+
+    def test_the_proposal_path_answers_only_in_its_own_vocabulary(self) -> None:
+        """`ingest_proposal` delegates to `ingest_review`; the refusals must not.
+
+        The two whitelists sit at two CLI entry points and the delegation is
+        below both, so a proposal request carrying `findings` must be answered
+        once, by the proposal's own reason — never twice, and never with a
+        review reason that would tell the operator to do the opposite.
+        """
+
+        root, document, manifest = self.workspace()
+        request = self.request(manifest, proposal_run_id="run-proposal-refusal")
+        request["items"] = [request.pop("findings")]
+        request["findings"] = [self.finding("A second list under the review key")]
+        del request["review_run_id"]
+
+        exit_code, result = self.run_cli(root, document, manifest, request, "ingest-proposal")
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items"], result["reasons"])
+        for reason in result["reasons"]:
+            self.assertNotIn("REVIEW_VALUE_UNDER_WRONG_KEY", reason)
+            self.assertNotIn("UNKNOWN_REVIEW_REQUEST_KEY", reason)
+        self.assert_nothing_was_written(root)
+
+    def test_the_two_handlers_answer_in_disjoint_vocabularies(self) -> None:
+        """One shared mechanism, two reason vocabularies, no overlap.
+
+        A single token used by both would make a refusal ambiguous about which
+        command produced it, which is the mistake the shared mechanism makes
+        easy and this pins shut.
+        """
+
+        review = set(review_request_key_reasons({"items": [], "nonsense": 1}))
+        proposal = set(proposal_request_key_reasons({"findings": [], "nonsense": 1}))
+        self.assertTrue(review)
+        self.assertTrue(proposal)
+        self.assertEqual(set(), review & proposal)
+
+    def test_the_mechanism_is_parameterized_rather_than_bound_to_one_handler(self) -> None:
+        """`case_afa70a753ea3422cdc8a4763` reuses this rather than building a second.
+
+        `run_ingest_findings` and `run_ingest_merged_review` carry the same
+        shape and are scoped to a separate round. Applying the mechanism there
+        must stay three constants and one call, so this asserts the shared
+        function names no handler and no vocabulary of its own.
+        """
+
+        source = inspect.getsource(unread_request_key_reasons)
+        for handler_specific in (
+            "PROPOSAL_REQUEST_KEYS",
+            "REVIEW_REQUEST_KEYS",
+            "UNKNOWN_PROPOSAL_REQUEST_KEY",
+            "UNKNOWN_REVIEW_REQUEST_KEY",
+            "findings",
+            "items",
+        ):
+            with self.subTest(token=handler_specific):
+                self.assertNotIn(handler_specific, source)
+        self.assertEqual(
+            ["MADE_UP:zzz"],
+            unread_request_key_reasons(
+                {"kept": 1, "zzz": 2},
+                read_keys=frozenset({"kept"}),
+                corrections={},
+                unknown_reason="MADE_UP",
+                misplaced_reason="UNUSED",
+            ),
+        )
 
 
 class SnapshotProvenanceContractTests(unittest.TestCase):
