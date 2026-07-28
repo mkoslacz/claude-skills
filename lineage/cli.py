@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -434,18 +435,71 @@ def run_ingest_review(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
-# Every key `run_ingest_proposal` reads below, and nothing else.  A key outside
-# this set is refused rather than read past, because an unread key is
-# indistinguishable from an absent one: the operator's entire item list can
-# arrive, be dropped, and the command still report `complete` with an artifact
-# and a run on the graph and no case anywhere.
+# One whitelist mechanism, parameterized per ingress handler.  An unread request
+# key is refused rather than read past, because an unread key is
+# indistinguishable from an absent one: the operator's entire list can arrive,
+# be dropped, and the command still report `complete` with an artifact and a run
+# on the graph and no case anywhere.
 #
-# A whitelist rather than a special case for `findings` alone.  `findings` is
-# the likeliest spelling of the mistake, not the only one, and this project has
-# recorded five times that a fix naming its sites leaves the defect live.  The
-# cost of the whitelist is bounded because this request document is written by
-# `/impl-guide` against a closed schema — it is not a hand-edited config file
-# that needs room for keys nobody reads.
+# A whitelist rather than a special case for the one wrong key that was
+# observed.  The likeliest spelling of the mistake is not the only one, and this
+# project has recorded five times that a fix naming its sites leaves the defect
+# live.  The cost of the whitelist is bounded because these request documents are
+# written by pipeline skills against closed schemas — they are not hand-edited
+# config files that need room for keys nobody reads.
+#
+# Applied to `ingest-proposal` and `ingest-review`.  `ingest-findings` and
+# `ingest-merged-review` carry the same shape and are covered by
+# `case_afa70a753ea3422cdc8a4763`; adding them is three constants and one call,
+# not a second mechanism.
+def unread_request_key_reasons(
+    request: dict[str, Any],
+    *,
+    read_keys: frozenset[str],
+    corrections: Mapping[str, str],
+    unknown_reason: str,
+    misplaced_reason: str,
+) -> list[str]:
+    """Name every request key this handler would otherwise silently drop.
+
+    Two different mistakes, so two different reasons: a value under the name a
+    *sibling* ingress reads is answered by naming the key this one expects,
+    anything else by naming the offending key itself.  Collapsing them would
+    leave the operator unable to tell which mistake they made — and only the
+    first can name a correction, because for an unrecognized key there is no
+    expected spelling to name.
+    """
+
+    reasons = []
+    for key in sorted(request):
+        if key in read_keys:
+            continue
+        correction = corrections.get(key)
+        if correction is None:
+            reasons.append(f"{unknown_reason}:{key}")
+        else:
+            reasons.append(f"{misplaced_reason}:{key}:{correction}")
+    return reasons
+
+
+def emit_unread_request_key_refusal(reasons: list[str]) -> int:
+    """Emit the one refusal shape every ingress handler answers with.
+
+    The shape is contract-visible — an operator reads `appended: false` to know
+    the graph is untouched — so it lives in one place rather than being restated
+    per handler.
+    """
+
+    emit({
+        "status": "invalid",
+        "reasons": reasons,
+        "warnings": [],
+        "appended": False,
+    })
+    return EXIT_BY_STATUS["invalid"]
+
+
+# Every key `run_ingest_proposal` reads, and nothing else.
 PROPOSAL_REQUEST_KEYS = frozenset({
     "artifact_id",
     "bootstrap",
@@ -469,24 +523,15 @@ PROPOSAL_REQUEST_KEY_CORRECTIONS = {"findings": "items"}
 
 
 def proposal_request_key_reasons(request: dict[str, Any]) -> list[str]:
-    """Name every request key `ingest-proposal` would otherwise silently drop.
+    """Name every request key `ingest-proposal` would otherwise silently drop."""
 
-    Two different mistakes, so two different reasons: a list under the name the
-    other ingresses use is answered by naming ``items``, anything else by
-    naming the key itself.  Collapsing them would leave the operator unable to
-    tell which mistake they made.
-    """
-
-    reasons = []
-    for key in sorted(request):
-        if key in PROPOSAL_REQUEST_KEYS:
-            continue
-        correction = PROPOSAL_REQUEST_KEY_CORRECTIONS.get(key)
-        if correction is None:
-            reasons.append(f"UNKNOWN_PROPOSAL_REQUEST_KEY:{key}")
-        else:
-            reasons.append(f"PROPOSAL_ITEMS_UNDER_WRONG_KEY:{key}:{correction}")
-    return reasons
+    return unread_request_key_reasons(
+        request,
+        read_keys=PROPOSAL_REQUEST_KEYS,
+        corrections=PROPOSAL_REQUEST_KEY_CORRECTIONS,
+        unknown_reason="UNKNOWN_PROPOSAL_REQUEST_KEY",
+        misplaced_reason="PROPOSAL_ITEMS_UNDER_WRONG_KEY",
+    )
 
 
 def run_ingest_proposal(args: argparse.Namespace) -> int:
@@ -504,13 +549,7 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         return EXIT_BY_STATUS["unavailable"]
     unread_keys = proposal_request_key_reasons(request)
     if unread_keys:
-        emit({
-            "status": "invalid",
-            "reasons": unread_keys,
-            "warnings": [],
-            "appended": False,
-        })
-        return EXIT_BY_STATUS["invalid"]
+        return emit_unread_request_key_refusal(unread_keys)
     result = ingest_proposal(
         args.root,
         snapshot_manifest=load_json(args.snapshot),
