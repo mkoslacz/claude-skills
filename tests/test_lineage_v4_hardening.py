@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
 import tempfile
 import unittest
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from lineage import GraphError, LedgerError, StaleGraphHead
+from lineage import GraphError, LedgerError, StaleGraphHead, load_graph
 from lineage.cli import main as cli_main
 from lineage.linter import lint
 from lineage.model import (
@@ -21,6 +24,7 @@ from lineage.model import (
     events_path,
     register_finalized_artifact,
     validate_document_ref,
+    write_unchecked_event,
 )
 from lineage.resolver import resolve
 from lineage.snapshot import file_digest
@@ -50,6 +54,62 @@ class LineageV4HardeningTests(unittest.TestCase):
     def write_json(self, path: Path, value: Any) -> str:
         path.write_text(json.dumps(value), encoding="utf-8")
         return str(path)
+
+    @staticmethod
+    def references_symbol(path: Path, name: str) -> bool:
+        """Report whether a module's *code* names a symbol.
+
+        Parsed rather than grepped: a docstring that explains why a writer is
+        internal must not count as reaching for it, and `_append_event` — the
+        layer below — must not be mistaken for it either.
+        """
+
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom | ast.Import):
+                named = {alias.name.rsplit(".", 1)[-1] for alias in node.names}
+            elif isinstance(node, ast.Name):
+                named = {node.id}
+            elif isinstance(node, ast.Attribute):
+                named = {node.attr}
+            else:
+                continue
+            if name in named:
+                return True
+        return False
+
+    def unchecked_at(
+        self,
+        h: LedgerHarness,
+        event_id: str,
+        payload: dict[str, Any],
+        *,
+        parents: Iterable[str],
+        recorded_at: datetime,
+    ) -> dict[str, Any]:
+        """Write one event file at a chosen instant, past the CAS writer.
+
+        This is how the inversions on the real ledger arrived — hand-authored
+        event files carrying a timestamp the writer never generated — so it is
+        also how a test has to reproduce them.
+        """
+
+        raw = h.raw_event(event_id, "case_opened", payload)
+        raw["parents"] = list(parents)
+        raw["recorded_at"] = recorded_at.isoformat().replace("+00:00", "Z")
+        return write_unchecked_event(h.root, raw)
+
+    def document_ref(self, h: LedgerHarness, refs: list[dict[str, str]], path: str) -> str:
+        """Build a locator that binds against the ref set being admitted.
+
+        `register_finalized_artifact` requires the locator's repository key to be
+        a registered `repo_key` and its revision to be the `head` of one of that
+        repository's admitted refs.  Deriving both from the graph rather than
+        spelling them out is what stops a fixture drifting back into recording an
+        artifact at a revision nobody admitted.
+        """
+
+        repo_key = h.graph.repositories[refs[0]["repo_id"]]["repo_key"]
+        return f"repo:{repo_key}@{refs[0]['head']}:{path}"
 
     def integration_proof(
         self, h: LedgerHarness, prefix: str, refs: list[dict[str, str]]
@@ -86,7 +146,7 @@ class LineageV4HardeningTests(unittest.TestCase):
                 {
                     "artifact_id": artifact_id,
                     "artifact_type": "integration_receipt",
-                    "document_ref": f"repo:acme/review-lineage@{git_ref(prefix)}:docs/{prefix}.md",
+                    "document_ref": self.document_ref(h, refs, f"docs/{prefix}.md"),
                     "content_digest": content_digest,
                     "ref_set": refs,
                     "run_id": run_id,
@@ -498,7 +558,7 @@ class LineageV4HardeningTests(unittest.TestCase):
                 {
                     "artifact_id": "artifact-movement-cli",
                     "artifact_type": "integration_receipt",
-                    "document_ref": f"repo:acme/review-lineage@{git_ref('movement-cli')}:docs/movement.md",
+                    "document_ref": self.document_ref(h, moved, "docs/movement.md"),
                     "content_digest": content_digest,
                     "ref_set": moved,
                     "run_id": "run-movement-cli",
@@ -732,6 +792,172 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertIn("MISSING_REF:expected_graph_heads", output)
         self.assertIn('"appended": false', output)
         self.assertEqual(before, self.event_count(h))
+
+    def test_the_package_exports_one_append_writer_and_no_module_reaches_past_it(self) -> None:
+        """Assert the boundary, not merely the export list.
+
+        Dropping a name from `__all__` does not remove the attribute, so the
+        load-bearing half of this test is the containment below: the set of
+        modules under `lineage/` that touch the unguarded writer must be a
+        *subset* of the two named here.  Containment, never equality against a
+        count — a new module reaching for it fails, and dropping one of these
+        two callers legitimately does not.
+        """
+
+        import lineage
+
+        self.assertIn("append_lifecycle_event", lineage.__all__)
+        self.assertNotIn("append_event", lineage.__all__)
+        self.assertFalse(hasattr(lineage, "append_event"))
+
+        package = Path(lineage.__file__ or "").parent
+        reaching_past_the_boundary = {
+            path.name
+            for path in sorted(package.glob("*.py"))
+            if self.references_symbol(path, "append_event")
+        }
+        self.assertLessEqual(
+            reaching_past_the_boundary,
+            {
+                # Defines it, and every dedicated writer below it delegates.
+                "model.py",
+                # The dedicated writer for `review_ingested`, `findings_observed`
+                # and `review_merged` — each runs its own admission check first.
+                "ingress.py",
+            },
+        )
+
+    def test_an_append_stamped_before_its_parent_is_refused_and_equality_is_accepted(self) -> None:
+        """`recorded_at` may not contradict the chain the event descends from.
+
+        Reading a ledger in timestamp order reconstructs a false history when it
+        can, which is how the three inversions already recorded were found.  The
+        refusal is strict: two events of the same second are ordinary, and
+        equality is also the remedy available to a writer whose *parent* carries
+        the wrong clock.
+        """
+
+        h = self.harness()
+        parent = h.graph.events[h.heads[0]]
+        parent_instant = datetime.fromisoformat(parent["recorded_at"])
+
+        def case_event(suffix: str, recorded_at: datetime) -> dict[str, Any]:
+            raw = h.raw_event(
+                f"evt-case-clock-{suffix}",
+                "case_opened",
+                {
+                    "case_id": f"case-clock-{suffix}",
+                    "fingerprint": digest(f"clock:{suffix}"),
+                    "title": f"clock {suffix}",
+                    "history_incomplete": False,
+                },
+            )
+            raw["recorded_at"] = recorded_at.isoformat().replace("+00:00", "Z")
+            return raw
+
+        before = self.event_count(h)
+        with self.assertRaises(GraphError) as raised:
+            append_lifecycle_event(
+                h.root, case_event("earlier", parent_instant - timedelta(seconds=1)), h.heads
+            )
+        self.assertIn("RECORDED_AT_PRECEDES_PARENT", str(raised.exception))
+        # The operator cannot act on a refusal that does not name the parent it
+        # lost to, so the offending pair is part of the reason string.
+        self.assertIn(parent["event_id"], str(raised.exception))
+        self.assertIn(parent["recorded_at"], str(raised.exception))
+        self.assertEqual(before, self.event_count(h))
+
+        append_lifecycle_event(h.root, case_event("equal", parent_instant), h.heads)
+        append_lifecycle_event(
+            h.root, case_event("later", parent_instant + timedelta(seconds=1)), h.heads
+        )
+        self.assertEqual(before + 2, self.event_count(h))
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_the_latest_of_several_parents_decides_the_clock_refusal(self) -> None:
+        """A reconciliation has two parents; the maximum is what binds."""
+
+        h = self.harness()
+        common_parent = h.heads
+        # Two worktrees recorded a case each; their clocks are ten seconds
+        # apart, so "later than one parent, earlier than the other" is a state
+        # the ledger can genuinely be in.
+        early_instant = datetime.fromisoformat(h.graph.events[h.heads[0]]["recorded_at"]) + timedelta(seconds=10)
+        late_instant = early_instant + timedelta(seconds=10)
+        early = self.unchecked_at(
+            h,
+            "evt-clock-branch-early",
+            {
+                "case_id": "case-clock-branch-early",
+                "fingerprint": digest("clock:branch:early"),
+                "title": "early branch",
+                "history_incomplete": False,
+            },
+            parents=common_parent,
+            recorded_at=early_instant,
+        )
+        late = self.unchecked_at(
+            h,
+            "evt-clock-branch-late",
+            {
+                "case_id": "case-clock-branch-late",
+                "fingerprint": digest("clock:branch:late"),
+                "title": "late branch",
+                "history_incomplete": False,
+            },
+            parents=common_parent,
+            recorded_at=late_instant,
+        )
+
+        def reconciliation(recorded_at: datetime) -> dict[str, Any]:
+            raw = h.raw_event(
+                "evt-clock-reconcile",
+                "reconciliation_recorded",
+                {
+                    "parallel_head_sets": [h.base_refs, h.base_refs],
+                    "result_ref_set": h.base_refs,
+                    "reason": "two worktrees recorded a case before the clocks agreed",
+                    "case_resolutions": [],
+                },
+                scope=h.scope(h.base_refs),
+            )
+            raw["recorded_at"] = recorded_at.isoformat().replace("+00:00", "Z")
+            return raw
+
+        heads = [early["event_id"], late["event_id"]]
+        with self.assertRaises(GraphError) as raised:
+            append_lifecycle_event(h.root, reconciliation(early_instant + timedelta(seconds=5)), heads)
+        self.assertIn(late["event_id"], str(raised.exception))
+        self.assertNotIn(early["event_id"], str(raised.exception))
+
+        append_lifecycle_event(h.root, reconciliation(late_instant), heads)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_parent_child_inversion_already_recorded_still_projects(self) -> None:
+        """The clock check is write-time only, and provably so.
+
+        Three inversions exist on this toolkit's own ledger.  A check in
+        `validate_envelope`, `build_graph`, `load_graph` or any projection
+        handler would make that graph invalid and every historical event
+        unreplayable, so an inversion on disk must still materialize.
+        """
+
+        h = self.harness()
+        parent = h.graph.events[h.heads[0]]
+        self.unchecked_at(
+            h,
+            "evt-inverted-child",
+            {
+                "case_id": "case-inverted-child",
+                "fingerprint": digest("clock:inverted"),
+                "title": "child stamped before its parent",
+                "history_incomplete": False,
+            },
+            parents=h.heads,
+            recorded_at=datetime.fromisoformat(parent["recorded_at"]) - timedelta(hours=2),
+        )
+        self.assertIn("case-inverted-child", load_graph(h.root).cases)
+        self.assertEqual("complete", lint(h.root)["status"])
 
 
 if __name__ == "__main__":  # pragma: no cover

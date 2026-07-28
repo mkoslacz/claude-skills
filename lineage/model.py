@@ -17,7 +17,7 @@ import copy
 import hashlib
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,6 +76,11 @@ GENESIS = "GENESIS"
 EVENTS_DIRECTORY = Path(".review-lineage") / "v4" / "events"
 LOCK_FILE = ".append.lock"
 INITIALIZATION_TRANSACTION_FILE = ".initialization-recovery.json"
+# The event types one initialization transaction may hold, in chain order.  The
+# third is optional and exists so a root review's receipt commits *with* the
+# genesis it depends on rather than in a second transaction after it; the shape
+# is closed here so a journal can never grow an unrelated event.
+INITIALIZATION_BATCH_TYPES = ["project_registered", "repository_registered", "review_ingested"]
 LEGACY_BOOTSTRAP_TRANSACTION_FILE = ".legacy-bootstrap-recovery.json"
 LEGACY_BOOTSTRAP_LOCK_FILE = ".legacy-bootstrap.lock"
 
@@ -90,6 +95,80 @@ def sha256(value: Any) -> str:
 
 def utc_now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _instant(recorded_at: str) -> datetime:
+    """Parse a shape-validated ``recorded_at`` into a comparable instant.
+
+    Comparison is on instants, never on strings: ``RFC3339_PATTERN`` admits
+    ``Z``, ``+00:00`` and ``+0200``, and the same moment written three ways
+    sorts three different ways lexically.
+    """
+
+    return datetime.fromisoformat(recorded_at)
+
+
+def _require_recorded_at_not_before_parents(
+    event: dict[str, Any], candidate_parents: Iterable[dict[str, Any]]
+) -> None:
+    """Refuse a write whose timestamp would contradict its own parent chain.
+
+    ``validate_envelope`` checks ``recorded_at`` for RFC3339 *shape* and nothing
+    else, so an event could be stamped before the event it descends from.  Three
+    such inversions already exist on this repository's ledger; reading it in
+    timestamp order reconstructs a false history, which is exactly how they were
+    found.  Only a **strict** inversion is refused — two events of the same
+    second are ordinary, and the parent chain, not the clock, is the ordering
+    authority.
+
+    **This check is write-time only.**  It is deliberately absent from
+    :func:`validate_envelope`, :func:`build_graph`, :func:`load_graph` and every
+    projection handler: the inversions already recorded are immutable, and a
+    load-time check would make this repository's own graph invalid and every
+    historical event unreplayable.
+
+    **Why a caller-supplied ``recorded_at`` is still accepted.**  Two callers
+    legitimately need it: an operator hand-authoring an event for the ``append``
+    CLI, and :func:`write_unchecked_event`, which models an event file another
+    worktree created.  Refusing the field outright would also remove the only
+    remedy available when the *parent* is the one stamped wrongly.  That case is
+    real here: this ledger's hand-authored events were written in local
+    wall-clock time labelled ``Z``, so its head can sit hours ahead of true UTC,
+    and :func:`seal_event`'s ``utc_now()`` default would then be refused until
+    the wall clock catches up.  Because equality is accepted, a writer blocked
+    that way can restate ``recorded_at`` as exactly the parent's value — the
+    minimal honest restatement, which does not extend the skew — and the error
+    below names that parent and both timestamps so the skew is legible without
+    reading the ledger.
+
+    That remedy is available to every CLI command that takes a whole ``--event``
+    document (``append``, ``register-artifact``, ``record-integration``,
+    ``impl-verify-record``).  ``ingest-review`` builds its own event and has no
+    such field, so a skewed parent blocks it until the wall clock passes that
+    parent's stamp.  The window is bounded by the skew and self-healing, and
+    accepting it is the trade: an unconditional refusal is what makes it
+    impossible to *add* an inversion by any route, and the inversions already on
+    this ledger were added by exactly the hand-authored path that keeps its
+    escape.
+    """
+
+    parent_ids = set(event["parents"])
+    if not parent_ids:
+        return
+    latest = max(
+        (parent for parent in candidate_parents if parent["event_id"] in parent_ids),
+        # The second key only makes the reported parent deterministic when two
+        # parents share a timestamp; the refusal itself depends on the first.
+        key=lambda parent: (_instant(parent["recorded_at"]), parent["event_id"]),
+        default=None,
+    )
+    if latest is None:
+        return
+    if _instant(event["recorded_at"]) < _instant(latest["recorded_at"]):
+        raise _error(
+            "RECORDED_AT_PRECEDES_PARENT:"
+            + f"{event['recorded_at']}:{latest['event_id']}:{latest['recorded_at']}"
+        )
 
 
 def events_path(root: Path | str) -> Path:
@@ -823,17 +902,20 @@ def _read_initialization_transaction(root: Path | str) -> list[dict[str, Any]] |
     if not isinstance(raw, dict) or raw.get("schema") != "review-lineage/v4-initialization":
         raise LedgerError("INITIALIZATION_JOURNAL_INVALID")
     raw_events = raw.get("events")
-    if not isinstance(raw_events, list) or len(raw_events) != 2:
+    if not isinstance(raw_events, list) or len(raw_events) not in {2, 3}:
         raise LedgerError("INITIALIZATION_JOURNAL_INVALID")
     expected_digest = sha256({"schema": raw["schema"], "events": raw_events})
     if raw.get("digest") != expected_digest:
         raise LedgerError("INITIALIZATION_JOURNAL_DIGEST_MISMATCH")
     try:
         events = [validate_envelope(event) for event in raw_events]
-        if [event["event_type"] for event in events] != ["project_registered", "repository_registered"]:
+        if [event["event_type"] for event in events] != INITIALIZATION_BATCH_TYPES[: len(events)]:
             raise GraphError("INITIALIZATION_JOURNAL_INVALID")
-        if events[0]["parents"] or events[1]["parents"] != [events[0]["event_id"]]:
+        if events[0]["parents"]:
             raise GraphError("INITIALIZATION_JOURNAL_INVALID")
+        for parent, child in zip(events, events[1:], strict=False):
+            if child["parents"] != [parent["event_id"]]:
+                raise GraphError("INITIALIZATION_JOURNAL_INVALID")
         build_graph(events)
     except GraphError as exc:
         raise LedgerError(f"INITIALIZATION_JOURNAL_INVALID:{exc}") from exc
@@ -936,6 +1018,10 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
                         )
                     sealed = seal_event(event, actual_heads)
                     existing_events = [] if actual_heads == (GENESIS,) else _load_event_files(directory)
+                    # The parents are already in hand for the CAS check, so the
+                    # clock comparison costs nothing extra and happens before
+                    # any file is created.
+                    _require_recorded_at_not_before_parents(sealed, existing_events)
                     build_graph([*existing_events, sealed])
                     _write_event_file(directory, sealed)
                     return sealed
@@ -948,13 +1034,22 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
 def append_event(root: Path | str, event: dict[str, Any], expected_heads: Iterable[str] | str | None) -> dict[str, Any]:
     """Append a V4 event through the shared in-process CAS writer.
 
-    This function is the one place a sealed event reaches the ledger, and every
-    dedicated writer below delegates to it.  It is deliberately *not* the
-    authority boundary: an in-process caller is already inside the
-    implementation, and :func:`write_unchecked_event` sits beside it for tests
-    that must model a divergent worktree branch.  The boundary operators and
-    skills actually reach is :func:`append_lifecycle_event`, which the ``append``
-    CLI command routes to.
+    **Package-internal.**  This function is the one place a sealed event reaches
+    the ledger, and every dedicated writer below delegates to it.  It is
+    deliberately *not* the authority boundary, which is why it is no longer
+    exported from ``lineage/__init__.py``: the public writer is
+    :func:`append_lifecycle_event`, the one that carries the whole
+    :data:`PROVENANCE_EVENT_WRITERS` refusal set and the one the ``append`` CLI
+    command routes to.  Exporting a half-guarded writer beside it meant a new
+    caller reaching for the obvious public name bypassed the boundary silently.
+
+    The two modules that may still reach this layer are this one — the dedicated
+    writers below run the check the graph cannot run for itself immediately
+    before the append — and :mod:`lineage.ingress`, which is the dedicated
+    writer for ``review_ingested``, ``findings_observed`` and ``review_merged``.
+    :func:`write_unchecked_event` sits beside it for tests that must model a
+    divergent worktree branch.  ``tests/test_lineage_v4_hardening.py`` asserts
+    that containment, so a third in-tree caller fails rather than appearing.
 
     The one refusal kept here is the verification closure, because it predates
     that boundary and its error string is part of the published CLI contract.
@@ -1089,13 +1184,26 @@ def register_finalized_artifact(
     expected_heads: Iterable[str] | str | None,
     artifact_file: Path | str,
 ) -> dict[str, Any]:
-    """Register an artifact only when its declared digest matches final bytes.
+    """Register an artifact only when its declared digest matches final bytes
+    and its locator names a revision the graph actually admitted.
 
     The local filename is deliberately an invocation input, never persisted in
     the graph.  The event retains only a portable document locator and the raw
     byte digest, so a later host can verify a copied artifact independently.
+
+    Both halves of that record are checked here, because this is the write that
+    makes them authoritative.  Digest binding without locator binding accepted an
+    artifact recorded at a revision nobody admitted, and every guide, report and
+    receipt enters through this function.  The counterpart check inside
+    ``_apply_artifact`` stays a bare syntax check on purpose: it runs on the
+    projection path, so binding there would retro-validate every historical
+    locator on each :func:`load_graph`, and an immutable event cannot be
+    repaired.
     """
 
+    # Imported here rather than at module scope: `locator` imports this module
+    # for the locator grammar, so a top-level import would be a cycle.
+    from .locator import bind_document_ref
     from .snapshot import SnapshotError, file_digest
 
     if not isinstance(event, dict) or event.get("event_type") != "artifact_registered":
@@ -1110,6 +1218,18 @@ def register_finalized_artifact(
     declared_digest = payload.get("content_digest")
     if declared_digest != actual_digest:
         raise _error("ARTIFACT_DIGEST_BYTES_MISMATCH")
+    # Loading the graph for the registered repository keys is a second read on a
+    # path that already takes a lock further down.  A repository registered
+    # between this read and the append can only make the CAS refuse the write,
+    # never make an unadmitted locator pass.
+    bind_document_ref(
+        payload.get("document_ref"),
+        "document_ref",
+        ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
+        repo_keys_by_repo_id={
+            repo_id: repository["repo_key"] for repo_id, repository in load_graph(root).repositories.items()
+        },
+    )
     return append_event(root, event, expected_heads)
 
 
@@ -1180,7 +1300,7 @@ def _same_event(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 
 def _initialization_inputs_match(
-    events: tuple[dict[str, Any], dict[str, Any]],
+    events: list[dict[str, Any]],
     *,
     project_id: str,
     project_key: str,
@@ -1188,6 +1308,7 @@ def _initialization_inputs_match(
     repo_key: str,
     initial_ref_set: list[dict[str, Any]],
     initiative_id: str | None,
+    receipt_event_id: str | None = None,
 ) -> bool:
     expected_project: dict[str, str] = {"project_id": project_id, "project_key": project_key}
     if initiative_id is not None:
@@ -1196,7 +1317,14 @@ def _initialization_inputs_match(
         expected_refs = validate_ref_set(initial_ref_set, "initial_ref_set")
     except GraphError:
         return False
-    project_event, repository_event = events
+    # A recovered journal must hold the same batch *shape* this call asked for.
+    # Completing a two-event journal for a caller who also has a receipt would
+    # report success while the receipt was never written.
+    if len(events) != (2 if receipt_event_id is None else 3):
+        return False
+    if receipt_event_id is not None and events[2]["event_id"] != receipt_event_id:
+        return False
+    project_event, repository_event = events[0], events[1]
     return (
         project_event["project"] == expected_project
         and repository_event["project"] == expected_project
@@ -1206,7 +1334,7 @@ def _initialization_inputs_match(
     )
 
 
-def _recover_initialization_locked(root: Path | str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+def _recover_initialization_locked(root: Path | str) -> list[dict[str, Any]] | None:
     expected_events = _read_initialization_transaction(root)
     if expected_events is None:
         return None
@@ -1237,11 +1365,37 @@ def _recover_initialization_locked(root: Path | str) -> tuple[dict[str, Any], di
             os.close(directory_descriptor)
     except OSError as exc:
         raise LedgerError("INITIALIZATION_JOURNAL_CLEANUP_FAILED") from exc
-    return expected_events[0], expected_events[1]
+    return expected_events
 
 
-def recover_initialization(root: Path | str) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """Finish exactly the initialization batch recorded in its recovery journal."""
+def _abort_initialization(root: Path | str, events: list[dict[str, Any]]) -> None:
+    """Remove exactly the events this initialization committed.
+
+    Called only from inside the initialization transaction, while both of its
+    locks are still held and after a caller-supplied postflight has refused the
+    resulting ledger.  No other writer can have observed these files and no
+    record can point at them, so this aborts a transaction rather than rewriting
+    an append-only history — the alternative, returning a failure while a
+    half-usable genesis stays on disk, is the state this transaction exists to
+    prevent.
+    """
+
+    directory = events_path(root)
+    for event in events:
+        (directory / event_filename(event["event_digest"])).unlink(missing_ok=True)
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def recover_initialization(root: Path | str) -> list[dict[str, Any]] | None:
+    """Finish exactly the initialization batch recorded in its recovery journal.
+
+    The journal holds two events, or three when a root review's receipt was
+    committed with its genesis; the replay is the same either way.
+    """
 
     with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
         _acquire_local_lock(bootstrap_lock)
@@ -1261,7 +1415,7 @@ def recover_initialization(root: Path | str) -> tuple[dict[str, Any], dict[str, 
             _release_local_lock(bootstrap_lock)
 
 
-def init_ledger(
+def _initialize_ledger(
     root: Path | str,
     *,
     project_id: str,
@@ -1269,8 +1423,25 @@ def init_ledger(
     repo_id: str,
     repo_key: str,
     initial_ref_set: list[dict[str, Any]],
-    initiative_id: str | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    initiative_id: str | None,
+    receipt_event: dict[str, Any] | None,
+    postflight: Callable[[], None] | None,
+) -> list[dict[str, Any]]:
+    """Commit a whole initialization batch, or leave the ledger untouched.
+
+    Everything from the compare-and-swap against ``GENESIS`` to the last event
+    file happens under both locks, so a competitor either wins the race outright
+    — this call then writes nothing and raises :class:`StaleGraphHead` — or
+    loses it outright.  There is no intermediate state in which the bootstrap
+    exists without whatever the caller batched with it.
+
+    ``postflight`` runs while those locks are still held, which is what lets a
+    refusal be answered by removing the batch: at that instant no other writer
+    has seen the files.  It is a callable rather than a direct ``lint`` call
+    because :mod:`lineage.linter` imports this module, so calling it from here
+    would be an import cycle.
+    """
+
     _raise_if_legacy_bootstrap_pending(root)
     expected_project, expected_repository = _expected_initialization_events(
         project_id=project_id,
@@ -1280,6 +1451,16 @@ def init_ledger(
         initial_ref_set=initial_ref_set,
         initiative_id=initiative_id,
     )
+    batch = [expected_project, expected_repository]
+    if receipt_event is not None:
+        # Validating the whole prospective batch here — before the lock and long
+        # before the first event file — is what stops a malformed receipt from
+        # coexisting with a written genesis. It replaces the equivalent dry run
+        # `ingest_review` used to perform beside its own `init_ledger` call.
+        sealed_receipt = seal_event(receipt_event, expected_repository["event_id"])
+        _require_recorded_at_not_before_parents(sealed_receipt, [expected_repository])
+        batch.append(sealed_receipt)
+        build_graph(batch)
     with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
         _acquire_local_lock(bootstrap_lock)
         try:
@@ -1302,6 +1483,7 @@ def init_ledger(
                             repo_key=repo_key,
                             initial_ref_set=initial_ref_set,
                             initiative_id=initiative_id,
+                            receipt_event_id=None if receipt_event is None else batch[2]["event_id"],
                         ):
                             raise GraphError("INITIALIZATION_RECOVERY_INPUT_MISMATCH")
                         return recovered
@@ -1313,24 +1495,102 @@ def init_ledger(
                         actual_repository = next(
                             (event for event in graph.events.values() if event["event_type"] == "repository_registered"), None
                         )
-                        if actual_project and actual_repository and _same_event(actual_project, expected_project) and _same_event(
-                            actual_repository, expected_repository
+                        # A caller carrying a receipt asserted `GENESIS`, so an
+                        # already-initialized ledger is a lost race and never an
+                        # idempotent repeat: returning the existing genesis would
+                        # report success for a receipt nobody wrote.
+                        if (
+                            receipt_event is None
+                            and actual_project
+                            and actual_repository
+                            and _same_event(actual_project, expected_project)
+                            and _same_event(actual_repository, expected_repository)
                         ):
-                            return actual_project, actual_repository
+                            return [actual_project, actual_repository]
                         raise GraphError("LEDGER_ALREADY_INITIALIZED")
                     transaction = {
                         "schema": "review-lineage/v4-initialization",
-                        "events": [expected_project, expected_repository],
+                        "events": batch,
                     }
                     transaction["digest"] = sha256({"schema": transaction["schema"], "events": transaction["events"]})
                     write_atomic_json(initialization_transaction_path(root), transaction)
-                    recovered = _recover_initialization_locked(root)
-                    assert recovered is not None
-                    return recovered
+                    committed = _recover_initialization_locked(root)
+                    assert committed is not None
+                    if postflight is not None:
+                        try:
+                            postflight()
+                        except BaseException:
+                            _abort_initialization(root, committed)
+                            raise
+                    return committed
                 finally:
                     _release_local_lock(lock)
         finally:
             _release_local_lock(bootstrap_lock)
+
+
+def init_ledger(
+    root: Path | str,
+    *,
+    project_id: str,
+    project_key: str,
+    repo_id: str,
+    repo_key: str,
+    initial_ref_set: list[dict[str, Any]],
+    initiative_id: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Register a project and its repository as one recoverable transaction."""
+
+    events = _initialize_ledger(
+        root,
+        project_id=project_id,
+        project_key=project_key,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        initial_ref_set=initial_ref_set,
+        initiative_id=initiative_id,
+        receipt_event=None,
+        postflight=None,
+    )
+    return events[0], events[1]
+
+
+def init_ledger_with_receipt(
+    root: Path | str,
+    *,
+    project_id: str,
+    project_key: str,
+    repo_id: str,
+    repo_key: str,
+    initial_ref_set: list[dict[str, Any]],
+    receipt_event: dict[str, Any],
+    initiative_id: str | None = None,
+    postflight: Callable[[], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Commit a genesis and the receipt that depends on it in one transaction.
+
+    ``init_ledger`` followed by a separate append was two transactions with the
+    lock released between them: a competitor landing in that gap made the second
+    append raise :class:`StaleGraphHead` while ``project_registered`` and
+    ``repository_registered`` stayed on disk, and on an append-only ledger the
+    recovery was manual.  Journaling all three together removes the gap; the
+    journal is replayable, so an interruption *inside* the batch is completed by
+    ``recover-init`` rather than leaving a receipt without its genesis.
+
+    Returns the committed events in chain order, the receipt last.
+    """
+
+    return _initialize_ledger(
+        root,
+        project_id=project_id,
+        project_key=project_key,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        initial_ref_set=initial_ref_set,
+        initiative_id=initiative_id,
+        receipt_event=receipt_event,
+        postflight=postflight,
+    )
 
 
 def write_unchecked_event(root: Path | str, event: dict[str, Any]) -> dict[str, Any]:
@@ -1356,6 +1616,7 @@ __all__ = [
     "CASE_OPENING_ARTIFACT_TYPES",
     "EVENTS_DIRECTORY",
     "GENESIS",
+    "INITIALIZATION_BATCH_TYPES",
     "INITIALIZATION_TRANSACTION_FILE",
     "LEGACY_BOOTSTRAP_LOCK_FILE",
     "LEGACY_BOOTSTRAP_TRANSACTION_FILE",
@@ -1381,6 +1642,7 @@ __all__ = [
     "graph_heads",
     "heads_carried_into",
     "init_ledger",
+    "init_ledger_with_receipt",
     "initialization_transaction_path",
     "legacy_bootstrap_lock_path",
     "legacy_bootstrap_transaction_path",

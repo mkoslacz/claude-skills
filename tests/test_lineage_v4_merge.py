@@ -9,7 +9,6 @@ from typing import Any
 
 from lineage import (
     GraphError,
-    append_event,
     create_snapshot,
     ingest_merged_review,
     ingest_review,
@@ -20,7 +19,9 @@ from lineage import (
     review_case_fingerprint,
     verify_finalized_artifact,
 )
-from lineage.model import graph_heads
+# `append_event` is package-internal: it refuses only the verification closure,
+# so it is reached through `lineage.model` rather than the package surface.
+from lineage.model import append_event, graph_heads
 from lineage.snapshot import file_digest
 
 

@@ -28,7 +28,7 @@ from .model import (
     append_event,
     build_graph,
     graph_heads,
-    init_ledger,
+    init_ledger_with_receipt,
     load_graph,
     normalize_heads,
     ref_set_is_current_or_carried_forward,
@@ -36,7 +36,6 @@ from .model import (
     ref_sets_equal,
     require_id,
     require_string,
-    seal_event,
     sha256,
     validate_digest,
     validate_ref_set,
@@ -55,6 +54,18 @@ def review_case_fingerprint(producer: str, normalized_finding: Any) -> str:
 
 def _stable_id(prefix: str, value: str) -> str:
     return prefix + hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
+
+
+def _require_complete_postflight(root: Path | str) -> None:
+    """Refuse an ingress whose resulting ledger does not lint clean.
+
+    On the bootstrap path this runs inside the initialization transaction's own
+    locks, so the refusal removes the batch instead of leaving a half-usable
+    genesis behind.
+    """
+
+    if lint(root)["status"] != "complete":
+        raise LedgerError("REVIEW_INGRESS_POSTFLIGHT_FAILED")
 
 
 def _scope(ref_set: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -605,24 +616,27 @@ def ingest_review(
         if normalized_bootstrap is not None:
             event["payload"]["bootstrap_provenance"] = normalized_bootstrap
         if bootstrapping:
-            # Dry-run the receipt on top of the prospective bootstrap so a
-            # rejection can never coexist with events on disk.
-            build_graph([*bootstrap_events, seal_event(event, [bootstrap_events[-1]["event_id"]])])
-            _, repository_event = init_ledger(
+            # Genesis and its receipt are one journaled transaction. Two
+            # transactions left a gap in which a competitor could land, making
+            # this receipt raise `StaleGraphHead` while `project_registered` and
+            # `repository_registered` stayed on disk. The writer also dry-runs
+            # the whole batch before the lock — the rejection-cannot-coexist-
+            # with-events check that used to sit here — and runs the postflight
+            # below while still holding the lock, so a refused ledger is removed
+            # rather than reported.
+            appended = init_ledger_with_receipt(
                 root,
                 project_id=project_id,
                 project_key=project_key,
                 repo_id=repo_id,
                 repo_key=repo_key,
                 initial_ref_set=ref_set,
-            )
-            append_heads: tuple[str, ...] = (repository_event["event_id"],)
+                receipt_event=event,
+                postflight=lambda: _require_complete_postflight(root),
+            )[-1]
         else:
-            append_heads = admission_heads
-        appended = append_event(root, event, append_heads)
-        postflight = lint(root)
-        if postflight["status"] != "complete":
-            raise LedgerError("REVIEW_INGRESS_POSTFLIGHT_FAILED")
+            appended = append_event(root, event, admission_heads)
+            _require_complete_postflight(root)
     except StaleGraphHead as exc:
         return {"status": "stale", "reasons": [str(exc)], "warnings": [], "appended": False}
     except LedgerError as exc:
