@@ -47,7 +47,7 @@ from .model import (
     validate_envelope,
     validate_ref_set,
 )
-from .snapshot import DEFAULT_EXCLUSIONS, SnapshotError, verify_snapshot
+from .snapshot import SnapshotError, canonical_exclusions, verify_snapshot
 
 
 LEGACY_PROFILE = "v4-pre-hardening-2026-07"
@@ -1414,7 +1414,15 @@ def legacy_detached_verify_preflight(
                 "warnings": [],
                 "appended": False,
             }
-        if snapshot_manifest.get("exclusions") != sorted(DEFAULT_EXCLUSIONS):
+        # The canonical set, not the bare defaults: a repository that has
+        # recorded a snapshot convention produces manifests carrying it, and
+        # rejecting those would leave this path reachable only through a
+        # hand-made invocation — the exact thing the check exists to refuse.
+        try:
+            canonical = canonical_exclusions(root)
+        except SnapshotError as exc:
+            raise GraphError(str(exc)) from exc
+        if snapshot_manifest.get("exclusions") != canonical:
             raise GraphError("LEGACY_DETACHED_VERIFY_NONCANONICAL_SNAPSHOT_EXCLUSIONS")
         from .linter import lint
 
