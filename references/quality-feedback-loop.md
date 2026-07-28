@@ -178,3 +178,4 @@ Adapt thresholds to project context. These are starting points — set targets b
 - **One threshold for entire repo** → different modules have different risk profiles
 - **Infinite retry loops** → 3rd+ iteration usually produces more smell than value
 - **Coverage as KPI** → optimizing coverage number ≠ optimizing test quality. Optimize for: surviving mutants drop, diff branches covered, no new flaky tests
+- **A path argument on an already-scoped type-checker/linter command** → overrides the project's configured file scope (e.g. a `files`/`include` setting) and surfaces out-of-scope pre-existing errors the gate excludes — a clean, correctly-scoped run reads as broken. Run the tool's documented bare form; a path argument is not a more-thorough version of it
