@@ -10,9 +10,20 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from lineage import GraphError, LedgerError, create_snapshot, ingest_review, load_graph
+from lineage import (
+    GraphError,
+    LedgerError,
+    create_snapshot,
+    ingest_proposal,
+    ingest_review,
+    load_graph,
+    resolve,
+    review_case_fingerprint,
+)
 from lineage import ingress, model
+from lineage.linter import lint
 from lineage.model import (
+    ROOT_BOOTSTRAP_SOURCE_KINDS,
     append_event,
     events_path,
     graph_heads,
@@ -593,6 +604,261 @@ class LineageV4BootstrapTests(unittest.TestCase):
         )
         self.assertEqual(1, len(load_graph(root).heads))
         self.assertFalse(initialization_transaction_path(root).exists())
+
+    # -- IMPL-4: a proposal-rooted graph carries its own bootstrap marker --
+    #
+    # `ROOT_BOOTSTRAP_SOURCE_KINDS` used to name only the four artifact types
+    # that had looked at *some* code (a verification run, an implementation, a
+    # delta review, a session note).  `proposal` observed none at all — it is
+    # the operator's own intent, finalized and hashed — and because it was
+    # absent from the set, a graph rooted on nothing but that intent produced
+    # no marker and no warning: the root with the least evidence was the only
+    # one that stayed silent.  These fixtures root a graph the way
+    # `impl-guide`'s own OPERATOR PROPOSAL flow would, through the real
+    # `ingest_proposal` entry point (`items` key included) rather than the
+    # generic `ingest_review`, which `tests/test_lineage_v4_partial_bootstrap.py`
+    # already exercises for the other four kinds.
+
+    def proposal_document(
+        self, root: Path, text: str = "# Proposal\n\nAdd the missing feature.\n", *, name: str = "proposal.md"
+    ) -> Path:
+        # Written before any snapshot of `root` is taken: the ingress rebuilds
+        # the manifest against the tree at ingest time, so a document added
+        # afterwards would make the source unverifiable (SOURCE_SNAPSHOT_STALE).
+        document = root / name
+        document.write_text(text, encoding="utf-8")
+        return document
+
+    def ingest_proposal_root(
+        self,
+        root: Path,
+        manifest: dict[str, object],
+        document: Path,
+        *,
+        run: str = "run-proposal-root",
+        artifact: str = "artifact-proposal-root",
+        bootstrap: dict[str, str] | None = None,
+        expected_graph_heads: object = "GENESIS",
+    ) -> dict[str, object]:
+        # "impl-guide-proposal" matches the literal producer string the real
+        # OPERATOR PROPOSAL flow passes (`impl-guide/SKILL.md`), not the plain
+        # skill name — the two differ, and this is the fingerprint's producer.
+        fingerprint = review_case_fingerprint(
+            "impl-guide-proposal",
+            {
+                "type": "capability",
+                "severity": "n/a",
+                "location": "n/a",
+                "problem": f"{artifact}: the operator's feature does not exist yet",
+            },
+        )
+        return ingest_proposal(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=document,
+            project_id="project-proposal-root",
+            project_key="example/proposal-root",
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            proposal_run_id=run,
+            artifact_id=artifact,
+            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/proposals/{artifact}.md",
+            items=[
+                {
+                    "producer_key": f"{artifact}:item-1",
+                    "fingerprint": fingerprint,
+                    "title": "The operator's feature does not exist yet",
+                }
+            ],
+            expected_graph_heads=expected_graph_heads,
+            bootstrap=bootstrap,
+        )
+
+    def test_a_graph_rooted_only_on_a_proposal_stays_silent_without_a_declared_marker(self) -> None:
+        """Reproduces review row 6 exactly: `bootstrap` is caller-supplied.
+
+        Nothing forces a skill emitting a proposal to pass one, so this is the
+        realistic failure mode, not a contrived one — a caller that never
+        thought to ask for the marker gets a graph that looks exactly as
+        healthy as a full review's.
+        """
+
+        temporary, root = self.make_repository()
+        self.addCleanup(temporary.cleanup)
+        document = self.proposal_document(root)
+        manifest = self.snapshot(root)
+        result = self.ingest_proposal_root(root, manifest, document, bootstrap=None)
+
+        self.assertEqual("complete", result["status"], result)
+        self.assertTrue(result["appended"])
+        graph = load_graph(root)
+        self.assertIsNone(graph.root_bootstrap)
+        self.assertEqual(1, len(graph.cases))
+        self.assertEqual([], lint(root)["warnings"])
+
+    def test_a_proposal_rooted_graph_can_now_carry_its_own_marker(self) -> None:
+        """The fix: `proposal` is admissible wherever `bootstrap.source_kind` is.
+
+        Before `proposal` joined `ROOT_BOOTSTRAP_SOURCE_KINDS`, this exact call
+        — a `bootstrap` naming `source_kind: "proposal"` — was refused with
+        `UNKNOWN_ROOT_BOOTSTRAP_SOURCE_KIND:proposal`, which is why no caller
+        could ever attach one.
+        """
+
+        temporary, root = self.make_repository()
+        self.addCleanup(temporary.cleanup)
+        document = self.proposal_document(root)
+        manifest = self.snapshot(root)
+        bootstrap = {"source_kind": "proposal", "reason": "rooted on an operator proposal; no code was observed"}
+        result = self.ingest_proposal_root(root, manifest, document, bootstrap=bootstrap)
+
+        self.assertEqual("complete", result["status"], result)
+        self.assertTrue(result["appended"])
+        graph = load_graph(root)
+        self.assertEqual(bootstrap, graph.root_bootstrap)
+        self.assertEqual(1, len(graph.cases))
+
+        integrity = lint(root)
+        self.assertEqual("complete", integrity["status"], integrity)
+        self.assertIn("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal", integrity["warnings"])
+
+    def test_the_proposal_warning_text_is_distinguishable_from_every_partial_source_one(self) -> None:
+        """`proposal` gets its own value in the one shared warning string.
+
+        The four pre-existing kinds describe a root that saw *some* code and
+        less than a full review would; `proposal` saw none.  Both travel
+        through the same warning-attachment mechanism (`lint`, and the
+        resolver's `_attach_root_bootstrap_warning`), so what makes the two
+        readable apart is the `source_kind` value itself: never the same
+        string as any of the other four.
+        """
+
+        temporary, root = self.make_repository()
+        self.addCleanup(temporary.cleanup)
+        document = self.proposal_document(root)
+        manifest = self.snapshot(root)
+        bootstrap = {"source_kind": "proposal", "reason": "no code was observed"}
+        result = self.ingest_proposal_root(root, manifest, document, bootstrap=bootstrap)
+        self.assertEqual("complete", result["status"], result)
+
+        proposal_warning = next(
+            warning for warning in lint(root)["warnings"] if warning.startswith("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:")
+        )
+        self.assertEqual("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal", proposal_warning)
+        for other_kind in sorted(ROOT_BOOTSTRAP_SOURCE_KINDS - {"proposal"}):
+            with self.subTest(other_kind=other_kind):
+                self.assertNotEqual("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + other_kind, proposal_warning)
+
+    def test_a_proposal_joining_an_existing_graph_carries_no_marker(self) -> None:
+        """The marker is about the root, never about a later arrival.
+
+        A second proposal admitted onto a graph that already exists leaves
+        `root_bootstrap` exactly as the root left it — here, unset, because
+        the root below was rooted without declaring one.  Attempting to
+        attach one this late is refused outright by the pre-existing
+        GENESIS-only guard (`BOOTSTRAP_FLAG_REQUIRES_GENESIS`), exercised here
+        through the real `ingest_proposal` entry point rather than the
+        generic review one.
+
+        All three documents are written before the one snapshot below: the
+        ingress re-verifies the manifest against the live tree at every ingest,
+        so writing a document *between* ingests would make the next one stale
+        against a manifest that already predates it.
+        """
+
+        temporary, root = self.make_repository()
+        self.addCleanup(temporary.cleanup)
+        first_document = self.proposal_document(root)
+        second_document = self.proposal_document(root, "# Proposal 2\n\nAdd a second feature.\n", name="proposal-2.md")
+        third_document = self.proposal_document(root, "# Proposal 3\n\nAdd a third feature.\n", name="proposal-3.md")
+        manifest = self.snapshot(root)
+
+        first = self.ingest_proposal_root(root, manifest, first_document, bootstrap=None)
+        self.assertEqual("complete", first["status"], first)
+
+        later = self.ingest_proposal_root(
+            root,
+            manifest,
+            second_document,
+            run="run-proposal-later",
+            artifact="artifact-proposal-later",
+            bootstrap=None,
+            expected_graph_heads=list(load_graph(root).heads),
+        )
+        self.assertEqual("complete", later["status"], later)
+        self.assertIsNone(load_graph(root).root_bootstrap)
+
+        refused = self.ingest_proposal_root(
+            root,
+            manifest,
+            third_document,
+            run="run-proposal-refused",
+            artifact="artifact-proposal-refused",
+            bootstrap={"source_kind": "proposal", "reason": "retrofitting a marker"},
+            expected_graph_heads=list(load_graph(root).heads),
+        )
+        self.assertEqual("invalid", refused["status"], refused)
+        self.assertIn("BOOTSTRAP_FLAG_REQUIRES_GENESIS", refused["reasons"])
+        self.assertIsNone(load_graph(root).root_bootstrap)
+
+    def test_the_resolver_surfaces_the_proposal_marker_on_every_flow(self) -> None:
+        """`_attach_root_bootstrap_warning` is generic; this fixture proves it.
+
+        `resolve` wraps every flow's response with the same attachment,
+        including the two flows — `root-review` and `merge-reviews` — that
+        never reach `resolve_graph` at all, because they own their own
+        root-aware preflights in `lineage/ingress.py`.  Those are exactly the
+        two skills that would *cure* a partial (or, here, an empty) root, so a
+        warning that skipped them would hide the recommendation from the only
+        audience able to act on it.
+        """
+
+        temporary, root = self.make_repository()
+        self.addCleanup(temporary.cleanup)
+        document = self.proposal_document(root)
+        manifest = self.snapshot(root)
+        bootstrap = {"source_kind": "proposal", "reason": "no code was observed"}
+        result = self.ingest_proposal_root(root, manifest, document, bootstrap=bootstrap)
+        self.assertEqual("complete", result["status"], result)
+        graph = load_graph(root)
+        heads = list(graph.heads)
+        expected = "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal"
+        case_id = next(iter(graph.cases))
+
+        guide = resolve(
+            root,
+            {
+                "flow": "impl-guide",
+                "project_id": "project-proposal-root",
+                "project_key": "example/proposal-root",
+                "expected_graph_heads": heads,
+                "source_artifact_id": "artifact-proposal-root",
+                "source_artifact_digest": graph.artifacts["artifact-proposal-root"]["content_digest"],
+                "source_run_id": "run-proposal-root",
+                "source_ref_set": manifest["ref_set"],
+                "case_ids": [case_id],
+            },
+        )
+        self.assertEqual("complete", guide["status"], guide)
+        self.assertIn(expected, guide["warnings"])
+
+        review = resolve(
+            root,
+            {
+                "flow": "root-review",
+                "project_id": "project-proposal-root",
+                "project_key": "example/proposal-root",
+                "repo_id": self.repo_id,
+                "repo_key": self.repo_key,
+                "expected_graph_heads": heads,
+                "source_ref_set": manifest["ref_set"],
+                "review_run_id": "run-review-after-proposal",
+                "artifact_id": "artifact-review-after-proposal",
+                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-after-proposal.md",
+            },
+        )
+        self.assertEqual("complete", review["status"], review)
+        self.assertIn(expected, review["warnings"])
 
 
 if __name__ == "__main__":  # pragma: no cover

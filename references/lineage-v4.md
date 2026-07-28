@@ -768,6 +768,23 @@ and the warning that marker produces (below).
 | `implementation_report` | `start-impl` | its `## Findings` table | `start-impl` |
 | `delta_review` | `redo-code-review` | its delta findings table | that review's own producer |
 | `session_note` | `session-wrap-up` | nothing — it has no findings table | `session-wrap-up` |
+| `proposal` | `impl-guide` (`## OPERATOR PROPOSAL`) | its `items` list | `impl-guide-proposal` |
+
+**`proposal` belongs to this table for the mechanism, not for the reason.** The
+four rows above it observed *some* code and less than a full review would, so
+their warning reads "this root sees only part of the tree." A proposal
+observed **none** — it is the operator's own intent, finalized and hashed,
+never a reading of the tree — so its earlier absence from
+`ROOT_BOOTSTRAP_SOURCE_KINDS` was not a narrower case of the same rule, it was
+that rule's relation inverted: the root with the least evidence carried no
+warning at all, while every partial-but-real observation carried one forever.
+It is admitted here under the same marker and the same
+`ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:<source_kind>` warning shape as the
+other four, rather than a second warning code, because the `source_kind`
+value alone already makes the two readable apart —
+`ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal` is never the string any other
+row produces — and a second code would cost a resolver and linter branch for a
+distinction the value already carries.
 
 A review report — including a scoped one — is **not** in this table. Narrowing a
 review's area list is a scope statement, not a lesser kind of evidence, so it
