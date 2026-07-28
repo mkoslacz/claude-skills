@@ -58,6 +58,7 @@ class PlanningWindowTests(unittest.TestCase):
             "review": "review",
             "verification_report": "verification",
             "implementation_report": "implementation",
+            "proposal": "proposal",
         }[artifact_type]
         run_id, artifact_id = h.run_and_artifact(
             prefix, run_type=run_type, artifact_type=artifact_type, refs=h.base_refs
@@ -188,6 +189,35 @@ class PlanningWindowTests(unittest.TestCase):
             set(GUIDE_SOURCE_ARTIFACT_TYPES),
             "an artifact type can open a case that no guide may be planned from",
         )
+
+    def test_the_write_path_admits_every_type_the_preflight_admits(self) -> None:
+        # The containment above was true and the route was still dead, because
+        # the decision lived in a *third* place: `_apply_artifact` gated it on
+        # its own inline set that knew neither `proposal` nor
+        # `implementation_report`. The preflight returned `complete` and the
+        # write that followed returned `GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH`, so
+        # the operator-proposal route could open capability cases and never
+        # register the plan that delivered them.
+        #
+        # Asserting that the constant is imported where it is used today would
+        # pass against a fourth site added tomorrow, and a textual search for
+        # the type names cannot tell a rival *set* from a legitimate comparison
+        # against one type. So this drives the write path itself, once per type
+        # the resolver admits: whatever a preflight accepts, a registration
+        # accepts. `merged_review` is excluded because its own ingress owns it
+        # (`MERGED_REVIEW_REQUIRES_INGRESS`) and `legacy` because it registers
+        # with no run.
+        for artifact_type in sorted(GUIDE_SOURCE_ARTIFACT_TYPES - {"merged_review", "legacy"}):
+            with self.subTest(artifact_type=artifact_type):
+                h = self.harness()
+                case_id, artifact_id = self.source_with_one_case(
+                    h, f"write-path-{artifact_type}", artifact_type=artifact_type
+                )
+
+                self.assertEqual("complete", self.plan(h, case_id, artifact_id)["status"])
+                # The assertion: this is the call that used to raise.
+                h.guide(f"plan-{artifact_type}", h.base_refs, inputs=[artifact_id], case_ids=[case_id])
+                self.assertEqual("complete", lint(h.root)["status"])
 
 
 class ActingRefSetsStayStrictTests(unittest.TestCase):

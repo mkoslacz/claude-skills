@@ -13,6 +13,7 @@ from typing import Any
 
 from .model import (
     GENESIS,
+    GUIDE_SOURCE_ARTIFACT_TYPES,
     VERIFIED_OUTCOMES,
     Graph,
     GraphError,
@@ -31,27 +32,11 @@ from .model import (
 VALID_STATUSES = {"complete", "ambiguous", "stale", "unavailable", "invalid"}
 VALID_FLOWS = {"root-review", "merge-reviews", "impl-guide", "start-impl", "impl-verify", "redo-code-review"}
 
-# Artifact types `/impl-guide` may name as the source of a plan.
-#
-# Every artifact type that can open a case must be plannable, or the graph
-# admits findings it can never act on.  `implementation_report` was in
-# `CASE_OPENING_ARTIFACT_TYPES` and missing here, so a run's own process
-# findings opened cases that no guide could name a source for — including the
-# ten findings of the run that found this.  `merged_review` and `legacy` are
-# plannable without opening cases, which is why this set is not simply
-# `CASE_OPENING_ARTIFACT_TYPES`: the containment that matters runs one way, and
-# `tests/test_lineage_v4_planning_window.py` asserts that direction rather than
-# equality.
-GUIDE_SOURCE_ARTIFACT_TYPES = frozenset(
-    {
-        "review",
-        "merged_review",
-        "verification_report",
-        "implementation_report",
-        "legacy",
-        "proposal",
-    }
-)
+# Artifact types `/impl-guide` may name as the source of a plan.  Defined in
+# `lineage/schema.py` and re-exported here, because `_apply_artifact` gates the
+# same decision on the projection side and the two disagreed for as long as each
+# owned its own literal.  Importing it under this name keeps every existing
+# `from lineage.resolver import GUIDE_SOURCE_ARTIFACT_TYPES` working.
 
 
 def response(status: str, *reasons: str, warnings: list[str] | None = None, **extra: Any) -> dict[str, Any]:

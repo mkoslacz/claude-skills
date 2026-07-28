@@ -24,6 +24,7 @@ from .schema import (
     CASE_KINDS,
     CASE_OPENING_ARTIFACT_TYPES,
     EVIDENCE_STATES,
+    GUIDE_SOURCE_ARTIFACT_TYPES,
     INACTIVE_OUTCOMES,
     OBSERVING_RUN_TYPES,
     VERIFIED_OUTCOME_BY_KIND,
@@ -313,7 +314,7 @@ class ProjectionHandlers:
             raise _error("GUIDE_PLANNING_INPUT_MISMATCH")
         for source_artifact_id in guide_source_artifact_ids:
             source_artifact = self._artifact(source_artifact_id)
-            if source_artifact["artifact_type"] not in {"review", "merged_review", "verification_report", "legacy"}:
+            if source_artifact["artifact_type"] not in GUIDE_SOURCE_ARTIFACT_TYPES:
                 raise _error("GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH")
             if not ref_sets_equal(source_artifact["ref_set"], ref_set):
                 raise _error("GUIDE_SOURCE_REF_MISMATCH")

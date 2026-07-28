@@ -79,6 +79,36 @@ CASE_OPENING_ARTIFACT_TYPES = frozenset(
     {"review", "verification_report", "implementation_report", "proposal"}
 )
 
+# Artifact types `/impl-guide` may name as the source of a plan.
+#
+# Every artifact type that can open a case must be plannable, or the graph
+# admits findings it can never act on.  `merged_review` and `legacy` are
+# plannable without opening cases, which is why this set is not simply
+# `CASE_OPENING_ARTIFACT_TYPES`: the containment that matters runs one way, and
+# `tests/test_lineage_v4_planning_window.py` asserts that direction rather than
+# equality.
+#
+# It lives here, in the layer both readers import, because the decision had
+# drifted into *three* places and the third was never widened.  The resolver
+# admitted a `proposal` and an `implementation_report`; `_apply_artifact` gated
+# the same decision on its own inline literal that knew neither.  A preflight
+# therefore returned `complete` and the write that followed returned
+# `GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH` — so the operator-proposal route could
+# open capability cases and could never register the plan that delivered them.
+# One constant is the fix; `tests/test_lineage_v4_planning_window.py` asserts
+# that no module carries a second literal of these types, because a fix that
+# names its sites is how this happened twice.
+GUIDE_SOURCE_ARTIFACT_TYPES = frozenset(
+    {
+        "review",
+        "merged_review",
+        "verification_report",
+        "implementation_report",
+        "legacy",
+        "proposal",
+    }
+)
+
 # Run types whose output was written against real code, and may therefore carry
 # an observation. The counterpart of `CASE_OPENING_ARTIFACT_TYPES` on the run
 # side, and named once because the two sites that ask this used to disagree: a
