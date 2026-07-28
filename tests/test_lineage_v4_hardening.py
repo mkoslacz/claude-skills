@@ -1577,5 +1577,298 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         return write_unchecked_event(h.root, raw)
 
 
+class RegisteredDocumentIntegrityTests(unittest.TestCase):
+    """`lint` compares a registered artifact's bound digest against its file.
+
+    Mutating a finalized artifact was detectable and undetected: only
+    `verify-artifact` compared the bytes, only when a person remembered to run
+    it and only for the one path they typed. Reproduced on this repository's own
+    ledger by an orchestrator editing a registered integration receipt, which
+    stood undetected through every subsequent `lint` and `resolve`.
+
+    The check is a **warning** and never an error. `lint` must stay `complete`
+    for a mutated artifact, because the graph is still internally consistent —
+    the recorded digest is intact and it is the local file that moved away from
+    it — and because an absent document is an ordinary state that must never be
+    fatal.
+    """
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def registered_document(
+        self,
+        h: LedgerHarness,
+        prefix: str,
+        refs: list[dict[str, str]],
+        *,
+        relative_path: str,
+        text: str,
+        repo_key: str | None = None,
+    ) -> tuple[str, Path]:
+        """Register an artifact whose document really sits at its locator's path.
+
+        `LineageV4HardeningTests.integration_proof` deliberately does not: its
+        receipt lives beside the ledger while its locator names `docs/…`, which
+        is the *absent* case and is why every other test in this file lints
+        without a document warning. The byte check needs the other arrangement —
+        a locator that resolves to a real file under the lint root — so it gets
+        its own constructor instead of a flag on that one.
+        """
+
+        document = h.root.joinpath(*relative_path.split("/"))
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text(text, encoding="utf-8")
+        run_id = f"run-{prefix}"
+        artifact_id = f"artifact-{prefix}"
+        h.append(
+            f"evt-run-{prefix}",
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "integration",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(refs),
+        )
+        key = h.graph.repositories[refs[0]["repo_id"]]["repo_key"] if repo_key is None else repo_key
+        register_finalized_artifact(
+            h.root,
+            h.raw_event(
+                f"evt-artifact-{prefix}",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "integration_receipt",
+                    "document_ref": f"repo:{key}@{refs[0]['head']}:{relative_path}",
+                    "content_digest": file_digest(document),
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+                scope=h.scope(refs),
+            ),
+            h.heads,
+            document,
+        )
+        return artifact_id, document
+
+    @staticmethod
+    def document_warnings(result: dict[str, Any]) -> list[str]:
+        return [warning for warning in result["warnings"] if warning.startswith("ARTIFACT_BYTES_MUTATED:")]
+
+    def test_a_matching_document_is_verified_and_warns_about_nothing(self) -> None:
+        h = self.harness()
+        self.registered_document(
+            h,
+            "integrity-match",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-match.md",
+            text="# integration receipt\n\nRound 1 merged.\n",
+        )
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"])
+        self.assertEqual([], result["warnings"])
+        self.assertEqual(1, result["document_integrity"]["verified"])
+        self.assertEqual(0, result["document_integrity"]["mutated"])
+
+    def test_one_changed_byte_warns_by_artifact_id_and_leaves_lint_usable(self) -> None:
+        h = self.harness()
+        artifact_id, document = self.registered_document(
+            h,
+            "integrity-mutated",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-mutated.md",
+            text="# integration receipt\n\nRound 1 merged.\n",
+        )
+        document.write_text("# integration receipt\n\nRound 2 merged.\n", encoding="utf-8")
+        result = lint(h.root)
+        self.assertEqual([f"ARTIFACT_BYTES_MUTATED:{artifact_id}"], self.document_warnings(result))
+        self.assertEqual(
+            "complete",
+            result["status"],
+            "a mutated document is a warning, not an error: the graph is still consistent",
+        )
+        self.assertEqual(1, result["document_integrity"]["mutated"])
+        self.assertEqual(0, result["document_integrity"]["verified"])
+
+    def test_an_absent_document_is_neither_an_error_nor_a_mutation_warning(self) -> None:
+        """A worktree without `docs/`, or an archived artifact, is an ordinary state.
+
+        Warning here would fire on every lint of a growing ledger forever and
+        train a reader to skim past the one warning that means something, so the
+        absent case is counted and silent. `verify-artifact` already calls this
+        same condition `unavailable` rather than invalid.
+        """
+
+        h = self.harness()
+        _artifact_id, document = self.registered_document(
+            h,
+            "integrity-absent",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-absent.md",
+            text="# integration receipt\n\nRound 1 merged.\n",
+        )
+        document.unlink()
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"])
+        self.assertEqual([], self.document_warnings(result))
+        self.assertEqual([], result["errors"])
+        self.assertEqual(1, result["document_integrity"]["unavailable"])
+        self.assertEqual(0, result["document_integrity"]["mutated"])
+
+    def test_a_directory_at_the_locators_path_is_unavailable_not_mutated(self) -> None:
+        """The second way "the bytes are not here" arrives, through the same seam.
+
+        A locator that now names a directory must not be a mutation and must not
+        be an error either. It reaches `unavailable` through `file_digest`'s
+        `OSError` wrapper rather than through a separate existence check, which
+        is why the linter needs only one branch for the whole condition.
+        """
+
+        h = self.harness()
+        _artifact_id, document = self.registered_document(
+            h,
+            "integrity-directory",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-directory.md",
+            text="# integration receipt\n\nRound 1 merged.\n",
+        )
+        document.unlink()
+        document.mkdir()
+        result = lint(h.root)
+        self.assertEqual([], self.document_warnings(result))
+        self.assertEqual(1, result["document_integrity"]["unavailable"])
+
+    def test_a_locator_naming_another_repository_is_not_checked_against_this_tree(self) -> None:
+        """The edge case most likely to produce a false mutation report.
+
+        `document_ref` is a portable locator, not a filesystem path. Two
+        repositories of one project routinely hold the same relative paths —
+        this toolkit names `docs/audits/code-review-report-v4.md` by convention —
+        so a root that cannot be established as one repository's checkout must
+        compare nothing. Here the second repository's document *does* exist
+        locally and holds different bytes, which is exactly the shape that would
+        make a guessing implementation report a mutation that never happened.
+
+        The primary repository's own artifact is registered alongside it and is
+        not checked either, which is the design's stated cost: once a root cannot
+        be established as one repository's checkout, `lint` resolves nothing
+        rather than resolving the half it could guess at.
+        """
+
+        h = self.harness()
+        self.registered_document(
+            h,
+            "integrity-primary-repo",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-primary-repo.md",
+            text="# the primary repository's receipt\n",
+        )
+        other_refs = ref_set("repo-mobile", "app", "integrity-other-repo")
+        h.register_repository("repo-mobile", "github.com/acme/mobile", other_refs)
+        artifact_id, document = self.registered_document(
+            h,
+            "integrity-other-repo",
+            other_refs,
+            relative_path="docs/audits/code-review-report-v4.md",
+            text="# the mobile repository's report\n",
+        )
+        document.write_text("# this checkout's own file at the same path\n", encoding="utf-8")
+        result = lint(h.root)
+        self.assertEqual([], self.document_warnings(result), f"{artifact_id} is not checkable from this root")
+        self.assertEqual(0, result["document_integrity"]["verified"])
+        self.assertEqual(
+            len(load_graph(h.root).artifacts),
+            result["document_integrity"]["other_repository"],
+        )
+        self.assertGreater(result["document_integrity"]["other_repository"], 1)
+
+    def test_the_census_accounts_for_every_registered_artifact(self) -> None:
+        """Assert the direction, not a count: a ledger only ever grows.
+
+        Every artifact lands in exactly one bucket, so the census sums to the
+        number of registered artifacts whatever that number becomes. A hard-coded
+        total would be a measurement of one tree rather than the invariant.
+        """
+
+        h = self.harness()
+        self.registered_document(
+            h,
+            "integrity-census-present",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-census-present.md",
+            text="# present and matching\n",
+        )
+        _absent_id, absent = self.registered_document(
+            h,
+            "integrity-census-absent",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-census-absent.md",
+            text="# about to be archived\n",
+        )
+        absent.unlink()
+        result = lint(h.root)
+        census = result["document_integrity"]
+        self.assertEqual(len(load_graph(h.root).artifacts), sum(census.values()))
+        self.assertEqual({"verified", "mutated", "unavailable", "other_repository"}, set(census))
+
+    def test_a_mutation_is_reported_on_an_ambiguous_graph_too(self) -> None:
+        """A divergent frontier and a mutated document are independent facts.
+
+        The census is computed once, before the status branches, so an operator
+        reconciling a fork still learns that an artifact's bytes moved. Losing
+        the report exactly when the graph is in trouble would be the worst time
+        to lose it.
+        """
+
+        h = self.harness()
+        artifact_id, document = self.registered_document(
+            h,
+            "integrity-ambiguous",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-ambiguous.md",
+            text="# integration receipt\n",
+        )
+        document.write_text("# edited after registration\n", encoding="utf-8")
+        common_parent = h.heads
+        for branch in ("aaa", "zzz"):
+            h.unchecked(
+                f"evt-{branch}-integrity-fork",
+                "case_opened",
+                {
+                    "case_id": f"case-{branch}-integrity-fork",
+                    "fingerprint": digest(f"integrity fork {branch}"),
+                    "title": "a fork raised beside a mutated artifact",
+                    "history_incomplete": False,
+                },
+                parents=common_parent,
+            )
+        result = lint(h.root)
+        self.assertEqual("ambiguous", result["status"])
+        self.assertIn(f"ARTIFACT_BYTES_MUTATED:{artifact_id}", result["warnings"])
+        self.assertEqual(1, result["document_integrity"]["mutated"])
+
+    def test_the_cli_surfaces_the_warning_and_the_census(self) -> None:
+        h = self.harness()
+        artifact_id, document = self.registered_document(
+            h,
+            "integrity-cli",
+            h.base_refs,
+            relative_path="docs/impl-guides/integrity-cli.md",
+            text="# integration receipt\n",
+        )
+        document.write_text("# integration receipt.\n", encoding="utf-8")
+        exit_code, output = run_cli("lint", "--root", str(h.root))
+        payload = json.loads(output)
+        self.assertEqual(0, exit_code, "a mutated document must not make the lint subcommand fail")
+        self.assertIn(f"ARTIFACT_BYTES_MUTATED:{artifact_id}", payload["warnings"])
+        self.assertEqual(1, payload["document_integrity"]["mutated"])
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
