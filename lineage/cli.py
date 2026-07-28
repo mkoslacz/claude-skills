@@ -453,10 +453,19 @@ def run_ingest_review(args: argparse.Namespace) -> int:
 # written by pipeline skills against closed schemas — they are not hand-edited
 # config files that need room for keys nobody reads.
 #
-# Applied to `ingest-proposal` and `ingest-review`.  `ingest-findings` and
-# `ingest-merged-review` carry the same shape and are covered by
-# `case_afa70a753ea3422cdc8a4763`; adding them is three constants and one call,
-# not a second mechanism.
+# Applied to all four request-document ingresses: `ingest-review`,
+# `ingest-proposal`, `ingest-findings` and `ingest-merged-review`.  The last two
+# were added under `case_afa70a753ea3422cdc8a4763` as three constants and one
+# call each, which is what "reuse the mechanism" had to mean for the claim to be
+# worth anything.
+#
+# `request` is the only receiver in this module that a silent default can lose
+# an operator's data through, and that is a property of what it is rather than a
+# coincidence: every other `.get(key, [])` in `lineage/` reads a structure this
+# codebase built itself — a graph payload, a preflight result, a validated event
+# — where an absent key is the code's own business.  `request` is the one that
+# arrives from outside.  `tests/test_lineage_v4_validation.py`
+# `SilentRequestDefaultInventoryTests` asserts that across the whole file.
 def unread_request_key_reasons(
     request: dict[str, Any],
     *,
@@ -630,10 +639,67 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
+# Every key `run_ingest_findings` reads, and nothing else.
+#
+# Reproduced on a clean graph before the whitelist: a findings table under
+# `Findings` returned `status: complete`, exit `0`, `case_mapping: []` and — the
+# part that makes this the worst of the three sites — the warning
+# `FINDINGS_ALREADY_ADMITTED`.  The command did not merely lose the list
+# quietly; it told the operator the findings were already on the graph.  Zero
+# cases and zero observations were written.
+FINDINGS_REQUEST_KEYS = frozenset({
+    "artifact_digest",
+    "artifact_id",
+    "expected_graph_heads",
+    "findings",
+    "project_id",
+    "project_key",
+    "recorded_at",
+    "run_id",
+})
+
+# Keys a *sibling* ingress reads that this one does not, mapped to the spelling
+# this one expects.  Derived rather than guessed: a key earns an entry when a
+# sibling ingress reads it *and* this handler has a counterpart to name.  Three
+# run identifiers qualify, because "which run?" is the confusion an operator
+# arriving from any other ingress actually makes.  `repo_id`, `document_ref`,
+# `bootstrap` and `source_available` have no counterpart here, so they stay
+# `UNKNOWN` — inventing a correction for them would send the operator somewhere
+# wrong, which is worse than naming the offending key.
+FINDINGS_REQUEST_KEY_CORRECTIONS = {
+    "expect": "expected_graph_heads",
+    "items": "findings",
+    "merge_run_id": "run_id",
+    "proposal_run_id": "run_id",
+    "review_run_id": "run_id",
+}
+
+
+def findings_request_key_reasons(request: dict[str, Any]) -> list[str]:
+    """Name every request key `ingest-findings` would otherwise silently drop."""
+
+    return unread_request_key_reasons(
+        request,
+        read_keys=FINDINGS_REQUEST_KEYS,
+        corrections=FINDINGS_REQUEST_KEY_CORRECTIONS,
+        unknown_reason="UNKNOWN_FINDINGS_REQUEST_KEY",
+        misplaced_reason="FINDINGS_VALUE_UNDER_WRONG_KEY",
+    )
+
+
 def run_ingest_findings(args: argparse.Namespace) -> int:
     request = load_json(args.request)
     if not isinstance(request, dict):
         raise ValueError("INVALID_FINDINGS_INGRESS_REQUEST")
+    # No frontier pre-check, deliberately, and this is where the two pairs of
+    # handlers diverge.  `ingest-review` and `ingest-proposal` build their own
+    # events, so an omitted frontier had to be caught here; `ingest-findings`
+    # hands `expected_graph_heads` to `_admit_findings_ingress`, which already
+    # answers an empty one with `MISSING_REF:expected_graph_heads`.  Restating
+    # that rule here would be the second copy that drifts.
+    unread_keys = findings_request_key_reasons(request)
+    if unread_keys:
+        return emit_unread_request_key_refusal(unread_keys)
     result = ingest_findings(
         args.root,
         project_id=request.get("project_id"),
@@ -641,6 +707,15 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
         artifact_id=request.get("artifact_id"),
         artifact_digest=request.get("artifact_digest"),
         run_id=request.get("run_id"),
+        # The emptiness half is deliberately not copied from the proposal path.
+        # An empty retained set is a truthful answer here — re-admitting a
+        # report whose rows all have cases is the documented common case, and
+        # `FINDINGS_ALREADY_ADMITTED` is correct for it.  What the whitelist
+        # above removes is the other reading of the same `[]`: that the list
+        # arrived under a name this handler does not look at.  That `ingress`
+        # cannot yet tell "you sent nothing" from "everything you sent was
+        # already there" is a separate defect in `lineage/ingress.py`, reported
+        # rather than smuggled in here.
         findings=request.get("findings", []),
         expected_graph_heads=request.get("expected_graph_heads"),
         recorded_at=request.get("recorded_at"),
@@ -649,10 +724,70 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
+# Every key `run_ingest_merged_review` reads, and nothing else.
+#
+# The two lists behave differently under a misspelling, which is why the
+# inventory had to reproduce them separately rather than answer by analogy.
+# `source_artifacts` fails closed on its own: `_prepare_merge_sources` refuses
+# any list shorter than two with `MISSING_REF:source_artifacts`, because a merge
+# of fewer than two sources is not a merge — measured `unavailable`, exit 12,
+# nothing written.  `presentation_rows` does **not**: the coverage check
+# compares the rows against the observations the sources carry, so two reviews
+# that each found nothing make the expected set empty and zero rows satisfy it.
+# Reproduced on a clean graph: rows renamed to `presentation_row` returned
+# `status: complete`, `appended: true`, exit `0`, and a merge receipt with an
+# empty presentation projection — a presentation-only merge carrying no
+# presentation.
+MERGED_REVIEW_REQUEST_KEYS = frozenset({
+    "artifact_id",
+    "document_ref",
+    "expected_graph_heads",
+    "merge_run_id",
+    "presentation_rows",
+    "project_id",
+    "project_key",
+    "recorded_at",
+    "source_artifacts",
+    "source_available",
+    "source_ref_set",
+})
+
+# Same derivation as the findings map, with one deliberate omission: `findings`
+# and `items` get **no** correction here.  This handler reads two lists, so a
+# correction would have to pick one of them, and sending an operator to
+# `presentation_rows` when they meant `source_artifacts` is a worse answer than
+# naming the key they actually wrote.  Where the mapping is unambiguous — the
+# frontier alias and the three sibling run identifiers — it is stated.
+MERGED_REVIEW_REQUEST_KEY_CORRECTIONS = {
+    "expect": "expected_graph_heads",
+    "proposal_run_id": "merge_run_id",
+    "review_run_id": "merge_run_id",
+    "run_id": "merge_run_id",
+}
+
+
+def merged_review_request_key_reasons(request: dict[str, Any]) -> list[str]:
+    """Name every request key `ingest-merged-review` would otherwise drop."""
+
+    return unread_request_key_reasons(
+        request,
+        read_keys=MERGED_REVIEW_REQUEST_KEYS,
+        corrections=MERGED_REVIEW_REQUEST_KEY_CORRECTIONS,
+        unknown_reason="UNKNOWN_MERGED_REVIEW_REQUEST_KEY",
+        misplaced_reason="MERGED_REVIEW_VALUE_UNDER_WRONG_KEY",
+    )
+
+
 def run_ingest_merged_review(args: argparse.Namespace) -> int:
     request = load_json(args.request)
     if not isinstance(request, dict):
         raise ValueError("INVALID_MERGED_REVIEW_INGRESS_REQUEST")
+    # As on the findings path: `merge_review_preflight` already answers an empty
+    # frontier with `MISSING_REF:expected_graph_heads`, so the whitelist is the
+    # only check this entry point adds.
+    unread_keys = merged_review_request_key_reasons(request)
+    if unread_keys:
+        return emit_unread_request_key_refusal(unread_keys)
     result = ingest_merged_review(
         args.root,
         artifact_file=args.artifact_file,
@@ -662,6 +797,14 @@ def run_ingest_merged_review(args: argparse.Namespace) -> int:
         artifact_id=request.get("artifact_id"),
         document_ref=request.get("document_ref"),
         source_ref_set=request.get("source_ref_set"),
+        # Both defaults stay, and for two different reasons that the
+        # reproductions above settle.  An absent `source_artifacts` can never
+        # reach `complete`, so its `[]` was never the exploitable half.  An
+        # absent `presentation_rows` legitimately can, and must: a merge of
+        # sources that found nothing has nothing to project, and refusing it
+        # would break a path the coverage rule calls correct.  What the
+        # whitelist removes from both is the third reading — that the list
+        # arrived under a name this handler does not look at.
         source_artifacts=request.get("source_artifacts", []),
         presentation_rows=request.get("presentation_rows", []),
         expected_graph_heads=request.get("expected_graph_heads"),
