@@ -3,10 +3,15 @@ name: impl-guide
 description: >
   Transforms a report (code review, product review, conversation findings) into
   an actionable implementation guide for Claude Code with parallel agent
-  workstreams. Invoke when the user says: "impl guide", "implementation guide",
-  "create implementation plan", "turn report into tasks", "prepare guide",
-  "plan the implementation", "break this into agents".
-  Argument: path to the report file OR "conversation" if findings are in the chat.
+  workstreams. Also accepts an operator's own feature request with no report at
+  all — it becomes a `proposal` document, admitted onto the graph as `kind:
+  capability` cases. Invoke when the user says: "impl guide", "implementation
+  guide", "create implementation plan", "turn report into tasks", "prepare
+  guide", "plan the implementation", "break this into agents", "feature
+  request", "nowa funkcjonalność", "dodaj funkcję", "chcę żeby aplikacja
+  robiła", "zaplanuj feature".
+  Argument: path to the report file OR "conversation" if findings are in the chat
+  OR nothing but the operator's own feature request, with no report at all.
   Optional second argument: minimum severity filter — "critical", "medium", or "low" (default).
   Only findings at or above this severity become cards (e.g., "/impl-guide docs/audits/code-review-report-v3.md critical").
   Add the flag "--goal" to also emit a handoff package for Claude Code's /goal command
@@ -111,6 +116,15 @@ that changes what gets built.
    The same failure handling as any ingress applies —
    including `STALE_CODE_HEAD:source_ref_set` on one head, which routes to
    `## Out-of-pipeline code movement` and then repeats the ingress unchanged.
+
+   **At `GENESIS` — when this ingest roots a brand-new graph — the request
+   must also carry `bootstrap: {"source_kind": "proposal", "reason": <why>}`**
+   (`### Partial-bootstrap ingress` in `references/lineage-v4.md`). A proposal
+   observes no code at all, so the root it starts needs a marker stronger than
+   the four report-based kinds carry — nothing forces this field, and an
+   ingest that omits it produces a graph that looks exactly as healthy as a
+   full review's. Declare it only here: `BOOTSTRAP_FLAG_REQUIRES_GENESIS`
+   refuses it on a proposal joining an existing graph, where no marker applies.
 4. **Plan on the cases it opened**, from Step 2 onward, exactly as for a review
    source. The receipt's `case_mapping` is the case authority; the document is
    the artifact those cases trace to.
