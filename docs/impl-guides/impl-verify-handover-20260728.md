@@ -185,20 +185,132 @@ Five things this verification must not take on trust:
 
 ---
 
-## What these two runs do **not** cover
+---
 
-**21 open cases have no guide** and therefore no attempt to verify. They need
-`/impl-guide`, not `/impl-verify`:
+## Prompt 3 — the 17 cases these two runs did not plan
 
-- **12** from `artifact_v5_impl_report_20260728` — the v5 run's process findings,
-  including the local-time-as-`Z` stamping defect, the unpersisted snapshot manifest,
-  the unstated exclusion convention, and the caches the documented lint gates write
-  into the audited tree.
-- **5** from `artifact_pc_impl_report_20260728` — the attempt-to-integration
-  concurrency window, the unchecked bytes of registered artifacts, `run_ingest_review`'s
-  surviving unknown-key half, two skills' under-described capabilities, and the
-  `mypy .` scope trap.
-- **4** from the concurrent session's own reviews.
+**They are neither done nor unverifiable — they are unplanned.** They have cases
+and no guide, so no attempt exists, and `impl-verify` closes nothing without one.
+The route is `/impl-guide` first.
 
-Planning them is a separate `/impl-guide` run against those two implementation
-reports, whose cases are already open — the guide has something to plan on.
+Three of the seventeen are **already fixed in the tree**, incidentally, by the two
+rounds. That does not close them: the contract needs an attempt over the case, and
+none exists. It does change what the card should cost — a carry-and-guard attempt,
+not a repair. The triage below was verified in the code at
+`sha256:44699a9c…`, not inferred.
+
+### Already fixed — plan a carry attempt, not a repair
+
+| Case | Finding | Evidence it is fixed |
+|---|---|---|
+| `case_9bc8342adf64a2385d92377a` | v5-1 · ingress had no `recorded_at`, so a future-stamped head froze case opening | All four ingresses take `recorded_at`; behavioural test added by PC IMPL-5 |
+| `case_c6a0a430477788f097f59d8c` | v5-9 · `cli_flags` fixture registered an artifact at an unadmitted revision | `tests/test_lineage_v4_cli_flags.py:157` now derives `document_ref` from the graph's own repo key and admitted head |
+| `case_6936be2c308236532164d862` | v5-10 · expected-base block was advice, not a condition | `start-impl/SKILL.md` states "is not a correct round"; `Started from base` is a mandatory report field |
+
+Note `case_9bc8342adf64a2385d92377a` overlaps `case_a6b0bce734baae55e9159d6b`
+(PC row 9), which **is** planned and integrated. Two producers observed one defect,
+so two cases exist. Do not merge them; carry this one and let the verification say
+they meet.
+
+### Genuinely outstanding — 14
+
+| Case | Finding | Verified state |
+|---|---|---|
+| `case_dd27ddd2237154c4ffb3957f` | v5-2 · a review's snapshot manifest is not persisted, so a recorded head cannot be re-derived | no rule added |
+| `case_c468e83cbcdf5e4271c73a7d` | v5-3 · nothing states which exclusion set a run's snapshot uses | PC IMPL-3 separated rule from example but did not fix the choice |
+| `case_3efc617e93080ef61837317f` | v5-4 · `.claude/settings.local.json` is inside the audited tree | confirmed absent from `DEFAULT_EXCLUSIONS` |
+| `case_2800e438b1e2ebe4e3a46cd6` | v5-5 · the documented lint gates write caches into the audited tree | `CLAUDE.md:169` still publishes bare `python3 -m mypy` |
+| `case_878d272fd27199966986ebf6` | v5-6 · a DoD may name a graph command the agent is forbidden to run | no mechanism added |
+| `case_a8a75c45f063d8980ad93b19` | v5-7 · exclusive file ownership has no rule for an API removal that breaks another owner's file | no rule added |
+| `case_d3e3a72af947628cfdd210f2` | v5-8 · `generate-fig.js` deletes the old `.fig` then zips at the final path | `:406` `rmSync(outFig)` present, no `renameSync` anywhere |
+| `case_ef96cbdf569e0ba83acc4f46` | v5-11 · an intermittent test error was seen once and its identity lost | unreproduced; the card is about capturing full output, not about the flake |
+| `case_5e5bea8df21e72c8da1663da` | v5-12 · `project-cases` returns no problem text, so a subject cannot be matched to a case | unchanged |
+| `case_4e0c85827db37be81461a3b9` | PC-1 · the attempt-to-integration window is not concurrency-safe | unchanged; it stranded two attempts this session |
+| `case_bdd3428725abb0ddeef96fbc` | PC-2 · nothing detects a mutated registered artifact | confirmed: zero digest checks in `lineage/linter.py` |
+| `case_81ea1b57ec63ff54ac0b1381` | PC-3 · `run_ingest_review` still reads past an unrecognized key | confirmed: only `PROPOSAL_REQUEST_KEYS` exists |
+| `case_f1ef2bc72386ee83175e9953` | PC-4 · `impl-verify` and `legal-review` descriptions under-describe a body capability | unchanged |
+| `case_580f9e58bb86c1503f644878` | PC-5 · `python3 -m mypy .` overrides the configured scope and reads clean as broken | unchanged |
+
+### The prompt
+
+```text
+/impl-guide docs/impl-guides/pipeline-contract-impl-artifact_pc_impl_report_20260728.md
+
+Plan the 17 open cases that the v5 and pipeline-contract rounds opened as process
+findings and neither round planned. Both source artifacts are registered
+implementation_reports whose findings tables are already ingested, so the cases
+exist and the guide has something to plan on.
+
+Sources (both, not one — the cases span two artifacts):
+  artifact_pc_impl_report_20260728
+    sha256:5b4c96d267b2a7a8f814ede546974da18af8a24f3f332c0ea137615fa6c74455
+    run_pc_implementation_20260728 · 5 cases · producer keys …:finding-1..5
+  artifact_v5_impl_report_20260728
+    sha256:58f96c6e555ebc7edae07ac18468ac58170b7818b81318fe2dbc4704c4be5c42
+    run_v5_implementation_20260728 · 12 cases · producer keys …:finding-1..12
+
+Ref set: repo_claude_skills / toolkit /
+  sha256:44699a9cc2251beacca56d2f7c265f4997118995be6b6a47d6107638df6bf834
+Graph frontier at handover: evt_28022b48f1f3f7da48745552
+Re-measure both before use; a concurrent session writes to this ledger.
+
+Three cases are ALREADY FIXED in the tree and need a carry-and-guard attempt, not
+a repair — sizing them as repairs is the waste this triage exists to prevent:
+  case_9bc8342adf64a2385d92377a  (v5-1)   ingress recorded_at escape exists
+  case_c6a0a430477788f097f59d8c  (v5-9)   cli_flags fixture already rewritten
+  case_6936be2c308236532164d862  (v5-10)  expected base already a condition
+Each needs an attempt that confirms the behaviour and leaves a guard where the
+existing tests are thin — the shape v5's IMPL-4 and PC's IMPL-5 both used. "No
+production change required" is the honest outcome for these.
+
+The other 14 are real work. Full per-case verified state is in
+docs/impl-guides/impl-verify-handover-20260728.md, section "Prompt 3".
+
+Workstream grouping is forced by file sets, and three groups are obvious:
+  - lineage/snapshot.py + the exclusion convention: v5-3, v5-4 (both are about
+    what the audited tree contains)
+  - lineage/cli.py + lineage/ingress.py: PC-3 (the surviving unknown-key half of
+    the defect PC-1 of round 1 fixed for proposals)
+  - start-impl/SKILL.md: v5-6, v5-7 — same file, never parallel, and note that
+    PC IMPL-3/6/7/8 already rewrote four of its sections today
+  - lineage/linter.py: PC-2
+  - lineage/projection.py + projection_handlers.py: v5-12, PC-1
+  - CLAUDE.md + references/quality-feedback-loop.md: v5-5, PC-5 (one root cause —
+    a published command that is unsafe as published)
+  - design-prototype/tools/generate-fig.js: v5-8, standalone
+  - impl-verify/SKILL.md + legal-review/SKILL.md: PC-4, standalone
+  - tests/: v5-11, standalone
+
+Two cards need the goal stated rather than the realization, because the choice
+belongs to whoever reads the code:
+  - PC-1 (concurrency window): either let an integration bind an attempt whose
+    opening head is an ancestor of current_refs through the recorded head chain —
+    ref_set_is_current_or_carried_forward already does this for observation and
+    planning — or state re-binding at the current head as the sanctioned recovery.
+  - v5-4 (settings.local.json): DEFAULT_EXCLUSIONS is an input to every historical
+    ref set, so changing the constant makes old refs unreproducible. That
+    constraint is the card, not a footnote.
+```
+
+---
+
+## The four cases that are not yours to plan
+
+`case_064fdb1c5143b09e75a4552e`, `case_3907d37f34ef2ca7352cecfd`,
+`case_be1f9051273bfbc33cb232ce`, `case_d1906ee0a7f8e27c1a0eaadb` are
+**`kind: capability`**, not defects — the concurrent session's prototype
+stakeholder-loop proposal. They close through `verified_delivered`, on that
+session's own guide. Do not fold them into the prompt above; a capability case
+planned against a defect-shaped card is the wrong instrument, and they belong to
+work this session never saw.
+
+## Closing order
+
+1. **Prompt 1** — `/impl-verify` the v5 round → 16 cases resolvable
+2. **Prompt 2** — `/impl-verify` the pipeline-contract round → 9 cases resolvable
+3. **Prompt 3** — `/impl-guide` the 17 process cases → then `/start-impl`, then
+   `/impl-verify` again
+4. The concurrent session closes its own 4 capability cases
+
+After 1 and 2, 25 of the 46 open cases can be closed. After 3's full loop, 42.
+The remaining 4 are not this session's to close.
