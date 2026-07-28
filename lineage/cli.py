@@ -111,8 +111,24 @@ def parser() -> argparse.ArgumentParser:
 
     Recorded here rather than in a commit message or a report so that a reader
     measuring function length against this package finds the decision at the
-    symbol it applies to.  It is the one function in ``lineage/`` over the
-    150-line threshold; every other one was split at a named seam.
+    symbol it applies to.
+
+    The rule this satisfies is a criterion, not a count: a function in
+    ``lineage/`` at or over the 150-line threshold is either split at a named
+    seam, or declares on its docstring's summary line that it stays whole and
+    then argues why.  This paragraph used to read "it is the one function over
+    the threshold", and that claim went stale the moment a fifth function grew
+    past it — it was a measurement of every *other* file in the package, which
+    nothing at this symbol could check.
+    ``tests/test_lineage_v4_function_length.py`` derives the over-threshold set
+    from the source by AST and holds each member to the criterion, so the size
+    of that set may change without making any sentence here false.  It reads
+    the summary line only, so prose that merely *discusses* the rule — this
+    paragraph included — cannot satisfy it.
+
+    The two call counts above are a different case and stay as counts: they
+    measure the function a reader is already looking at, so the source that
+    would falsify them is on the same screen.
     """
 
     result = argparse.ArgumentParser(description="Review-lineage V4 append-only graph")
