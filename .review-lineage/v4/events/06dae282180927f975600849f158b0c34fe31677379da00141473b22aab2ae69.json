@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:06dae282180927f975600849f158b0c34fe31677379da00141473b22aab2ae69",
+  "event_id": "evt_attempt_v5_h_dump_artifact_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v5_g_enumerations_progress"
+  ],
+  "parents": [
+    "evt_attempt_v5_g_enumerations_progress"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v5_h_dump_artifact",
+    "case_ids": [
+      "case_544360841d535bf5075f8e5f"
+    ],
+    "evidence": "IMPL-16 implemented, cherry-picked as 1fc1470. dump-frames.js runOne() spawns dump-dom.js against a same-directory temp path (job.out + .tmp-{pid}-{random}) and renames exactly once, only when not timed out, exit code 0 and the temp file exists; every other branch including the rename-failure catch calls cleanupTmp and never touches an existing job.out. Root cause traced one level deeper than the card: the truncation comes from dump-dom.js's fs.writeFileSync truncating on open, so only the destination path changes and dump-dom.js is untouched. generate-fig.js needs no change, demonstrated rather than assumed - grepped for readdir/glob (zero matches) and ran its exact discovery block against a fixture holding a leftover temp file, which was visibly present and still not picked up. Concurrency proven with two real racing processes. Previous round's timeout behaviour diff-verified unchanged. Merged into round-1 commit 30e962dfede5943df3c8eef5d365131c1c818cb9. Gates at that tree: python3 -m unittest discover -s tests -t . -> 398 tests OK (baseline 354); ruff clean; mypy clean (13 source files); coverage 76.3% against the new fail_under=73; install.sh exit 0, 17 skills linked; lineage lint complete. Unverified: no impl-verify has run.",
+    "evidence_digest": "sha256:ac7931e03d6b2cdb5cbbf281493983836b98ffa1f50506e4fee68f0a347781ca",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58",
+        "head": "sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T11:20:07Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

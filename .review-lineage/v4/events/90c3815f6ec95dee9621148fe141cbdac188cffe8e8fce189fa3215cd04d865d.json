@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:90c3815f6ec95dee9621148fe141cbdac188cffe8e8fce189fa3215cd04d865d",
+  "event_id": "evt_attempt_v5_c_reference_guards_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v5_b_exclusions_progress"
+  ],
+  "parents": [
+    "evt_attempt_v5_b_exclusions_progress"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v5_c_reference_guards",
+    "case_ids": [
+      "case_369f4aefa244ccb875e17e18",
+      "case_d4b857a4dd58641ef91438b5"
+    ],
+    "evidence": "IMPL-6/12 implemented, cherry-picked as 5c93072. New tests/test_shared_reference_integrity.py discovers skills by globbing */SKILL.md and asserts untrusted-content citation by containment (kickstart excluded via a named frozenset carrying its reason) and exactly one version-display citation variant; no test contains 16 or 17 as an expected count. install.sh gained a pre-check that fails with a per-skill list and repair command, running regardless of SKIP_CLAUDE/SKIP_CODEX. The symlink test compares each entry's git index mode against its on-disk type and skips with a stated reason in a core.symlinks=false worktree; proven in an isolated real-symlink repo that it does NOT skip and DOES fail when a symlink is genuinely missing. Orchestrator verified 17/17 resolving in the main tree and install.sh exit 0. Two mutation probes, both caught and restored. Merged into round-1 commit 30e962dfede5943df3c8eef5d365131c1c818cb9. Gates at that tree: python3 -m unittest discover -s tests -t . -> 398 tests OK (baseline 354); ruff clean; mypy clean (13 source files); coverage 76.3% against the new fail_under=73; install.sh exit 0, 17 skills linked; lineage lint complete. Unverified: no impl-verify has run.",
+    "evidence_digest": "sha256:1696420c162f436e7b5591c1ea0b975398a226c92e004a781b514001053a18b9",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58",
+        "head": "sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T11:20:02Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

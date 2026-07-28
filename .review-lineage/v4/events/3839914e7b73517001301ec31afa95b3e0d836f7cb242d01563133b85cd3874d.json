@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:3839914e7b73517001301ec31afa95b3e0d836f7cb242d01563133b85cd3874d",
+  "event_id": "evt_attempt_v5_f_merge_match_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v5_e_coverage_gate_progress"
+  ],
+  "parents": [
+    "evt_attempt_v5_e_coverage_gate_progress"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v5_f_merge_match",
+    "case_ids": [
+      "case_8d66cd3c051904aa0f6b7fdf"
+    ],
+    "evidence": "IMPL-11 implemented, cherry-picked as a2a8d9b. merge-reviews/SKILL.md unified findings schema and all three worked example rows carry Match; the rule is folded into the existing Canonical case IDs bracket note so both read as one, states the verdict is carried unchanged and that a grouped row carries several verdicts while asserting nothing about case state; all three sources named (extended-code-review Match, redo-code-review Status, project-cases last_ingress_match) with NO_INGRESS_MATCH_RECORDED printed with its reason rather than blank. The card named one site; four existed - schema line, bracket note, Step 4 grouping instruction and a GUIDELINES bullet - and two further candidates were inspected and ruled out. Six new tests pinned between the anchors ## Unified Findings and ## Open counsel questions, including a dedicated negative test proving the GUIDELINES cross-reference falls outside the scoped slice. Mutation probe caught and restored. Merged into round-1 commit 30e962dfede5943df3c8eef5d365131c1c818cb9. Gates at that tree: python3 -m unittest discover -s tests -t . -> 398 tests OK (baseline 354); ruff clean; mypy clean (13 source files); coverage 76.3% against the new fail_under=73; install.sh exit 0, 17 skills linked; lineage lint complete. Unverified: no impl-verify has run.",
+    "evidence_digest": "sha256:242953b13aeb7ce1d86d76b77b6df4bd35a6fbf3130ee811a3c0c71d1e0172af",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58",
+        "head": "sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:43a80ea5e91883070471214c04ea51149615bc3b0fa8c8c379ae976a0bb62c58"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T11:20:05Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
