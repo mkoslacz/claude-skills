@@ -3,12 +3,35 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from lineage import GraphError
 from lineage.linter import lint
+from lineage.model import heads_carried_into
 from lineage.resolver import resolve
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
+
+CAS_SECTION_START = "\n## CAS, worktrees, and manual changes\n"
+CAS_SECTION_END = "\n## Legacy, split, merge, and duplicate\n"
+
+
+def cas_worktree_section(raw: str) -> str:
+    """The `## CAS, worktrees, and manual changes` body, and nothing else.
+
+    The carry-forward traversal is described in three places in this contract,
+    so an unscoped `assertIn` on any sentence about it would be satisfied by one
+    of the other two. Every pin below reads this slice.
+
+    Both anchors carry their surrounding newlines deliberately. This heading is
+    also cited by name from `### Out-of-pipeline code movement`, and matching the
+    bare string picked that citation up instead — which made the slice most of
+    the document and both cross-references fall inside it.
+    """
+
+    start = raw.index(CAS_SECTION_START)
+    end = raw.index(CAS_SECTION_END, start)
+    return raw[start:end]
 
 
 class AttemptVerifyReconcileTests(unittest.TestCase):
@@ -143,6 +166,207 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         )
         self.assertEqual("stale", gate["status"], gate)
         self.assertIn("VERIFY_REF_ATTEMPT_MISMATCH", gate["reasons"])
+
+    def _stranded_by_a_concurrent_move(
+        self, h: LedgerHarness, suffix: str, *, finish_the_work: bool = True
+    ) -> tuple[str, str, list, list]:
+        """Reproduce the window: an attempt opens, an unrelated writer moves the head.
+
+        Returns the guide, the case, the head the concurrent writer left, and
+        the ref set the attempt's work produced. ``finish_the_work=False`` leaves
+        the attempt at ``planned``, which is the only state from which it can
+        still be tidied away — ``implemented`` is terminal.
+        """
+
+        case_id = f"case-window-{suffix}"
+        h.open_case(case_id)
+        guide = h.guide(f"guide-window-{suffix}", h.base_refs, case_ids=[case_id])
+        h.start_attempt(
+            f"attempt-window-{suffix}",
+            guide,
+            [case_id],
+            h.base_refs,
+            hypothesis=f"hypothesis-window-{suffix}",
+            root_cause=f"root-cause-window-{suffix}",
+        )
+        refs_hotfix = ref_set(h.primary_repo_id, h.primary_component, f"window-{suffix}-hotfix")
+        h.integrate(
+            f"concurrent-hotfix-{suffix}",
+            operation="manual_hotfix",
+            expected_refs=h.base_refs,
+            result_refs=refs_hotfix,
+            reason="a concurrent session landed an unrelated fix mid-round",
+        )
+        refs_round = ref_set(h.primary_repo_id, h.primary_component, f"window-{suffix}-round")
+        if finish_the_work:
+            h.progress_attempt(f"attempt-window-{suffix}", refs_round)
+        return guide, case_id, refs_hotfix, refs_round
+
+    def test_a_concurrent_head_move_strands_every_open_attempt(self) -> None:
+        # The window, reproduced exactly as it occurred: an attempt opens at the
+        # head, an unrelated writer records a `manual_hotfix` before the round
+        # integrates, and from then on no value satisfies both halves of the
+        # gate. Both failures are asserted, because reporting only one of them
+        # reads as a fixable request rather than a closed window.
+        h = self.harness()
+        _guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(h, "strand")
+
+        # The attempt's own head no longer equals `current_refs`.
+        with self.assertRaises(GraphError) as at_attempt_head:
+            h.integrate(
+                "window-at-attempt-head",
+                operation="cherry_pick",
+                expected_refs=h.base_refs,
+                result_refs=refs_round,
+                attempt_ids=["attempt-window-strand"],
+                reason="integrating at the head the attempt opened at",
+            )
+        self.assertIn("STALE_CODE_HEAD:integration", str(at_attempt_head.exception))
+
+        # And `current_refs` no longer equals the attempt's head.
+        with self.assertRaises(GraphError) as at_current_head:
+            h.integrate(
+                "window-at-current-head",
+                operation="cherry_pick",
+                expected_refs=refs_hotfix,
+                result_refs=refs_round,
+                attempt_ids=["attempt-window-strand"],
+                reason="integrating at the head the concurrent writer left",
+            )
+        self.assertIn("INTEGRATION_ATTEMPT_HEAD_MISMATCH", str(at_current_head.exception))
+
+        attempt = h.graph.attempts["attempt-window-strand"]
+        self.assertEqual("candidate", attempt["integration_state"])
+        self.assertEqual([], attempt["integration_records"])
+        self.assertEqual("open", h.graph.cases[case_id]["outcome"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_re_binding_at_the_current_head_recovers_a_stranded_attempt(self) -> None:
+        # The sanctioned recovery, run end to end. The stranded attempt is left
+        # exactly as it is; a second attempt opens at the head the concurrent
+        # writer left, repeating the same hypothesis and root-cause digests
+        # because the work did not change, and that one integrates.
+        h = self.harness()
+        guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(h, "rebind")
+
+        h.start_attempt(
+            "attempt-window-rebind-at-current",
+            guide,
+            [case_id],
+            refs_hotfix,
+            hypothesis="hypothesis-window-rebind",
+            root_cause="root-cause-window-rebind",
+        )
+        h.progress_attempt("attempt-window-rebind-at-current", refs_round)
+        h.integrate(
+            "window-rebind-round",
+            operation="cherry_pick",
+            expected_refs=refs_hotfix,
+            result_refs=refs_round,
+            attempt_ids=["attempt-window-rebind-at-current"],
+            reason="the round integrates the re-bound attempt",
+        )
+
+        stranded = h.graph.attempts["attempt-window-rebind"]
+        rebound = h.graph.attempts["attempt-window-rebind-at-current"]
+        self.assertEqual("cherry-picked", rebound["integration_state"])
+        # Step 1 of the procedure: the stranded attempt is untouched by the
+        # recovery, which is what makes it evidence rather than a loose end.
+        self.assertEqual("candidate", stranded["integration_state"])
+        self.assertEqual([], stranded["integration_records"])
+        # Step 3: the pair is recognisable precisely because the digests match.
+        self.assertEqual(stranded["hypothesis_digest"], rebound["hypothesis_digest"])
+        self.assertEqual(stranded["root_cause_digest"], rebound["root_cause_digest"])
+        self.assertEqual(
+            ["attempt-window-rebind", "attempt-window-rebind-at-current"],
+            sorted(h.graph.cases[case_id]["attempts"]),
+        )
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_abandoning_a_stranded_attempt_first_blocks_its_own_recovery(self) -> None:
+        # The documented limit on the recovery, proved rather than asserted.
+        # `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` reads an abandoned prior attempt
+        # carrying the same digests as a blind retry, so tidying a stranded
+        # attempt away before its replacement exists removes the only route
+        # back. It applies only to an attempt stranded before it finished:
+        # `implemented` is terminal, so an attempt that got that far cannot be
+        # abandoned at all and is safe by construction.
+        h = self.harness()
+        guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(
+            h, "abandon", finish_the_work=False
+        )
+        self.assertEqual("planned", h.graph.attempts["attempt-window-abandon"]["work_state"])
+
+        h.append(
+            "evt-abandon-stranded",
+            "attempt_progressed",
+            {
+                "attempt_id": "attempt-window-abandon",
+                "case_ids": [case_id],
+                "work_state": "abandoned",
+                "result_ref_set": refs_round,
+                "evidence_state": "inconclusive",
+                "evidence_digest": digest("abandoning the stranded attempt"),
+            },
+            scope=h.scope(refs_round),
+        )
+        with self.assertRaises(GraphError) as raised:
+            h.start_attempt(
+                "attempt-window-abandon-at-current",
+                guide,
+                [case_id],
+                refs_hotfix,
+                hypothesis="hypothesis-window-abandon",
+                root_cause="root-cause-window-abandon",
+            )
+        self.assertIn("BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS", str(raised.exception))
+
+    def test_the_attempt_head_gate_still_orders_the_rounds_of_one_guide(self) -> None:
+        # The second rule this same equality carries, kept here beside the
+        # window so the next reader sees both at once: an attempt opened before
+        # the previous round integrated is pinned to a head that integration has
+        # left, and `start-impl` composes exactly this refusal into its ordering
+        # rule. Relaxing the gate to the carry-forward traversal would bind this
+        # attempt, because a `merge` does reach the abandoned head.
+        h = self.harness()
+        guide, case_a, _case_b, refs_b, refs_c = self._two_rounds(h, "cherry_pick")
+        early = "attempt-opened-before-round-one-integrated"
+        case_early = "case-early-attempt"
+        h.open_case(case_early)
+        guide_early = h.guide("guide-early-attempt", refs_c, case_ids=[case_early])
+        h.start_attempt(early, guide_early, [case_early], refs_c, hypothesis="early")
+
+        refs_d = ref_set(h.primary_repo_id, h.primary_component, "rounds-after-three")
+        h.integrate(
+            "round-three",
+            operation="merge",
+            expected_refs=refs_c,
+            result_refs=refs_d,
+            reason="an intervening round of the same guide",
+        )
+        refs_e = ref_set(h.primary_repo_id, h.primary_component, "rounds-after-four")
+        h.progress_attempt(early, refs_e)
+        with self.assertRaises(GraphError) as raised:
+            h.integrate(
+                "round-four",
+                operation="merge",
+                expected_refs=refs_d,
+                result_refs=refs_e,
+                attempt_ids=[early],
+                reason="the early attempt reaches its own round's integration",
+            )
+        self.assertIn("INTEGRATION_ATTEMPT_HEAD_MISMATCH", str(raised.exception))
+        # `merge` is a carry-forward operation, so the head the early attempt
+        # opened at *is* reachable from the integration head. Reachability is
+        # therefore not what this gate is asking, and that is the whole reason
+        # it cannot be relaxed to the traversal.
+        self.assertIn(
+            refs_c,
+            heads_carried_into(h.graph.head_moves, refs_d),
+        )
+        self.assertEqual(guide, h.graph.attempts["attempt-round-one"]["guide_artifact_id"])
+        self.assertEqual("open", h.graph.cases[case_early]["outcome"])
+        self.assertEqual(case_a, h.graph.attempts["attempt-round-one"]["case_ids"][0])
 
     def test_subset_attempts_keep_the_rest_of_the_guide_open_and_visible(self) -> None:
         h = self.harness()
@@ -405,6 +629,73 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual((recovery["event_id"],), h.heads)
         self.assertEqual("open", h.graph.cases[case_id]["outcome"])
         self.assertEqual("complete", lint(h.root)["status"])
+
+
+class IntegrationAttemptWindowContractTests(unittest.TestCase):
+    """IMPL-3: the attempt-to-integration window (case_4e0c85827db37be81461a3b9).
+
+    The graph fixtures above exercise the rule; this pins the contract text an
+    agent reads, scoped to `## CAS, worktrees, and manual changes` the way
+    `MergeReviewsMatchColumnContractTests` scopes its own.
+    """
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        self.raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        self.section = cas_worktree_section(self.raw)
+
+    def test_the_window_is_stated_as_closed_rather_than_as_a_defect(self) -> None:
+        for fragment in (
+            "### A concurrent head move strands every open attempt",
+            "separates those two values permanently, and from then on **no value satisfies\nboth**",
+            "Every attempt open at that moment is stranded at\n`integration_state: candidate`",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_rejected_route_is_recorded_with_the_rule_it_would_repeal(self) -> None:
+        for fragment in (
+            "**This is a stated cost, not an oversight.** Relaxing the attempt half to the\ncarry-forward traversal was rejected",
+            "it is the middle of the three rules `start-impl` composes into *open a\nround's attempts after the previous round's integration, never before*",
+            "traversal does reach the abandoned head, so relaxing it would silently turn that\nordering rule back into a preference",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_recovery_is_a_numbered_procedure_that_keeps_the_stranded_attempt(self) -> None:
+        for fragment in (
+            "**The sanctioned recovery is to re-bind at the current head.** It is a\nprocedure, not an improvisation:",
+            "1. Do **not** rewrite, retro-date, or delete the stranded attempt. It stays on\n   the ledger at `integration_state: candidate` as the record of what happened.",
+            "3. Append a new `attempt_started` at that current head, for the same guide and\n   the same case IDs, carrying the **same** `hypothesis_id`, hypothesis digest\n   and root-cause digest as the stranded attempt.",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_both_consequences_of_the_recovery_are_stated(self) -> None:
+        for fragment in (
+            "`project-cases` reports an `attempt_count`\none higher than the number of distinct repairs — read the pair, not the count.",
+            "step 3 is refused with `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` if the stranded\nattempt was already moved to `blocked` or `abandoned`",
+            "An attempt stranded at `implemented` is safe, because `implemented` is a\nterminal work state",
+            "do not close out a stranded attempt until its replacement has integrated.",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_other_two_carry_forward_statements_are_outside_this_scope(self) -> None:
+        # This contract states the carry-forward traversal twice elsewhere, for
+        # verification and for findings admission. Both must be absent from the
+        # slice, so a pointer to either provably cannot satisfy the pins above —
+        # the failure mode that anchors alone still allow. This assertion has
+        # already earned its place once: the section heading is cited by name
+        # from `### Out-of-pipeline code movement`, the first anchor matched
+        # that citation, and the resulting slice was most of the document.
+        for elsewhere in (
+            "**An attempt stays verifiable after a later round moves the head.**",
+            "A registered report admits its findings while the head chain carries its ref set",
+        ):
+            with self.subTest(elsewhere=elsewhere):
+                self.assertIn(elsewhere, self.raw)
+                self.assertNotIn(elsewhere, self.section)
 
 
 if __name__ == "__main__":  # pragma: no cover

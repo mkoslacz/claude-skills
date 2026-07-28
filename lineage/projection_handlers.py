@@ -1061,6 +1061,13 @@ class ProjectionHandlers:
         if len(set(normalized_attempt_ids)) != len(normalized_attempt_ids):
             raise _error("DUPLICATE_ATTEMPT_ID")
         attempts = [self._attempt(item) for item in normalized_attempt_ids]
+        # This equality carries two rules, and only one of them is the window
+        # `## CAS, worktrees, and manual changes` describes. It is also the
+        # second of the three rules `start-impl/SKILL.md` composes into "open a
+        # round's attempts after the previous round's integration, never
+        # before", so relaxing it to `heads_carried_into` — which does reach the
+        # abandoned head — repeals that ordering rule silently. The stranding it
+        # causes has a sanctioned recovery instead; the contract states it.
         for attempt in attempts:
             if attempt["work_state"] != "implemented" or attempt["result_ref_set"] is None:
                 raise _error("INTEGRATION_REQUIRES_IMPLEMENTED_ATTEMPT")
