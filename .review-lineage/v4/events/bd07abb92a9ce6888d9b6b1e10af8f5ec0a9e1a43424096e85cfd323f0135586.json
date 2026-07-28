@@ -1,0 +1,61 @@
+{
+  "event_digest": "sha256:bd07abb92a9ce6888d9b6b1e10af8f5ec0a9e1a43424096e85cfd323f0135586",
+  "event_id": "evt_attempt_v5_d_byte_budgets_started",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_attempt_v5_c_reference_guards_started"
+  ],
+  "parents": [
+    "evt_attempt_v5_c_reference_guards_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v5_d_byte_budgets",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+        "head": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2"
+      }
+    ],
+    "case_ids": [
+      "case_5914e0e9bfbcdae01c0351c9",
+      "case_e62765376dd99d6fec794b3e"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+        "head": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2"
+      }
+    ],
+    "guide_artifact_id": "artifact_v5_plan_20260728",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+        "head": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2"
+      }
+    ],
+    "hypothesis_digest": "sha256:2d67f943bf65c36285c321ddb8f53143b67d74d770cdf7da63b20490472cc26b",
+    "hypothesis_id": "hyp_2d67f943bf65c362",
+    "root_cause_digest": "sha256:ab3366cacac67678bc8388fa15e7a00ef920015442e02bfee329b856c81ede12"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T10:30:03Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

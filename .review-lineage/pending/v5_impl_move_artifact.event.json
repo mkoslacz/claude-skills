@@ -1,0 +1,33 @@
+{
+ "schema": "review-lineage/v4",
+ "event_id": "evt_v5_impl_move_artifact",
+ "event_type": "artifact_registered",
+ "project": {
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills"
+ },
+ "scope": [
+  {
+   "repo_id": "repo_claude_skills",
+   "component": "toolkit"
+  }
+ ],
+ "recorded_at": "2026-07-28T10:25:01Z",
+ "payload": {
+  "artifact_id": "artifact_v5_impl_move_20260728",
+  "artifact_type": "integration_receipt",
+  "run_id": "run_v5_impl_move_20260728",
+  "based_on": [],
+  "content_digest": "sha256:dd2286dcc77d94638916f3b73a140de527f502f50b76e755e731a2f76ef515ac",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2:docs/impl-guides/post-audit-movement-artifact_v5_impl_move_20260728.md",
+  "ref_set": [
+   {
+    "repo_id": "repo_claude_skills",
+    "component": "toolkit",
+    "head": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+    "tree": "tree:sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2",
+    "content_digest": "sha256:6f1a2a206d1390cb7838995517f1334837268da701dc3b68b071f6f0b41713b2"
+   }
+  ]
+ }
+}
