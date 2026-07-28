@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import inspect
 import io
@@ -23,12 +24,20 @@ from lineage import (
 )
 from lineage.cli import (
     EXIT_BY_STATUS,
+    FINDINGS_REQUEST_KEY_CORRECTIONS,
+    FINDINGS_REQUEST_KEYS,
+    MERGED_REVIEW_REQUEST_KEY_CORRECTIONS,
+    MERGED_REVIEW_REQUEST_KEYS,
     PROPOSAL_REQUEST_KEY_CORRECTIONS,
     PROPOSAL_REQUEST_KEYS,
     REVIEW_REQUEST_KEY_CORRECTIONS,
     REVIEW_REQUEST_KEYS,
+    findings_request_key_reasons,
+    merged_review_request_key_reasons,
     proposal_request_key_reasons,
     review_request_key_reasons,
+    run_ingest_findings,
+    run_ingest_merged_review,
     run_ingest_proposal,
     run_ingest_review,
     unread_request_key_reasons,
@@ -1262,6 +1271,717 @@ class ReviewIngressRefusalTests(unittest.TestCase):
                 misplaced_reason="UNUSED",
             ),
         )
+
+
+CLI_PATH = "lineage/cli.py"
+
+# The one call that makes a handler's refusal real. Membership is read out of
+# the handler's own body rather than from a list of handler names here, so a
+# handler added tomorrow is measured by what it does, not by whether somebody
+# remembered to add it below.
+REFUSAL_CALL = "emit_unread_request_key_refusal"
+
+# `(function, key) -> why this silent default needs no whitelist`.
+#
+# Empty at this commit, and that is the finding rather than an oversight: all
+# five silent defaults in `lineage/cli.py` sit in handlers that refuse an
+# unread key, so none needs exempting. The mapping exists because the card that
+# opened `case_afa70a753ea3422cdc8a4763` named a shape it must be able to
+# express — a site unreachable from the CLI at all is an exemption with a
+# reason, not a fix — and because a guard whose only answer is "fix it" gets
+# worked around instead of used. `test_an_exemption_with_a_reason_is_accepted`
+# drives the mechanism over a synthetic module so an empty mapping here does
+# not leave it untested.
+SILENT_REQUEST_DEFAULT_EXEMPTIONS: dict[tuple[str, str], str] = {}
+
+
+def _enclosing_function(tree: ast.Module) -> Any:
+    """Map a line number to the innermost function that contains it."""
+
+    spans = [
+        (node.lineno, node.end_lineno or node.lineno, node)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+
+    def owner(lineno: int) -> Any:
+        best = None
+        for start, end, node in spans:
+            if start <= lineno <= end and (best is None or start > best[0]):
+                best = (start, node)
+        return None if best is None else best[1]
+
+    return owner
+
+
+def classify_request_defaults(source: str) -> list[dict[str, Any]]:
+    """Every `request.get(key, default)` in `source`, classified by its default.
+
+    Deliberately wider than the card's `[]`/`{}` wording, and the widening is
+    the point. `source_available` defaults to `True` at three sites: a misnamed
+    key there does not lose a list, it turns a caller's explicit self-block into
+    "source available", which is the same defect pointed the other way. Scanning
+    only for empty containers would have left three fail-open reads inside the
+    very file this guard is about — which is the failure this repository has now
+    recorded five times.
+
+    Two classifications, because two different things are happening:
+
+    * ``alias`` — the default is *another read of the same request*, as in
+      ``request.get("expected_graph_heads", request.get("expect"))``. Nothing is
+      dropped; the value is looked for under a second name, and the operator's
+      data reaches the handler either way. Flagging it would be wrong.
+    * ``silent`` — anything else. An absent key becomes a value the code
+      invented, and the caller is never told.
+    """
+
+    tree = ast.parse(source)
+    owner = _enclosing_function(tree)
+    found: list[dict[str, Any]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if not (isinstance(function, ast.Attribute) and function.attr == "get"):
+            continue
+        if not (isinstance(function.value, ast.Name) and function.value.id == "request"):
+            continue
+        if len(node.args) != 2:
+            continue
+        key = node.args[0]
+        if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+            continue
+        default = node.args[1]
+        alias = (
+            isinstance(default, ast.Call)
+            and isinstance(default.func, ast.Attribute)
+            and default.func.attr == "get"
+            and isinstance(default.func.value, ast.Name)
+            and default.func.value.id == "request"
+        )
+        holder = owner(node.lineno)
+        found.append({
+            "function": "<module>" if holder is None else holder.name,
+            "key": key.value,
+            "lineno": node.lineno,
+            "classification": "alias" if alias else "silent",
+            "expression": ast.unparse(node),
+            # A whitelist call that runs *after* the read protects nothing, so
+            # the refusal has to precede it rather than merely share a body.
+            "refused_before": holder is not None
+            and any(
+                isinstance(inner, ast.Call)
+                and isinstance(inner.func, ast.Name)
+                and inner.func.id == REFUSAL_CALL
+                and inner.lineno < node.lineno
+                for inner in ast.walk(holder)
+            ),
+        })
+    return found
+
+
+def unguarded_request_defaults(
+    source: str, exemptions: dict[tuple[str, str], str]
+) -> list[dict[str, Any]]:
+    """The silent defaults that are neither whitelist-protected nor exempted."""
+
+    return [
+        site
+        for site in classify_request_defaults(source)
+        if site["classification"] == "silent"
+        and not site["refused_before"]
+        and (site["function"], site["key"]) not in exemptions
+    ]
+
+
+class SilentRequestDefaultInventoryTests(unittest.TestCase):
+    """IMPL-1 — `case_afa70a753ea3422cdc8a4763`.
+
+    The pipeline-contract round fixed one silent `request.get(key, [])` and its
+    DoD asked for an inventory of the siblings. The inventory was the bullet
+    that got skipped, so `run_ingest_findings` and `run_ingest_merged_review`
+    were examined by nobody. Both were reproduced on clean graphs before this
+    guard existed:
+
+    * `ingest-findings` with the table under `Findings` — `status: complete`,
+      exit `0`, `case_mapping: []`, zero cases, **and** the warning
+      `FINDINGS_ALREADY_ADMITTED`. It did not lose the list quietly; it
+      reported that the findings were already on the graph.
+    * `ingest-merged-review` with the rows under `presentation_row`, over two
+      sources that found nothing — `status: complete`, `appended: true`, exit
+      `0`, and a merge receipt with an empty presentation projection.
+    * `ingest-merged-review` with the sources misnamed — refused already, at
+      `MISSING_REF:source_artifacts`, because `_prepare_merge_sources` rejects
+      any list shorter than two. That one was never exploitable, which is a
+      finding the inventory had to produce rather than assume.
+
+    This class is the absence test the report asked for. It asserts a property
+    of **every** silent default in `lineage/cli.py` by containment, never
+    against a count — the count was five when the card was written and changes
+    whenever a request field is added.
+    """
+
+    def setUp(self) -> None:
+        self.source = read_repository_file(CLI_PATH)
+        self.sites = classify_request_defaults(self.source)
+
+    def test_no_silent_request_default_is_left_unguarded(self) -> None:
+        """The absence assertion: no offender anywhere in the file.
+
+        Phrased as "the offender list is empty" rather than "these five sites
+        are fine", so a sixth site added to a new handler fails here without
+        anyone updating this test.
+        """
+
+        offenders = unguarded_request_defaults(self.source, SILENT_REQUEST_DEFAULT_EXEMPTIONS)
+        self.assertEqual(
+            [],
+            offenders,
+            "unguarded silent request defaults in "
+            + CLI_PATH
+            + ": "
+            + ", ".join(
+                f"{site['function']}:{site['lineno']} {site['expression']}" for site in offenders
+            ),
+        )
+
+    def test_the_scan_is_not_vacuously_empty(self) -> None:
+        """A broken matcher would make every assertion above pass.
+
+        Guards the extraction itself, the way
+        `test_the_whitelist_covers_every_key_the_handler_actually_reads` guards
+        its own regex.
+        """
+
+        self.assertTrue(self.sites)
+        self.assertTrue([site for site in self.sites if site["classification"] == "silent"])
+
+    def test_the_three_sites_this_card_was_opened_for_are_classified_and_protected(self) -> None:
+        """Containment, by symbol and key — never by line number or by count.
+
+        The card cited `cli.py:536`, `:557` and `:558`; all three were stale by
+        roughly a hundred lines before this was written, which is why the
+        subjects here are `(function, key)` pairs. A symbol cannot drift on a
+        move.
+        """
+
+        protected = {
+            (site["function"], site["key"])
+            for site in self.sites
+            if site["classification"] == "silent" and site["refused_before"]
+        }
+        for subject in (
+            ("run_ingest_findings", "findings"),
+            ("run_ingest_merged_review", "source_artifacts"),
+            ("run_ingest_merged_review", "presentation_rows"),
+            # The two the earlier rounds already covered, kept so a regression
+            # in either is caught here rather than only in its own class.
+            ("run_ingest_review", "findings"),
+            ("run_ingest_proposal", "items"),
+        ):
+            with self.subTest(site=subject):
+                self.assertIn(subject, protected)
+
+    def test_the_fail_open_scalar_defaults_are_covered_too(self) -> None:
+        """`source_available` is the same defect pointed the other way.
+
+        Its default is `True`, so a misspelling turns a deliberate "I cannot
+        reach the source" into "the source was there". Empty containers are the
+        shape the card named; this is the shape it would have missed.
+        """
+
+        protected = {
+            (site["function"], site["key"])
+            for site in self.sites
+            if site["classification"] == "silent" and site["refused_before"]
+        }
+        readers = {
+            site["function"] for site in self.sites if site["key"] == "source_available"
+        }
+        self.assertTrue(readers)
+        for function in readers:
+            with self.subTest(function=function):
+                self.assertIn((function, "source_available"), protected)
+
+    def test_the_frontier_alias_is_not_a_silent_default(self) -> None:
+        """`request.get("expected_graph_heads", request.get("expect"))` is a second name.
+
+        The distinction has to be asserted rather than described: a scan that
+        flagged it would push someone to "fix" a read that loses nothing, and
+        the abbreviated frontier spelling would stop working.
+        """
+
+        aliases = [site for site in self.sites if site["classification"] == "alias"]
+        self.assertEqual(
+            [("run_ingest_proposal", "expected_graph_heads")],
+            [(site["function"], site["key"]) for site in aliases],
+        )
+        self.assertEqual(
+            [], [site for site in aliases if site in unguarded_request_defaults(self.source, {})]
+        )
+
+    def test_an_unguarded_default_in_a_new_handler_is_named(self) -> None:
+        """The mutation probe, kept as a test rather than run once by hand.
+
+        A scratch handler with a silent default and no whitelist call must be
+        reported, and the report must name the function and the key — an
+        offender list that says only "something is wrong" cannot be acted on.
+        """
+
+        scratch = (
+            "def run_ingest_scratch(args):\n"
+            "    request = load_json(args.request)\n"
+            "    return ingest_scratch(rows=request.get('rows', []))\n"
+        )
+        offenders = unguarded_request_defaults(self.source + "\n\n" + scratch, {})
+        self.assertEqual(
+            [("run_ingest_scratch", "rows")],
+            [(site["function"], site["key"]) for site in offenders],
+        )
+
+    def test_a_whitelist_call_after_the_read_protects_nothing(self) -> None:
+        """Sharing a function body is not the property; preceding the read is.
+
+        Without the ordering check a handler could be "protected" by a refusal
+        that runs after the value has already been read past.
+        """
+
+        scratch = (
+            "def run_ingest_late(args):\n"
+            "    request = load_json(args.request)\n"
+            "    result = ingest_late(rows=request.get('rows', []))\n"
+            "    if late_request_key_reasons(request):\n"
+            "        return emit_unread_request_key_refusal(['too late'])\n"
+            "    return result\n"
+        )
+        offenders = unguarded_request_defaults(scratch, {})
+        self.assertEqual(
+            [("run_ingest_late", "rows")],
+            [(site["function"], site["key"]) for site in offenders],
+        )
+
+    def test_an_exemption_with_a_reason_is_accepted(self) -> None:
+        """The exemption route, exercised even though the live mapping is empty.
+
+        A site unreachable from the CLI is an exemption, not a fix, and the
+        guard has to be able to say so or it will be worked around.
+        """
+
+        scratch = (
+            "def run_ingest_unreachable(args):\n"
+            "    request = load_json(args.request)\n"
+            "    return ingest_unreachable(rows=request.get('rows', []))\n"
+        )
+        self.assertTrue(unguarded_request_defaults(scratch, {}))
+        self.assertEqual(
+            [],
+            unguarded_request_defaults(
+                scratch, {("run_ingest_unreachable", "rows"): "no subparser reaches this handler"}
+            ),
+        )
+
+    def test_every_exemption_carries_a_reason(self) -> None:
+        """An exemption without a reason is a silent default with extra steps."""
+
+        for subject, reason in SILENT_REQUEST_DEFAULT_EXEMPTIONS.items():
+            with self.subTest(site=subject):
+                self.assertTrue(reason.strip())
+
+    def test_no_exemption_survives_the_site_it_names_disappearing(self) -> None:
+        """A stale exemption is how the list drifts back into a hand-kept copy."""
+
+        live = {(site["function"], site["key"]) for site in self.sites}
+        for subject in SILENT_REQUEST_DEFAULT_EXEMPTIONS:
+            with self.subTest(site=subject):
+                self.assertIn(subject, live)
+
+
+class FindingsIngressRefusalTests(unittest.TestCase):
+    """IMPL-1 — `case_afa70a753ea3422cdc8a4763`, the `ingest-findings` half.
+
+    The verification that opened this case tried to probe this handler and was
+    refused earlier in the pipeline for an unrelated reason, so nothing was
+    settled. These drive the CLI end to end on a real graph instead.
+    """
+
+    project_id = "project-findings-refusal"
+    project_key = "example/findings-refusal"
+    repo_id = "repo-findings-refusal"
+    repo_key = "github.com/example/findings-refusal"
+    component = "toolkit"
+
+    def workspace(self) -> tuple[Path, Path, dict[str, Any]]:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-findings-refusal-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "repository"
+        root.mkdir()
+        (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        document = base / "review.md"
+        document.write_text("# Review\n\nIts findings are admitted later.\n", encoding="utf-8")
+        manifest = create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
+        # A review that found nothing is legal, and it registers exactly the
+        # artifact and run this command then admits a findings table from.
+        seed = ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=document,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id="run-findings-refusal",
+            artifact_id="artifact-findings-refusal",
+            document_ref=(
+                f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
+                ":docs/audits/code-review-report-v1.md"
+            ),
+            findings=[],
+            expected_graph_heads=["GENESIS"],
+        )
+        self.assertEqual("complete", seed["status"])
+        self.seed = seed
+        return root, document, manifest
+
+    def finding(self, title: str = "Unbounded retry") -> dict[str, Any]:
+        from lineage.ingress import review_case_fingerprint
+
+        return {
+            "producer_key": "CR-7",
+            "fingerprint": review_case_fingerprint(
+                "extended-code-review", {"area": 7, "outcome": title.lower()}
+            ),
+            "title": title,
+        }
+
+    def request(self, root: Path, **overrides: Any) -> dict[str, Any]:
+        from lineage.model import graph_heads
+
+        body: dict[str, Any] = {
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "artifact_id": "artifact-findings-refusal",
+            "artifact_digest": self.seed["artifact_digest"],
+            "run_id": "run-findings-refusal",
+            "findings": [self.finding()],
+            "expected_graph_heads": list(graph_heads(root)),
+        }
+        body.update(overrides)
+        return body
+
+    def run_cli(self, root: Path, base: Path, request: dict[str, Any]) -> tuple[int, Any]:
+        request_path = base / "findings-request.json"
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            exit_code = cli_main(
+                ["ingest-findings", "--root", str(root), "--request", str(request_path)]
+            )
+        return exit_code, json.loads(captured.getvalue())
+
+    def test_the_table_under_a_misspelled_key_is_refused_instead_of_reported_admitted(
+        self,
+    ) -> None:
+        """The reproduced defect, and the misleading warning it used to carry."""
+
+        root, document, _ = self.workspace()
+        request = self.request(root)
+        request["Findings"] = request.pop("findings")
+
+        exit_code, result = self.run_cli(root, document.parent, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["UNKNOWN_FINDINGS_REQUEST_KEY:Findings"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertNotIn("FINDINGS_ALREADY_ADMITTED", result["warnings"])
+        graph = load_graph(root)
+        self.assertEqual(0, len(graph.cases))
+        self.assertEqual(0, len(graph.observations))
+
+    def test_the_table_under_the_proposal_key_names_the_key_this_command_reads(self) -> None:
+        root, document, _ = self.workspace()
+        request = self.request(root)
+        request["items"] = request.pop("findings")
+
+        exit_code, result = self.run_cli(root, document.parent, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["FINDINGS_VALUE_UNDER_WRONG_KEY:items:findings"], result["reasons"])
+
+    def test_a_sibling_run_identifier_names_the_one_this_command_reads(self) -> None:
+        """`run_id` is this command's spelling; three siblings spell it otherwise."""
+
+        root, document, _ = self.workspace()
+        request = self.request(root)
+        request["review_run_id"] = request.pop("run_id")
+
+        exit_code, result = self.run_cli(root, document.parent, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["FINDINGS_VALUE_UNDER_WRONG_KEY:review_run_id:run_id"], result["reasons"])
+
+    def test_a_correctly_spelled_request_still_opens_its_cases(self) -> None:
+        """The whitelist must not stand between a real findings table and its cases."""
+
+        root, document, _ = self.workspace()
+
+        exit_code, result = self.run_cli(root, document.parent, self.request(root))
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertEqual("complete", result["status"])
+        self.assertTrue(result["appended"])
+        self.assertEqual(1, len(result["case_mapping"]))
+        self.assertEqual(1, len(load_graph(root).cases))
+
+    def test_the_whitelist_covers_every_key_the_handler_actually_reads(self) -> None:
+        """Derived from the handler's own source, not from a second hand list."""
+
+        source = inspect.getsource(run_ingest_findings)
+        read = set(re.findall(r'request\.get\("([^"]+)"', source))
+        read |= set(re.findall(r'"([^"]+)" (?:not )?in request', source))
+        self.assertTrue(read)
+        self.assertEqual(read, set(FINDINGS_REQUEST_KEYS))
+
+    def test_the_alias_map_only_holds_keys_the_handler_does_not_read(self) -> None:
+        """A correction pointing at a key the handler reads would refuse a valid request."""
+
+        self.assertEqual(set(), set(FINDINGS_REQUEST_KEY_CORRECTIONS) & set(FINDINGS_REQUEST_KEYS))
+        self.assertTrue(set(FINDINGS_REQUEST_KEY_CORRECTIONS.values()) <= set(FINDINGS_REQUEST_KEYS))
+
+
+class MergedReviewIngressRefusalTests(unittest.TestCase):
+    """IMPL-1 — `case_afa70a753ea3422cdc8a4763`, the `ingest-merged-review` half.
+
+    Two lists, two different answers, which is why the card said to decide per
+    site rather than by analogy. `source_artifacts` was already safe;
+    `presentation_rows` was not, and the path that proves it is the one where an
+    empty row list is *legal*.
+    """
+
+    project_id = "project-merge-refusal"
+    project_key = "example/merge-refusal"
+    repo_id = "repo-merge-refusal"
+    repo_key = "github.com/example/merge-refusal"
+    component = "toolkit"
+
+    def workspace(self, *, sources_find_something: bool) -> tuple[Path, Path, dict[str, Any]]:
+        from lineage.ingress import review_case_fingerprint
+        from lineage.model import graph_heads
+
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-merge-refusal-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "repository"
+        root.mkdir()
+        (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        artifacts = base / "artifacts"
+        artifacts.mkdir()
+        manifest = create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
+        receipts = []
+        rows = []
+        for name, producer_key, title in (
+            ("code", "CR-1", "Input validation"),
+            ("ux", "UX-1", "Confusing form recovery"),
+        ):
+            report = artifacts / f"{name}.md"
+            report.write_text(f"# {name} report\n\n{title}\n", encoding="utf-8")
+            findings = (
+                [
+                    {
+                        "producer_key": producer_key,
+                        "fingerprint": review_case_fingerprint(name, {"title": title}),
+                        "title": title,
+                    }
+                ]
+                if sources_find_something
+                else []
+            )
+            result = ingest_review(
+                root,
+                snapshot_manifest=manifest,
+                artifact_file=report,
+                project_id=self.project_id,
+                project_key=self.project_key,
+                repo_id=self.repo_id,
+                repo_key=self.repo_key,
+                review_run_id=f"run-{name}-review",
+                artifact_id=f"artifact-{name}-review",
+                document_ref=(
+                    f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
+                    f":docs/audits/{name}-review.md"
+                ),
+                findings=findings,
+                expected_graph_heads=list(graph_heads(root)),
+            )
+            self.assertEqual("complete", result["status"], result.get("reasons"))
+            receipts.append(
+                {
+                    "artifact_id": result["artifact_id"],
+                    "artifact_digest": result["artifact_digest"],
+                    "source_run_id": result["review_run_id"],
+                    "source_ref_set": manifest["ref_set"],
+                    "source_file": str(report),
+                }
+            )
+            if sources_find_something:
+                mapping = result["case_mapping"][0]
+                rows.append(
+                    {
+                        "source_artifact_id": result["artifact_id"],
+                        "case_id": mapping["case_id"],
+                        "observation_id": mapping["observation_id"],
+                    }
+                )
+        merged = artifacts / "merged.md"
+        merged.write_text("# Merged review\n\nTwo sources.\n", encoding="utf-8")
+        self.request_body = {
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "merge_run_id": "run-merged-review",
+            "artifact_id": "artifact-merged-review",
+            "document_ref": (
+                f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
+                ":docs/audits/artifact-merged-review.md"
+            ),
+            "source_ref_set": manifest["ref_set"],
+            "source_artifacts": receipts,
+            "presentation_rows": (
+                [{"presentation_key": "MR-01", "source_observations": rows}] if rows else []
+            ),
+            "expected_graph_heads": list(graph_heads(root)),
+        }
+        return root, merged, manifest
+
+    def run_cli(self, root: Path, merged: Path, request: dict[str, Any]) -> tuple[int, Any]:
+        request_path = merged.parent / "merge-request.json"
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            exit_code = cli_main([
+                "ingest-merged-review",
+                "--root", str(root),
+                "--request", str(request_path),
+                "--artifact-file", str(merged),
+            ])
+        return exit_code, json.loads(captured.getvalue())
+
+    def test_misnamed_rows_no_longer_produce_a_merge_with_no_presentation(self) -> None:
+        """The exploitable half, on the graph shape that made it reachable.
+
+        Two sources that found nothing leave the coverage check's expected set
+        empty, so zero rows satisfied it and the merge appended with an empty
+        projection. The rows the operator wrote were never looked at.
+        """
+
+        root, merged, _ = self.workspace(sources_find_something=False)
+        request = dict(self.request_body)
+        request["presentation_row"] = request.pop("presentation_rows")
+
+        exit_code, result = self.run_cli(root, merged, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["UNKNOWN_MERGED_REVIEW_REQUEST_KEY:presentation_row"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(0, len(load_graph(root).merge_projections))
+
+    def test_an_empty_row_list_over_sources_that_found_nothing_stays_legal(self) -> None:
+        """The path the guard must not break, and the reason it is about the key.
+
+        Emptiness and an unknown key are different mistakes. A merge of two
+        reviews with no findings has nothing to project, the coverage rule
+        agrees, and refusing it would be the conflation the card warned about.
+        """
+
+        root, merged, _ = self.workspace(sources_find_something=False)
+
+        exit_code, result = self.run_cli(root, merged, dict(self.request_body))
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertEqual("complete", result["status"])
+        self.assertTrue(result["appended"])
+
+    def test_misnamed_sources_were_already_refused_and_still_are(self) -> None:
+        """The site that was never exploitable — a finding, not a fix.
+
+        `_prepare_merge_sources` rejects any list shorter than two outright,
+        because a merge of fewer than two sources is not a merge. The whitelist
+        changes only *which* refusal the operator reads, from a missing
+        reference to the key they actually wrote.
+        """
+
+        root, merged, _ = self.workspace(sources_find_something=True)
+        request = dict(self.request_body)
+        request["Source_artifacts"] = request.pop("source_artifacts")
+
+        exit_code, result = self.run_cli(root, merged, request)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(
+            ["UNKNOWN_MERGED_REVIEW_REQUEST_KEY:Source_artifacts"], result["reasons"]
+        )
+        self.assertFalse(result["appended"])
+
+    def test_a_correctly_spelled_merge_still_appends_its_projection(self) -> None:
+        root, merged, _ = self.workspace(sources_find_something=True)
+
+        exit_code, result = self.run_cli(root, merged, dict(self.request_body))
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertTrue(result["appended"])
+        self.assertEqual(1, len(load_graph(root).merge_projections))
+
+    def test_the_whitelist_covers_every_key_the_handler_actually_reads(self) -> None:
+        source = inspect.getsource(run_ingest_merged_review)
+        read = set(re.findall(r'request\.get\("([^"]+)"', source))
+        read |= set(re.findall(r'"([^"]+)" (?:not )?in request', source))
+        self.assertTrue(read)
+        self.assertEqual(read, set(MERGED_REVIEW_REQUEST_KEYS))
+
+    def test_the_alias_map_only_holds_keys_the_handler_does_not_read(self) -> None:
+        self.assertEqual(
+            set(), set(MERGED_REVIEW_REQUEST_KEY_CORRECTIONS) & set(MERGED_REVIEW_REQUEST_KEYS)
+        )
+        self.assertTrue(
+            set(MERGED_REVIEW_REQUEST_KEY_CORRECTIONS.values()) <= set(MERGED_REVIEW_REQUEST_KEYS)
+        )
+
+    def test_neither_list_key_gets_a_correction_pointing_at_the_other(self) -> None:
+        """Two candidate lists, so a correction would have to guess between them.
+
+        Sending an operator to `presentation_rows` when they meant
+        `source_artifacts` is a worse answer than naming the key they wrote, so
+        `findings` and `items` deliberately stay `UNKNOWN` here even though both
+        are sibling list keys.
+        """
+
+        for key in ("findings", "items"):
+            with self.subTest(key=key):
+                self.assertNotIn(key, MERGED_REVIEW_REQUEST_KEY_CORRECTIONS)
+
+    def test_all_four_ingresses_answer_in_disjoint_vocabularies(self) -> None:
+        """One shared mechanism, four reason vocabularies, no token shared.
+
+        Extended from the two-handler version: a token used by two commands
+        would make a refusal ambiguous about which one produced it, and that
+        risk grows with each handler the mechanism is reused by.
+        """
+
+        probe = {"zzz_unread": 1}
+        vocabularies = [
+            set(review_request_key_reasons(probe)),
+            set(proposal_request_key_reasons(probe)),
+            set(findings_request_key_reasons(probe)),
+            set(merged_review_request_key_reasons(probe)),
+        ]
+        for vocabulary in vocabularies:
+            self.assertTrue(vocabulary)
+        for index, vocabulary in enumerate(vocabularies):
+            for other in vocabularies[index + 1 :]:
+                self.assertEqual(set(), vocabulary & other)
 
 
 class SnapshotProvenanceContractTests(unittest.TestCase):
