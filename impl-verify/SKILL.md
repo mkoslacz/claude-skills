@@ -9,7 +9,10 @@ description: >
   "is everything implemented", "verify the plan", "check implementation",
   "is the plan done", "implementation audit", "implementation check".
   Argument: an explicitly selected impl-guide path; a continued flow on the
-  lineage graph never auto-detects `latest`.
+  lineage graph never auto-detects `latest`. Also supports a detached legacy
+  assessment of one explicitly supplied old guide after an archive-to-fresh-root
+  cutover, with its own preflight, delivery states and artifact naming —
+  historical evidence only, never lineage-graph closure or `verified_resolved`.
 ---
 
 # Implementation Verification
