@@ -1,0 +1,45 @@
+{
+  "event_digest": "sha256:6d864cddd8040a152cb4a4bba1975ff6225ccd4f55db9b7b4d3e55e69cf7816f",
+  "event_id": "evt_attempt_pc_c_start_impl_rules_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_pc_b_version_path_progress"
+  ],
+  "parents": [
+    "evt_attempt_pc_b_version_path_progress"
+  ],
+  "payload": {
+    "attempt_id": "attempt_pc_c_start_impl_rules",
+    "case_ids": [
+      "case_6ad6dcb032d8fef38b269043",
+      "case_3f494f79934aee6a720b11ce",
+      "case_f8e9f3e75e592052cd528d63",
+      "case_d98d7956c532dca83879cbeb"
+    ],
+    "evidence": "IMPL-3/6/7/8 implemented, cherry-picked as 6a5dc14. IMPL-3: the exclusion rule is separated from its example, both examples labelled, and a second worked example added for a project where docs/ is in scope, with its own ordering; one routing question sends the reader to the right one. IMPL-6: the expected-base block is now stated as a condition of a correct round, the rate is recorded as a harness characteristic across three rounds (3/3, 5/6, 9/9, seventeen agents), Started from base is a field of the report format, and the agent's field plus the orchestrator's ancestry check are stated as two halves of one rule; the DoD's harness-side half is closed as explicitly out of this repository's control. IMPL-7: route (a) chosen after reading the resolver -- both gates are individually correct and the refusal after an integration is the resolver declining to call a closed attempt current; the postflight window is stated in the contract and ordered into the merge protocol before the integration, and the checks that do work are named. Demonstrated against the real resolver that mode resume returns complete after attempt_started and after attempt_progressed, and stale in both directions after the integration. IMPL-8: resolved in one direction and written in both files -- a finding surfaced by lint or the postflight belongs to the next artifact with a findings table, and a read-only postflight may run against an existing intended frontier before its own bytes are finalized. 27 new tests; 27 hand mutation probes, all caught, including a scope probe proving a pin is not satisfied by a stray copy elsewhere in the file. Merged into round-1 commit b57ad55. Gates at that tree: 435 tests OK (baseline 400); ruff clean; mypy clean (13 source files); coverage 76.7% vs fail_under=73; install.sh exit 0; lineage lint complete. Unverified: no impl-verify has run.",
+    "evidence_digest": "sha256:53eb5211f9642719e87480b3f86006984dc71d2b8423de9b808325f7e3b094da",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d2e489a9167e2f40885b8da26a4789cccc0afab65eb10027e786371f1a592f64",
+        "head": "sha256:d2e489a9167e2f40885b8da26a4789cccc0afab65eb10027e786371f1a592f64",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d2e489a9167e2f40885b8da26a4789cccc0afab65eb10027e786371f1a592f64"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T12:20:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

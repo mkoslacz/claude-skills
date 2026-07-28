@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:2b330d628480b95c24d330cadfe6fc2fcef48880701c536132516a3f322dd929",
+  "event_id": "evt_attempt_pc_b_version_path_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_pc_a_proposal_items_progress"
+  ],
+  "parents": [
+    "evt_attempt_pc_a_proposal_items_progress"
+  ],
+  "payload": {
+    "attempt_id": "attempt_pc_b_version_path",
+    "case_ids": [
+      "case_fa4f0ab3619a5de7ab2df284"
+    ],
+    "evidence": "IMPL-2 implemented, cherry-picked as ffdccc5. references/version-display.md step 1 now names two hops -- real path, parent directory, that directory's parent (the repo root) -- citing the same derivation references/lineage-v4.py uses, Path(__file__).resolve().parents[1]. The surrounding reasoning about the symlink and the working directory is correct and was kept. Hand-traced through the full symlink chain to an existing version.txt. Grepped references/*.md, all 17 SKILL.md and *.py: no other live site walks up from a file to a repo root incorrectly; every parents[1] in tests/ is already the correct two-hop form. Three historical docs/impl-guides files quote the old wording and were left untouched as immutable artifacts. All 17 skills cite rather than restate the rule, which the existing VersionDisplayCitationTests already pins. Merged into round-1 commit b57ad55. Gates at that tree: 435 tests OK (baseline 400); ruff clean; mypy clean (13 source files); coverage 76.7% vs fail_under=73; install.sh exit 0; lineage lint complete. Unverified: no impl-verify has run.",
+    "evidence_digest": "sha256:3647bfde2edc48f5ba79fc3f29c888a07f6e42aaa7638262b94d20fa9e5ee1e2",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d2e489a9167e2f40885b8da26a4789cccc0afab65eb10027e786371f1a592f64",
+        "head": "sha256:d2e489a9167e2f40885b8da26a4789cccc0afab65eb10027e786371f1a592f64",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d2e489a9167e2f40885b8da26a4789cccc0afab65eb10027e786371f1a592f64"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T12:20:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
