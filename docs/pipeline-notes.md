@@ -14,7 +14,7 @@ Operational knowledge for this toolkit's own pipeline — overflow from `CLAUDE.
 - [Release history](#release-history) — 2 entries. Why the pipeline skills and the admission window have their present shape.
 - [Lessons from closed work](#lessons-from-closed-work) — what the 22-case pipeline round proved about mutation-probing, validated mechanisms, and deviating from a card.
 - [Unobserved debt — not graph cases](#unobserved-debt--not-graph-cases) — 7 entries no review has recorded, so `/impl-guide` cannot plan them.
-- [Gotchas — full list](#gotchas--full-list) — 9 entries that overflowed CLAUDE.md's five.
+- [Gotchas — full list](#gotchas--full-list) — 10 entries that overflowed CLAUDE.md's five.
 
 ## Lineage graph operation
 
@@ -143,7 +143,9 @@ decides what to review next, not needed in every session.
 
 ## Gotchas — full list
 
-The five most damaging gotchas stay in `CLAUDE.md`. These eight are the overflow.
+The five most damaging gotchas stay in `CLAUDE.md`. These nine are the overflow.
+
+- **Broken symlinks are silent — the full history.** If the repo is moved after install, skill symlinks and `references/` symlinks break without warning. A checkout with `core.symlinks=false` is the nastier variant: git materializes `{skill}/references` as a 13-byte regular file containing `../references` and then reports the tree **clean**, so `references/*.md` silently fails to resolve inside that skill while nothing looks wrong. Check with `[ -L {skill}/references ]` across all 17, not with `git status` — verified intact at the v4 audit ref, and again at the v5 remediation ref (17/17 resolving). **Claude Code's `isolation: "worktree"` creates exactly that checkout**: two agents in one round, and all eight agents of the v5 round, saw all 17 links materialized as 13-byte regular files with the index still at mode 120000. Since IMPL-6/IMPL-12 (1.23.0) `install.sh` fails with a per-skill list and a repair command, and `tests/test_shared_reference_integrity.py` asserts the links — comparing each entry's git index mode against its on-disk type so it **skips**, with a stated reason, in exactly that worktree case rather than reporting 17 failures for a correct repository
 
 - **The cheapest proof that a refactor is pure is a byte-identical CLI diff against the base tree, and it is stronger than the suite.** IMPL-11 moved 20 projection handlers out of `model.py` and split `cli.main` into 21 handlers. `git archive {base} lineage references | tar -x -C {tmpdir}`, copy `.review-lineage/` in, then run `lint`, `project-cases` and `resolve` on both trees and diff: identical, including a 110,983-byte `project-cases` dump. The 354-test suite passing proves less, because it was written before the split and cannot see an output shape it never asserted. Do this whenever a card says "pure refactor, no behaviour changes"
 - **A pinned sentence and a changed behaviour will collide, and the code wins.** `test_lineage_v4_routing_contract.py` pins the movement procedure's step-3 sentence verbatim; the same round's writer change rewrote that step to use `record-integration`. The test failed, correctly. The resolution is always to update the assertion to the new true sentence — never to keep prose that describes a command the code refuses. Parallel workstreams make this routine: one agent pins a statement while another invalidates it

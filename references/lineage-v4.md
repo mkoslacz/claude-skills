@@ -158,8 +158,10 @@ skill runs it, and running it before a root review makes the graph stale for
 that review (`## Routing preflight`).
 
 `init` writes a checked two-event bootstrap batch through a durable recovery
-journal. If an interruption leaves that journal, `load`, `lint`, and append
-fail closed with an unavailable result; run only
+journal. `ingest-review` on a graphless root writes a three-event batch — the
+genesis and its review receipt — through the same journal, so `recover-init`
+may find either shape. If an interruption leaves that journal, `load`, `lint`,
+and append fail closed with an unavailable result; run only
 `python3 references/lineage-v4.py recover-init --root .` and inspect its
 result. Do not delete a journal, synthesize a second genesis, or manually edit
 event files.
@@ -247,7 +249,9 @@ before finalizing that report, or label it `blocked-detached`. A fresh root
 review is still required before the normal graph flow resumes.
 
 Finalize a report or guide before registration. `register-artifact` computes
-the raw-byte digest of a local finalized file and rejects a mismatch; later
+the raw-byte digest of a local finalized file and rejects a mismatch, and binds
+the document locator: its repository key must be a registered `repo_key` and its
+revision the `head` of one of the artifact's own admitted refs; later
 `verify-artifact` detects mutation. A digest embedded in its own document is
 not an artifact proof.
 
@@ -991,7 +995,7 @@ name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
 | Event type | Dedicated writer | The check the graph cannot run |
 |---|---|---|
 | `project_registered`, `repository_registered` | `ingest-review` (`init` is recovery-only) | the root identity and its first refs describe a real verified tree |
-| `artifact_registered` | `register-artifact` | the declared digest is the file's actual bytes |
+| `artifact_registered` | `register-artifact` | the declared digest is the file's actual bytes, and the locator names an admitted revision |
 | `review_ingested` | `ingest-review` | verified snapshot plus finalized review bytes |
 | `review_merged` | `ingest-merged-review` | finalized merged bytes |
 | `integration_recorded` | `record-integration` | the receipt's raw bytes still match at the moment the head moves |

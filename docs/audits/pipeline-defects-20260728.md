@@ -1,9 +1,10 @@
 # Defekty pipeline'u zaobserwowane przez jego uruchomienie — 2026-07-28
 
-**To nie jest review kodu tego repozytorium.** To są cztery obserwacje zebrane przez
-**wykonanie** toolkitu na cudzym projekcie: jedna sesja `/start-impl` w
-`github.com/mkoslacz/discinventoryz` (guide `guide-v4-04`, trzy attempty, cztery karty,
-dwie rundy, dwie integracje). Każdy wiersz był kosztem poniesionym w trakcie tamtej rundy,
+**To nie jest review kodu tego repozytorium.** To są obserwacje zebrane przez **wykonanie**
+toolkitu: wiersze 1–4 z jednej sesji `/start-impl` w `github.com/mkoslacz/discinventoryz`
+(guide `guide-v4-04`, trzy attempty, cztery karty, dwie rundy, dwie integracje), wiersze
+5–7 z uruchomienia `ingest-proposal` na czystym repozytorium testowym w tej samej sesji.
+Każdy wiersz był kosztem poniesionym w trakcie, albo defektem odtworzonym przez wykonanie,
 a nie czymś, co dałoby się znaleźć czytając diff.
 
 - **Data obserwacji:** 2026-07-28
@@ -14,23 +15,23 @@ a nie czymś, co dałoby się znaleźć czytając diff.
 
 ## Dlaczego to leży tutaj, a nie w grafie `dix`
 
-Trzy z tych czterech obserwacji trafiły pierwotnie do tabeli `## Findings` raportu
-implementacyjnego w `discinventoryz`
+Wiersze 1, 2 i 3 **tego** dokumentu (wiersze 1, 2 i 4 tamtej tabeli) trafiły pierwotnie do
+`## Findings` raportu implementacyjnego w `discinventoryz`
 (`docs/impl-guides/classifier-probe-scope-impl-v4-04.md`, artefakt `impl-v4-04`,
 zarejestrowany i niezmienny). To było **błędne zaadresowanie**: tabela `## Findings` jest
 jedyną częścią raportu, którą czyta `ingest-findings`, i otwiera case'y w grafie **tego
-projektu, w którym raport leży**. Wiersze 1, 2 i 4 tamtej tabeli opisują defekty toolkitu,
-więc otworzyłyby w grafie `dix` case'y, których żadna karta `dix` nie może dotknąć.
+projektu, w którym raport leży**. Trzy z czterech wierszy tamtej tabeli opisują defekty
+toolkitu, więc otworzyłyby w grafie `dix` case'y, których żadna karta `dix` nie może dotknąć.
 
 Bajty tamtego raportu są związane digestem, więc poprawka jest niemożliwa. Route, który to
 naprawia bez edytowania czegokolwiek zarejestrowanego: przy `/impl-guide` na tamtym raporcie
-podać do `ingest-findings` **wyłącznie wiersz 3** (jedyny dotyczący `dix`). Producer key to
-`impl-v4-04:finding-<n>` per wiersz, więc podzbiór jest legalny.
+podać do `ingest-findings` **wyłącznie jego wiersz 3** (jedyny dotyczący `dix`). Producer key
+to `impl-v4-04:finding-<n>` per wiersz, więc podzbiór jest legalny.
 
-Czwarta obserwacja (wiersz 4 niżej) powstała **po** związaniu bajtów tamtego raportu
-i nie ma go w żadnej tabeli — to jest dokładnie ten tryb utraty, przed którym ostrzega
-`### Partial-bootstrap ingress` („carried in a closing paragraph, then permanently
-unadmissible"). Ten dokument jest jego jedynym zapisem.
+Wiersze 4–7 nie mają żadnej tabeli poza tą: wiersz 4 powstał **po** związaniu bajtów tamtego
+raportu, a wiersze 5–7 dopiero po jego zamknięciu, przy sprawdzaniu innego pytania. To jest
+dokładnie ten tryb utraty, przed którym ostrzega `### Partial-bootstrap ingress` („carried in
+a closing paragraph, then permanently unadmissible"). Ten dokument jest ich jedynym zapisem.
 
 ## Findings
 
@@ -40,6 +41,9 @@ unadmissible"). Ten dokument jest jego jedynym zapisem.
 | 2 | Process defect | low | `references/version-display.md:7` | Procedura każe rozwiązać `version.txt` przez „this file's real path → parent dir → `version.txt`". Przy instalacji przez symlink (`~/.claude/skills/start-impl` → repo) realna ścieżka tego pliku to `<repo>/references/version-display.md`, a jej katalog nadrzędny to `<repo>/references/` — **`version.txt` tam nie leży**, tylko poziom wyżej, w korzeniu repozytorium. Procedura nie odtwarza wartości, którą sama publikuje; wersję (1.21.0) znalazłem, idąc łańcuchem symlinków ręcznie. Jest to ta sama klasa defektu, którą tamta runda naprawiała w `CLAUDE.md` projektu: dokument opisujący drogę do liczby, który do niej nie prowadzi | Poprawić krok na „real path → **repo root**", tak jak robi to `references/lineage-v4.py` (`Path(__file__).resolve().parents[1]`), albo podać ścieżkę wprost względem korzenia repozytorium toolkitu. Sekcja jest współdzielona przez wszystkie skille, więc defekt dotyczy każdego z nich |
 | 3 | Process defect | low | `start-impl/SKILL.md`, `### The last snapshot follows the last in-scope write` | Sekcja poprawnie wyprowadza zbiór wykluczeń jako sumę `DEFAULT_EXCLUSIONS` i wykluczeń rundy, ale jej rozpisany przykład zakłada, że `docs/audits` i `docs/impl-guides` są wykluczone, i **na tej podstawie stwierdza**, że raport implementacyjny oraz receipty integracyjne leżą poza audytowanym drzewem. W projekcie, którego polityka bierze snapshoty z samymi wykluczeniami domyślnymi, oba **są** w zakresie — a wtedy rozpisana kolejność („merge → … → round commit → progress → integrate") zostawia ostatni zapis wewnątrz drzewa **po** ostatnim snapshocie, czyli produkuje dokładnie to `STALE_CODE_HEAD`, któremu ta sekcja ma zapobiegać. Orkiestrator musiał wyprowadzić własną kolejność: receipt i raport przed snapshotem wyniku, rejestracja raportu po integracji na tym samym ref secie | Oddzielić w tej sekcji **regułę** (wyprowadź sumę wykluczeń; wszystko poza nią jest w zakresie) od **przykładu repozytorium toolkitu**, i dopisać wariant dla projektu, w którym `docs/` jest w zakresie: artefakty rundy powstają przed snapshotem wyniku, a rejestruje się je na ref secie, który już je zawiera |
 | 4 | Contract defect | medium | `lineage/resolver.py`, `_resolve_start_impl` (bramka `expected_head_set`, gałąź `mode: resume`) wobec `references/lineage-v4.md`, `## Required preflight and postflight` | Kontrakt nakazuje każdemu przepływowi sekwencję `resolve → append exact immutable event(s) → lint → resolve postflight`. Dla `start-impl` ten postflight jest **strukturalnie niemożliwy**: `mode: resume` wymaga jednocześnie `expected_head_set` równego zapisanej głowie attemptu (`ATTEMPT_EXPECTED_HEAD_MISMATCH`) **i** równego bieżącym refom (`_current_ref_gate` → `STALE_CODE_HEAD:expected_head_set`), a integracja rundy — która jest jednym z „appended events" tej samej sekwencji — właśnie te dwie wartości rozdziela. Odtworzone na wszystkich trzech attemptach rundy: z głową attemptu → `STALE_CODE_HEAD:expected_head_set`, z głową bieżącą → `ATTEMPT_EXPECTED_HEAD_MISMATCH`. Nie ma wartości zwracającej `complete`. Skutek praktyczny: albo skill raportuje `stale` jako wynik poprawnej rundy, albo cicho pomija krok, który kontrakt nazywa obowiązkowym | Rozstrzygnąć jedno z dwóch, ale **wprost**: (a) doprecyzować w `## Required preflight and postflight`, że postflight `resolve` dla `start-impl` biegnie **po zdarzeniach attemptu, a przed integracją rundy** — w tym oknie `mode: resume` zwraca `complete`; albo (b) dodać do resolvera trzeci tryb (`mode: closed`), który weryfikuje domknięty attempt wobec ref setu przeniesionego łańcuchem głów, tak jak robi to już `impl-verify` i admisja znalezisk. Do czasu rozstrzygnięcia realnym postflightem są `lint`, `verify-artifact` na zarejestrowanych bajtach i `project-cases` — i to należy w skillu napisać, zamiast zostawiać agenta z krokiem, który zawsze zawodzi |
+| 5 | Discoverability defect | medium | `impl-guide/SKILL.md`, frontmatter `description` | Ścieżka „operator dyktuje featury → dokument → `ingest-proposal` → case'y `kind: capability` → plan → `verified_delivered`" **istnieje w całości** i została odtworzona wykonaniem (dwa case'y `capability` otwarte na czystym repozytorium bez żadnego review). Nie ma jej natomiast **w zdaniu, które decyduje o uruchomieniu skilla**: `description` mówi „Transforms a **report** (code review, product review, conversation findings)", a triggery to „turn report into tasks", „prepare guide", „plan the implementation". Ani słowa o feature, nowej funkcjonalności, „chcę żeby to robiło X". Operator proszący o featury a, b, c nie trafia tam i uznaje, że nowej funkcjonalności nie da się wpiąć do grafu — co zdarzyło się właścicielowi tego repozytorium w tej sesji. Sekcja `## OPERATOR PROPOSAL` w ciele skilla jest niewidoczna dla routingu, bo routing czyta wyłącznie `description` | Dopisać do `description` wprost, że skill przyjmuje **żądanie funkcjonalności od operatora**, wraz z triggerami po polsku i angielsku („dodaj funkcję", „chcę żeby aplikacja robiła", „feature request", „nowa funkcjonalność", „zaplanuj feature"), i nazwać w nim skutek: powstaje dokument `proposal`, wpinany do grafu jako case'y `kind: capability`. Bez tego czwarty typ otwierający case'y jest w praktyce nieosiągalny z czatu |
+| 6 | Contract defect | low | `lineage/schema.py`, `ROOT_BOOTSTRAP_SOURCE_KINDS` wobec `references/lineage-v4.md`, `### Partial-bootstrap ingress` | Graf zrootowany wyłącznie na `proposal` — czyli na dokumencie, który **nie zaobserwował ani jednej linii kodu** — nie dostaje markera ani ostrzeżenia; `proposal` nie należy do `ROOT_BOOTSTRAP_SOURCE_KINDS` (`{verification_report, implementation_report, delta_review, session_note}`), więc nie może zadeklarować `bootstrap`. Odtworzone: ingest na `GENESIS` → `complete`, `lint` → `complete`, `warnings: []`. Relacja jest przez to odwrócona: graf zrootowany na raporcie weryfikacyjnym, który kod **widział**, niesie `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE` na zawsze, a graf zrootowany na czystej intencji operatora milczy. Ostrzeżenie ma mówić „ten graf widzi mniej, niż myślisz" — a nie widzi go dokładnie ten root, który widzi najmniej | Dopuścić `proposal` jako źródło bootstrapu z własnym `source_kind`, tak żeby graf zrootowany na intencji niósł ostrzeżenie **mocniejsze** niż partial: nie „widzi tylko jedną tabelę znalezisk", lecz „nie ma w nim żadnej obserwacji kodu". Nie mieszać tego z sytuacją, w której proposal dochodzi do istniejącego grafu — tam żaden marker nie jest potrzebny |
+| 7 | Contract defect | medium | `lineage/cli.py`, `run_ingest_proposal` (`items=request.get("items", [])`) wobec `lineage/ingress.py`, `ingest_proposal` | Żądanie `ingest-proposal` niosące klucz **`findings`** zamiast **`items`** kończy się `status: complete`, `appended: true`, zarejestrowanym artefaktem, zarejestrowanym runem, zainicjalizowanym grafem — i **zerem case'ów**, bez ostrzeżenia i bez błędu. Odtworzone na czystym repozytorium: `cases: 0`, `observations: 0`, `lint` → `complete`, `warnings: []`. `findings` jest kluczem, którego używa **każdy inny ingress** tego toolkitu i którym posługuje się sekcja `### Partial-bootstrap ingress` kontraktu, więc pomyłka jest domyślna, a nie egzotyczna. Skutek: feature request operatora znika bez śladu, a graf wygląda na zdrowo zrootowany. Dla proposala pusta lista pozycji **nigdy** nie jest sensowna — w odróżnieniu od review bez tabeli znalezisk, które kontrakt świadomie dopuszcza | Odrzucić pustą listę pozycji dla `ingest-proposal` osobnym powodem (np. `PROPOSAL_HAS_NO_ITEMS`) zamiast domyślnego `[]`, i odrzucić żądanie niosące nierozpoznany klucz `findings` z podpowiedzią zamiast po cichu go ignorować. Alternatywnie ujednolicić nazwę klucza z resztą ingressów |
 
 ## Ścieżka z grafu do treści znaleziska — istnieje i jest mechaniczna
 
@@ -77,7 +81,7 @@ Trzy konsekwencje, które trzeba znać, zanim się na tej ścieżce polega:
 - **Znalezisko poza tabelą `## Findings` nie ma `producer_key`, więc nie ma tej ścieżki
   w ogóle.** Prozą, w `## Warnings`, w akapicie „Next step" — nie dociera nigdzie.
 
-## Runbook — jak te cztery wiersze wprowadzić do grafu i zamienić w pracę
+## Runbook — jak te siedem wierszy wprowadzić do grafu i zamienić w pracę
 
 Tożsamość tego repozytorium, sprawdzona w jego własnych zdarzeniach:
 `project_id` `project_claude_skills` / `project_key` `github.com/mkoslacz/claude-skills`;
@@ -106,7 +110,7 @@ Drzewo robocze jest **rozjechane** z zapisaną głową kodu: snapshot dał
    `review`, `verification_report`, `implementation_report` — **`guide` jest odrzucany
    z nazwy**. Dwie uczciwe drogi:
    - **Zalecana:** niech następne `/extended-code-review` tego repozytorium **przeniesie te
-     cztery wiersze do własnej tabeli `## Findings`**. „Carrying a finding forward means
+     siedem wierszy do własnej tabeli `## Findings`**. „Carrying a finding forward means
      writing it as a row in the receiving artifact's own findings table" — to jest
      mechanizm przewidziany przez kontrakt, a review i tak obejrzy `resolver.py`
      i `start-impl/SKILL.md`. Uwaga: **parafraza otwiera nowy case**, więc przenoś
@@ -122,19 +126,32 @@ Drzewo robocze jest **rozjechane** z zapisaną głową kodu: snapshot dał
    na wykonanie. Każde zdarzenie przesuwa frontier; przesunięcie go pod nieuruchomionym
    jeszcze przepływem zamienia jego `complete` w `stale`.
 
-**Kolejność napraw, gdyby robić je jednym przebiegiem.** Wiersz 2 (`version-display.md`)
-i wiersz 3 (`### The last snapshot…`) to zmiany dokumentacyjne w rozłącznych plikach —
-mogą iść równolegle. Wiersz 4 (postflight `resolve`) dotyka `references/lineage-v4.md`
-**albo** `lineage/resolver.py` zależnie od wybranego wariantu i powinien być rozstrzygnięty
-przed wierszem 1, bo wiersz 1 też proponuje zmianę w `start-impl/SKILL.md` i oba trafiłyby
-w ten sam plik. Wiersz 1 ma dodatkowo część, której to repozytorium nie posiada — commit
-bazowy worktree nadaje harness Claude Code, nie toolkit — więc jego karta może zamknąć
-najwyżej stronę mitygacji.
+**Kolejność napraw, gdyby robić je jednym przebiegiem.** Podział na workstreamy narzuca się
+sam, bo zbiory plików są rozłączne:
+
+- **Wiersz 7** (`items` kontra `findings`) idzie pierwszy i sam — `lineage/cli.py` plus
+  `lineage/ingress.py`. Jest najpoważniejszy z całej siódemki: jako jedyny **gubi dane
+  operatora, meldując sukces**, a jego naprawa jest najmniejsza. Reszta to dokumenty
+  i jedno rozstrzygnięcie kontraktu.
+- **Wiersz 6** (`ROOT_BOOTSTRAP_SOURCE_KINDS`) dotyka `lineage/schema.py`
+  i `references/lineage-v4.md`. Rozstrzygnąć **po** wierszu 7, bo obie karty dotyczą tej
+  samej ścieżki proposala i druga ma sens tylko wtedy, gdy pierwsza działa.
+- **Wiersz 5** (trigger `impl-guide`) to wyłącznie frontmatter `impl-guide/SKILL.md` —
+  równolegle do wszystkiego, ale sformułowanie warto pisać po wierszach 6 i 7, żeby opis
+  obiecywał to, co ścieżka faktycznie robi.
+- **Wiersz 2** (`references/version-display.md`) — osobny plik, równolegle do wszystkiego.
+- **Wiersze 4 i 3** trafiają **w ten sam plik** (`start-impl/SKILL.md`, a wiersz 4 także
+  w `references/lineage-v4.md`), więc muszą iść jednym workstreamem albo po kolei — nigdy
+  równolegle.
+- **Wiersz 1** dokłada trzecią zmianę do `start-impl/SKILL.md`, więc dołącza do tego samego
+  workstreamu co 3 i 4. Ma przy tym część, której to repozytorium nie posiada — commit
+  bazowy worktree nadaje harness Claude Code, nie toolkit — więc jego karta może zamknąć
+  najwyżej stronę mitygacji, i DoD musi to mówić wprost zamiast obiecywać naprawę.
 
 ## Czego ten dokument nie robi
 
 Nie jest review, nie jest weryfikacją, nie otwiera case'a i nie ma autorytetu. Żeby te
-cztery wiersze stały się case'ami w grafie tego repozytorium, potrzebny jest przepływ
+siedem wierszy stało się case'ami w grafie tego repozytorium, potrzebny jest przepływ
 **tego** repozytorium: własny routing preflight (drzewo jest dziś rozjechane z głową
 `sha256:10a57318…`, więc najpierw rekord ruchu), finalizacja bajtów, `register-artifact`
 i `ingest-findings` z producer keyem i fingerprintem wyliczonym wg konwencji producenta.
