@@ -7,6 +7,8 @@ A collection of Claude Code and Codex skills forming a review-driven development
 - Format: Markdown (SKILL.md files with YAML frontmatter)
 - Installation: Bash scripts (`install.sh`, `uninstall.sh`) creating symlinks for both agents
 - Review skills: pure markdown; the optional `brain-memory/setup/` bootstrap additionally uses Bash, jq and local agent CLIs
+- Quality gate: `pyproject.toml` + `.github/workflows/tests.yml` — tests, ruff, mypy, branch coverage on push and PR; commands under Environment & Setup
+- Licence: MIT (`LICENSE`); releases carry annotated `v*` tags
 
 ## Project Structure
 ```
@@ -111,9 +113,11 @@ skill displays the toolkit version in its output, read from `version.txt`.
    minor = a new skill, or a new capability inside one; patch = fixes and prose
    corrections.
 2. Add the `## [{version}] - {YYYY-MM-DD}` entry at the top of `CHANGELOG.md`.
-3. Run `python3 -m unittest discover -s tests -t .`. Nothing runs it for you —
-   there is no CI and no git hook — and the exact-string contract tests are what
-   stop a prose edit shipping a skill that contradicts the code.
+3. Run the gates: `python3 -m unittest discover -s tests -t .`, then
+   `python3 -m ruff check .` and `python3 -m mypy`. CI runs all three on push and
+   pull request since 1.22.0, but not before you commit — and the exact-string
+   contract tests are what stop a prose edit shipping a skill that contradicts
+   the code.
 4. Commit, then **create an annotated tag on that commit**:
    `git tag -a v{version} -m "{version}"`. A lightweight tag is not acceptable
    here: `session-wrap-up` compares the manifest against
@@ -136,8 +140,9 @@ carry none.
 | `1.10.0`, `1.11.0`, `1.12.0` | `906c49828` | `1.12.1` |
 | `1.19.0`, `1.20.0` | `298218d0e` | `1.21.0` |
 
-The remaining 19 versions are tagged `v1.0.0` … `v1.21.0`; check with
-`git tag --list 'v*' | wc -l`.
+Every other version is tagged, from `v1.0.0` onwards. Ask git rather than this
+sentence: `git tag --list 'v*' --sort=-version:refname | head -1` must equal
+`version.txt`.
 
 ## When Writing New Code
 
@@ -166,7 +171,7 @@ cd ~/claude-skills
 ./install.sh    # symlinks all skills to ~/.claude/skills/ and ~/.codex/skills/
 ./uninstall.sh  # removes only symlinks pointing into this repo, for both clients
 ```
-Review skills have no runtime dependencies or build step. The lineage graph's resolver/linter uses only Python's standard library and has offline `unittest` fixtures. `brain-memory/setup/` is an explicit, tested Bash/JQ bootstrap for local Codex and Claude Code configuration. `design-prototype/tools/` is the one part with real runtime dependencies, and they are installed **in the target prototype**, never here: Node ≥ 22 (for `zlib.zstd*`), `kiwi-schema`, `pako`, `puppeteer-core`, plus system `zip`/`unzip`.
+Review skills have no runtime dependencies or build step, and `lineage/` stays stdlib-only at runtime. The dev toolchain is opt-in — `python3 -m pip install ruff mypy coverage`, or `pip install -e '.[dev]'` — and CI installs it per run; the four gates are `python3 -m unittest discover -s tests -t .`, `python3 -m ruff check .`, `python3 -m mypy`, and `python3 -m coverage run -m unittest discover -s tests -t . && python3 -m coverage report`. This project is **quality tier 2** — no mutation testing exists, and an absent tier is not a gap to fill in passing. The lineage graph's resolver/linter has offline `unittest` fixtures. `brain-memory/setup/` is an explicit, tested Bash/JQ bootstrap for local Codex and Claude Code configuration. `design-prototype/tools/` is the one part with real runtime dependencies, and they are installed **in the target prototype**, never here: Node ≥ 22 (for `zlib.zstd*`), `kiwi-schema`, `pako`, `puppeteer-core`, plus system `zip`/`unzip`.
 
 ## Current State
 - 17 skills with bidirectional context management
@@ -223,7 +228,13 @@ The other 14 (9 medium, 5 low) cover the new `design-prototype` Node tools
 (`execSync` interpolation, an untimed child process, no `package.json`), the
 missing `LICENSE` and git tags, `CLAUDE.md`'s own size, the `lineage-v4.md`
 monolith, `model.py` at 2,774 lines, absent branch coverage, and stdout
-pollution in the test run. Read them from the graph, never from here:
+pollution in the test run.
+
+**All 16 are `implemented`, `unverified` — not fixed.** `/start-impl` ran the
+whole guide `artifact_v4_plan_20260727_r2` in two rounds and eight attempts
+(`attempt_v4_a_shared_refs` … `attempt_v4_h_model_split`), integrated as
+`evt_v4_r1_integration` and `evt_v4_r2_integration`. Read state from the graph,
+never from here:
 
 ```bash
 python3 references/lineage-v4.py project-cases --root .
@@ -258,7 +269,9 @@ The pipeline review's 22 cases are `verified_resolved` on the graph and are not 
 - **An exact-string test on a sentence the file also cross-references pins nothing.** These skills deliberately cite their own rules, so an unscoped `assertIn` passes even when the real instruction is deleted — the pointer satisfies it. Found by mutation sweep, twice, in tests written the same session. Scope every such assertion between two anchors (`start_impl_report_template`, `start_impl_lineage_block` are the helpers for this) and **mutation-check new pins**: break the subject, confirm the failure, restore. Three agents did this in one round and between them found one vacuous test and two vacuous assertions. **Corollary, from the verification that closed those 22 cases: probe the artifact the DoD names, not the nearest sentence.** Two of its 19 probes passed against prose the DoD never required — "A card carries no hypothesis" and the `Quality tier:` header line — while the things the DoD does require (the fenced card template, the whole tier-detection step) were pinned and caught the moment they were the mutation target. A probe that passes means "wrong target" at least as often as it means "vacuous test", and the two are told apart by re-reading the DoD, not by rewriting the test
 - **`git merge-base --is-ancestor` cannot tell you whether cherry-picked work landed.** Cherry-pick mints a new hash, so the tagged commit is never an ancestor of `main` even when its content merged perfectly — measured `ancestor-of-main=no`, `patch-on-main=yes` on every tag this round. Use `git cherry main {tag}` (`-` = already in, `+` = not in) or `git log --cherry-pick --right-only main...{tag}` (empty = in). Ancestry is still the right check for the *other* question — did this agent build on the base I declared — and both uses now sit in `start-impl/SKILL.md` cross-referenced to each other. Beware when probing this: cherry-picking onto an unchanged parent reproduces the identical hash, so a naive experiment "proves" ancestry works
 - **A fix that names its sites will be incomplete, and the guard is an absence test.** Three separate rounds hit this: a card named one site and had two (three times in one round); IMPL-4 fixed the guide-name composition in one skill and left six sites standing in two others; and `CASE_OPENING_ARTIFACT_TYPES` gained a type its counterpart in the resolver never did. A DoD phrased against whichever site the reviewer looked at is satisfied while the defect is live. Two habits fix it: `start-impl`'s "find all occurrences" step, which caught all three under-counts, and a test that asserts the **absence of the pattern across every file that could hold it** (`tests/test_lineage_v4_artifact_names.py`) rather than the presence of the fix in the file you touched. Where two sets must agree, assert the **containment direction** — `tests/test_lineage_v4_planning_window.py` does this for the case-opening / plannable pair, because equality would be the wrong assertion and a list drifts
-- **Broken symlinks are silent**: if the user moves the repo after install, skill symlinks and references/ symlinks break without warning. No health check mechanism exists. A checkout with `core.symlinks=false` is the nastier variant — git materializes `{skill}/references` as a 13-byte regular file containing `../references` and then reports the tree **clean**, so `references/*.md` silently fails to resolve inside that skill while nothing looks wrong. `install.sh` does not create these inner links and cannot repair it. Check with `[ -L {skill}/references ]` across all 17, not with `git status` — verified intact at the v4 audit ref
+- **Broken symlinks are silent**: if the user moves the repo after install, skill symlinks and references/ symlinks break without warning. No health check mechanism exists. A checkout with `core.symlinks=false` is the nastier variant — git materializes `{skill}/references` as a 13-byte regular file containing `../references` and then reports the tree **clean**, so `references/*.md` silently fails to resolve inside that skill while nothing looks wrong. `install.sh` does not create these inner links and cannot repair it. Check with `[ -L {skill}/references ]` across all 17, not with `git status` — verified intact at the v4 audit ref. **Claude Code's `isolation: "worktree"` creates exactly that checkout**: two agents in one round reported all 17 links materialized as 13-byte regular files with the index still at mode 120000. Run the check in the main tree only; inside a worktree it reports 17 failures for a repository that is correct, and an agent that "fixes" it commits regular files over 17 symlinks
+- **The snapshot deliberately does not read `.gitignore`, so a gitignored cache still moves the code head.** `lineage/snapshot.py`'s own docstring says so, and installing the quality gate made it bite: `.coverage`, `.ruff_cache/` and `.mypy_cache/` are generated inside the audited tree, are ignored by git, and would enter the ref set — making the recorded head depend on when someone last ran the linter. Delete them before any `snapshot`. The durable fix is *not* to add them to `DEFAULT_EXCLUSIONS`: that constant is an input to every ref set already on the ledger, so changing it makes historical refs unreproducible
+- **Line-number citations are already ~75% stale before anyone moves code.** Splitting `model.py` required updating 16 `model.py:NNN` / `cli.py:NNN` citations, and **12 were wrong at the base commit** — `model.py:509`, described as "inside `_apply_artifact`", was a dataclass comment; `:2514` pointed at `directory.mkdir`. Two arguments recorded in this very file rested on them. Cite the **symbol**, not the line; a symbol reference cannot drift on a move. Grep both `(model|cli)\.py:[0-9]+` **and** bare `` `:NNN` `` continuations — the second form sits on a different line from its anchor and survived the first sweep
 
 Seven more — a pinned sentence colliding with changed behaviour, why an inlined reference drifts while an extracted one does not, the byte-cap fix, the `fs.readFileSync` `length` trap, and three install/settings facts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
 

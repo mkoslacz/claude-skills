@@ -5,6 +5,103 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.22.0] - 2026-07-28
+
+The v4 code review's 16 findings, implemented in two rounds and eight attempts.
+The headline is that a repository which prescribes tiered quality loops and
+prompt-injection defence to every project it audits had installed neither for
+itself; both now exist here.
+
+### Added
+
+- **The first automated quality gate.** `pyproject.toml` declares the package as
+  stdlib-only (`dependencies = []`) with `ruff`, `mypy` and `coverage` in a dev
+  extra, and `.github/workflows/tests.yml` runs tests → ruff → mypy → branch
+  coverage on push, pull request and manual dispatch, pinned to Python 3.12.
+  Lint runs **unscoped** rather than over `lineage/` and `tests/` only, which
+  immediately surfaced six real findings in a file the card had not named
+  [IMPL-2]
+- **Branch coverage, measured for the first time** — 75.7% total, per module:
+  `locator` and `__init__` 100.0, `linter` 90.0, `schema` 87.6, `projection`
+  86.8, `cli` 82.8, `snapshot` 78.3, `model` 78.8, `ingress` 77.6, `resolver`
+  74.7, `legacy_bootstrap` 73.2, `projection_handlers` 69.8. Deliberately no
+  `fail_under` gate: the point of this card was to produce the first number a
+  threshold could be chosen from [IMPL-10]
+- **`references/untrusted-content.md`** — the data-not-instructions boundary,
+  written once and cited by the 16 skills that read content they did not author.
+  `kickstart` is the sole exclusion and the criterion is authorship, not file
+  type: operator config stays instructions [IMPL-1]
+- **`references/version-display.md`** — the version-display paragraph had been
+  copied into all 17 `SKILL.md` files and drifted into five variants by content
+  hash. Now one shared file plus a per-skill display-target clause [IMPL-12]
+- **`LICENSE`** — MIT, byte-identical to the canonical text, `Copyright (c) 2026
+  Mateusz Koślacz`, referenced from `README.md` [IMPL-9]
+- **A release record.** `CLAUDE.md` gained the `## Versioning` section it had
+  claimed to have since 1.16.0, and 19 annotated `v*` tags now exist where
+  `git tag | wc -l` returned 0. Six versions are documented as changelog-only,
+  because no commit ever set `version.txt` to them [IMPL-8]
+- **A section index for `references/lineage-v4.md`**, mapping all 28 headings to
+  what question each answers, so the ten skills that need one named section stop
+  loading 1,291 lines to reach it [IMPL-7]
+- **`docs/pipeline-notes.md`** — CLAUDE.md's overflow target [IMPL-6]
+- **`design-prototype/tools/package.json` and a committed lockfile**, declaring
+  `kiwi-schema`, `pako` and `puppeteer-core` with a Node ≥ 22 engine floor.
+  Installation still belongs in the target prototype, never here [IMPL-5]
+
+### Changed
+
+- **`lineage/` is now eight modules in three layers**, each importing only
+  downwards: `schema.py` (closed vocabularies, error types, validators) below
+  `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`)
+  below `model.py` (envelope, CAS, writers). `model.py` fell from 2,938 to 1,410
+  lines and re-exports the whole `schema` vocabulary, so `from lineage.model
+  import …` is unchanged everywhere. `cli.main` went from a 224-line `if`/`elif`
+  chain to 19 lines of dispatch over one `run_*` handler per subcommand. A pure
+  refactor: 354 tests in, 354 out, **no test edited**, CLI output byte-identical
+  [IMPL-11]
+- **`CLAUDE.md` is capped in bytes, not lines** — 40,000 bytes (~10,000 tokens),
+  with the derivation stated, replacing a 500-line cap that a file averaging 200
+  characters per line passed while being the largest per-session context cost.
+  The file itself went from 62,972 bytes / 314 lines to 39,906 / 288, with every
+  moved fact preserved and the set-difference shown [IMPL-6]
+- `references/lineage-v4.md`'s opening sentence names a category — "every
+  graph-touching skill" — instead of the four skills that read it when the
+  sentence was written [IMPL-16]
+- `session-wrap-up/SKILL.md` cites the byte budget instead of restating the old
+  500-line cap, so the toolkit stops shipping two caps in two units
+
+### Fixed
+
+- **Command injection in the `.fig` export.** Three `execSync` calls in
+  `generate-fig.js` built their command by interpolating manifest-supplied
+  paths, one of them composing a `rm -f` into the same string. All three now go
+  through one `execFileSync` helper with arguments as an array; `rm -f` became
+  `fs.rmSync` and `cd` became a `cwd` option. Demonstrated both ways: a manifest
+  path containing `$(…)` executed before the change and does not after [IMPL-3]
+- **An unbounded child process.** `dump-frames.js` resolved only on `close`, so
+  one hung render left the whole export waiting forever. Now bounded at 90 s —
+  derived from `dump-dom.js`'s own 60 s navigation bound plus launch headroom,
+  and overridable via `FRAME_TIMEOUT_MS` or a manifest key — with the timer
+  cleared on normal completion and a `timedOut` flag checked before the exit code
+  so a truncated dump cannot count as success [IMPL-4]
+- **`fs.readFileSync(p, { length: 8 })` read the whole file.** Node has no such
+  option and silently ignored it; the magic-byte check now reads exactly 8 bytes
+  through `openSync`/`readSync`/`closeSync` in a `finally`. Measured on a 5 MiB
+  donor: 5,242,880 bytes before, 8 after [IMPL-14]
+- **Four empty `catch` blocks in `design-prototype/tools/`**, where the review
+  found one. A missing macOS-only `sips` now says so instead of silently
+  producing a blank thumbnail [IMPL-15]
+- **The test run printed 2,825 bytes of JSON to stdout**, burying the `Ran 354
+  tests` summary that goes to stderr. Three `main([…])` calls now capture stdout
+  and assert on the captured payload rather than only the exit code; the whole
+  `tests/` tree was swept and the other 13 call sites already captured. Stdout
+  from a plain run is now **0 bytes** [IMPL-13]
+- Hash-order-dependent iteration over set literals in `_merge_case_state` and
+  `_merge_attempt_state`, which made conflict-error ordering depend on
+  `PYTHONHASHSEED` in a content-addressed system, and a `dict[str, …]`
+  annotation on `_merge_unique_records` that two of its five callers contradict
+  — both surfaced by the new linter [IMPL-2]
+
 ## [1.21.0] - 2026-07-27
 
 Two things that were felt on every single invocation: the graph went stale after
