@@ -979,6 +979,21 @@ fields in canonical JSON and is also its filename.
 }
 ```
 
+**`recorded_at` is an instant, and its offset must be true.** `Z` means UTC and
+nothing else. A writer that records its own wall clock carries the real offset
+instead — `2026-07-28T13:20:01+02:00` is admitted and compares as the same moment
+as `2026-07-28T11:20:01Z`. Wall-clock time *labelled* `Z` is never legal: it is
+what put this ledger's head ~1h50m ahead of true UTC and refused every ingress
+for that long. `utc_now()` has always produced a correct instant, so every skewed
+stamp here came from a hand-authored `--event` document. Meeting a head stamped
+in the future is a data defect in the event carrying it, not a reason to wait:
+restate the parent's own `recorded_at` as yours — equality is accepted, so this
+is always legal and never widens the skew — and then find who wrote the future
+stamp. The refusal names what you need:
+`RECORDED_AT_PRECEDES_PARENT:{yours}:{parent event_id}:{parent stamp}`. The full
+procedure is in `lineage/model.py`, `utc_now` and
+`_require_recorded_at_not_before_parents`.
+
 The shared launcher is `references/lineage-v4.py` relative to an installed
 skill. It exposes only deterministic local operations:
 
