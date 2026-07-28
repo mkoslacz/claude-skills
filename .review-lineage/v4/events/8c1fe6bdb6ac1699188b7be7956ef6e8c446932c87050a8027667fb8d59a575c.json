@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:8c1fe6bdb6ac1699188b7be7956ef6e8c446932c87050a8027667fb8d59a575c",
+  "event_id": "evt_attempt_v4_h_model_split_progress_r2",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v4_h_model_split_started"
+  ],
+  "parents": [
+    "evt_attempt_v4_h_model_split_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v4_h_model_split",
+    "case_ids": [
+      "case_a9d349f30749ddcfe980bf98"
+    ],
+    "evidence": "IMPL-11 implemented and cherry-picked as e42a989. lineage/ is now eight modules in three layers importing only downwards: schema.py (358 lines: closed vocabularies, error types, validators) below projection_handlers.py (1,377 lines: the twenty _apply_* handlers mixed into Graph) below model.py, which fell from 2,938 to 1,410 lines and re-exports the whole schema vocabulary so every `from lineage.model import ...` site is untouched. cli.main went from a 224-line if/elif chain to 19 lines of dispatch over one run_* handler per subcommand; cli.parser at 191 lines was deliberately left whole, per the card's 'do not force it'. The mixin binding was forced rather than preferred: tests/test_lineage_v4_case_kind_and_head_carry.py calls graph._apply_case_opened and graph._apply_observed_movement directly, and free functions would have required editing a test the card forbids editing. Verified by the orchestrator at the merged tree: 354 tests OK with no test edited (git status --porcelain tests/ empty), 0 bytes of test stdout, ruff check . -> All checks passed, mypy -> Success in 13 source files, AST sweep of every lineage/ import against sys.stdlib_module_names -> no non-stdlib import, branch coverage 75.7% before and after with missed statements identical at 812. CLI equivalence checked read-only against the real .review-lineage/ (lint, project-cases, resolve x2): byte-identical JSON, exit codes unchanged. Citation sweep found 16 model.py:NNN / cli.py:NNN sites of which 12 were already wrong at the base commit; all replaced by symbol references, and an independent orchestrator grep leaves exactly one line-number citation standing (tests/test_lineage_v4_projection.py:58 -> lineage/cli.py:50), verified still correct because emit's print remains on line 50.",
+    "evidence_digest": "sha256:36d50df69765cd75f61ec7dc171433c83b2f26ec745cf6d72442207bcca09bda",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T09:10:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
