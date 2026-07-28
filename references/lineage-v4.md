@@ -148,7 +148,8 @@ missing, added, differently typed, or mode/target-mutated in-scope entry. An
 absolute workspace path, branch name, hostname, or `.` component is never part
 of the authority.
 
-There is exactly one legal genesis — `lineage/model.py:324` rejects any first
+There is exactly one legal genesis — `Graph._require_project`
+(`lineage/model.py`) raises `PROJECT_REGISTERED_FIRST` on any first
 event other than `project_registered` — and the normal project never invokes it
 directly. The root-review ingest performs it, calling `init_ledger` itself when
 the current heads are `GENESIS` (`lineage/ingress.py:304-313`). The standalone
@@ -385,16 +386,18 @@ the projection, or the finalized-bytes requirement.
 ### Out-of-pipeline code movement
 
 `current_refs` is the last code head the graph actually recorded, and only four
-events move it: `repository_registered` (`lineage/model.py:470`),
-`repository_component_registered` (`:486`), `integration_recorded` (`:1225`),
-and `reconciliation_recorded` (`:1277`). A review **pins** the head it audited;
+events move it, one handler each in `lineage/projection_handlers.py`:
+`repository_registered` (`_apply_repository`), `repository_component_registered`
+(`_apply_repository_component`), `integration_recorded` (`_apply_integration`),
+and `reconciliation_recorded` (`_apply_reconciliation`). A review **pins** the head it audited;
 it never advances it. So any work done outside `start-impl` — a hand edit, a
 guide executed directly, a hotfix, a branch merged in — leaves the graph's head
 behind the working tree.
 
 Every flow then fails closed, because they all require
 `ref_set_matches_current`: `redo-code-review` and re-review ingress on their ref
-set, `attempt_started` at `:1018`, and `observation_recorded` at `:967`. That
+set, `attempt_started` in `_apply_attempt_started`, and `observation_recorded`
+in `_apply_observation`. That
 looks like a deadlock — review needs a current head, advancing the head needs an
 integration, an integration needs an attempt, and an attempt needs the head that
 is already gone. **It is not a deadlock, and the state is ordinary.** The graph
@@ -459,7 +462,7 @@ preflight:
    `attempt_ids`, and a `reason` naming what moved the code.
 4. Leave `case_ids` empty. A movement record claims no repair, so it names no
    case: the model accepts an empty `case_ids` exactly when `attempt_ids` is
-   empty (`lineage/model.py:1203`). Where the movement did touch files a case
+   empty (`_apply_integration` in `lineage/projection_handlers.py`). Where the movement did touch files a case
    covers, naming it is optional and still asserts nothing about that case. The
    event records that code arrived. Only `impl-verify` may resolve one.
 5. `lint`, then re-run the flow's own preflight on the new frontier. Continue
