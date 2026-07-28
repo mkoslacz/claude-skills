@@ -164,7 +164,7 @@ of source report. It is not a case-identity operation.
 For each item, check whether an item from another report targets the same area, file, or concern:
 - **Same area + same file/feature** = one presentation row may contain both
   source observations. Keep the higher severity and combine descriptions, but
-  preserve every canonical case ID in that row.
+  preserve every canonical case ID and every `Match` verdict in that row.
 - **Same area, different files** = keep separate rows (they are independent work).
 - **No certain overlap** = keep separate rows. An uncertain overlap is an
   ambiguity to document, never permission to delete, relate, retitle, or close
@@ -229,13 +229,16 @@ Use the output format below. The report must be compatible with what `/impl-guid
 
 ## Unified Findings
 
-| # | Source | ID | Canonical case IDs | Area | Severity | Location | Problem | Recommendation |
-|---|--------|----|--------------------|------|----------|----------|---------|----------------|
-| 1 | [UX+CONV] | UX-03 / CONV-11 | case_... / case_... | ... | critical | ... | ... | ... |
-| 2 | [CR] | — | case_... | ... | medium | ... | ... | ... |
-| 3 | [PR] | — | case_... | ... | low | ... | ... | ... |
+| # | Source | ID | Canonical case IDs | Area | Severity | Location | Problem | Recommendation | Match |
+|---|--------|----|--------------------|------|----------|----------|---------|----------------|-------|
+| 1 | [UX+CONV] | UX-03 / CONV-11 | case_... / case_... | ... | critical | ... | ... | ... | new / related |
+| 2 | [CR] | — | case_... | ... | medium | ... | ... | ... | regression |
+| 3 | [PR] | — | case_... | ... | low | ... | ... | ... | new |
 
-{The `ID` column carries the source report's stable identifier where it has one (`UX-nn`, `CONV-nn`, `LEG-nn`). `Canonical case IDs` is mandatory and may contain several IDs: grouping is presentation-only, so `/impl-guide` expands it into one explicit card scope per case (or a shared workstream with all of them), never a synthetic case.}
+{The `ID` column carries the source report's stable identifier where it has one (`UX-nn`, `CONV-nn`, `LEG-nn`). `Canonical case IDs` is mandatory and may contain several IDs: grouping is presentation-only, so `/impl-guide` expands it into one explicit card scope per case (or a shared workstream with all of them), never a synthetic case. `Match` carries the row's source observation's ingress verdict unchanged — `new` / `exact` / `related` / `regression` — in the same order as `Canonical case IDs` for a grouped row: exactly like that column, this is presentation grouping and asserts nothing about case state, and it is display, not lifecycle, so it creates no case operation, `case_related`, or closure. The value comes from `extended-code-review`'s `Match` column, `redo-code-review`'s `Status` column where the source is a delta report, or `project-cases`' `last_ingress_match` (`python3 references/lineage-v4.py project-cases --root . --case-id ...`) where the source predates either column.}
+
+{Whenever none of those three sources holds a value — the source predates both columns and `project-cases` also returns `NO_INGRESS_MATCH_RECORDED` — leave the cell empty and state the reason, e.g. "Match unpopulated — this source predates the `Match`/`Status` column and `project-cases` returned `NO_INGRESS_MATCH_RECORDED`." Never guess `new` for an absent value.}
+
 ## Open counsel questions
 
 {Only when a legal review was merged. Its `COUNSEL` and `INVESTIGATE` rows plus its *Ask counsel*
@@ -290,6 +293,7 @@ product before they belong to `/impl-guide`.}
 - **Preserve traceability.** The `Source` and `Canonical case IDs` columns plus `[CR]`/`[PR]`/`[CR+PR]` tags let impl-guide trace every card back to its exact observation.
 - **Severity is the max.** When merging two items, take the higher severity. A product P0 proposal that overlaps with a low-severity code finding becomes medium (or whatever the P0 maps to).
 - **Never re-derive a severity a source report already computed.** ux-review, conversion-review and legal-review all publish a `Severity` column that their own ordering rules produced — including demotions for weak evidence or unsettled law. Re-deriving it from a tier, an exposure, a tag or your own judgement silently overrides their reasoning and, in the legal case, promotes exactly the rows that were demoted on purpose. Only product-review priorities need mapping, because it is the one source with no severity of its own.
+- **Never guess a `Match` verdict.** Carry it unchanged from whichever of the three sources holds it — `extended-code-review`'s `Match` column, `redo-code-review`'s `Status` column, or `project-cases`' `last_ingress_match`. An absent value is stated with its reason (`NO_INGRESS_MATCH_RECORDED`), never inferred as `new`.
 - **A question is not a finding.** Anything the source report marked as non-actionable — a legal side-note, a counsel question, a handoff gap — keeps that status through the merge. `/impl-guide` cards whatever reaches Unified Findings, so putting one of these there is equivalent to instructing an agent to guess at it.
 - **A merge is not a review.** It must not emit `case_opened`, `case_related`, observations, attempts, integrations, or verification. Where two reports disagree about the same surface — ux-review calls a control confusing, conversion-review calls it a converting pattern — record both positions in Merge Notes and let the user decide. Do not resolve it yourself and do not drop one side.
 - **Be conservative with grouping.** Only group items that clearly address the same concern. When in doubt, keep them separate — impl-guide can group workstreams later without changing case state.
