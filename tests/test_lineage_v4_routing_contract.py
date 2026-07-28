@@ -3,8 +3,10 @@
 Two things are pinned here, and they are two halves of one contract.
 
 `## Routing preflight` in `references/lineage-v4.md` is prose wired by name into
-nine skills; nothing executes it, so only an exact-string assertion can notice
-when a skill quietly stops invoking it.  `### Out-of-pipeline code movement` is
+every graph-touching skill; nothing executes it, so only an exact-string
+assertion can notice when a skill quietly stops invoking it.  Counts of those
+skills are deliberately absent from this docstring: they are what drifts.
+`### Out-of-pipeline code movement` is
 the one route back onto the graph after work done outside the pipeline, and it
 *is* executable — so the second half of this file drives it end to end through
 the real CLI and asserts what it must **not** do.
@@ -58,6 +60,35 @@ GRAPH_TOUCHING_SKILLS = (
     "redo-code-review",
     "merge-reviews",
     "session-wrap-up",
+)
+
+# The other side of the same sentence, enumerated for the same reason: a skill
+# that stops being outside must fail here rather than fall off both lists.
+# Explicitness is what these two tuples buy; *completeness* is what the prose
+# cannot assert and `test_the_two_lists_partition_every_skill_directory` can —
+# it derives the expected set from the filesystem, so a skill added tomorrow
+# fails until someone places it on one side.
+OUTSIDE_THE_GRAPH_SKILLS = (
+    "latest-changes-review",
+    "legal-review",
+    "vault-review",
+    "design-prototype",
+    "kickstart",
+    "learn-project",
+    "brain-memory",
+)
+
+# The criterion `### Who runs this` states before it enumerates.  Pinned because
+# the enumerations are only maintainable while the rule that produced them is
+# written down: without it the next editor guesses, which is how
+# `design-prototype` came to be on neither list.
+PLACEMENT_CRITERION = (
+    "A skill is **graph-touching** when it invokes this routing preflight by "
+    "name *and* appends or admits at least one graph event of its own"
+)
+OUTSIDE_CRITERION = (
+    "A skill is **outside** when it writes no artifact the graph holds, however "
+    "much else it produces"
 )
 
 # Every row of the routing table: the state a skill may detect, and the single
@@ -301,8 +332,69 @@ class RoutingPreflightContractTests(ContractTextAssertions):
             section,
             "Outside it by design: `latest-changes-review` writes no artifact "
             "and is not a node; `legal-review` and `vault-review` emit no graph "
-            "events today",
+            "events today; `design-prototype` builds a design artifact, records "
+            "no event and opens no case",
             "the skills deliberately outside the route are no longer named",
+        )
+
+    def test_the_outside_sentence_names_exactly_the_skills_outside(self) -> None:
+        # Same extraction as the graph-touching list above, against the other
+        # half of the sentence, so the two enumerations in the reference and the
+        # two tuples here cannot drift apart in either direction.
+        section = normalized(self.raw.split("### Who runs this", 1)[1].split("\n## ", 1)[0])
+        listed = section.split("Outside it by design:", 1)[1].split(".", 1)[0]
+        self.assertEqual(
+            set(OUTSIDE_THE_GRAPH_SKILLS),
+            set(re.findall(r"`([a-z-]+)`", listed)),
+        )
+
+    def test_both_sides_state_the_criterion_that_places_a_skill(self) -> None:
+        section = normalized(self.raw.split("### Who runs this", 1)[1].split("\n## ", 1)[0])
+        for criterion in (PLACEMENT_CRITERION, OUTSIDE_CRITERION):
+            with self.subTest(criterion=criterion):
+                self.assert_states(
+                    CONTRACT_PATH,
+                    section,
+                    criterion,
+                    "a side of `### Who runs this` lost the criterion behind its list",
+                )
+
+    def test_the_two_lists_partition_every_skill_directory(self) -> None:
+        """The completeness check the prose cannot make.
+
+        The expected set is read off the filesystem, never hard-coded: a
+        hard-coded 17 would keep passing when a skill is added *and* the count
+        is bumped, which is exactly the drift `design-prototype` produced.
+        """
+
+        discovered = {path.parent.name for path in REPOSITORY_ROOT.glob("*/SKILL.md")}
+        # Guard the glob itself: an empty match must fail loudly rather than
+        # make both assertions below vacuously true.
+        self.assertGreater(len(discovered), 0, "no `*/SKILL.md` found — the glob is wrong")
+        inside = set(GRAPH_TOUCHING_SKILLS)
+        outside = set(OUTSIDE_THE_GRAPH_SKILLS)
+        self.assertEqual(
+            discovered,
+            inside | outside,
+            "a skill is on neither list (or on a list but not on disk); "
+            "place it in `### Who runs this` and in the tuple beside it",
+        )
+        self.assertEqual(
+            set(),
+            inside & outside,
+            "a skill is claimed as both graph-touching and outside the graph",
+        )
+
+    def test_the_reference_says_the_two_lists_are_exhaustive(self) -> None:
+        # Without this sentence the partition above is a private convention of
+        # the test file rather than something the contract asserts.
+        section = normalized(self.raw.split("### Who runs this", 1)[1].split("\n## ", 1)[0])
+        self.assert_states(
+            CONTRACT_PATH,
+            section,
+            "**The two lists partition the skills: every directory holding a "
+            "`SKILL.md` sits on exactly one side",
+            "the reference no longer claims its two lists are exhaustive",
         )
 
 
@@ -314,8 +406,9 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
         self.text = normalized(self.raw)
 
     def test_the_movement_route_is_one_named_section(self) -> None:
-        # Raw and unique for the same reason as the routing heading: nine skills
-        # cite `## Out-of-pipeline code movement` as a literal string.
+        # Raw and unique for the same reason as the routing heading: every
+        # skill in `GRAPH_TOUCHING_SKILLS` cites
+        # `## Out-of-pipeline code movement` as a literal string.
         self.assertIn("\n### Out-of-pipeline code movement\n", self.raw)
         self.assertEqual(1, self.raw.count("\n### Out-of-pipeline code movement\n"))
 
@@ -381,7 +474,7 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
 
 
 class SkillInvocationContractTests(ContractTextAssertions):
-    """Each of the nine skills points at the procedure; none restates it."""
+    """Each graph-touching skill points at the procedure; none restates it."""
 
     def test_every_graph_touching_skill_invokes_the_routing_preflight_by_name(self) -> None:
         for skill in GRAPH_TOUCHING_SKILLS:

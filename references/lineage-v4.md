@@ -577,6 +577,14 @@ base is the normal answer rather than a declined route.
 
 ### Who runs this
 
+**The criterion comes first, so neither list below has to be remembered.** A
+skill is **graph-touching** when it invokes this routing preflight by name *and*
+appends or admits at least one graph event of its own — an ingress, a run, an
+artifact, an attempt, an integration, a verification. A skill is **outside**
+when it writes no artifact the graph holds, however much else it produces:
+reading the graph, citing a document the graph already holds, or writing a
+pointer receipt somewhere else does not put a skill on the inside.
+
 Ten skills touch the graph, and each invokes this procedure by name rather
 than restating it: `impl-guide`, `start-impl`, `impl-verify`,
 `extended-code-review`, `product-review`, `ux-review`, `conversion-review`,
@@ -590,9 +598,20 @@ document it admits has a findings table (`### Partial-bootstrap ingress`).
 
 Outside it by design: `latest-changes-review` writes no artifact and is not a
 node; `legal-review` and `vault-review` emit no graph events today;
-`kickstart`, `learn-project`, and `brain-memory` are neither
+`design-prototype` builds a design artifact, records no event and opens no
+case; `kickstart`, `learn-project`, and `brain-memory` are neither
 review nor pipeline nodes — `brain-memory` handles only the vault pointer
 receipt (`## V3 vault receipt boundary (brain-memory session contract)`).
+
+**The two lists partition the skills: every directory holding a `SKILL.md` sits
+on exactly one side, and neither list may quietly shrink to the skills whoever
+edited last remembered.** The enumerations stay, because naming a skill and its
+reason is worth more to a reader than re-deriving the criterion each time — but
+prose cannot notice a skill that is on neither list, so a test carries that
+half. `tests/test_lineage_v4_routing_contract.py` derives the skill set from the
+filesystem and fails when the union of the two lists is not equal to it, or
+their intersection is not empty. A skill added tomorrow fails there until
+someone places it.
 
 ## Graph vocabulary
 
