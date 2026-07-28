@@ -93,13 +93,23 @@ Rewriting a checklist while relocating it is how a review silently loses a check
 
 ## Named exception: `start-impl`
 
-`start-impl/SKILL.md` is 69,474 bytes — above the procedure-only band and inside
-the hard cap — and it is **deliberately not split**. It has no area list. Its
-body is one continuous procedure: worktree isolation, base-commit verification,
-per-card agent dispatch, model routing, the merge and the lineage record, each
-step depending on the one before it. The per-area overflow target has nothing to
+`start-impl/SKILL.md` is **deliberately not split**, and the exemption rests on
+its body's shape, not a byte count: it has no area list. Its body is one
+continuous procedure: worktree isolation, base-commit verification, per-card
+agent dispatch, model routing, the merge and the lineage record, each step
+depending on the one before it. The per-area overflow target has nothing to
 bite on, and cutting a linear procedure into reference files would put a
-mid-procedure step behind a second file read.
+mid-procedure step behind a second file read. The criterion holds regardless of
+size — it stays true as long as the body remains one procedure rather than
+growing an area list — so it needs no edit when the file grows again. A second
+named exception, should one ever be needed, extends the same test rather than
+inventing a different one: procedure-only body, no area list.
+
+Measured 76,688 bytes on 2026-07-28 — well above the procedure-only band and
+still inside the hard cap. That is a snapshot, not a standing claim: an earlier
+version of this section quoted 69,474 bytes and was already 7,214 bytes stale
+by the time this was corrected. Re-run `wc -c start-impl/SKILL.md` for the
+current count rather than trusting either number.
 
 It is named here rather than left as an unexplained large file. If it approaches
 the cap, the remedy is a different one — split by execution phase (dispatch /
