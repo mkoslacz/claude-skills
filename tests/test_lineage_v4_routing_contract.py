@@ -1400,6 +1400,20 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
 
 START_IMPL_PATH = "start-impl/SKILL.md"
 
+# These documents count their own lists in words, and a list that grows without
+# its count being updated is the drift this repository has already recorded
+# twice.  Enough entries to outlive several more measurements; extend it rather
+# than falling back to a literal.
+NUMBER_WORDS = {
+    1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven",
+    8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve",
+    13: "thirteen", 14: "fourteen", 15: "fifteen", 16: "sixteen",
+    17: "seventeen", 18: "eighteen", 19: "nineteen", 20: "twenty",
+    21: "twenty-one", 22: "twenty-two", 23: "twenty-three", 24: "twenty-four",
+    25: "twenty-five", 26: "twenty-six", 27: "twenty-seven",
+    28: "twenty-eight", 29: "twenty-nine", 30: "thirty",
+}
+
 
 class AttemptUnitContractTests(ContractTextAssertions):
     """IMPL-9 — `start-impl` states what an attempt is a unit of.
@@ -2452,6 +2466,66 @@ class AgentBaseVerificationContractTests(ContractTextAssertions):
             f"{START_IMPL_PATH}: a report with no stated base is picked anyway",
         )
 
+    # IMPL-7 — the same block, guarded by shape rather than by count.  The three
+    # rates above are immutable historical measurements and stay pinned
+    # literally; a fourth is expected, and what must not drift when it lands is
+    # the prose that counts them.  Everything below is derived from the bullets.
+    RATE = re.compile(r"\*\*(\d+) of (\d+)\*\* agents stale")
+
+    def rates(self) -> list[tuple[int, int]]:
+        found = [(int(a), int(b)) for a, b in self.RATE.findall(self.briefing())]
+        self.assertGreaterEqual(
+            len(found),
+            3,
+            f"{START_IMPL_PATH}: the briefing lost a measured stale-base rate",
+        )
+        return found
+
+    def test_every_stated_rate_is_a_rate(self) -> None:
+        # A numerator above its denominator is a typo that reads as a stronger
+        # measurement than the one taken, which is this card's whole subject.
+        for stale, launched in self.rates():
+            with self.subTest(rate=f"{stale}/{launched}"):
+                self.assertLessEqual(
+                    stale,
+                    launched,
+                    f"{START_IMPL_PATH}: more agents were stale than were launched",
+                )
+
+    def test_the_count_the_prose_states_is_the_number_of_rates_it_lists(self) -> None:
+        # The enumeration-drift guard.  Adding a fourth bullet without touching
+        # "Three independent measurements" leaves the block miscounting itself.
+        stated = re.search(
+            r"(\w+) independent measurements, in (\w+) different runs",
+            self.briefing(),
+        )
+        self.assertIsNotNone(
+            stated, f"{START_IMPL_PATH}: the briefing no longer counts its own measurements"
+        )
+        assert stated is not None  # for mypy; the assertion above is the real check
+        expected = NUMBER_WORDS[len(self.rates())]
+        for group in (1, 2):
+            with self.subTest(group=group):
+                self.assertEqual(
+                    stated.group(group).lower(),
+                    expected,
+                    f"{START_IMPL_PATH}: the stated count disagrees with the rates listed",
+                )
+
+    def test_the_recovered_total_is_the_sum_of_the_rates(self) -> None:
+        # "Every one of those seventeen agents recovered" is the sentence that
+        # carries the argument.  It is 3 + 5 + 9 and nothing keeps it that way.
+        stated = re.search(r"Every one of those (\w+) agents recovered", self.briefing())
+        self.assertIsNotNone(
+            stated, f"{START_IMPL_PATH}: the briefing stopped saying that every stale agent recovered"
+        )
+        assert stated is not None  # for mypy; the assertion above is the real check
+        self.assertEqual(
+            stated.group(1).lower(),
+            NUMBER_WORDS[sum(stale for stale, _ in self.rates())],
+            f"{START_IMPL_PATH}: the recovered total is not the sum of the stated rates",
+        )
+
 
 class PriorAttemptHistoryContractTests(ContractTextAssertions):
     """IMPL-16 — the history step reads `project-cases`, not the event files.
@@ -3415,6 +3489,576 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
             "that resolve the artifact → lint → postflight resolve",
             self.contract,
             f"{CONTRACT_PATH}: the finalization order was rewritten instead of reconciled",
+        )
+
+
+IMPL_GUIDE_PATH = "impl-guide/SKILL.md"
+
+
+class OrchestratorOwnedDoDContractTests(ContractTextAssertions):
+    """IMPL-5 — a DoD item the executing agent's worktree cannot satisfy.
+
+    Two skills and three readers, so every pin here is scoped and the marker
+    itself is never written twice in this file: it is **read out of**
+    `impl-guide`'s card format and asserted in `start-impl`'s slices.  Two
+    literals would let the pair drift apart while both tests stayed green, which
+    is precisely the failure the card's third DoD bullet names.
+    """
+
+    def setUp(self) -> None:
+        self.guide_raw = read_repository_file(IMPL_GUIDE_PATH)
+        self.impl_raw = read_repository_file(START_IMPL_PATH)
+
+    def card_format(self) -> str:
+        return section(
+            self.guide_raw,
+            "## IMPLEMENTATION CARD FORMAT",
+            "## GUIDE RETRIEVAL HEADER",
+        )
+
+    def ledger_briefing(self) -> str:
+        return section(
+            self.impl_raw,
+            "### The ledger in the agent briefing",
+            "### Worktree merge protocol",
+        )
+
+    def merge_procedure(self) -> str:
+        return section(
+            self.impl_raw,
+            "**After merging all agents in a round:**",
+            "### Worktree loss incident reporting",
+        )
+
+    def implement_step(self) -> str:
+        return section(
+            self.impl_raw,
+            "### Step 4: Implement",
+            "### Step 5: Quality feedback loop",
+        )
+
+    def markers(self) -> tuple[str, ...]:
+        """The markers as `impl-guide` writes them, taken from its own text.
+
+        Derived rather than restated: `start-impl` has to read the marker this
+        file emits, and a test that spells both sides out asserts only that two
+        constants exist somewhere.
+        """
+
+        found = tuple(sorted(set(re.findall(r"\*\*\(orchestrator[a-z-]*\)\*\*", self.card_format()))))
+        self.assertEqual(
+            found,
+            ("**(orchestrator-confirms)**", "**(orchestrator-only)**"),
+            f"{IMPL_GUIDE_PATH}: the card format no longer defines both markers",
+        )
+        return found
+
+    def test_the_card_format_carries_the_marker_on_the_item(self) -> None:
+        # A note beside the card is what the finding rejected; the marker has to
+        # be on the DoD line itself, inside the fenced template a planner copies.
+        fence = self.guide_raw.partition("### IMPL-{NR}: {Title}")[2].partition("\n```\n")[0]
+        for marker in self.markers():
+            with self.subTest(marker=marker):
+                self.assertIn(
+                    f"- [ ] {marker}",
+                    fence,
+                    f"{IMPL_GUIDE_PATH}: the marker is not on a DoD item of the card template",
+                )
+
+    def test_the_criterion_is_the_missing_state_and_not_the_difficulty(self) -> None:
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "**Mark a DoD item orchestrator-owned when satisfying it reads state "
+            "the executing agent's worktree does not have**",
+            "the marker has no stated criterion, so it is applied by feel",
+        )
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "The criterion is the missing state, not the difficulty",
+            "a merely hard item can be marked orchestrator-owned again",
+        )
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "a graph command run against a ledger copy is reachable, so naming a "
+            "command never places an item here by itself",
+            "the rule binds to command names again rather than to the state",
+        )
+
+    def test_the_partly_owned_item_is_expressible(self) -> None:
+        # The observed case: the agent has an in-process equivalent and the
+        # orchestrator has the real check.  One marker cannot express it.
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "the agent satisfies its half in-process (a unit test, a fixture, a "
+            "dry run) and the orchestrator runs the same check against the real "
+            "state. Both halves are required, and the agent's half alone is not "
+            "the item.",
+            "the partly orchestrator-owned item has no expression",
+        )
+
+    def test_the_marker_impl_guide_writes_is_the_marker_start_impl_reads(self) -> None:
+        # The card's third DoD bullet, asserted as agreement rather than as two
+        # matching literals: both slices are searched for the string this test
+        # extracted from the other file.
+        merge, implement = self.merge_procedure(), self.implement_step()
+        for marker in self.markers():
+            with self.subTest(marker=marker):
+                self.assertIn(
+                    marker,
+                    merge,
+                    f"{START_IMPL_PATH}: the merge step does not collect this marker",
+                )
+                self.assertIn(
+                    marker,
+                    implement,
+                    f"{START_IMPL_PATH}: the agent is not told what this marker means",
+                )
+
+    def test_start_impl_collects_them_at_a_named_step(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "**Run the DoD items only you can run.**",
+            "the marked items are collected by agent initiative again",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "no report can carry a result nobody produced",
+            "no longer says why reading the workstream reports cannot replace this step",
+        )
+
+    def test_the_step_is_ordered_before_the_round_commit(self) -> None:
+        # Running the real checks after the tree is committed and integrated
+        # would put the result outside the ref set the round records.
+        procedure = self.merge_procedure()
+        self.assertLess(
+            procedure.index("**Run the DoD items only you can run.**"),
+            procedure.index("Commit the merged result as a round-level commit"),
+            f"{START_IMPL_PATH}: the marked items now run after the round commit",
+        )
+
+    def test_a_graphless_root_leaves_the_item_satisfiable(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "a graphless root has no ledger at all — is recorded `not applicable` "
+            "with that reason, and counts as neither met nor unmet",
+            "a marked item is unsatisfiable where its state does not exist",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "Marking an item never makes it unsatisfiable; it moves who satisfies it.",
+            "the marker reads as a way to opt out of a criterion",
+        )
+
+    def test_an_item_whose_state_this_round_produces_runs_where_it_exists(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "An item whose state **this round's own appends produce** — the ledger "
+            "`lint`, the postflight `resolve` — runs at the step below that "
+            "produces it",
+            "an item is run before the state it reads exists",
+        )
+
+    def test_the_agent_does_not_count_a_marked_item_against_itself(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.implement_step(),
+            "`DoD: 4/4 met, 1 orchestrator-owned` rather than `4/5`",
+            "a marked item reads as a criterion the agent failed",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.implement_step(),
+            "reporting the item without it is a false report",
+            "the agent may report a confirms-item done without doing its half",
+        )
+
+    def test_the_ledger_block_routes_an_unmarked_item_rather_than_absorbing_it(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.ledger_briefing(),
+            "**When a guide hands you an unmarked item of this class, mark it in "
+            "the agent prompt yourself before launching**",
+            "an unmarked item still reaches the agent with nothing to do about it",
+        )
+
+    def test_the_cross_references_are_outside_the_scopes_that_pin_the_rules(self) -> None:
+        # The shape this repository requires past plain anchoring: each slice
+        # cites the other, so a pin that a citation could satisfy pins nothing.
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            normalized(self.impl_raw),
+            "**Mark a DoD item orchestrator-owned when satisfying it reads state",
+            "start-impl restates the criterion impl-guide owns",
+        )
+        self.assert_silent_on(
+            IMPL_GUIDE_PATH,
+            normalized(self.guide_raw),
+            "**Run the DoD items only you can run.**",
+            "impl-guide restates the step start-impl owns",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            self.ledger_briefing(),
+            "no report can carry a result nobody produced",
+            "the ledger block's pointer would satisfy the merge step's pin",
+        )
+
+
+class BreakingChangeOwnershipContractTests(ContractTextAssertions):
+    """IMPL-6 — the one edit an agent may make outside its own files.
+
+    Scoped to the deferral section and the report format, because the agent
+    prompt list and the report prose both cite this rule.  The narrowing clause
+    is pinned as hard as the permission: without it the card would have widened
+    exclusive ownership instead of giving it an exit.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+        self.text = normalized(self.raw)
+
+    def deferral(self) -> str:
+        return section(
+            self.raw,
+            "#### Cross-file work an agent could not apply",
+            "### Known dead ends in the agent briefing",
+        )
+
+    def report_format(self) -> str:
+        return section(
+            self.raw,
+            "### Workstream report format (returned by each agent)",
+            "### Single-workstream fallback",
+        )
+
+    def test_the_rule_covers_the_case_where_reporting_alone_is_impossible(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "**The one edit an agent may make in a file it does not own is the "
+            "one that restores a build or an import its own change broke.**",
+            "the ownership model still has no route for a breaking removal",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "Reporting instead of editing assumes the reporting workstream can "
+            "still be green, and removing an API makes that false",
+            "no longer says why the report-do-not-edit rule fails here",
+        )
+
+    def test_the_measured_collision_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "dropped `append_event` from `lineage/__init__.py`'s `__all__` and "
+            "`tests/test_lineage_v4_merge.py`, owned by workstream F, stopped "
+            "importing",
+            "the observation that produced this rule was dropped",
+        )
+
+    def test_the_permission_is_bound_to_build_or_import_and_nothing_wider(self) -> None:
+        # The card's own edge case.  Without this the round would have replaced
+        # exclusive ownership with a preference.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "**The trigger is build or import, never convenience.** A file that "
+            "still compiles is reported and left alone.",
+            "the exception became general permission to edit another owner's file",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "**Apply the minimal edit that restores the build or the import, and "
+            "nothing else**",
+            "the edit is no longer bounded to what restores the build",
+        )
+
+    def test_an_unbounded_collision_is_routed_to_the_scope_rule(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "If the minimal edit is not obvious, this is not a collision but a "
+            "bigger change, and `### Step 7: If the root cause is massive` applies.",
+            "an unbounded collision edit has no stop",
+        )
+
+    def test_the_report_has_a_named_slot_for_the_collision(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.report_format(),
+            "Ownership collision: {file I do not own + the minimal edit I applied "
+            "+ what it broke, or none}",
+            "the collision has no field, so the merge cannot re-check it",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.report_format(),
+            "A collision line that names no build or import failure is an "
+            "ownership violation wearing the exception's name",
+            "the field can be used to launder an ordinary ownership violation",
+        )
+
+    def test_the_slot_is_distinguished_from_the_required_sentences_slot(self) -> None:
+        # They are opposite instruments — one is applied at merge, one is
+        # already applied — and conflating them loses the re-check.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "The `Required sentences` line is unaffected and still carries what "
+            "the merge must *add*; the collision line says what is already applied.",
+            "the two report slots are no longer told apart",
+        )
+
+    def test_the_merge_states_what_it_does_with_a_reported_collision(self) -> None:
+        for fragment, explanation in (
+            (
+                "**What the merge does with a reported collision.** Re-check the "
+                "region once every pick of the round has landed",
+                "the merge does nothing with the collision, so the report is a note",
+            ),
+            (
+                "both resolve in the owner's favour",
+                "the merge has no rule for the owner having made the same edit",
+            ),
+            (
+                "the collision edit was written against a tree that did not yet "
+                "hold the owner's commit",
+                "no longer says why the suite has to be re-run",
+            ),
+        ):
+            with self.subTest(fragment=fragment[:40]):
+                self.assert_states(START_IMPL_PATH, self.deferral(), fragment, explanation)
+
+    def test_the_merge_protocol_itself_reaches_the_collision_rule(self) -> None:
+        # The card's third DoD bullet names the merge protocol, and the merge
+        # protocol is a numbered list an orchestrator follows without reading
+        # the section that holds the rule.  Scoped to the list, and pointing
+        # rather than restating, so the pins above stay the only statement.
+        procedure = section(
+            self.raw,
+            "**After merging all agents in a round:**",
+            "### Worktree loss incident reporting",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            procedure,
+            "**Then re-check every `Ownership collision:` the reports name**",
+            "the merge follows its list and never learns a collision was reported",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            procedure,
+            "**What the merge does with a reported collision.**",
+            "the merge protocol restates the rule instead of pointing at it",
+        )
+
+    def test_mutual_collisions_are_named_as_a_guide_defect_and_given_a_side(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "Two workstreams each reporting a collision that names the other is a "
+            "defect in the guide's workstream grouping, not something the merge "
+            "repairs; the merge is where it surfaces",
+            "a mutual collision has no side that surfaces it",
+        )
+
+    def test_an_unowned_file_is_covered_rather_than_left_undefined(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.deferral(),
+            "A collision in a file **no** workstream owns is handled identically",
+            "a collision outside every ownership map is undefined",
+        )
+
+    def test_the_agent_prompt_carries_the_exception_with_the_rule(self) -> None:
+        # The rule is only reachable if the launching bullet mentions it: the
+        # agent never reads this section, it reads its prompt.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.text,
+            "and the one exception to it, **an edit that restores a build or an "
+            "import the workstream's own change broke**",
+            "the exception exists but never reaches an agent prompt",
+        )
+
+    def test_the_prompt_bullet_does_not_satisfy_the_sections_own_pins(self) -> None:
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            self.deferral(),
+            "and the one exception to it, **an edit that restores a build or an "
+            "import the workstream's own change broke**",
+            "the launching bullet sits inside the slice that pins the rule",
+        )
+
+
+class BaselineOutputCaptureContractTests(ContractTextAssertions):
+    """IMPL-8 — the baseline is captured whole, outside the tree, and bounded.
+
+    The card is about the capture, not about the flake it lost.  All four pins
+    are scoped to the baseline step: `### Step 5: Quality feedback loop` is the
+    per-card sibling and must *not* pick this up, since it runs inside a
+    worktree where a capture would be discarded with the worktree.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+
+    def baseline(self) -> str:
+        return section(
+            self.raw,
+            "### Read the plan and establish a baseline",
+            "### The tree the agents branch from",
+        )
+
+    def test_the_step_requires_full_output_rather_than_a_summary(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "**Capture every baseline run whole, into a file outside the audited "
+            "tree.**",
+            "the baseline records a count again and loses the failure's identity",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "`unittest`'s tail reads `FAILED (errors=1)` and names no test",
+            "no longer says what the summary line fails to carry",
+        )
+
+    def test_the_measured_flake_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "one error in the first of seven runs",
+            "the observation that produced this rule was dropped",
+        )
+
+    def test_the_destination_is_named_and_is_outside_the_audited_tree(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            'BASELINE_LOG="${TMPDIR:-/tmp}/impl-baseline-$(date +%Y%m%dT%H%M%S)-tests.log"',
+            "the capture has no named destination",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "the snapshot walks the tree without reading `.gitignore`, so a log "
+            "written inside it moves the recorded code head",
+            "no longer says why the destination cannot be in the repository",
+        )
+
+    def test_the_capture_path_is_recorded_rather_than_left_to_be_rediscovered(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "an orchestrator who did not record it has the capture and cannot find it",
+            "the capture path is written nowhere, so the capture is unreachable",
+        )
+
+    def test_the_bound_is_stated_and_is_retention_rather_than_truncation(self) -> None:
+        # The card asks for a bound; a byte cap would be the defect again.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "**The bound is on how long a capture is kept, not on how much of it "
+            "is written.**",
+            "the capture is unbounded, or bounded in the dimension that lost the flake",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "Delete the round's captures once the implementation report is finalized",
+            "the bound has no stated end",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "Truncation is the defect this rule exists to fix",
+            "a byte cap can be reintroduced without contradicting anything",
+        )
+
+    def test_a_blocked_round_and_a_flake_are_told_apart_by_one_action(self) -> None:
+        baseline = self.baseline()
+        self.assert_states(
+            START_IMPL_PATH,
+            baseline,
+            "**One re-run tells a blocked round from a flake; judgement does not.**",
+            "the two failures are told apart by feel",
+        )
+        for branch, explanation in (
+            (
+                "Fails again → **stop**: this is a blocked round rather than a "
+                "flake. Report the failure with both capture paths and launch no agent.",
+                "a reproducing baseline failure has no stated stop",
+            ),
+            (
+                "Green → **record and continue**",
+                "an unreproducible failure has no stated continuation",
+            ),
+        ):
+            with self.subTest(branch=branch[:24]):
+                self.assert_states(START_IMPL_PATH, baseline, branch, explanation)
+
+    def test_the_recorded_flake_reaches_a_case_rather_than_a_note(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.baseline(),
+            "carry it as a row in the implementation report's `## Findings` table",
+            "a recorded flake stops at the round notes and reaches no case",
+        )
+
+    def test_the_sibling_site_that_runs_the_same_suite_captures_it_too(self) -> None:
+        # Not named by the card.  `### Final check` runs the same suite under the
+        # same load and compares against the baseline, so a summary line there
+        # loses the same identity — the under-counted-sites trap this repository
+        # has hit four times.  It points rather than restates, so the pins above
+        # stay the only statement of the rule.
+        final = section(self.raw, "### Final check", "### Update CLAUDE.md (mandatory)")
+        self.assert_states(
+            START_IMPL_PATH,
+            final,
+            "**Capture it the same way the baseline was captured**",
+            "the final check runs the same suite and keeps only a summary",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            final,
+            "the baseline capture is still on disk at this point, and the "
+            "retention rule is what keeps it there until the report is written",
+            "the retention rule and the baseline-vs-final comparison contradict each other",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            final,
+            "**The bound is on how long a capture is kept",
+            "the final check restates the rule instead of pointing at it",
+        )
+
+    def test_the_per_card_quality_step_does_not_pick_this_up(self) -> None:
+        # The sibling that would make this wrong: step 5 runs inside a worktree,
+        # where a capture is deleted with the worktree it was written from.
+        per_card = section(
+            self.raw,
+            "### Step 5: Quality feedback loop",
+            "### Step 6: Commit",
+        )
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            per_card,
+            "**Capture every baseline run whole, into a file outside the audited tree.**",
+            "the per-card loop was told to capture a baseline it does not run",
         )
 
 

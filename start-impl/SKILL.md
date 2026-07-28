@@ -215,6 +215,42 @@ repository's real cases untouched — state which applies before starting.
    `pyproject.toml`, `Makefile`, `.coveragerc` or `pytest.ini`, and one gate,
    `python3 -m unittest discover -s tests -t .` — the exception was written by
    hand into all seven agent prompts of a single round.
+
+   **Capture every baseline run whole, into a file outside the audited tree.**
+   Not the summary line: `unittest`'s tail reads `FAILED (errors=1)` and names no
+   test, so a run that fails once and never again leaves nothing to investigate.
+   Measured at the v5 baseline — one error in the first of seven runs, under load
+   from a concurrent `ruff` and `mypy` (106 s against a normal 16 s), green in all
+   six later runs including two deliberately put under the same load, and
+   unidentifiable afterwards because only the summary had been kept.
+
+   ```bash
+   BASELINE_LOG="${TMPDIR:-/tmp}/impl-baseline-$(date +%Y%m%dT%H%M%S)-tests.log"
+   {the exact tests command from the tier line} > "$BASELINE_LOG" 2>&1
+   echo "exit $? → $BASELINE_LOG"
+   ```
+
+   `${TMPDIR:-/tmp}` rather than a path in the repository, for the reason the gate
+   commands redirect their caches: the snapshot walks the tree without reading
+   `.gitignore`, so a log written inside it moves the recorded code head. Write
+   the path into the round's notes — an orchestrator who did not record it has the
+   capture and cannot find it.
+
+   **The bound is on how long a capture is kept, not on how much of it is
+   written.** Delete the round's captures once the implementation report is
+   finalized: they are diagnostic scratch, nothing on the graph references them,
+   and they sit outside the tree so they expire with the scratch directory anyway.
+   Do not cap the bytes instead. Truncation is the defect this rule exists to fix,
+   and a capture is never read whole in the first place — `grep` the failure
+   stanzas out of it, which costs the same at 40 KB and at 4 GB.
+
+   **One re-run tells a blocked round from a flake; judgement does not.** Re-run
+   the failing gate once, capturing to a second path. Fails again → **stop**: this
+   is a blocked round rather than a flake. Report the failure with both capture
+   paths and launch no agent. Green → **record and continue**: name the test, both
+   paths, and the load the run was under, and carry it as a row in the
+   implementation report's `## Findings` table (`### Collect the process findings
+   before you finalize`).
 7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree
    cleanup never removes tags, so anything listed here survived an earlier run
    that ended before its round-level tag cleanup (Worktree merge protocol,
@@ -351,7 +387,7 @@ For each round in the execution plan:
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
    - The **quality tier** line detected in step 6 of `### Read the plan and establish a baseline`, pasted verbatim — plus the path to `references/quality-feedback-loop.md` for the synthesis format when that line is tier 2 or higher
-   - The files the workstream owns, from the guide's workstream scope, plus the instruction to **report the exact required text for any file it does not own instead of editing it** — that report is what the merge applies (`#### Cross-file work an agent could not apply`)
+   - The files the workstream owns, from the guide's workstream scope, plus the instruction to **report the exact required text for any file it does not own instead of editing it** — that report is what the merge applies — and the one exception to it, **an edit that restores a build or an import the workstream's own change broke** (both in `#### Cross-file work an agent could not apply`)
    - The **expected base commit** block, with this round's base filled in (`### The expected base in the agent briefing`) — never omitted, and never left as a placeholder
    - The **lineage ledger** block (`### The ledger in the agent briefing`) — verbatim, in every prompt, with no per-round substitution
    - The **known dead ends** block for its cases (format below) — omit it entirely when those cases carry no prior attempts
@@ -395,8 +431,43 @@ not a preference.
 
 Exclusive file ownership means a card can require text in a file another
 workstream owns. The agent reports the exact sentence instead of writing it, and
-the orchestrator applies it during the merge. **Which instrument records that
-work depends only on when you notice it**, because `allowed_transitions` maps
+the orchestrator applies it during the merge.
+
+**The one edit an agent may make in a file it does not own is the one that
+restores a build or an import its own change broke.** Reporting instead of
+editing assumes the reporting workstream can still be green, and removing an API
+makes that false: v5's workstream A dropped `append_event` from
+`lineage/__init__.py`'s `__all__` and `tests/test_lineage_v4_merge.py`, owned by
+workstream F, stopped importing. A could report and ship a commit whose suite
+does not run, or edit a file it did not own; the ownership model sanctioned
+neither. The rule is now:
+
+- **Apply the minimal edit that restores the build or the import, and nothing
+  else** — not the other card's work, not a rename that would read better, not a
+  test its owner is writing. If the minimal edit is not obvious, this is not a
+  collision but a bigger change, and `### Step 7: If the root cause is massive`
+  applies.
+- **Name it under `Ownership collision:` in the workstream report** — the file,
+  the edit applied, and the failure that made reporting-without-editing
+  impossible. The `Required sentences` line is unaffected and still carries what
+  the merge must *add*; the collision line says what is already applied.
+- **The trigger is build or import, never convenience.** A file that still
+  compiles is reported and left alone. This is deliberately the narrowest opening
+  the failure needs, and every other cross-file need goes through the report.
+
+**What the merge does with a reported collision.** Re-check the region once every
+pick of the round has landed: the owning workstream may have made the same edit,
+so the pick either conflicts or duplicates it, and both resolve in the owner's
+favour. Then re-run the suite — the collision edit was written against a tree
+that did not yet hold the owner's commit. Two workstreams each reporting a
+collision that names the other is a defect in the guide's workstream grouping,
+not something the merge repairs; the merge is where it surfaces, because neither
+agent could see the other, and it leaves as a row in `## Findings`. A collision
+in a file **no** workstream owns is handled identically — there is simply no
+owner's commit to re-check it against.
+
+**Which instrument records that work depends only on when you notice it**,
+because `allowed_transitions` maps
 `implemented` to the empty set in `lineage/model.py`: an attempt that has already
 recorded `implemented` refuses every further `attempt_progressed` with
 `INVALID_WORK_STATE_TRANSITION`. Integration is not the deadline — `implemented`
@@ -564,6 +635,19 @@ The orchestrator's own checks are unchanged and stay where they are: the
 flow`, and the `lint` in the artifact finalization order. All of them run in the
 main checkout, against the real ledger.
 
+**A DoD item that names one of the forbidden commands is marked, not routed
+around.** `/impl-guide` writes the marker — `**(orchestrator-only)**` or
+`**(orchestrator-confirms)**`, defined at `## IMPLEMENTATION CARD FORMAT` in
+`impl-guide/SKILL.md` — and this skill runs the marked items itself at
+`**Run the DoD items only you can run.**` in `### Worktree merge protocol`. An
+unmarked one reaches the agent regardless of what this block forbids, and the
+agent's only remaining moves are to invent an equivalent or to ignore the card:
+both happened in the v5 remediation round, and both passed only because the
+orchestrator had been told to expect them. **When a guide hands you an unmarked
+item of this class, mark it in the agent prompt yourself before launching** —
+the guide is immutable, the prompt is not, and a marker added there reaches the
+agent and the merge step alike.
+
 **The "linter" of `## HOW TO IMPLEMENT A CARD` is the project's code linter, not
 this one.** Both instructions reach the agent in the same prompt and the words
 are one letter apart, so name the project's linter by its actual command when
@@ -674,43 +758,62 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    reports. Do it here, before the tests and the round commit, so the text is in
    the tree the result ref set pins. `#### Cross-file work an agent could not
    apply` says which instrument records it, and why doing it now is what keeps a
-   deferral attempt unnecessary.
-2. Run the full test suite to catch cross-workstream conflicts.
-3. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
+   deferral attempt unnecessary. **Then re-check every `Ownership collision:` the
+   reports name** — those edits are already in the tree, applied in files their
+   workstream does not own, and the same section says what re-checking one means.
+2. **Run the DoD items only you can run.** Re-read every card of this round for
+   items marked `**(orchestrator-only)**` or `**(orchestrator-confirms)**` and
+   run each here, in the main checkout, against the real state. This is a step of
+   yours rather than a line you read out of the workstream reports, because the
+   agent was forbidden to run them (`### The ledger in the agent briefing`) and no
+   report can carry a result nobody produced. For an `**(orchestrator-confirms)**`
+   item the agent's in-process half is in its report and is not the item; run the
+   real check anyway. Record per card which marked items you ran and what each
+   returned — that record is what `/impl-verify` reads at `#### 2b. DoD checklist`
+   instead of an unchecked box with no owner.
+
+   Two kinds do not run at this point. An item whose state **this round's own
+   appends produce** — the ledger `lint`, the postflight `resolve` — runs at the
+   step below that produces it, and your record names that step. An item whose
+   state **this run has none of** — a graphless root has no ledger at all — is
+   recorded `not applicable` with that reason, and counts as neither met nor
+   unmet. Marking an item never makes it unsatisfiable; it moves who satisfies it.
+3. Run the full test suite to catch cross-workstream conflicts.
+4. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
    **If this is the run's last round, do `## AFTER ALL CARDS`'s in-scope writes
    before this commit** — the final check, the mandatory CLAUDE.md update, and
    the version bump with its changelog entry — so the tree this commit records is
    the tree the integration pins. `### The last snapshot follows the last
    in-scope write` says which files those are and how to derive the list in
    another repository.
-4. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
-5. **Remove the round's worktrees.** For each path under `.claude/worktrees`, run
+5. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
+6. **Remove the round's worktrees.** For each path under `.claude/worktrees`, run
    `git worktree remove --force {path}`, then `git worktree prune` once. Do this
    only here, after the picks landed and the tags were cleared: removing a
    worktree deletes its branch too, so a worktree removed before its commit is
-   recovered leaves the tag as the only anchor, and step 4 has just deleted the
-   tags. `.claude/worktrees` is in `DEFAULT_EXCLUSIONS`, so a surviving worktree
-   no longer poisons the snapshot — this step exists because worktrees otherwise
-   accumulate across rounds, and that exclusion stays where it is as defence in
-   depth.
-6. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
-7. **Append one `attempt_progressed` per attempt**, before the integration and
+   recovered leaves the tag as the only anchor, and the tag cleanup above has just
+   deleted the tags. `.claude/worktrees` is in `DEFAULT_EXCLUSIONS`, so a
+   surviving worktree no longer poisons the snapshot — this step exists because
+   worktrees otherwise accumulate across rounds, and that exclusion stays where it
+   is as defence in depth.
+7. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
+8. **Append one `attempt_progressed` per attempt**, before the integration and
    after the round commit its `result_ref_set` names. The integration reads each
    attempt's `result_ref_set` and latest `progress_evidence_digest` and refuses an
    attempt that is not `implemented`, so an attempt with no progress event cannot
    be integrated at all. An attempt whose workstream ended `blocked` or
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
-8. **Run the postflight `resolve` here, before the integration** — one per
+9. **Run the postflight `resolve` here, before the integration** — one per
    attempt, `flow: start-impl`, `mode: resume`, `expected_head_set` equal to the
    graph's current refs. This is the only window in which it can return
    `complete`, and `## Required preflight and postflight`
    (`references/lineage-v4.md`) says why: the next step advances `current_refs`
    away from the head every attempt of this round opened at, and `_resolve_start`
-   requires those two values to be equal. Record the result now; after step 9 no
-   ref set returns `complete` and asking again produces a `stale` that describes
-   the check rather than the round.
-9. Compute that union before you write anything: `case_ids` must equal it exactly
+   requires those two values to be equal. Record the result now; after the
+   integration below no ref set returns `complete` and asking again produces a
+   `stale` that describes the check rather than the round.
+10. Compute that union before you write anything: `case_ids` must equal it exactly
    — not a subset, not a superset (`INTEGRATION_CASE_SCOPE_MISMATCH`) — and the
    receipt is registered from finalized bytes before the event is appended, so a
    receipt authored from a guess states a scope its own event contradicts,
@@ -735,7 +838,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    event: record the competing heads and use `reconciliation_recorded` first.
    Manual hotfix, rebase, revert, rollback, and override are also named events
    with a reason; they must never disappear behind a rewritten branch.
-10. A lost competing head is never recreated. Use the explicit
+11. A lost competing head is never recreated. Use the explicit
     `single_head_recovery` reconciliation mode only with the surviving parent
     snapshot, unavailable-head provenance, and an immutable recovery proof; it
     cannot alter refs or close cases.
@@ -782,6 +885,7 @@ Started from base: {the commit the agent verified BASE_OK against}
 
 Summary: {N}✅ {N}❌ | Tests: +{N} new | Coverage: {X%} | Mutation: {X%} (or N/A)
 Required sentences for files I do not own: {exact text + target file, or none}
+Ownership collision: {file I do not own + the minimal edit I applied + what it broke, or none}
 Deviations: {list or none}
 Blocked: {list or none}
 ```
@@ -789,6 +893,13 @@ Blocked: {list or none}
 The `Required sentences` line is not a courtesy note — it is the input the merge
 applies, and applying it before the attempt's progress event is what keeps a
 deferral attempt unnecessary (`#### Cross-file work an agent could not apply`).
+
+`Ownership collision` is the one sanctioned exception to that line, and it is
+narrow by construction: it records an edit **already applied** in a file this
+workstream does not own, made only because the change broke that file's build or
+import. It exists so the merge knows to re-check the region and re-run the suite.
+A collision line that names no build or import failure is an ownership violation
+wearing the exception's name, and the merge treats it as one.
 
 `Started from base` is mandatory for the same kind of reason: it is the agent's
 half of the round-correctness condition in `### The expected base in the agent
@@ -838,6 +949,11 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 6. **Run tests** — all must pass (not just new ones).
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
+   A criterion marked `**(orchestrator-only)**` or `**(orchestrator-confirms)**` is not
+   yours to close and is not a criterion you failed: report it as orchestrator-owned and
+   leave it out of your tally, so `DoD: 4/4 met, 1 orchestrator-owned` rather than `4/5`.
+   Under `**(orchestrator-confirms)**` your half — the in-process equivalent the card
+   names — is still yours, and reporting the item without it is a false report.
 
 ### Step 5: Quality feedback loop
 
@@ -999,9 +1115,15 @@ files in the wrong order.
 
 This is the **full tier** run — all tests including integration and e2e, plus every gate the step-6 quality tier line names. At tier 1 that is the test suite and nothing else, and that is a complete final check rather than a degraded one.
 
-1. Run the full test suite (unit + integration + e2e).
+1. Run the full test suite (unit + integration + e2e). **Capture it the same way
+   the baseline was captured** — step 6 of `### Read the plan and establish a
+   baseline` states the rule, the destination and the retention, and it is the
+   same suite under the same load, so an unreproducible failure here is exactly
+   as unidentifiable from a summary line.
 2. Run the linter on the entire project, where the tier line names one.
-3. Compare test count: baseline vs final.
+3. Compare test count: baseline vs final — the baseline capture is still on disk
+   at this point, and the retention rule is what keeps it there until the report
+   is written.
 4. Verify no regressions — if tests that passed before now fail, fix them.
 5. Run coverage and mutation on all files changed during this implementation round, for whichever of the two the tier line names. Record those summary metrics (branch coverage %, mutation score %) for the implementation report, and `N/A` for a gate this project does not have.
 
