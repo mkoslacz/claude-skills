@@ -10,12 +10,15 @@ never from this file.
 
 ## `lineage/` internals
 
-- **`case["events"]` is a declared, dead field.** Initialized at
-  `lineage/model.py:897` *and* `:1050`, appended to by nothing. It spread to a
+- **`case["events"]` is a declared, dead field.** Initialized in
+  `_apply_case_opened` *and* `_apply_attempt_started`
+  (`lineage/projection_handlers.py`), appended to by nothing. It spread to a
   second site rather than shrinking — low
-- **`lineage/cli.py` dispatch ends in a bare `lint` fall-through**, so a
-  subcommand registered without a dispatch branch silently runs `lint` instead
-  of erroring — low
+- **`lineage/cli.py` dispatch defaults to `lint`**, so a subcommand registered
+  without an entry in `SUBCOMMAND_HANDLERS` silently runs `lint` instead of
+  erroring. It was a bare fall-through off the end of an `if`/`elif` chain until
+  that chain became the handler table; the default was kept deliberately so the
+  extraction changed no behaviour, which means this item is unchanged too — low
 - **Durable atomic JSON write has two implementations**: shared
   `write_atomic_json` in `lineage/model.py` and a private copy in
   `lineage/legacy_bootstrap.py`. Same shape, different error vocabulary — low

@@ -289,221 +289,301 @@ def parser() -> argparse.ArgumentParser:
     return result
 
 
+def run_init(args: argparse.Namespace) -> int:
+    if not args.confirm_standalone_init:
+        raise ValueError("STANDALONE_INIT_REQUIRES_CONFIRMATION:use ingest-review")
+    project_event, repo_event = init_ledger(
+        args.root,
+        project_id=args.project_id,
+        project_key=args.project_key,
+        initiative_id=args.initiative_id,
+        repo_id=args.repo_id,
+        repo_key=args.repo_key,
+        initial_ref_set=load_json(args.initial_ref_set),
+    )
+    emit({"status": "complete", "project_event": project_event, "repository_event": repo_event})
+    return 0
+
+
+def run_recover_init(args: argparse.Namespace) -> int:
+    recovered = recover_initialization(args.root)
+    emit({"status": "complete", "recovered": recovered is not None, "events": recovered})
+    return 0
+
+
+def run_snapshot(args: argparse.Namespace) -> int:
+    manifest = create_snapshot(
+        args.root,
+        repo_id=args.repo_id,
+        repo_key=args.repo_key,
+        component=args.component,
+        exclusions=args.exclude,
+    )
+    output = Path(args.output)
+    write_atomic_json(
+        output,
+        manifest,
+        error=f"SNAPSHOT_MANIFEST_UNWRITABLE:{output.name}",
+        mode=0o644,
+    )
+    emit({"status": "complete", "manifest": str(output), "snapshot_digest": manifest["snapshot_digest"], "ref_set": manifest["ref_set"]})
+    return 0
+
+
+def run_verify_snapshot(args: argparse.Namespace) -> int:
+    result = verify_snapshot(args.root, load_json(args.manifest))
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_append(args: argparse.Namespace) -> int:
+    event = append_lifecycle_event(args.root, load_json(args.event), resolve_expected_heads(args))
+    emit({"status": "complete", "event": event})
+    return 0
+
+
+def run_record_integration(args: argparse.Namespace) -> int:
+    event = append_integration_event(
+        args.root, load_json(args.event), resolve_expected_heads(args), args.receipt_file
+    )
+    emit({"status": "complete", "event": event})
+    return 0
+
+
+def run_register_artifact(args: argparse.Namespace) -> int:
+    event = register_finalized_artifact(
+        args.root, load_json(args.event), resolve_expected_heads(args), args.artifact_file
+    )
+    emit({"status": "complete", "event": event})
+    return 0
+
+
+def run_verify_artifact(args: argparse.Namespace) -> int:
+    result = verify_finalized_artifact(args.root, args.artifact_id, args.artifact_file)
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_ingest_review(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    if not isinstance(request, dict):
+        raise ValueError("INVALID_REVIEW_INGRESS_REQUEST")
+    # A frontier is something the caller states.  The preflight beside
+    # this entry point already demands it explicitly, so an omitted
+    # field is a missing assertion, never an implied empty graph.
+    if "expected_graph_heads" not in request:
+        emit({
+            "status": "unavailable",
+            "reasons": ["MISSING_REF:expected_graph_heads"],
+            "warnings": [],
+            "appended": False,
+        })
+        return EXIT_BY_STATUS["unavailable"]
+    result = ingest_review(
+        args.root,
+        snapshot_manifest=load_json(args.snapshot),
+        artifact_file=args.artifact_file,
+        project_id=request.get("project_id"),
+        project_key=request.get("project_key"),
+        repo_id=request.get("repo_id"),
+        repo_key=request.get("repo_key"),
+        review_run_id=request.get("review_run_id"),
+        artifact_id=request.get("artifact_id"),
+        document_ref=request.get("document_ref"),
+        findings=request.get("findings", []),
+        expected_graph_heads=request.get("expected_graph_heads"),
+        source_available=request.get("source_available", True),
+        bootstrap=request.get("bootstrap"),
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_ingest_proposal(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    if not isinstance(request, dict):
+        raise ValueError("INVALID_PROPOSAL_INGRESS_REQUEST")
+    # Same rule as `ingest-review`: a frontier is stated, never inferred.
+    if "expected_graph_heads" not in request and "expect" not in request:
+        emit({
+            "status": "unavailable",
+            "reasons": ["MISSING_REF:expected_graph_heads"],
+            "warnings": [],
+            "appended": False,
+        })
+        return EXIT_BY_STATUS["unavailable"]
+    result = ingest_proposal(
+        args.root,
+        snapshot_manifest=load_json(args.snapshot),
+        artifact_file=args.artifact_file,
+        project_id=request.get("project_id"),
+        project_key=request.get("project_key"),
+        repo_id=request.get("repo_id"),
+        repo_key=request.get("repo_key"),
+        proposal_run_id=request.get("proposal_run_id"),
+        artifact_id=request.get("artifact_id"),
+        document_ref=request.get("document_ref"),
+        items=request.get("items", []),
+        expected_graph_heads=request.get("expected_graph_heads", request.get("expect")),
+        source_available=request.get("source_available", True),
+        bootstrap=request.get("bootstrap"),
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_ingest_findings(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    if not isinstance(request, dict):
+        raise ValueError("INVALID_FINDINGS_INGRESS_REQUEST")
+    result = ingest_findings(
+        args.root,
+        project_id=request.get("project_id"),
+        project_key=request.get("project_key"),
+        artifact_id=request.get("artifact_id"),
+        artifact_digest=request.get("artifact_digest"),
+        run_id=request.get("run_id"),
+        findings=request.get("findings", []),
+        expected_graph_heads=request.get("expected_graph_heads"),
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_ingest_merged_review(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    if not isinstance(request, dict):
+        raise ValueError("INVALID_MERGED_REVIEW_INGRESS_REQUEST")
+    result = ingest_merged_review(
+        args.root,
+        artifact_file=args.artifact_file,
+        project_id=request.get("project_id"),
+        project_key=request.get("project_key"),
+        merge_run_id=request.get("merge_run_id"),
+        artifact_id=request.get("artifact_id"),
+        document_ref=request.get("document_ref"),
+        source_ref_set=request.get("source_ref_set"),
+        source_artifacts=request.get("source_artifacts", []),
+        presentation_rows=request.get("presentation_rows", []),
+        expected_graph_heads=request.get("expected_graph_heads"),
+        source_available=request.get("source_available", True),
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_legacy_bootstrap_preflight(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    result = legacy_bootstrap_preflight(
+        args.root,
+        snapshot_manifest=load_json(args.snapshot),
+        request=request,
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_bootstrap_legacy_ledger(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    result = bootstrap_legacy_ledger(
+        args.root,
+        snapshot_manifest=load_json(args.snapshot),
+        request=request,
+        confirmed_fresh_root=args.confirm_fresh_root,
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_recover_legacy_bootstrap(args: argparse.Namespace) -> int:
+    result = recover_legacy_bootstrap(args.root)
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_verify_legacy_archive(args: argparse.Namespace) -> int:
+    result = verify_legacy_archive(args.root, args.archive_id)
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_legacy_detached_verify_preflight(args: argparse.Namespace) -> int:
+    result = legacy_detached_verify_preflight(
+        args.root,
+        snapshot_manifest=load_json(args.snapshot),
+        guide_file=args.guide_file,
+        archive_id=args.archive_id,
+    )
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_impl_verify_record(args: argparse.Namespace) -> int:
+    event = append_verification_event(args.root, load_json(args.event), resolve_expected_heads(args))
+    emit({"status": "complete", "event": event})
+    return 0
+
+
+def run_resolve(args: argparse.Namespace) -> int:
+    result = resolve(args.root, load_json(args.request))
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_project_cases(args: argparse.Namespace) -> int:
+    # Read-only: no writer lock, no append. `load_graph` is side-effect
+    # free, so this is safe to run against a live ledger.
+    result = project_cases(args.root, args.case_id)
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+def run_lint(args: argparse.Namespace) -> int:
+    result = lint(args.root)
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
+# One handler per subcommand, keyed by the `dest="command"` value argparse
+# produces. Deliberately unannotated: every value has the same
+# `(argparse.Namespace) -> int` signature so the inferred type is exact, and
+# importing `Callable` to say so would push `emit` off line 50, which
+# `tests/test_lineage_v4_projection.py` cites by number.
+SUBCOMMAND_HANDLERS = {
+    "init": run_init,
+    "recover-init": run_recover_init,
+    "snapshot": run_snapshot,
+    "verify-snapshot": run_verify_snapshot,
+    "append": run_append,
+    "record-integration": run_record_integration,
+    "register-artifact": run_register_artifact,
+    "verify-artifact": run_verify_artifact,
+    "ingest-review": run_ingest_review,
+    "ingest-proposal": run_ingest_proposal,
+    "ingest-findings": run_ingest_findings,
+    "ingest-merged-review": run_ingest_merged_review,
+    "legacy-bootstrap-preflight": run_legacy_bootstrap_preflight,
+    "bootstrap-legacy-ledger": run_bootstrap_legacy_ledger,
+    "recover-legacy-bootstrap": run_recover_legacy_bootstrap,
+    "verify-legacy-archive": run_verify_legacy_archive,
+    "legacy-detached-verify-preflight": run_legacy_detached_verify_preflight,
+    "impl-verify-record": run_impl_verify_record,
+    "resolve": run_resolve,
+    "project-cases": run_project_cases,
+    "lint": run_lint,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
-        if args.command == "init":
-            if not args.confirm_standalone_init:
-                raise ValueError("STANDALONE_INIT_REQUIRES_CONFIRMATION:use ingest-review")
-            project_event, repo_event = init_ledger(
-                args.root,
-                project_id=args.project_id,
-                project_key=args.project_key,
-                initiative_id=args.initiative_id,
-                repo_id=args.repo_id,
-                repo_key=args.repo_key,
-                initial_ref_set=load_json(args.initial_ref_set),
-            )
-            emit({"status": "complete", "project_event": project_event, "repository_event": repo_event})
-            return 0
-        if args.command == "recover-init":
-            recovered = recover_initialization(args.root)
-            emit({"status": "complete", "recovered": recovered is not None, "events": recovered})
-            return 0
-        if args.command == "snapshot":
-            manifest = create_snapshot(
-                args.root,
-                repo_id=args.repo_id,
-                repo_key=args.repo_key,
-                component=args.component,
-                exclusions=args.exclude,
-            )
-            output = Path(args.output)
-            write_atomic_json(
-                output,
-                manifest,
-                error=f"SNAPSHOT_MANIFEST_UNWRITABLE:{output.name}",
-                mode=0o644,
-            )
-            emit({"status": "complete", "manifest": str(output), "snapshot_digest": manifest["snapshot_digest"], "ref_set": manifest["ref_set"]})
-            return 0
-        if args.command == "verify-snapshot":
-            result = verify_snapshot(args.root, load_json(args.manifest))
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "append":
-            event = append_lifecycle_event(args.root, load_json(args.event), resolve_expected_heads(args))
-            emit({"status": "complete", "event": event})
-            return 0
-        if args.command == "record-integration":
-            event = append_integration_event(
-                args.root, load_json(args.event), resolve_expected_heads(args), args.receipt_file
-            )
-            emit({"status": "complete", "event": event})
-            return 0
-        if args.command == "register-artifact":
-            event = register_finalized_artifact(
-                args.root, load_json(args.event), resolve_expected_heads(args), args.artifact_file
-            )
-            emit({"status": "complete", "event": event})
-            return 0
-        if args.command == "verify-artifact":
-            result = verify_finalized_artifact(args.root, args.artifact_id, args.artifact_file)
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "ingest-review":
-            request = load_json(args.request)
-            if not isinstance(request, dict):
-                raise ValueError("INVALID_REVIEW_INGRESS_REQUEST")
-            # A frontier is something the caller states.  The preflight beside
-            # this entry point already demands it explicitly, so an omitted
-            # field is a missing assertion, never an implied empty graph.
-            if "expected_graph_heads" not in request:
-                emit({
-                    "status": "unavailable",
-                    "reasons": ["MISSING_REF:expected_graph_heads"],
-                    "warnings": [],
-                    "appended": False,
-                })
-                return EXIT_BY_STATUS["unavailable"]
-            result = ingest_review(
-                args.root,
-                snapshot_manifest=load_json(args.snapshot),
-                artifact_file=args.artifact_file,
-                project_id=request.get("project_id"),
-                project_key=request.get("project_key"),
-                repo_id=request.get("repo_id"),
-                repo_key=request.get("repo_key"),
-                review_run_id=request.get("review_run_id"),
-                artifact_id=request.get("artifact_id"),
-                document_ref=request.get("document_ref"),
-                findings=request.get("findings", []),
-                expected_graph_heads=request.get("expected_graph_heads"),
-                source_available=request.get("source_available", True),
-                bootstrap=request.get("bootstrap"),
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "ingest-proposal":
-            request = load_json(args.request)
-            if not isinstance(request, dict):
-                raise ValueError("INVALID_PROPOSAL_INGRESS_REQUEST")
-            # Same rule as `ingest-review`: a frontier is stated, never inferred.
-            if "expected_graph_heads" not in request and "expect" not in request:
-                emit({
-                    "status": "unavailable",
-                    "reasons": ["MISSING_REF:expected_graph_heads"],
-                    "warnings": [],
-                    "appended": False,
-                })
-                return EXIT_BY_STATUS["unavailable"]
-            result = ingest_proposal(
-                args.root,
-                snapshot_manifest=load_json(args.snapshot),
-                artifact_file=args.artifact_file,
-                project_id=request.get("project_id"),
-                project_key=request.get("project_key"),
-                repo_id=request.get("repo_id"),
-                repo_key=request.get("repo_key"),
-                proposal_run_id=request.get("proposal_run_id"),
-                artifact_id=request.get("artifact_id"),
-                document_ref=request.get("document_ref"),
-                items=request.get("items", []),
-                expected_graph_heads=request.get("expected_graph_heads", request.get("expect")),
-                source_available=request.get("source_available", True),
-                bootstrap=request.get("bootstrap"),
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "ingest-findings":
-            request = load_json(args.request)
-            if not isinstance(request, dict):
-                raise ValueError("INVALID_FINDINGS_INGRESS_REQUEST")
-            result = ingest_findings(
-                args.root,
-                project_id=request.get("project_id"),
-                project_key=request.get("project_key"),
-                artifact_id=request.get("artifact_id"),
-                artifact_digest=request.get("artifact_digest"),
-                run_id=request.get("run_id"),
-                findings=request.get("findings", []),
-                expected_graph_heads=request.get("expected_graph_heads"),
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "ingest-merged-review":
-            request = load_json(args.request)
-            if not isinstance(request, dict):
-                raise ValueError("INVALID_MERGED_REVIEW_INGRESS_REQUEST")
-            result = ingest_merged_review(
-                args.root,
-                artifact_file=args.artifact_file,
-                project_id=request.get("project_id"),
-                project_key=request.get("project_key"),
-                merge_run_id=request.get("merge_run_id"),
-                artifact_id=request.get("artifact_id"),
-                document_ref=request.get("document_ref"),
-                source_ref_set=request.get("source_ref_set"),
-                source_artifacts=request.get("source_artifacts", []),
-                presentation_rows=request.get("presentation_rows", []),
-                expected_graph_heads=request.get("expected_graph_heads"),
-                source_available=request.get("source_available", True),
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "legacy-bootstrap-preflight":
-            request = load_json(args.request)
-            result = legacy_bootstrap_preflight(
-                args.root,
-                snapshot_manifest=load_json(args.snapshot),
-                request=request,
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "bootstrap-legacy-ledger":
-            request = load_json(args.request)
-            result = bootstrap_legacy_ledger(
-                args.root,
-                snapshot_manifest=load_json(args.snapshot),
-                request=request,
-                confirmed_fresh_root=args.confirm_fresh_root,
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "recover-legacy-bootstrap":
-            result = recover_legacy_bootstrap(args.root)
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "verify-legacy-archive":
-            result = verify_legacy_archive(args.root, args.archive_id)
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "legacy-detached-verify-preflight":
-            result = legacy_detached_verify_preflight(
-                args.root,
-                snapshot_manifest=load_json(args.snapshot),
-                guide_file=args.guide_file,
-                archive_id=args.archive_id,
-            )
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "impl-verify-record":
-            event = append_verification_event(args.root, load_json(args.event), resolve_expected_heads(args))
-            emit({"status": "complete", "event": event})
-            return 0
-        if args.command == "resolve":
-            result = resolve(args.root, load_json(args.request))
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        if args.command == "project-cases":
-            # Read-only: no writer lock, no append. `load_graph` is side-effect
-            # free, so this is safe to run against a live ledger.
-            result = project_cases(args.root, args.case_id)
-            emit(result)
-            return EXIT_BY_STATUS[result["status"]]
-        result = lint(args.root)
-        emit(result)
-        return EXIT_BY_STATUS[result["status"]]
+        # `run_lint` is the default rather than a lookup failure because that is
+        # what the `if`/`elif` chain this table replaced did: `lint` was the one
+        # subcommand with no branch of its own, so anything unmatched fell
+        # through to it. `required=True` on the subparser means only a
+        # registered command can arrive here, so the default is unreachable
+        # today — it is kept so the refactor changes no behaviour at all.
+        return SUBCOMMAND_HANDLERS.get(args.command, run_lint)(args)
     except StaleGraphHead as exc:
         emit({"status": "stale", "reasons": [str(exc)], "warnings": []})
         return EXIT_BY_STATUS["stale"]
