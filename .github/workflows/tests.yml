@@ -2,10 +2,13 @@
 #
 # `references/quality-feedback-loop.md` prescribes this to every project the
 # toolkit audits: tier 1 (tests, lint, type check) always, tier 2 (branch
-# coverage) where there is business logic worth regression-testing. `lineage/`
-# is that case. Before this workflow existed the 354-test suite — the only thing
-# standing between a prose edit and silent prompt drift, because `tests/` pins
-# exact sentences inside the SKILL.md files — ran when a human remembered.
+# coverage AND diff coverage) where there is business logic worth
+# regression-testing. `lineage/` is that case. Before this workflow existed
+# the 354-test suite — the only thing standing between a prose edit and
+# silent prompt drift, because `tests/` pins exact sentences inside the
+# SKILL.md files — ran when a human remembered. Branch coverage was measured
+# from the day this workflow first existed but left ungated until both tier-2
+# gates below landed together.
 
 name: tests
 
@@ -24,11 +27,28 @@ jobs:
   quality-gates:
     runs-on: ubuntu-latest
 
+    # Coverage, ruff and mypy all default to a cache path inside the checkout
+    # ($GITHUB_WORKSPACE). `lineage/snapshot.py` deliberately does not read
+    # `.gitignore` (see the Gotcha in CLAUDE.md), so a cache file left there
+    # would enter a snapshot's ref set -- the recorded code head would then
+    # depend on whether this job happened to run before the last snapshot.
+    # `runner.temp` is provisioned outside the checkout, so redirecting every
+    # cache there makes that structurally impossible instead of relying on
+    # cleanup. Set once at job level because both the plain-test-run cache
+    # and the diff-coverage step below need to agree on the same path.
+    env:
+      COVERAGE_FILE: ${{ runner.temp }}/.coverage
+
     steps:
       # Official GitHub actions, tracked by major tag rather than pinned to a
       # commit SHA: the maintenance cost of SHA pinning is only worth paying for
       # third-party actions, which this workflow deliberately uses none of.
       - uses: actions/checkout@v4
+        with:
+          # Diff coverage (below) needs the merge-base against the PR's base
+          # branch. A shallow clone -- the default -- carries only this run's
+          # own commit, so there is no base history to diff against.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -57,22 +77,146 @@ jobs:
       # under-scoped by someone who does not know it exists.
       - name: Lint
         if: ${{ !cancelled() }}
-        run: python -m ruff check
+        run: python -m ruff check --cache-dir "${{ runner.temp }}/ruff-cache"
 
       - name: Type check
         if: ${{ !cancelled() }}
-        run: python -m mypy
+        run: python -m mypy --cache-dir "${{ runner.temp }}/mypy-cache"
 
       # Deliberately a second execution of the same suite rather than a
       # replacement for the step above. Instrumentation roughly doubles the
       # runtime (measured: 14 s plain, 37 s instrumented), and keeping them
       # apart means a coverage-tool problem can never be mistaken for a test
       # failure. At under a minute total, that clarity is worth the repetition.
+      #
+      # `coverage report`'s own exit code is the gate: `fail_under` in
+      # pyproject.toml (`[tool.coverage.report]`) makes this step fail once
+      # TOTAL drops below 73% — see that file for where the number comes from
+      # and which modules are named as sitting below it deliberately.
       - name: Branch coverage
         if: ${{ !cancelled() }}
         run: |
           python -m coverage run --branch -m unittest discover -s tests -t .
           python -m coverage report
 
-      # Coverage reports a number; it gates nothing yet. There is deliberately
-      # no `fail_under` in pyproject.toml — see the comment there.
+      # A package-wide floor cannot catch one untested new branch in a
+      # ~4,000-statement package — that is what this step is for instead. It
+      # reuses the data file the step above just wrote (same COVERAGE_FILE),
+      # converts it to JSON, and cross-references the PR's own changed lines
+      # under `lineage/` against `executed_lines` / `missing_lines` /
+      # `missing_branches`. A separate step from the plain test run and from
+      # the package-wide gate above, for the same reason both already give: a
+      # coverage-tool problem must not read as a test failure.
+      #
+      # Scoped to `pull_request` only: on `push` there is no PR base to diff
+      # against, and computing one implicitly would be a guess rather than a
+      # fact about this change.
+      #
+      # No new dependency. `diff-cover` would do this too, but `coverage json`
+      # plus `git diff --unified=0` covers it with the tool already declared
+      # in `[project.optional-dependencies].dev` — worth more here than one
+      # fewer inline script, since this repo has no runtime dependencies at
+      # all (`dependencies = []` in pyproject.toml, load-bearing) and treats
+      # that as a property to protect rather than a default to spend.
+      #
+      # Threshold is 100%, not the 80-90% starting point
+      # `references/quality-feedback-loop.md` suggests as a soft gate for an
+      # arbitrary audited project: a target below 100 can still pass while one
+      # new branch sits uncovered in a large diff, which is exactly the
+      # failure this gate exists to catch. `# pragma: no cover` (or any other
+      # coverage.py exclusion) removes a line from measurement entirely, so it
+      # is not counted as "changed" either — the same escape hatch the
+      # package-wide gate already gets, for genuinely untestable code.
+      - name: Diff coverage
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        shell: python {0}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          coverage_json = os.path.join(os.environ["RUNNER_TEMP"], "coverage.json")
+          subprocess.run(
+              ["python", "-m", "coverage", "json", "-o", coverage_json],
+              check=True,
+          )
+
+          base_ref = os.environ["BASE_REF"]
+          # Triple-dot diffs against the merge-base automatically, so commits
+          # that landed on the base branch after this PR branched off are
+          # never reported as part of the PR's own diff.
+          diff = subprocess.check_output(
+              ["git", "diff", "--unified=0", f"origin/{base_ref}...HEAD", "--", "lineage"],
+              text=True,
+          )
+
+          # Parse unified-diff hunk headers (`@@ -a,b +c,d @@`) to collect the
+          # new-file line numbers this PR actually added or modified.
+          # --unified=0 means every reported line is a real change, no context.
+          changed: dict[str, set[int]] = {}
+          current_file = None
+          for line in diff.splitlines():
+              if line.startswith("+++ "):
+                  path = line[4:]
+                  current_file = path[2:] if path.startswith("b/") else path
+                  if current_file == "/dev/null":
+                      current_file = None
+                  continue
+              m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+              if m and current_file:
+                  start = int(m.group(1))
+                  count = int(m.group(2)) if m.group(2) is not None else 1
+                  if count == 0:
+                      continue  # pure deletion hunk — nothing added in the new file
+                  changed.setdefault(current_file, set()).update(range(start, start + count))
+
+          if not changed:
+              print("No changed lines under lineage/ in this diff — nothing to gate.")
+              sys.exit(0)
+
+          with open(coverage_json) as fh:
+              cov = json.load(fh)
+
+          covered = 0
+          uncovered = 0
+          uncovered_report = []
+          for path, lines in sorted(changed.items()):
+              file_data = cov.get("files", {}).get(path)
+              if file_data is None:
+                  continue  # not a measured module (outside `source`, or not .py)
+              executed = set(file_data["executed_lines"])
+              missing = set(file_data["missing_lines"])
+              # A line whose statement executed but left a branch untaken is
+              # not in `missing_lines` — only in `missing_branches`, keyed by
+              # its source line. Without this, an if/else where only one arm
+              # ever runs would read as "covered".
+              branch_missing_lines = {b[0] for b in file_data["missing_branches"]}
+              not_fully_covered = missing | branch_missing_lines
+              for ln in sorted(lines):
+                  if ln in not_fully_covered:
+                      uncovered += 1
+                      uncovered_report.append(f"{path}:{ln}")
+                  elif ln in executed:
+                      covered += 1
+                  # else: not a trackable statement (blank/comment/excluded)
+
+          total = covered + uncovered
+          if total == 0:
+              print("Changed lines exist but none are inside a measured statement — nothing to gate.")
+              sys.exit(0)
+
+          pct = 100.0 * covered / total
+          print(f"Diff coverage: {covered}/{total} changed statements covered ({pct:.1f}%)")
+          if uncovered_report:
+              print("Uncovered changed lines (missing statement or missing branch):")
+              for item in uncovered_report:
+                  print(f"  {item}")
+
+          threshold = 100.0
+          if pct < threshold:
+              print(f"Diff coverage failure: {pct:.1f}% is less than the required {threshold:.0f}%.")
+              sys.exit(1)
