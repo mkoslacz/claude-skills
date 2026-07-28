@@ -6,8 +6,17 @@ For existing files, update in place — don't paste this template over existing 
 **Target size depends on project complexity — measured in bytes, checked with `wc -c CLAUDE.md`:**
 - Small project (1-5 files, CLI, library): ~10,000-15,000 bytes
 - Medium project (10-30 modules, API): ~20,000-30,000 bytes
-- Large project (50+ modules, multiple services): ~30,000-40,000 bytes
+- Large project (50+ modules, multiple services): ~30,000-36,000 bytes
+- **Curation target: 36,000 bytes.** Crossing it is the signal to curate — not a failure.
 - **Hard cap: 40,000 bytes** (~10,000 tokens). If you need more, the project needs splitting, not a longer CLAUDE.md.
+
+The 4,000 bytes between the target and the cap are a **growth allowance**, and
+the section below derives it from measurement. Curating back to the target
+rather than to the cap is what stops the next round starting with no room.
+
+The companion budget for a `SKILL.md` — a different number, because a skill body
+is paid at invocation rather than every session — is in
+`references/skill-byte-budget.md`.
 
 ### Why bytes, and why this number
 
@@ -38,6 +47,50 @@ A naive line-to-byte conversion of the old cap (500 lines at ~100 bytes for a
 well-formed line) would give 50,000. That number is rejected deliberately: it
 just re-inherits an unexamined figure, and derivation 1 is the one tied to what
 the budget actually buys.
+
+**Why the cap is not the target: the 4,000-byte growth allowance.** The cap above
+is sound and stays where it is — but a cap alone tells you nothing about where to
+curate *back* to, and curating back to the cap leaves the next round no room. In
+this repository that is not hypothetical: `CLAUDE.md` was curated to 36,340
+bytes, and four rounds later sat at 39,994 — **6 bytes** under its own cap, so
+the following review's mandatory update had to fit in 6 bytes. A cap the process
+maintaining the file breaches every cycle forces a curation pass per round
+instead of per quarter.
+
+The allowance is measured from git history — `git log --format='%h %ad' --date=short -- CLAUDE.md`,
+then `git show {rev}:CLAUDE.md | wc -c` across the rounds since the cap was set:
+
+| Round | Net change |
+|---|---|
+| Implementation round 1 | +406 |
+| Refactor round | +446 |
+| Implementation round 2 + release | +2,760 |
+| **Full cycle, curation to cap** | **+3,612** |
+
+**4,000 bytes covers one full observed cycle** — every round between one curation
+pass and the next, with margin. That is the number, and it is why the target is
+36,000 rather than a round figure chosen for tidiness: 36,000 is also within 1%
+of the size the actual curation pass produced (36,340), so it is a size this file
+has demonstrably been written at, not an aspiration.
+
+### The mandatory post-report update spills by default
+
+The fourth round above is the one that broke the cap, and it is a different shape
+from the other three. A review skill's mandatory post-report update
+(`references/post-report-apply.md`) wanted to add **7,119 bytes** in a single
+round — 4.6× the largest ordinary round — and could only keep a net −598 by
+paying a 7,723-byte curation pass in the same commit. Sizing an allowance for
+that outlier would mean sizing it for the worst case every round.
+
+So the update does not compete for the allowance: **the mandatory post-report
+update writes its detail to `docs/pipeline-notes.md` by default, and leaves a
+one-line pointer in `CLAUDE.md`.** Keeping detail inline is the exception, taken
+only when a new session would act wrongly without it — a critical open issue, a
+convention change, a gotcha that costs a debugging session. This is the primary
+mechanism; the allowance is the backstop that keeps the file curatable when the
+inline exception is genuinely taken. `docs/pipeline-notes.md` is the existing
+overflow target and already carries the previous round's overflow — do not invent
+a second one.
 
 **What a byte here buys.** A byte in CLAUDE.md is profitable when it saves a
 tool call — a pointer that stops a session opening the wrong 80,000-byte
