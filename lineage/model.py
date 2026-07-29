@@ -19,7 +19,7 @@ import json
 import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -133,6 +133,130 @@ def _instant(recorded_at: str) -> datetime:
     return datetime.fromisoformat(recorded_at)
 
 
+def _latest_parent(
+    event: dict[str, Any], candidate_parents: Iterable[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Return the parent whose instant is greatest, or ``None`` when there is none.
+
+    Both clock checks below are decided against the same event — the frontier
+    this write descends from — so the selection lives here once.  Duplicating it
+    would be the shape this repository already records as "a fix that names its
+    sites will be incomplete", arriving as two copies of a ``max`` that could
+    later disagree about which parent binds.
+    """
+
+    parent_ids = set(event["parents"])
+    if not parent_ids:
+        return None
+    return max(
+        (parent for parent in candidate_parents if parent["event_id"] in parent_ids),
+        # The second key only makes the reported parent deterministic when two
+        # parents share a timestamp; the refusal itself depends on the first.
+        key=lambda parent: (_instant(parent["recorded_at"]), parent["event_id"]),
+        default=None,
+    )
+
+
+# How far ahead of the writing host's own UTC clock a supplied ``recorded_at``
+# may sit before :func:`_require_recorded_at_not_ahead_of_writer_clock` refuses
+# it.  The number is bounded from both sides rather than chosen for roundness.
+#
+# *Lower bound.*  It must exceed the disagreement between two hosts that both
+# believe they are synchronized.  An NTP-disciplined host is within
+# milliseconds, but a laptop resumed from sleep, a paused VM or a container with
+# no time daemon is routinely minutes out before anyone notices.  A tolerance
+# under a minute would refuse ordinary writes from ordinary machines, and a
+# guard that fires on correct input gets removed.
+#
+# *Upper bound.*  It must be smaller than the smallest mistake it exists to
+# catch.  The defect is a local wall clock relabelled ``Z``, so the error equals
+# the writer's own UTC offset, and the smallest non-zero offset in civil use is
+# one hour.  A tolerance anywhere near an hour admits every ``UTC+01:00`` host
+# writing local-as-``Z`` — which is the defect, not an edge of it.
+#
+# Five minutes sits an order of magnitude above the drift a real host
+# accumulates and an order of magnitude below the smallest offset it must catch,
+# so it fails in neither direction.  It is also the allowance Kerberos has long
+# used for the same problem: two hosts that must agree about time without
+# sharing a clock.
+RECORDED_AT_FUTURE_TOLERANCE = timedelta(minutes=5)
+
+
+def _require_recorded_at_not_ahead_of_writer_clock(
+    event: dict[str, Any], candidate_parents: Iterable[dict[str, Any]]
+) -> None:
+    """Refuse a write stamped further into the future than its own host or chain.
+
+    ``validate_envelope`` checks shape, and
+    :func:`_require_recorded_at_not_before_parents` checks the chain below.
+    Neither ever compared ``recorded_at`` against the clock of the machine doing
+    the writing, so a hand-authored event carrying local wall-clock time
+    relabelled ``Z`` was accepted, became the frontier, and then refused every
+    writer using :func:`utc_now` until real time caught up.  Every skewed stamp
+    on this repository's ledger arrived that way; the 2026-07-28 head sat about
+    two hours ahead of true UTC and blocked the next round for that long.
+
+    **The rule: an event may inherit a future stamp from its parents, but may
+    never add to one.**  The ceiling is
+    ``max(utc_now() + RECORDED_AT_FUTURE_TOLERANCE, latest parent's instant)``:
+
+    * On a healthy ledger the parents are in the past, so the ceiling is the
+      host clock plus the tolerance and a future stamp is refused where it is
+      written — which is the whole point of the check.
+    * On a ledger whose head is *already* skewed the ceiling is that head's own
+      instant, so the documented recovery — restate the parent's ``recorded_at``
+      as yours — still appends.  That route was verified against the four
+      ingresses rather than assumed; restating a two-hour-ahead parent is by
+      definition two hours ahead of the host clock, so a bare host-clock
+      comparison would have refused the one remedy the contract offers.
+    * Anything past the parent on a skewed ledger is refused, which is the
+      restatement rule the sibling docstring already calls "the minimal honest
+      restatement, which does not extend the skew" — now enforced rather than
+      advised.
+
+    The tolerance and its derivation are at
+    :data:`RECORDED_AT_FUTURE_TOLERANCE`; the short form is that it must exceed
+    real inter-host clock drift and stay well under the one-hour offset that is
+    the smallest mistake it must catch.
+
+    **What a refused caller should do.**  Omit ``recorded_at`` and let
+    :func:`seal_event` stamp it, which is correct by construction.  A writer that
+    genuinely wants to record its own wall clock carries its real offset —
+    ``2026-07-28T22:55:10+02:00`` — which :data:`RFC3339_PATTERN` admits and
+    :func:`_instant` compares as the same moment as the ``Z`` form.  What is
+    never legal is the wall clock *labelled* ``Z``.  A host whose clock is
+    genuinely wrong is refused rather than allowed to poison the frontier, and
+    that is the intent: the reason names both instants so the operator can see
+    at a glance that the machine, not the request, is what needs fixing.
+
+    **This check is write-time only, and it cannot be retroactive.**  An event's
+    digest covers its ``recorded_at``, so the stamps already recorded are part of
+    the identity of every event below them and can never be re-judged without
+    minting different events and orphaning the chain.  It is therefore absent
+    from :func:`validate_envelope`, :func:`build_graph`, :func:`load_graph` and
+    every projection handler, exactly as its sibling is: the skewed events on
+    this ledger stay valid, replayable and untouched, and the check only ever
+    decides whether a *new* event may join them.
+    """
+
+    latest = _latest_parent(event, candidate_parents)
+    host_now = utc_now()
+    ceiling = _instant(host_now) + RECORDED_AT_FUTURE_TOLERANCE
+    if latest is not None:
+        # Inheriting the frontier is allowed; exceeding it is not.  `max` is what
+        # keeps the recovery route open without widening the skew by a second.
+        ceiling = max(ceiling, _instant(latest["recorded_at"]))
+    # Not strict-greater against the host clock: a stamp equal to `utc_now()` to
+    # the second is the ordinary case, and the tolerance means equality is never
+    # the boundary being tested here anyway.
+    if _instant(event["recorded_at"]) > ceiling:
+        raise _error(
+            "RECORDED_AT_AHEAD_OF_WRITER_CLOCK:"
+            + f"{event['recorded_at']}:{host_now}:"
+            + f"{int(RECORDED_AT_FUTURE_TOLERANCE.total_seconds())}"
+        )
+
+
 def _require_recorded_at_not_before_parents(
     event: dict[str, Any], candidate_parents: Iterable[dict[str, Any]]
 ) -> None:
@@ -185,22 +309,21 @@ def _require_recorded_at_not_before_parents(
        forward.  A stamp ahead of ``utc_now()`` is a data defect in the event
        carrying it, never in the check that reported it.
 
+    Step 4 is now also enforced going forward:
+    :func:`_require_recorded_at_not_ahead_of_writer_clock` runs beside this check
+    at every write site and refuses a stamp that is ahead of the writing host's
+    own clock without being inherited from a parent, so a *new* future-stamped
+    head cannot be created the way this ledger's were.  The two are separate
+    functions because they answer separate questions — this one asks whether the
+    stamp contradicts the chain, that one whether it contradicts the writer.
+
     Refusing rather than warning is what makes step 1 hold: an unconditional
     refusal means no route can *add* an inversion, so the three on this ledger
     stay the only three.  Every one of them arrived through the hand-authored
     path that keeps its escape, which is the trade being made here.
     """
 
-    parent_ids = set(event["parents"])
-    if not parent_ids:
-        return
-    latest = max(
-        (parent for parent in candidate_parents if parent["event_id"] in parent_ids),
-        # The second key only makes the reported parent deterministic when two
-        # parents share a timestamp; the refusal itself depends on the first.
-        key=lambda parent: (_instant(parent["recorded_at"]), parent["event_id"]),
-        default=None,
-    )
+    latest = _latest_parent(event, candidate_parents)
     if latest is None:
         return
     if _instant(event["recorded_at"]) < _instant(latest["recorded_at"]):
@@ -1057,10 +1180,11 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
                         )
                     sealed = seal_event(event, actual_heads)
                     existing_events = [] if actual_heads == (GENESIS,) else _load_event_files(directory)
-                    # The parents are already in hand for the CAS check, so the
-                    # clock comparison costs nothing extra and happens before
-                    # any file is created.
+                    # The parents are already in hand for the CAS check, so both
+                    # clock comparisons cost nothing extra and happen before any
+                    # file is created.
                     _require_recorded_at_not_before_parents(sealed, existing_events)
+                    _require_recorded_at_not_ahead_of_writer_clock(sealed, existing_events)
                     build_graph([*existing_events, sealed])
                     _write_event_file(directory, sealed)
                     return sealed
@@ -1303,6 +1427,15 @@ def _expected_initialization_events(
     initial_ref_set: list[dict[str, Any]],
     initiative_id: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build the genesis pair a ledger opens with.
+
+    Neither clock check runs here, and neither can fire: both events are
+    constructed below with no ``recorded_at`` key at all, so :func:`seal_event`
+    stamps each with :func:`utc_now` and the result is correct by construction.
+    There is no caller-supplied stamp on this path — the receipt that *may*
+    carry one is checked in :func:`_initialize_ledger`, where it is sealed.
+    """
+
     project: dict[str, str] = {"project_id": project_id, "project_key": project_key}
     if initiative_id is not None:
         project["initiative_id"] = initiative_id
@@ -1498,6 +1631,7 @@ def _initialize_ledger(
         # `ingest_review` used to perform beside its own `init_ledger` call.
         sealed_receipt = seal_event(receipt_event, expected_repository["event_id"])
         _require_recorded_at_not_before_parents(sealed_receipt, [expected_repository])
+        _require_recorded_at_not_ahead_of_writer_clock(sealed_receipt, [expected_repository])
         batch.append(sealed_receipt)
         build_graph(batch)
     with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
@@ -1638,6 +1772,16 @@ def write_unchecked_event(root: Path | str, event: dict[str, Any]) -> dict[str, 
     Production code uses :func:`append_event`; tests use this helper only to
     model what happens after two valid event files from different worktrees are
     merged into the same repository.
+
+    **Unchecked includes both clock checks, deliberately.**  Neither
+    :func:`_require_recorded_at_not_before_parents` nor
+    :func:`_require_recorded_at_not_ahead_of_writer_clock` runs here, because the
+    states they refuse are exactly the states this helper exists to reproduce: a
+    hand-authored event file carrying a stamp the writer never generated is how
+    both the recorded inversions and the future-stamped head arrived, and a test
+    that cannot build one cannot prove the refusal works.  Nothing in production
+    reaches this path, and
+    ``tests/test_lineage_v4_hardening.py`` asserts that containment.
     """
 
     sealed = seal_event(event, event.get("parents", []))
@@ -1663,6 +1807,7 @@ __all__ = [
     "LOCK_FILE",
     "OBSERVING_RUN_TYPES",
     "PROVENANCE_EVENT_WRITERS",
+    "RECORDED_AT_FUTURE_TOLERANCE",
     "RFC3339_PATTERN",
     "ROOT_BOOTSTRAP_SOURCE_KINDS",
     "SCHEMA",
