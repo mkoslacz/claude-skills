@@ -1,0 +1,148 @@
+{
+  "event_digest": "sha256:d3941bdb6acf80f12902eec98a96cf5eb5ccbb7fbcee9fc5024443a3a291e87f",
+  "event_id": "evt_69a3090197310ca5921dcfd1",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_ot_impl_artifact_20260729"
+  ],
+  "parents": [
+    "evt_ot_impl_artifact_20260729"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:3a5af8249345af5312fa8417c549e6fa43a8637255ea13c05fd6d328e7d242fd",
+    "artifact_id": "art_open_threads_impl_20260729",
+    "case_operations": [
+      {
+        "case_id": "case_b1689d2123a6ab6d90a7aad9",
+        "fingerprint": "sha256:e76f1078d068d6cf2b0a300a8eb61740fd4a6454e5f32c3f0ce1775b12e68d39",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "art_open_threads_impl_20260729",
+          "case_id": "case_b1689d2123a6ab6d90a7aad9",
+          "observation_id": "obs_945f20045abe4fcdc296128c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"
+            }
+          ],
+          "run_id": "run_open_threads_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_open_threads_impl_20260729:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_d169657f9248aa3458d979ce",
+          "fingerprint": "sha256:98f35a068e99a336f43cca80eea694ced828da663ebe8fa04b35530e3d193acf",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The operator-proposal procedure does not say which text is normalized as the outcome sentence. Reproducing `PROP-1e160661206e` requires inferring the `## ` heading, so two planners can admit a different capability fingerprint from the same request."
+        },
+        "case_id": "case_d169657f9248aa3458d979ce",
+        "fingerprint": "sha256:98f35a068e99a336f43cca80eea694ced828da663ebe8fa04b35530e3d193acf",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_impl_20260729",
+          "case_id": "case_d169657f9248aa3458d979ce",
+          "observation_id": "obs_c61930d2f7323e52f8166eed",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"
+            }
+          ],
+          "run_id": "run_open_threads_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_open_threads_impl_20260729:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_4cd8f5bfc43d7a6ab9728fb7",
+          "fingerprint": "sha256:de7f1f19dccdfbcddc76df16b0882ddbbd9790b7fbc4eb57363bce6acecd0261",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Both lines still state an unguarded `17 skills` although the repository now contains 18 `*/SKILL.md` files. The new mechanical guard covers README and CLAUDE only, leaving the Codex entrypoint stale."
+        },
+        "case_id": "case_4cd8f5bfc43d7a6ab9728fb7",
+        "fingerprint": "sha256:de7f1f19dccdfbcddc76df16b0882ddbbd9790b7fbc4eb57363bce6acecd0261",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_impl_20260729",
+          "case_id": "case_4cd8f5bfc43d7a6ab9728fb7",
+          "observation_id": "obs_0e71becad8cedd6bd4f9fb58",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"
+            }
+          ],
+          "run_id": "run_open_threads_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_open_threads_impl_20260729:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_1f869d35e363b1c52c1d873d",
+          "fingerprint": "sha256:18059bb534a9cbf5525b0cd1413e0e46bdc9c715ce99a1afd1b7d0ec806654c7",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The immutable Round 1 receipt and attempt evidence cite `7c3e01b1c1bf264e41c95e055f7b09d7a0f92c2d`, which is not the actual merge commit `7c3e01bdb3063448b6fb85938310043c46936c32`. The result ref set is valid, but forensic commit proof is not."
+        },
+        "case_id": "case_1f869d35e363b1c52c1d873d",
+        "fingerprint": "sha256:18059bb534a9cbf5525b0cd1413e0e46bdc9c715ce99a1afd1b7d0ec806654c7",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_impl_20260729",
+          "case_id": "case_1f869d35e363b1c52c1d873d",
+          "observation_id": "obs_0325a1c507241f4c437b0ff5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"
+            }
+          ],
+          "run_id": "run_open_threads_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_open_threads_impl_20260729:finding-4"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+        "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"
+      }
+    ],
+    "run_id": "run_open_threads_impl_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T13:24:58Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

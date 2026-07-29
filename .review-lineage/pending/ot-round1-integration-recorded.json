@@ -1,0 +1,22 @@
+{
+  "event_id": "evt_ot_round1_integration_20260729",
+  "event_type": "integration_recorded",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "operation": "cherry_pick",
+    "reason": "round 1, art_open_threads_plan_20260729 workstreams A and B cherry-picked onto codex/impl-guides-20260729 at 7c3e01b1c1bf264e41c95e055f7b09d7a0f92c2d; release deferred until final round",
+    "attempt_ids": ["attempt_ot_a_sweep_skill", "attempt_ot_b_name_unreadable"],
+    "case_ids": ["case_49b1e892a5590b7057f32fd7", "case_66f363d3b6cd91f12a2b70bf", "case_1ca9c81135ca27b885234ac4", "case_1287d70667cddcffeb4ddd9b", "case_5bdb1270c92bc831df74fea7"],
+    "expected_head_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4", "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4", "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"}],
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454", "tree": "tree:sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454", "content_digest": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454"}],
+    "attempt_source_ref_sets": [
+      {"attempt_id": "attempt_ot_a_sweep_skill", "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454", "tree": "tree:sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454", "content_digest": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454"}], "progress_evidence_digest": "sha256:3b912fcf6723862a6248689a76b9b64da4beb3aca7bad3375592f6021c73d5a9"},
+      {"attempt_id": "attempt_ot_b_name_unreadable", "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454", "tree": "tree:sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454", "content_digest": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454"}], "progress_evidence_digest": "sha256:5cff47141db93b3483036bd23265d9213ac11e18e3668a8e73853fd2d043c5f8"}
+    ],
+    "integration_proof_run_id": "run_open_threads_round1_integration_20260729",
+    "integration_proof_artifact_id": "art_open_threads_round1_integration_20260729",
+    "integration_proof_digest": "sha256:2c8c4bec3d948b6ef1f0c447ccf60a2789965b721add617dc3c0a4ec0ab5929f"
+  }
+}

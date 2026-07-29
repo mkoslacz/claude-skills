@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:61c053b7d240d94292a9184a1133a0334b519cf4fcc7c0747e489addff3df0aa",
+  "event_id": "evt_ot_b_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ot_a_attempt_progressed_20260729"
+  ],
+  "parents": [
+    "evt_ot_a_attempt_progressed_20260729"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ot_b_name_unreadable",
+    "case_ids": [
+      "case_5bdb1270c92bc831df74fea7"
+    ],
+    "evidence": "IMPL-5 implemented in Round 1 commit c2e10e9dc2f29ee30f721a54d47d9423eb667097. lint now returns the deterministic unreadable_findings_artifacts locator list on each of its two ambiguous and its complete return sites beside the unconditional findings census. The same scan appends an artifact ID only for columns_unreadable; an Area-headed registered review fixture proves the ID is surfaced, while an AST-derived return-site guard is non-vacuous and catches every omitted field. The mutation probe removed the complete-path field and produced the expected KeyError and AssertionError before restoration. Main-checkout lint names exactly art_code_review_v4_20260727, art_code_review_v5_20260728, artifact_code_review_20260727_v3, and artifact_root_code_review_20260726_v2. Full gates at the result tree: 697 tests OK, ruff clean, mypy clean over 14 source files, branch coverage 78.6% against fail_under=73. Unverified.",
+    "evidence_digest": "sha256:5cff47141db93b3483036bd23265d9213ac11e18e3668a8e73853fd2d043c5f8",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454",
+        "head": "sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:e3494febc5c2d3ef6d3ca8a91d8a830ecacdcbb9ae664fa3fb99a227d892f454"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T13:01:27Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

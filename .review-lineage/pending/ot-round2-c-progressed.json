@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_ot_c_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "attempt_id": "attempt_ot_c_derivable_count",
+    "case_ids": ["case_efa45f7cb354ebb03dd332cb"],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-6 implemented in workstream commit 63b276f7a18cf0cc64940d068a4cbf643e300371, cherry-picked as 7299e01b55f2a199e1da04f45bf16ddcfd9263b6 and released in round commit 44947fe1dd075155d2a18dd44688974108e6c0c3 with annotated tag v1.27.0. README now has a compact 18-row Skills at a glance table checked against */SKILL.md and an open-threads pipeline branch; CLAUDE.md documents the per-root reads, dated sweep and mechanically admissible ingress output. Its remaining Current State count is 18 and the new filesystem-derived test has a separate non-vacuity guard and a temporary-SKILL fixture. CLAUDE.md is 39,860 bytes against its 40,000-byte cap. Record-required scan found AGENTS.md:5 and AGENTS.md:92 still state an unguarded 17 skills outside the frozen card scope; historical reference/test commentary counts were classified rather than rewritten. The guide's assumed README skills table did not exist, so the minimal compliant compact table was added and guarded. Full final-release gates: 701 tests OK, ruff clean, mypy clean over 14 source files, branch coverage 78.6% against fail_under=73. Unverified.",
+    "evidence_digest": "sha256:c1f07aade035d616a0d83e217ed5eccea06e8ffd859aada265949d2620511ff2",
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65", "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65", "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"}]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_ot_round2_integration_artifact_20260729",
+  "event_type": "artifact_registered",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "artifact_id": "art_open_threads_round2_integration_20260729",
+    "artifact_type": "integration_receipt",
+    "based_on": ["art_open_threads_plan_20260729"],
+    "content_digest": "sha256:d391b438e05d5295dbce1eb9ee5263584552325d90cebd4873b74ff448b1f636",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65:docs/impl-guides/open-threads-art_open_threads_round2_integration_20260729.md",
+    "ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65", "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65", "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"}],
+    "run_id": "run_open_threads_round2_integration_20260729"
+  }
+}
