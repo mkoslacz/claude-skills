@@ -44,7 +44,7 @@ from lineage.cli import (
 )
 from lineage.cli import main as cli_main
 from lineage.linter import lint
-from lineage.model import append_event
+from lineage.model import CASE_OPENING_ARTIFACT_TYPES, append_event
 from lineage.resolver import resolve
 from lineage.snapshot import (
     DEFAULT_EXCLUSIONS,
@@ -1982,6 +1982,669 @@ class MergedReviewIngressRefusalTests(unittest.TestCase):
         for index, vocabulary in enumerate(vocabularies):
             for other in vocabularies[index + 1 :]:
                 self.assertEqual(set(), vocabulary & other)
+
+
+DERIVED_FINDINGS_DOCUMENT = (
+    "# Implementation Verification Report\n"
+    "\n"
+    "## Findings (sorted by severity)\n"
+    "\n"
+    "| Type | Severity | Location | Problem | Recommendation |\n"
+    "|---|---|---|---|---|\n"
+    "| Process defect | medium | `lineage/cli.py` `run_ingest_findings` | "
+    "Admission was a step someone had to remember | Run it from the producing skill |\n"
+    "| Contract gap | low | `references/lineage-v4.md`, e.g. `grep 'a\\|b'` | "
+    "A closed set re-listed in prose drifted from the code | Name the symbol instead |\n"
+)
+
+
+class DerivedFindingsAdmissionTests(unittest.TestCase):
+    """IMPL-3 — `case_58608dce44ce7d9fb91eb791`.
+
+    `ingest-findings` could always open cases from a registered report and could
+    never *read* one, so every producer key, fingerprint and title was
+    transcribed by hand and admission was a step someone had to remember. It was
+    not remembered. `--artifact-file` reads the rows through the one parser
+    `lint`'s detector already uses; these drive that path through `cli_main` on
+    real ledgers, because the defect that opened this case lived at exactly the
+    CLI boundary no test entered.
+    """
+
+    project_id = "project-derived-findings"
+    project_key = "example/derived-findings"
+    repo_id = "repo-derived-findings"
+    repo_key = "github.com/example/derived-findings"
+    component = "toolkit"
+    artifact_id = "artifact-derived-verify"
+    run_id = "run-derived-verify"
+
+    def workspace(self, document_text: str = DERIVED_FINDINGS_DOCUMENT) -> Path:
+        """Seed a root, then finalize and register one verification report.
+
+        Exactly `### Artifact finalization order` up to the step before
+        admission — the run event, then `register-artifact` on the finalized
+        bytes — because admission is what these tests are about.
+        """
+
+        from lineage.model import graph_heads, register_finalized_artifact
+        from lineage.snapshot import file_digest
+
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-derived-findings-")
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        root = base / "repository"
+        (root / "docs").mkdir(parents=True)
+        (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        seed_document = root / "docs" / "root-review.md"
+        seed_document.write_text("# Root review\n\nNo findings.\n", encoding="utf-8")
+        self.report = root / "docs" / "verify-report.md"
+        self.report.write_text(document_text, encoding="utf-8")
+        manifest = create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+        seed = ingest_review(
+            root,
+            snapshot_manifest=manifest,
+            artifact_file=seed_document,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id="run-root-review",
+            artifact_id="artifact-root-review",
+            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/root-review.md",
+            findings=[],
+            expected_graph_heads=["GENESIS"],
+        )
+        self.assertEqual("complete", seed["status"])
+        refs = manifest["ref_set"]
+        scope = [{"repo_id": item["repo_id"], "component": item["component"]} for item in refs]
+        project = {"project_id": self.project_id, "project_key": self.project_key}
+        append_event(
+            root,
+            {
+                "event_id": "evt-run-derived-verify",
+                "event_type": "run_recorded",
+                "project": project,
+                "scope": scope,
+                "payload": {
+                    "run_id": self.run_id,
+                    "run_type": "verification",
+                    "ref_set": refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+            },
+            graph_heads(root),
+        )
+        self.report_digest = file_digest(self.report)
+        register_finalized_artifact(
+            root,
+            {
+                "event_id": "evt-artifact-derived-verify",
+                "event_type": "artifact_registered",
+                "project": project,
+                "scope": scope,
+                "payload": {
+                    "artifact_id": self.artifact_id,
+                    "artifact_type": "verification_report",
+                    "document_ref": (
+                        f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/verify-report.md"
+                    ),
+                    "content_digest": self.report_digest,
+                    "ref_set": refs,
+                    "run_id": self.run_id,
+                    "based_on": [],
+                },
+            },
+            graph_heads(root),
+            self.report,
+        )
+        self.base = base
+        return root
+
+    def request(self, root: Path, **overrides: Any) -> dict[str, Any]:
+        from lineage.model import graph_heads
+
+        body: dict[str, Any] = {
+            "project_id": self.project_id,
+            "project_key": self.project_key,
+            "artifact_id": self.artifact_id,
+            "artifact_digest": self.report_digest,
+            "run_id": self.run_id,
+            "producer": "impl-verify",
+            "expected_graph_heads": list(graph_heads(root)),
+        }
+        body.update(overrides)
+        return body
+
+    def run_cli(self, root: Path, request: dict[str, Any], *, artifact_file: Path | None) -> tuple[int, Any]:
+        request_path = self.base / "findings-request.json"
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        argv = ["ingest-findings", "--root", str(root), "--request", str(request_path)]
+        if artifact_file is not None:
+            argv += ["--artifact-file", str(artifact_file)]
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            exit_code = cli_main(argv)
+        return exit_code, json.loads(captured.getvalue())
+
+    def test_a_two_row_table_opens_two_cases_with_nothing_transcribed(self) -> None:
+        """The card's whole point: the request names no row, and two cases open."""
+
+        root = self.workspace()
+        request = self.request(root)
+        self.assertNotIn("findings", request)
+
+        exit_code, result = self.run_cli(root, request, artifact_file=self.report)
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertTrue(result["appended"])
+        self.assertEqual(
+            [f"{self.artifact_id}:finding-1", f"{self.artifact_id}:finding-2"],
+            sorted(entry["producer_key"] for entry in result["case_mapping"]),
+        )
+        self.assertEqual({"new"}, {entry["match"] for entry in result["case_mapping"]})
+        self.assertEqual(2, len(load_graph(root).cases))
+
+    def test_the_row_the_detector_reports_is_the_row_the_admitter_admits(self) -> None:
+        """The card's literal requirement, crossed over two modules.
+
+        `lint` names the unadmitted rows before, and names none after. Neither
+        half is provable from inside one module: the detector composes producer
+        keys from the document and the admitter composes them for the graph, and
+        this is what proves they compose the same string.
+        """
+
+        root = self.workspace()
+        before = lint(root)
+        self.assertEqual(
+            [f"{self.artifact_id}:finding-1", f"{self.artifact_id}:finding-2"],
+            sorted(row["producer_key"] for row in before["unadmitted_findings_rows"]),
+        )
+        self.assertEqual(1, before["unadmitted_findings"]["rows_unadmitted"])
+
+        self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        after = lint(root)
+        self.assertEqual("complete", after["status"])
+        self.assertEqual([], after["unadmitted_findings_rows"])
+        self.assertEqual(0, after["unadmitted_findings"]["rows_unadmitted"])
+        self.assertEqual(1, after["unadmitted_findings"]["all_rows_admitted"])
+
+    def test_an_escaped_pipe_inside_a_cell_admits_as_one_cell(self) -> None:
+        """Row 2's `location` carries `\\|`; two cases means it did not split."""
+
+        root = self.workspace()
+
+        _, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        titles = {case["title"] for case in load_graph(root).cases.values()}
+        self.assertEqual(2, len(result["case_mapping"]))
+        self.assertIn("A closed set re-listed in prose drifted from the code", titles)
+
+    def test_the_title_is_the_whole_problem_cell_and_is_not_truncated(self) -> None:
+        """Truncation is what `TITLE_TRUNCATED` exists to flag; derivation adds none."""
+
+        root = self.workspace()
+
+        self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        titles = {case["title"] for case in load_graph(root).cases.values()}
+        self.assertIn("Admission was a step someone had to remember", titles)
+        for title in titles:
+            self.assertFalse(title.rstrip().endswith(("...", "…")))
+
+    def test_the_same_command_twice_appends_once(self) -> None:
+        root = self.workspace()
+        self.run_cli(root, self.request(root), artifact_file=self.report)
+        events_after_first = len(load_graph(root).events)
+
+        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        self.assertEqual(0, exit_code)
+        self.assertFalse(result["appended"])
+        self.assertIn("FINDINGS_ALREADY_ADMITTED", result["warnings"])
+        self.assertEqual(events_after_first, len(load_graph(root).events))
+        self.assertEqual(2, len(load_graph(root).cases))
+
+    def test_a_findings_section_that_says_none_in_prose_opens_nothing(self) -> None:
+        """The corpus's real shape for "no findings" — prose, never a table row."""
+
+        root = self.workspace(
+            "# Implementation Verification Report\n"
+            "\n"
+            "## Findings (sorted by severity)\n"
+            "\n"
+            "None. Every card closed against its own DoD.\n"
+        )
+
+        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        self.assertEqual(0, exit_code)
+        self.assertFalse(result["appended"])
+        self.assertEqual(["FINDINGS_DOCUMENT_HAS_NO_ROWS"], result["warnings"])
+        self.assertNotIn("FINDINGS_ALREADY_ADMITTED", result["warnings"])
+        self.assertEqual(0, len(load_graph(root).cases))
+
+    def test_a_row_that_states_no_problem_is_named_and_the_rest_still_admit(self) -> None:
+        """Skipped, not refused: an artifact is immutable, so refusing the whole
+        admission over one malformed row would strand every real finding beside
+        it forever."""
+
+        root = self.workspace(
+            DERIVED_FINDINGS_DOCUMENT + "| None. | | | | |\n"
+        )
+
+        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertTrue(result["appended"])
+        self.assertIn("FINDINGS_ROW_HAS_NO_PROBLEM_TEXT:3", result["warnings"])
+        self.assertEqual(2, len(result["case_mapping"]))
+
+    def test_a_document_whose_table_lacks_the_four_columns_is_refused(self) -> None:
+        """Refused rather than reported empty: a table under a findings heading
+        plainly holds findings, and admitting zero from it is the silent loss."""
+
+        root = self.workspace(
+            "# Report\n\n## Findings\n\n| Area | Verdict |\n|---|---|\n| 7 | broken |\n"
+        )
+
+        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(0, len(load_graph(root).cases))
+
+    def test_a_file_that_is_not_the_registered_bytes_is_refused(self) -> None:
+        """The check the graph cannot run, and the reason this event keeps a
+        dedicated writer: the request may name the right digest while the rows
+        come out of an edited file."""
+
+        root = self.workspace()
+        self.report.write_text(DERIVED_FINDINGS_DOCUMENT + "| Bogus | low | x | y | z |\n", encoding="utf-8")
+
+        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+
+        self.assertEqual(EXIT_BY_STATUS["stale"], exit_code)
+        self.assertEqual(["FINDINGS_ARTIFACT_FILE_DIGEST_MISMATCH"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(0, len(load_graph(root).cases))
+
+    def test_a_listed_findings_key_and_an_artifact_file_together_are_refused(self) -> None:
+        """Two answers to one question; picking either silently is the drift."""
+
+        root = self.workspace()
+
+        exit_code, result = self.run_cli(
+            root, self.request(root, findings=[]), artifact_file=self.report
+        )
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"], result["reasons"])
+        self.assertFalse(result["appended"])
+
+    def test_a_producer_with_no_artifact_file_is_refused_rather_than_ignored(self) -> None:
+        """An unread key is indistinguishable from an absent one — the rule this
+        handler's whole request-key whitelist exists for, applied to its own
+        newest key."""
+
+        root = self.workspace()
+        request = self.request(root)
+        request["findings"] = []
+
+        exit_code, result = self.run_cli(root, request, artifact_file=None)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"], result["reasons"])
+
+    def test_an_artifact_file_with_no_producer_names_the_missing_key(self) -> None:
+        root = self.workspace()
+        request = self.request(root)
+        del request["producer"]
+
+        exit_code, result = self.run_cli(root, request, artifact_file=self.report)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["MISSING_REF:producer"], result["reasons"])
+
+    def test_the_hand_composed_route_is_untouched_and_an_empty_list_stays_legal(self) -> None:
+        """`findings: []` is a real result for a review that found nothing, and
+        this card must not have changed what it does."""
+
+        root = self.workspace()
+        request = self.request(root)
+        del request["producer"]
+        request["findings"] = []
+
+        exit_code, result = self.run_cli(root, request, artifact_file=None)
+
+        self.assertEqual(0, exit_code, result.get("reasons"))
+        self.assertFalse(result["appended"])
+        self.assertIn("FINDINGS_ALREADY_ADMITTED", result["warnings"])
+
+    def test_an_artifact_file_with_no_artifact_id_names_the_missing_key(self) -> None:
+        root = self.workspace()
+        request = self.request(root)
+        del request["artifact_id"]
+
+        exit_code, result = self.run_cli(root, request, artifact_file=self.report)
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["MISSING_REF:artifact_id"], result["reasons"])
+
+    def test_an_artifact_file_that_is_not_there_is_unavailable(self) -> None:
+        """`unavailable`, not `invalid`: the request may be perfectly correct and
+        the checkout simply not hold the document."""
+
+        root = self.workspace()
+
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=root / "docs" / "absent.md"
+        )
+
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+        self.assertFalse(result["appended"])
+        self.assertEqual(0, len(load_graph(root).cases))
+
+    def test_an_artifact_the_graph_does_not_hold_reuses_the_ingress_reason(self) -> None:
+        """One fact about one artifact keeps one machine-readable name, rather
+        than the derivation inventing a second answer beside the ingress."""
+
+        root = self.workspace()
+
+        exit_code, result = self.run_cli(
+            root, self.request(root, artifact_id="artifact-never-registered"), artifact_file=self.report
+        )
+
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+        self.assertEqual(["MISSING_REF:artifact:artifact-never-registered"], result["reasons"])
+
+    def test_the_derived_route_carries_no_currency_rule_of_its_own(self) -> None:
+        """An artifact at a ref the head chain no longer carries forward cannot
+        admit, and that refusal must not be relaxed to make this card work.
+
+        Asserted as an **absence**, which is the only form that holds: the rule
+        lives in `_admit_findings_ingress` and its behaviour is already driven in
+        `tests/test_lineage_v4_findings_ingress.py`, so what this card could
+        break is not the rule but the derived route acquiring a second, weaker
+        copy of it. Neither function may mention a ref set, the current head, the
+        carry-forward walk, or that error at all.
+        """
+
+        from lineage.cli import findings_from_registered_document
+
+        for function in (run_ingest_findings, findings_from_registered_document):
+            source = inspect.getsource(function)
+            for forbidden in ("ref_set", "current_refs", "carried_forward", "STALE_CODE_HEAD"):
+                self.assertNotIn(forbidden, source, f"{function.__name__} restates the currency rule")
+
+    def test_a_guide_admits_nothing_and_is_refused_by_name(self) -> None:
+        """`FINDINGS_TABLE_ARTIFACT_TYPES` is imported, not restated, so the set
+        the detector scans and the set this admits from cannot drift apart."""
+
+        from lineage.cli import findings_from_registered_document
+        from lineage.snapshot import file_digest
+
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        document = harness.root / "guide.md"
+        document.write_text(DERIVED_FINDINGS_DOCUMENT, encoding="utf-8")
+        harness.open_case("case-derived-guide")
+        guide_id = harness.guide(
+            "derived-guide",
+            harness.base_refs,
+            case_ids=["case-derived-guide"],
+            content_digest=file_digest(document),
+        )
+
+        result = findings_from_registered_document(
+            str(harness.root),
+            str(document),
+            artifact_id=guide_id,
+            artifact_digest=file_digest(document),
+            producer="impl-guide",
+        )
+
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:guide"], result["reasons"])
+        self.assertNotIn("findings", result)
+
+    def test_a_proposal_admits_nothing_even_though_it_may_open_cases(self) -> None:
+        """The half that is not cosmetic: `proposal` *is* in
+        `CASE_OPENING_ARTIFACT_TYPES`, so nothing downstream would stop it, and
+        its items carry producer keys of an entirely different shape."""
+
+        from lineage.cli import findings_from_registered_document
+        from lineage.snapshot import file_digest
+
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+        document = harness.root / "proposal.md"
+        document.write_text(DERIVED_FINDINGS_DOCUMENT, encoding="utf-8")
+        run_id, artifact_id = harness.run_and_artifact(
+            "derived-proposal", run_type="proposal", artifact_type="proposal", refs=harness.base_refs
+        )
+
+        result = findings_from_registered_document(
+            str(harness.root),
+            str(document),
+            artifact_id=artifact_id,
+            artifact_digest=file_digest(document),
+            producer="impl-guide-proposal",
+        )
+
+        self.assertIn("proposal", CASE_OPENING_ARTIFACT_TYPES)
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:proposal"], result["reasons"])
+
+    def test_the_type_gate_carries_no_second_literal_of_the_artifact_types(self) -> None:
+        """Where two sets must agree, assert the containment rather than copy it.
+
+        The gate is `FINDINGS_TABLE_ARTIFACT_TYPES` itself, so a type added to
+        `CASE_OPENING_ARTIFACT_TYPES` is admitted from that moment on rather than
+        silently exempt. This asserts the source names the symbol and no member.
+        """
+
+        import lineage.cli as cli_module
+        from lineage.cli import findings_from_registered_document
+        from lineage.linter import FINDINGS_TABLE_ARTIFACT_TYPES
+
+        # Identity, not equality: the admitter gates on the very object the
+        # detector scans by, so no copy exists to fall behind.
+        self.assertIs(FINDINGS_TABLE_ARTIFACT_TYPES, cli_module.FINDINGS_TABLE_ARTIFACT_TYPES)
+        source = inspect.getsource(findings_from_registered_document)
+        gate = source.split("not in FINDINGS_TABLE_ARTIFACT_TYPES")[0].rsplit("if ", 1)[-1]
+        self.assertEqual("artifact_type ", gate)
+        for artifact_type in CASE_OPENING_ARTIFACT_TYPES:
+            self.assertNotIn(f'"{artifact_type}"', source)
+
+
+class DerivedFindingsContractPinTests(unittest.TestCase):
+    """IMPL-3 — the contract half, scoped and mutation-checked.
+
+    Each pin is bounded by two anchors that occur exactly once, and the slice is
+    asserted to exclude the sentence that cross-references it, so a pointer
+    provably cannot satisfy the pin.
+    """
+
+    CONTRACT = Path(__file__).resolve().parents[1] / "references" / "lineage-v4.md"
+    COUNT_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven"}
+
+    def slice_between(self, start: str, end: str) -> str:
+        text = self.CONTRACT.read_text(encoding="utf-8")
+        self.assertEqual(1, text.count(start), f"anchor is not unique: {start!r}")
+        self.assertEqual(1, text.count(end), f"anchor is not unique: {end!r}")
+        head = text.index(start)
+        tail = text.index(end, head)
+        self.assertGreater(tail, head)
+        return text[head:tail]
+
+    def test_the_chosen_route_is_stated_in_its_own_subsection(self) -> None:
+        region = self.slice_between(
+            "\n#### Reading the rows out of the registered document\n",
+            "**Boundary — what a partial bootstrap never does.**",
+        )
+        self.assertLess(len(region), 4000, "slice grew past the subsection it pins")
+        self.assertIn(
+            "`ingest-findings --artifact-file <the registered document>` closes that. The\n"
+            "request then carries `producer` and **no** `findings` key, and the command reads\n"
+            "the rows itself through the one parser `lint`'s unadmitted-findings detector\n"
+            "already uses",
+            region,
+        )
+
+    def test_the_rejected_route_is_recorded_with_its_reason(self) -> None:
+        region = self.slice_between(
+            "\n#### Reading the rows out of the registered document\n",
+            "**Boundary — what a partial bootstrap never does.**",
+        )
+        self.assertIn(
+            "**The rejected route, and why.** The alternative was to admit the rows inside\n"
+            "`register-artifact`, so nothing would ever have to run a second command at all.\n"
+            "It is refused.",
+            region,
+        )
+        self.assertIn(
+            "a second\nprovenance-establishing event type behind that one command", region
+        )
+        self.assertIn("`merge-reviews` registers a document over observations whose cases\nalready exist.", region)
+
+    def test_the_rejected_route_is_recorded_beside_the_code_as_well(self) -> None:
+        """The contract says it is; this is the assertion that it is."""
+
+        source = inspect.getsource(run_ingest_findings)
+        self.assertIn("**The route this repository rejected is recorded here, beside the code that", source)
+        self.assertIn("admit the rows inside\n    # `register-artifact`", source)
+
+    def test_the_authority_boundary_names_the_skills_and_why_it_is_safe(self) -> None:
+        region = self.slice_between(
+            "**The findings admission in the `start-impl` and `impl-verify` rows is the one",
+            "For every flow, run:",
+        )
+        self.assertLess(len(region), 2500, "slice grew past the paragraph it pins")
+        self.assertIn(
+            "Those two skills may now open a case, which on an existing graph only\n"
+            "`impl-guide` could do. It is safe because the authority was\n"
+            "never the skill's in the first place",
+            region,
+        )
+        self.assertIn(
+            "**Opening is not closing.** A newly opened case has no attempt, and\n"
+            "  `verification_recorded` resolves only cases an attempt covers",
+            region,
+        )
+        # A pointer must not be able to satisfy the pin: the subsection that
+        # states the route in full is cross-referenced from elsewhere and its
+        # own text must not be inside this slice.
+        self.assertNotIn("#### Reading the rows out of the registered document", region)
+
+    def test_every_dedicated_writer_the_code_holds_is_named_in_the_contract_table(self) -> None:
+        """The containment that would have caught the row this card had to add.
+
+        `findings_observed` had a dedicated writer in `PROVENANCE_EVENT_WRITERS`
+        and no row in the table, so the contract read as though `append` could
+        emit it. Derived from the code, one direction, never as equality.
+        """
+
+        from lineage.model import PROVENANCE_EVENT_WRITERS
+
+        region = self.slice_between(
+            "\n### Which events the generic writer may emit\n", "\n## Independent state axes\n"
+        )
+        for event_type, writer in PROVENANCE_EVENT_WRITERS.items():
+            self.assertIn(f"`{event_type}`", region, f"{event_type} has a writer and no contract row")
+            self.assertIn(f"`{writer}`", region)
+
+    def test_the_case_opening_set_is_named_rather_than_re_listed(self) -> None:
+        """The stale sentence this card was told to fix, guarded by derivation.
+
+        It spelled out three members while the code held four. The replacement
+        names the symbol, so the pin is that no member is enumerated beside it.
+        """
+
+        region = self.slice_between(
+            "`CASE_OPENING_ARTIFACT_TYPES` in\n`lineage/schema.py`", "\nA registered report admits its findings"
+        )
+        self.assertIn("named here and deliberately not re-listed", region)
+        for artifact_type in CASE_OPENING_ARTIFACT_TYPES:
+            self.assertNotIn(f"`{artifact_type}`", region)
+
+    def test_the_one_section_that_does_enumerate_them_matches_the_code(self) -> None:
+        """`### A case does not have to come from an audit` introduces the set to
+        a reader and is the better for listing it — so the guard is that its list
+        and its count both come out equal to the code's."""
+
+        region = self.slice_between(
+            "### A case does not have to come from an audit", "\n## Immutable references\n"
+        )
+        self.assertIn(f"{self.COUNT_WORDS[len(CASE_OPENING_ARTIFACT_TYPES)]} artifact types open cases", region)
+        for artifact_type in CASE_OPENING_ARTIFACT_TYPES:
+            self.assertIn(f"`{artifact_type}`", region)
+
+
+class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
+    """IMPL-3 — the step that stops admission being remembered.
+
+    The skill files are where the widening is actually spent: a contract row
+    that permits an append nobody runs changes nothing.
+    """
+
+    SKILLS = Path(__file__).resolve().parents[1]
+
+    def slice_of(self, skill: str, start: str, end: str) -> str:
+        text = (self.SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(1, text.count(start), f"anchor is not unique: {start!r}")
+        self.assertEqual(1, text.count(end), f"anchor is not unique: {end!r}")
+        head = text.index(start)
+        return text[head : text.index(end, head)]
+
+    def test_impl_verify_admits_its_own_report_as_a_numbered_step(self) -> None:
+        region = self.slice_of(
+            "impl-verify",
+            "10. **Normal graph flow only:** Admit this report's own `## Findings` rows",
+            "\n### Step 2: Per-card verification\n",
+        )
+        self.assertLess(len(region), 2500)
+        self.assertIn(
+            "python3 references/lineage-v4.py ingest-findings --root . \\\n"
+            "      --request findings-request.json --artifact-file <the report just registered>",
+            region,
+        )
+        self.assertIn("`producer:\n    impl-verify`", region)
+        self.assertIn("It carries **no `findings` key**", region)
+        self.assertIn("This opens cases and\n    closes none", region)
+
+    def test_start_impl_admits_its_own_report_where_the_rows_are_collected(self) -> None:
+        region = self.slice_of(
+            "start-impl",
+            "**This run admits that table itself**",
+            "\nCollecting writes no file",
+        )
+        self.assertLess(len(region), 2500)
+        self.assertIn(
+            "python3 references/lineage-v4.py ingest-findings --root . \\\n"
+            "  --request findings-request.json --artifact-file <the report just registered>",
+            region,
+        )
+        self.assertIn("`producer: start-impl`,\nand `expected_graph_heads` — and **no `findings` key**", region)
+        self.assertIn("This opens cases and\ncloses none", region)
+
+    def test_neither_skill_claims_the_derivation_can_declare_a_relation(self) -> None:
+        """The one shape it cannot express, stated in both places a run meets it,
+        because silence here loses a relation permanently to an immutable event."""
+
+        for skill, anchor, end in (
+            (
+                "impl-verify",
+                "Every finding this run wants to reach the graph belongs in",
+                "\n## POST-REPORT: APPLY CLAUDE.md UPDATES\n",
+            ),
+            ("start-impl", "**This run admits that table itself**", "\nCollecting writes no file"),
+        ):
+            region = self.slice_of(skill, anchor, end)
+            self.assertIn("`related_case_ids`", region)
+            self.assertIn("explicit `findings` list", region)
 
 
 class SnapshotProvenanceContractTests(unittest.TestCase):

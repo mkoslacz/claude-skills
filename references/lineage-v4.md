@@ -1009,8 +1009,13 @@ report registered on an existing graph admits its findings through
 `ingest-findings` — one atomic `findings_observed` event naming an artifact the
 graph already holds, with the identical producer scheme and the same dedup,
 `match` verdict and related-case rules. `CASE_OPENING_ARTIFACT_TYPES` in
-`lineage/model.py` is the closed set: `review`, `verification_report`,
-`implementation_report`. A `guide` is refused by name
+`lineage/schema.py`, re-exported from `lineage/model.py`, is the closed set —
+**named here and deliberately not re-listed.** This sentence used to spell out
+three members and the code has held four since the operator-proposal route
+landed, which is the same code-versus-prose drift the derivation rule fixes
+everywhere else; read the symbol, not a copy of it. The criterion behind the set
+is what does not drift: a type belongs to it when an artifact of that type
+observed code. A `guide` is refused by name
 (`ARTIFACT_TYPE_CANNOT_OPEN_CASES:guide`) — the boundary this never erases is
 that a plan states intent nobody observed against code. `merged_review` is
 refused too: it is presentation over observations whose cases already exist.
@@ -1059,6 +1064,69 @@ started. Admission is idempotent: an observation is identified by
 returns `FINDINGS_ALREADY_ADMITTED`, while a report that gained rows admits
 exactly the new ones. The caller states the `artifact_digest` it believes it is
 admitting; a superseded value is `stale` and opens nothing.
+
+#### Reading the rows out of the registered document
+
+`ingest-findings` could always open cases from a report; until `--artifact-file`
+existed it could not **read** one.
+Every producer key, every fingerprint and every title had to be
+transcribed into the request by hand — and a fingerprint is a sha256 over a
+canonical object, which no skill composes reliably by looking at a table. So the
+command existed, the authority existed, and admission was a step a person had to
+remember. It was not remembered: five findings written into two registered
+verification reports on 2026-07-28 sat on the graph in no form until they were
+admitted by hand a day later.
+
+`ingest-findings --artifact-file <the registered document>` closes that. The
+request then carries `producer` and **no** `findings` key, and the command reads
+the rows itself through the one parser `lint`'s unadmitted-findings detector
+already uses, so a row the detector reports and a row this admits are the same
+row by construction rather than by two implementations agreeing. Stating both
+`findings` and `--artifact-file` is refused: two answers to one question, and
+picking either silently is how a transcription drifts from its document.
+
+**This is what earns `findings_observed` its place in the table above.** The
+file's digest is compared to the `artifact_digest` the request states, so a
+request naming the right revision while the rows come out of an edited file is
+`FINDINGS_ARTIFACT_FILE_DIGEST_MISMATCH` and appends nothing. That is a fact
+about bytes outside the event log, which projection cannot see — the criterion
+`### Which events the generic writer may emit` states.
+
+Four consequences:
+
+- **The producing skill admits its own artifact's findings**, as the step after
+  `register-artifact` in `### Artifact finalization order`. `impl-verify` and
+  `start-impl` carry it in their `Allowed append` column for exactly that
+  artifact. This opens a case; it closes none, and it is not a verification.
+- **The artifact type gate is the detector's set**,
+  `FINDINGS_TABLE_ARTIFACT_TYPES`, imported and not restated, so the two cannot
+  drift. A `guide` and a `proposal` are each refused by name. The `proposal` half
+  is load-bearing: it *is* in `CASE_OPENING_ARTIFACT_TYPES`, so nothing further
+  down would stop it, and its items carry producer keys of a different shape.
+- **A case title is the row's `problem` cell whole.** Every title composed by
+  hand was cut to ~110 characters, which is why `project-cases` needs
+  `TITLE_TRUNCATED` at all and why such a case can be matched to a described
+  subject only by opening its artifact. Nothing caps a title.
+- **Derivation cannot declare a relation.** A document has no way to say which
+  case a row continues, so every derived row admits as an independent
+  observation. A run carrying a finding forward from another producer composes
+  that `findings` list explicitly — the route this one sits beside, not one it
+  replaces.
+
+**The rejected route, and why.** The alternative was to admit the rows inside
+`register-artifact`, so nothing would ever have to run a second command at all.
+It is refused. A dedicated writer exists to run exactly *one* check the graph
+cannot run for itself, and `register-artifact`'s is "these bytes are this digest,
+at an admitted revision"; folding admission in would put a second
+provenance-establishing event type behind that one command and make
+`_apply_artifact` — which asserts nothing about cases today — a case-opening
+handler for every artifact type there is, `guide`, `merged_review`,
+`session_note` and `legacy` included. Registration is also the one step no flow
+can skip, so admission would become unavoidable exactly where it is sometimes
+wrong: `merge-reviews` registers a document over observations whose cases
+already exist. The refusal is recorded beside `run_ingest_findings` in
+`lineage/cli.py` as well, because that is where the next person meets the code
+that invites it.
 
 **Boundary — what a partial bootstrap never does.** It opens cases and closes
 none. It is not `verification_recorded`; that event needs an attempt, has its
@@ -1204,6 +1272,7 @@ name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
 | `project_registered`, `repository_registered` | `ingest-review` (`init` is recovery-only) | the root identity and its first refs describe a real verified tree |
 | `artifact_registered` | `register-artifact` | the declared digest is the file's actual bytes, and the locator names an admitted revision |
 | `review_ingested` | `ingest-review` | verified snapshot plus finalized review bytes |
+| `findings_observed` | `ingest-findings` | the rows admitted are the rows the finalized document holds — see `#### Reading the rows out of the registered document` |
 | `review_merged` | `ingest-merged-review` | finalized merged bytes |
 | `integration_recorded` | `record-integration` | the receipt's raw bytes still match at the moment the head moves |
 | `verification_recorded` | `impl-verify-record` | the `impl-verify` producer, stamped rather than claimed |
@@ -1433,8 +1502,8 @@ authorization to continue.
 |---|---|---|---|
 | `merge-reviews` | explicit >=2 review artifact receipts (ID/digest/run/ref), complete source-observation coverage, project identity, exact current refs and graph head | one `review_merged` run/artifact/projection receipt | Selecting `latest`, a filename, or mutating case/observation/attempt state. |
 | `impl-guide` | source artifact ID + digest + producing run ID/ref, active case IDs, project identity, expected graph head; a `merged_review` also supplies every raw source receipt | planning run + new guide artifact; plus, where its source artifact's findings table names findings the graph has no case for, that artifact's `ingest-findings` admission **before** the plan | Creating an attempt, resolving a case, or opening a case from its own cards rather than from the source artifact's findings. |
-| `start-impl` | guide ID + digest + producing run ID, selected case subset, new/resumed attempt ID, expected code and graph heads | attempt, explicit work progress, integration proof/receipt, reconciliation events | `verified_resolved`, deployment, or live verification. |
-| `impl-verify` | exact guide ID/digest/run, attempt IDs, selected covered cases, `verification_run_id`, `verify_artifact_id`, verified ref set, expected graph head | verify run/artifact, one matching observation per covered case, `verification_recorded` | Inferring merge/deploy/live state from tests. |
+| `start-impl` | guide ID + digest + producing run ID, selected case subset, new/resumed attempt ID, expected code and graph heads | attempt, explicit work progress, integration proof/receipt, reconciliation events; plus its own implementation report's `ingest-findings` admission, after that report is registered | `verified_resolved`, deployment, or live verification. |
+| `impl-verify` | exact guide ID/digest/run, attempt IDs, selected covered cases, `verification_run_id`, `verify_artifact_id`, verified ref set, expected graph head | verify run/artifact, one matching observation per covered case, `verification_recorded`; plus its own verification report's `ingest-findings` admission, after that report is registered | Inferring merge/deploy/live state from tests. |
 | `impl-verify` detached legacy assessment | explicit local guide bytes + current snapshot + one verified archive/fresh-root binding; it is not a resolver flow | none | All graph events, case/attempt import, `verified_resolved`, planning or implementation authority. |
 | `redo-code-review` | explicit prior review artifact ID + digest + run (not highest version), exact audited refs, selected cases | review run/artifact and observations/relations | Calling a case fixed merely because it was not observed; it may record `regressed`. |
 
@@ -1445,6 +1514,30 @@ nothing else. It is available to any skill running the routing preflight,
 because a skill that cannot record the head it is standing on cannot run its
 flow at all. It never carries work, evidence, closure, or release state, so it
 does not widen any row's forbidden transition.
+
+**The findings admission in the `start-impl` and `impl-verify` rows is the one
+authority this table widened, and the boundary it lands on is stated rather than
+assumed.** Those two skills may now open a case, which on an existing graph only
+`impl-guide` could do. It is safe because the authority was
+never the skill's in the first place: `### Partial-bootstrap ingress` puts
+case-opening with **the artifact that observed the code**, and both
+`verification_report` and `implementation_report` have been in
+`CASE_OPENING_ARTIFACT_TYPES` since that ingress existed. The type system already
+said those documents may open cases; only this table withheld the append, so the
+finding waited for whoever remembered. Three limits keep the widening narrow:
+
+- **Only its own artifact**, at the digest just registered, and only after
+  registration — never another run's document.
+- **Opening is not closing.** A newly opened case has no attempt, and
+  `verification_recorded` resolves only cases an attempt covers, so neither skill
+  can open a case and then close it. That is what `impl-verify`'s forbidden
+  transition is actually about, and it is untouched: the row still forbids
+  inferring merge, deploy or live state, and still routes closure through
+  `impl-verify-record`.
+- **Nothing new is trusted.** The rows come from bytes already digest-bound by
+  `register-artifact`, read by the same parser `lint` uses. A skill that could
+  write a findings table could always get a case opened from it; what changes is
+  who runs the command, and when.
 
 For every flow, run:
 
