@@ -4233,5 +4233,379 @@ class BaselineOutputCaptureContractTests(ContractTextAssertions):
         )
 
 
+class FilesChangedFromDiffContractTests(ContractTextAssertions):
+    """IMPL-1, verify-round-debt guide (`case_2b2500b718c6d3c90f70ab52`).
+
+    The 2026-07-28 round's implementation report listed files per card, taken
+    from each card's own stated scope, and two files the round actually
+    changed appeared in neither: `lineage/legacy_bootstrap.py` (an ownership
+    collision) and `merge-reviews/SKILL.md` (a round-3 merge edit).
+    `impl-verify/SKILL.md` §3e scopes coverage and mutation from that same
+    column, so the gap was not cosmetic. Pinned here against the subsection
+    that replaces card-scope attribution with a real `git diff`.
+    """
+
+    def setUp(self) -> None:
+        self.raw = read_repository_file(START_IMPL_PATH)
+
+    def diff_rule(self) -> str:
+        return section(
+            self.raw,
+            "### The Files changed column is derived from the diff, not from "
+            "card scope",
+            "Save the report body as:",
+        )
+
+    def collision_forwarding_rule(self) -> str:
+        # The paragraph that requires an `Ownership collision:` line to reach
+        # `## Deviations from plan` sits after the fenced template (which ends
+        # at the `## Semantic retrieval` sentence) and before the next real
+        # heading — the same two anchors `start_impl_report_template` already
+        # proves are unique elsewhere in this file.
+        return section(
+            self.raw,
+            "The `## Semantic retrieval` block is not a second report",
+            "### Summary to user",
+        )
+
+    def test_the_column_is_derived_from_a_real_git_diff_not_card_scope(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "**Compute the `## Results` table's Files changed column from a "
+            "real `git diff`, never from what each card's own Scope section "
+            "claims.**",
+            "the Files changed column is derived from card scope again",
+        )
+
+    def test_ref_set_digests_are_named_as_unusable_for_a_git_diff(self) -> None:
+        # This project's own `create_snapshot` never produces a git commit —
+        # `head` is always the content digest — so the card's premise that the
+        # ref set is directly diffable does not hold here; the rule has to say
+        # what to use instead rather than repeat the premise.
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "The ref sets in the Lineage block above are content digests "
+            "(`sha256:…`) from `create_snapshot`, not git revisions, so "
+            "they cannot be passed to `git diff` directly",
+            "no longer says why the recorded ref set cannot be diffed directly",
+        )
+
+    def test_the_real_git_commits_are_named_by_where_they_were_recorded(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "`{base}` is the commit this run's first round filled into `### "
+            "The expected base in the agent briefing`, and `{result}` is "
+            "`git rev-parse HEAD` on the main checkout at the moment this "
+            "report is written",
+            "the base/result commits are no longer derived from the run's own bookkeeping",
+        )
+
+    def test_review_lineage_churn_is_excluded_explicitly(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "git diff {base}..{result} --name-only -- . ':!.review-lineage'",
+            "the diff command no longer excludes .review-lineage",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "`.review-lineage/` is excluded explicitly — its churn is "
+            "graph bookkeeping, not code, and would dominate a naive diff",
+            "no longer says why .review-lineage is excluded",
+        )
+
+    def test_documentation_written_after_the_snapshot_is_left_in(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "A file this run wrote after its last snapshot (this report, the "
+            "integration receipts) is still a file the diff finds; leave it "
+            "in rather than special-casing it out.",
+            "no longer decides what happens to docs written after the snapshot",
+        )
+
+    def test_a_file_claimed_by_no_card_is_attributed_to_the_round_not_dropped(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "a file the diff contains that no card's own Scope claims still "
+            "appears in the table",
+            "an unclaimed file is silently dropped again",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.diff_rule(),
+            "in the Files changed column of a row attributed `(round — "
+            "no card claims this)` rather than silently dropped",
+            "no longer names the attribution an unclaimed file gets",
+        )
+
+    def test_the_report_template_carries_the_unclaimed_files_line(self) -> None:
+        # Positional: `## Results` also appears in the prose rule above the
+        # fence, so an unscoped `in` would stay green with the template's own
+        # line deleted.
+        raw = read_repository_file(START_IMPL_PATH)
+        template = start_impl_report_template(raw)
+        self.assert_states(
+            START_IMPL_PATH,
+            normalized(template),
+            "**Files changed by the round, claimed by no card:** {list of "
+            "paths, or `none`}",
+            "the report template has no line to carry an unclaimed file",
+        )
+        self.assertLess(
+            template.index("Fix level: inline"),
+            template.index("Files changed by the round, claimed by no card"),
+            f"{START_IMPL_PATH}: the unclaimed-files line moved above the Results table",
+        )
+
+    def test_ownership_collisions_are_required_to_reach_deviations_from_plan(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.collision_forwarding_rule(),
+            "Every workstream report's `Ownership collision:` line — the "
+            "file it does not own, the minimal edit it applied, and the "
+            "failure that made reporting without editing impossible (`#### "
+            "Cross-file work an agent could not apply`) — must reach "
+            "this report's `## Deviations from plan`, one bullet per "
+            "collision naming the same file and edit.",
+            "an ownership collision is no longer required to reach the implementation report",
+        )
+
+    def test_the_collision_rule_stays_out_of_the_report_template(self) -> None:
+        # Same reason as the findings-carry rule beside it: the fence ships
+        # verbatim as the report body, so an instruction inside it reaches the
+        # reader as noise rather than governing the writer.
+        raw = read_repository_file(START_IMPL_PATH)
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            normalized(start_impl_report_template(raw)),
+            "Every workstream report's `Ownership collision:` line",
+            "states the collision-forwarding rule inside the template instead of beside it",
+        )
+
+    def test_the_diff_derivation_rule_stays_out_of_the_report_template(self) -> None:
+        raw = read_repository_file(START_IMPL_PATH)
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            normalized(start_impl_report_template(raw)),
+            "Compute the `## Results` table's Files changed column from a "
+            "real `git diff`",
+            "states the diff-derivation rule inside the template instead of beside it",
+        )
+
+
+class RecordRequiredDoDContractTests(ContractTextAssertions):
+    """IMPL-2, verify-round-debt guide (`case_c25f6650f2b5f0a740705e2a`).
+
+    Two DoD bullets of the v5-process-debt round asked for a scan result and a
+    demonstration to be reported; both conclusions were correct and neither
+    reached a registered artifact. Mirrors `OrchestratorOwnedDoDContractTests`
+    exactly: the marker is read out of `impl-guide`'s card format and asserted
+    in `start-impl`'s slices, never written twice, so the two cannot silently
+    drift apart.
+    """
+
+    MARKER = "**(record-required)**"
+
+    def setUp(self) -> None:
+        self.guide_raw = read_repository_file(IMPL_GUIDE_PATH)
+        self.impl_raw = read_repository_file(START_IMPL_PATH)
+
+    def card_format(self) -> str:
+        return section(
+            self.guide_raw,
+            "## IMPLEMENTATION CARD FORMAT",
+            "## GUIDE RETRIEVAL HEADER",
+        )
+
+    def implement_step(self) -> str:
+        return section(
+            self.impl_raw,
+            "### Step 4: Implement",
+            "### Step 5: Quality feedback loop",
+        )
+
+    def merge_procedure(self) -> str:
+        return section(
+            self.impl_raw,
+            "**After merging all agents in a round:**",
+            "### Worktree loss incident reporting",
+        )
+
+    def test_the_card_format_carries_the_marker_on_the_item(self) -> None:
+        fence = self.guide_raw.partition("### IMPL-{NR}: {Title}")[2].partition("\n```\n")[0]
+        self.assertIn(
+            f"- [ ] {self.MARKER}",
+            fence,
+            f"{IMPL_GUIDE_PATH}: the marker is not on a DoD item of the card template",
+        )
+
+    def test_the_criterion_is_the_deliverable_not_the_difficulty(self) -> None:
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "**Mark a DoD item `**(record-required)**` when its deliverable "
+            "is a record, not a change** — a scan result, a "
+            "measurement, a reproduction, or an explicit negative "
+            '("checked, found none").',
+            "the marker has no stated criterion",
+        )
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "The criterion is that **the deliverable itself is the record**: "
+            "nothing about the finished code proves the item was satisfied, "
+            "only the pasted output does",
+            "the criterion no longer names the deliverable itself as the record",
+        )
+
+    def test_an_ordinary_item_does_not_qualify_for_being_important(self) -> None:
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "which is why an ordinary item, already checkable by reading the "
+            "diff or running the tests, does not qualify merely for being "
+            "important",
+            "the marker can now be applied to any bullet the planner cares about",
+        )
+
+    def test_a_bullet_needing_both_a_change_and_a_record_is_two_bullets(self) -> None:
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "A bullet that needs both a change and a record is two DoD "
+            "bullets, one plain and one `**(record-required)**`, never one "
+            "bullet the marker has to describe half of.",
+            "a mixed bullet has no stated resolution",
+        )
+
+    def test_the_source_round_is_kept_as_the_reason(self) -> None:
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "Two DoD bullets of the v5-process-debt round asked for a result "
+            "to be reported — a scan for other inlined figures of the "
+            "same kind, and a demonstration of both code paths — and "
+            "both conclusions were correct, but neither result reached any "
+            "registered artifact",
+            "the observation that produced this marker was dropped",
+        )
+        self.assert_states(
+            IMPL_GUIDE_PATH,
+            self.card_format(),
+            "A bullet that asks for a *change* is checked by the change "
+            "existing; a bullet that asks for a *record* was checked by "
+            "nothing.",
+            "no longer states why a record bullet needs a guard a change bullet does not",
+        )
+
+    def test_start_impl_requires_pasted_output_at_the_agents_own_dod_step(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.implement_step(),
+            "A criterion marked `**(record-required)**` is yours to close, "
+            "but only with the actual output pasted beside the checkbox "
+            "— the scan result, the measurement, the reproduction, or "
+            'the explicit negative ("scanned `tests/` for X, found none").',
+            "the agent's own DoD step no longer requires pasted output",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.implement_step(),
+            "Checking the box on a bare conclusion does not close it; the "
+            "merge step re-reads this and reopens an item that has no pasted "
+            "output.",
+            "a bare conclusion is accepted again",
+        )
+
+    def test_oversized_output_reuses_the_baseline_retention_rule(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.implement_step(),
+            "Output too large to paste whole follows the baseline capture's "
+            "own rule (`### Read the plan and establish a baseline`, step "
+            "6) — retention, not a byte cap: keep the full run outside "
+            "the tree and paste the relevant stanza, never a summary line.",
+            "oversized output is capped by bytes instead of reusing the retention rule",
+        )
+
+    def test_the_merge_step_collects_and_names_itself(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "**Confirm every `**(record-required)**` DoD item closed with "
+            "pasted output.**",
+            "the merge no longer has a named step collecting this marker",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            "a checked box with no pasted scan result, measurement, "
+            "reproduction, or explicit negative is not closed",
+            "the merge step no longer refuses a bare checkbox",
+        )
+
+    def test_the_negative_case_is_covered_at_the_merge_step_too(self) -> None:
+        self.assert_states(
+            START_IMPL_PATH,
+            self.merge_procedure(),
+            'A negative ("scanned X, found none") is output and satisfies '
+            "this; a restated conclusion with no scan shown does not.",
+            "the merge step no longer distinguishes a negative from a bare conclusion",
+        )
+
+    def test_the_step_is_ordered_before_the_round_commit(self) -> None:
+        procedure = self.merge_procedure()
+        self.assertLess(
+            procedure.index(
+                "**Confirm every `**(record-required)**` DoD item closed "
+                "with pasted output.**"
+            ),
+            procedure.index("Commit the merged result as a round-level commit"),
+            f"{START_IMPL_PATH}: the record-required check now runs after the round commit",
+        )
+
+    def test_the_marker_impl_guide_writes_is_the_marker_start_impl_reads(self) -> None:
+        self.assertIn(
+            self.MARKER,
+            self.card_format(),
+            f"{IMPL_GUIDE_PATH}: the card format no longer defines this marker",
+        )
+        for procedure, name in (
+            (self.implement_step(), "Step 4"),
+            (self.merge_procedure(), "merge step"),
+        ):
+            with self.subTest(section=name):
+                self.assertIn(
+                    self.MARKER,
+                    procedure,
+                    f"{START_IMPL_PATH}: the {name} does not name this marker",
+                )
+
+    def test_the_cross_references_are_outside_the_scopes_that_pin_the_rules(self) -> None:
+        # Mirrors `OrchestratorOwnedDoDContractTests`: each file names the
+        # marker but neither restates the other's defining sentence, so a
+        # pointer cannot satisfy the pin that belongs to the other file.
+        self.assert_silent_on(
+            START_IMPL_PATH,
+            normalized(self.impl_raw),
+            "**Mark a DoD item `**(record-required)**` when its deliverable "
+            "is a record, not a change**",
+            "start-impl restates the criterion impl-guide owns",
+        )
+        self.assert_silent_on(
+            IMPL_GUIDE_PATH,
+            normalized(self.guide_raw),
+            "**Confirm every `**(record-required)**` DoD item closed with "
+            "pasted output.**",
+            "impl-guide restates the step start-impl owns",
+        )
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

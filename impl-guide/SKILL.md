@@ -505,6 +505,7 @@ Follow the pattern in: [existing code that does something similar, if any]
 - [ ] [Specific, verifiable criterion]
 - [ ] **(orchestrator-only)** [criterion no part of which the agent's worktree can satisfy]
 - [ ] **(orchestrator-confirms)** [criterion the agent satisfies in-process; the orchestrator runs the real one]
+- [ ] **(record-required)** [criterion whose deliverable is a record — a scan, a measurement, a reproduction, a negative — closed only with pasted output]
 - [ ] Existing tests pass
 - [ ] New tests cover the change
 - [ ] Linting / CI passes
@@ -542,6 +543,29 @@ deferred the real check, which worked only because the orchestrator had been tol
 to expect it. `/start-impl` collects the marked items and runs them itself; what
 it does with one whose state a run does not have at all is stated there, so a
 marker never makes a card unsatisfiable.
+
+**Mark a DoD item `**(record-required)**` when its deliverable is a record, not
+a change** — a scan result, a measurement, a reproduction, or an explicit
+negative ("checked, found none"). The criterion is that **the deliverable
+itself is the record**: nothing about the finished code proves the item was
+satisfied, only the pasted output does — which is why an ordinary item,
+already checkable by reading the diff or running the tests, does not qualify
+merely for being important. A bullet that needs both a change and a record is
+two DoD bullets, one plain and one `**(record-required)**`, never one bullet
+the marker has to describe half of.
+
+Unlike the orchestrator pair, this one is the agent's own to close: it runs the
+scan or the reproduction and pastes the result. `start-impl/SKILL.md` checks it
+twice — once when the agent verifies its own DoD (`### Step 4: Implement`), and
+again when the round merges (`### Worktree merge protocol`) — so a checked box
+with no output attached does not survive either the agent's own report or the
+merge that reads it. Two DoD bullets of the v5-process-debt round asked for a
+result to be reported — a scan for other inlined figures of the same kind, and
+a demonstration of both code paths — and both conclusions were correct, but
+neither result reached any registered artifact: the commit bodies asserted the
+conclusion without the scan or the output. A bullet that asks for a *change* is
+checked by the change existing; a bullet that asks for a *record* was checked
+by nothing. This marker is that guard.
 
 ---
 
