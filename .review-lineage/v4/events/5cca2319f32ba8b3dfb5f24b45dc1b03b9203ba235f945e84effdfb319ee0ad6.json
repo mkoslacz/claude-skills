@@ -1,0 +1,119 @@
+{
+  "event_digest": "sha256:5cca2319f32ba8b3dfb5f24b45dc1b03b9203ba235f945e84effdfb319ee0ad6",
+  "event_id": "evt_b8549f4558476105fc7a37b5",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_lp_impl_artifact_20260729"
+  ],
+  "parents": [
+    "evt_lp_impl_artifact_20260729"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:cc8276e61c340b821c3cbab154bb4cb0eb18d35d5a602b7389bbd6ccbd0a3b15",
+    "artifact_id": "art_lang_proto_impl_20260729",
+    "case_operations": [
+      {
+        "case_id": "case_b1689d2123a6ab6d90a7aad9",
+        "fingerprint": "sha256:e76f1078d068d6cf2b0a300a8eb61740fd4a6454e5f32c3f0ce1775b12e68d39",
+        "match": "exact",
+        "observation": {
+          "artifact_id": "art_lang_proto_impl_20260729",
+          "case_id": "case_b1689d2123a6ab6d90a7aad9",
+          "observation_id": "obs_73c4a2a2ebfa4de05e4d6605",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+              "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+            }
+          ],
+          "run_id": "run_lang_proto_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_lang_proto_impl_20260729:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_bab49bd9d4d48384d78e7ddf",
+          "fingerprint": "sha256:7a49e81d634c39b86a11849252a8fd111b8d4cfc08e149cc3b8fe3dc81036e9e",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "IMPL-7 lists nine cited skills, calls the same set eleven in the execution plan, and simultaneously requires a set derived from repository-writing/auditing duties. The actual derived set is 17, so an implementer cannot satisfy all three statements without expanding the immutable scope."
+        },
+        "case_id": "case_bab49bd9d4d48384d78e7ddf",
+        "fingerprint": "sha256:7a49e81d634c39b86a11849252a8fd111b8d4cfc08e149cc3b8fe3dc81036e9e",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lang_proto_impl_20260729",
+          "case_id": "case_bab49bd9d4d48384d78e7ddf",
+          "observation_id": "obs_6ba4b95afecf64033add4d22",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+              "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+            }
+          ],
+          "run_id": "run_lang_proto_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_lang_proto_impl_20260729:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_9e772f4f81c6bd8637cb775e",
+          "fingerprint": "sha256:024cf5b5b2594b81a0d81fe5870a9562f57cddb2e49098a90e9223f588602e7b",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The card requires a new scoped unit pin yet declares no test file, while also requiring the existing shared-reference integrity test to pass unchanged. The implementation necessarily adds an unowned test file, weakening exclusive-file planning."
+        },
+        "case_id": "case_9e772f4f81c6bd8637cb775e",
+        "fingerprint": "sha256:024cf5b5b2594b81a0d81fe5870a9562f57cddb2e49098a90e9223f588602e7b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lang_proto_impl_20260729",
+          "case_id": "case_9e772f4f81c6bd8637cb775e",
+          "observation_id": "obs_8f170d949a300fc7ae12d52a",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+              "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+            }
+          ],
+          "run_id": "run_lang_proto_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_lang_proto_impl_20260729:finding-3"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+        "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+      }
+    ],
+    "run_id": "run_lang_proto_impl_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T13:52:52Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "event_digest": "sha256:54c630364ecefdbf3b230995fead95d2ebed0f0314047c84eae1041a78fee627",
+  "event_id": "evt_lp_integration_20260729",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_lp_integration_artifact_20260729"
+  ],
+  "parents": [
+    "evt_lp_integration_artifact_20260729"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_lp_d_language_policy",
+      "attempt_lp_e_prototype_scaffold"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_lp_d_language_policy",
+        "progress_evidence_digest": "sha256:6855ad5b7561b2ba2d6893181a38568b98d04651bacf84bc122263e9563ec4a7",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+            "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_lp_e_prototype_scaffold",
+        "progress_evidence_digest": "sha256:24abe83f1dfa0fabf43abec91cdddb91328ca72a017c959dbf83bdc20df80139",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+            "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_5331e5b9e2f7b87c1dac2f87",
+      "case_5b9e9be425ef575d6ff60255"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+        "head": "sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6b40d9b8e1780f1c27c241a7d47fe0bb29ace112aa33f8ed1dc963841f17dd65"
+      }
+    ],
+    "integration_proof_artifact_id": "art_lang_proto_integration_20260729",
+    "integration_proof_digest": "sha256:711c12973c0863c268166d2834e37d55b40567c8834fdfbdaaba3cec0980ca96",
+    "integration_proof_run_id": "run_lang_proto_integration_20260729",
+    "operation": "manual_hotfix",
+    "reason": "IMPL-8 workstream d6f796ecdf0649be167fe969bc7949a9016da3f3 was cherry-picked as 80817ede113d5fb5945287e6b9a87d1ec6a97d42; after the isolated IMPL-7 workstream produced no patch, the orchestrator completed the registered card directly as 8ae85ee40b9ecf54c315ea1eb90870905ca2c00c and released both at 1f1ac13f2853991d6767f1d67a6d9e61649fb053 with tag v1.28.0",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+        "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T13:50:58Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_lp_e_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "attempt_id": "attempt_lp_e_prototype_scaffold",
+    "case_ids": ["case_5b9e9be425ef575d6ff60255"],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-8 implemented in workstream commit d6f796ecdf0649be167fe969bc7949a9016da3f3, cherry-picked as 80817ede113d5fb5945287e6b9a87d1ec6a97d42 and released in 1f1ac13f2853991d6767f1d67a6d9e61649fb053 with annotated tag v1.28.0. design-prototype PHASE 0 now classifies build, scaffold and complete from disk; scaffold reads host conventions and writes only a dedicated prototype directory, while complete inventories only missing contract pieces and reports what was left alone. It explicitly refuses to regenerate an existing token stylesheet, screen or panel, and distinguishes completion from workshop mode. The policy citation is present as the derived writer site. design-prototype/SKILL.md is 29,155 bytes under the 88,000-byte cap; its scoped contract test passed and a temporary-copy mutation of the refusal failed. Final-release gates: 707 tests OK, ruff clean, mypy clean over 14 source files, branch coverage 78.6% against fail_under=73. Unverified.",
+    "evidence_digest": "sha256:24abe83f1dfa0fabf43abec91cdddb91328ca72a017c959dbf83bdc20df80139",
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"}]
+  }
+}
