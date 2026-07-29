@@ -742,10 +742,10 @@ when it writes no artifact the graph holds, however much else it produces:
 reading the graph, citing a document the graph already holds, or writing a
 pointer receipt somewhere else does not put a skill on the inside.
 
-Ten skills touch the graph, and each invokes this procedure by name rather
+Eleven skills touch the graph, and each invokes this procedure by name rather
 than restating it: `impl-guide`, `start-impl`, `impl-verify`,
 `extended-code-review`, `product-review`, `ux-review`, `conversion-review`,
-`redo-code-review`, `merge-reviews`, and `session-wrap-up`.
+`redo-code-review`, `merge-reviews`, `session-wrap-up`, and `open-threads`.
 
 `session-wrap-up` is the narrowest of them and is here for one reason: it is
 often the last skill to run in a repository that never got a base, and a session
@@ -1148,6 +1148,62 @@ leaving the operator to discover the gap when a card has nowhere to attach.
 A detached historical assessment
 (`#### Detached historical implementation assessment`) is outside this ingress
 entirely: its whole point is that it has no authority.
+
+#### Later admission: producer reproduction, expiry, and one source artifact
+
+An operator may find registered findings that were not admitted when their
+artifact was finalized. Admission still reads the artifact's immutable bytes;
+it does not grant a later skill permission to compose a row, choose a producer,
+or combine sources for convenience. Three constraints make that safe.
+
+**Resolve a producer literally, then halt.** `review_case_fingerprint` digests
+the producer together with the normalized finding, so a plausible but wrong
+literal opens a different case. An admitting flow uses this four-rung ladder:
+
+1. the relevant contract table's explicit producer;
+2. the finalized document's own `**Producer:**` metadata line;
+3. a reproduction of `review_case_fingerprint(candidate, normalized_row)`
+   against a fingerprint already registered on that graph; then
+4. halt — never a default, filename-derived value, producer key, or guess.
+
+`findings_from_registered_document` is the implementation seam: with
+`--artifact-file`, it parses the registered bytes and gives that normalized row
+and supplied literal to `review_case_fingerprint`. The caller carries
+`producer` and no explicit `findings` list; the conflicting dual reading is
+refused as `FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings`.
+
+The ladder's third rung is record-required. This repository reproduced the
+literal `extended-code-review` for row 1 of the registered
+`artifact_pipeline_review_20260727` document as follows:
+
+```text
+python3 -c 'from pathlib import Path; from lineage.findings_table import parse_findings_table; from lineage.ingress import review_case_fingerprint; table = parse_findings_table(Path("docs/audits/pipeline-review-20260727.md").read_text(encoding="utf-8")); print(review_case_fingerprint("extended-code-review", table.rows[0].normalized))'
+sha256:1b7245d3e5722623ca9f1fe1d18493c4b22b67e450e2159f55c218ab6b72160a
+```
+
+That output equals the fingerprint in the artifact's registered
+`review_ingested` receipt. It establishes this literal for that comparison; it
+does not make every artifact of the same type use it. Where an artifact has no
+admitted row, reproduce the candidate against a parsed row and registered
+fingerprint from the nearest same-type artifact on the same graph; where none
+exists, halt and report the unresolved producer.
+
+**Expiry is a graph fact, not a report-date judgement.**
+`ref_set_is_current_or_carried_forward` in `lineage.schema` is the one gate
+used by findings ingress. It follows only the recorded carry-forward head
+moves from an artifact's ref set to the current ref set. The first `revert`,
+`rollback`, or `override` on that route ends the window permanently; an attempt
+to admit then returns `STALE_CODE_HEAD:artifact.ref_set`. Do not retry the same
+rows against a newer document or manually carry their wording across that
+boundary.
+
+**A guide has one source artifact, except for the explicit merged-review
+projection.** `_resolve_guide` checks every selected case against an observation
+whose artifact ID and ref set equal the guide's exact source. A mixed ordinary
+source set is refused with `MISSING_REF:source_observation:{case_id}`. Group
+admitted rows by their one source artifact and write one guide per group; only
+the separately defined `merged_review` route may return its explicit raw source
+set and projection. This is the resolver's gate, not a document-format rule.
 
 ### Explicit review merge ingress
 
