@@ -25,6 +25,7 @@ import re
 import unittest
 from pathlib import Path
 
+from lineage.active_planning import ACTIVE_PLANNING_PRODUCERS
 from lineage.model import (
     CASE_OPENING_ARTIFACT_TYPES,
     OBSERVING_RUN_TYPES,
@@ -482,6 +483,171 @@ class StepNumberingTests(SkillTextAssertions):
             list(range(1, len(headings) + 1)),
             headings,
             "the procedure's step numbers skip or repeat",
+        )
+
+
+class ActiveBacklogPlannerModeTests(SkillTextAssertions):
+    """IMPL-2 — total routing remains source-bound for both review producers.
+
+    The planner is a skill procedure, not a second graph writer. These tests
+    keep the only executable contract from quietly turning an active census
+    into a mixed-source report, a lifecycle shortcut, or a false atomic batch.
+    """
+
+    HEADING = "## ACTIVE-BACKLOG PLANNING"
+    NEXT_HEADING = "## PROCEDURE"
+
+    def setUp(self) -> None:
+        super().setUp()
+        start = self.raw.index(f"\n{self.HEADING}\n") + 1
+        end = self.raw.index(self.NEXT_HEADING, start + len(self.HEADING))
+        self.section = self.raw[start:end]
+        self.section_text = normalized(self.section)
+
+    def assert_mode_states(self, fragment: str, explanation: str) -> None:
+        self.assertTrue(
+            fragment in self.section_text,
+            f"{SKILL_PATH}: active-backlog mode {explanation}\nmissing: {fragment}",
+        )
+
+    def test_closed_producer_vocabulary_matches_the_validator(self) -> None:
+        self.assertEqual(
+            frozenset({"extended-code-review", "redo-code-review"}),
+            ACTIVE_PLANNING_PRODUCERS,
+            "the planner mode and validator must agree on the two lawful review producers",
+        )
+        self.assert_mode_states(
+            "`producer` is exactly `extended-code-review` or `redo-code-review`.",
+            "does not name the validator's closed producer vocabulary",
+        )
+
+    def test_input_is_an_exclusive_alternative_to_normal_planning(self) -> None:
+        self.assertIn("/impl-guide --active-backlog <companion-path>", self.raw)
+        self.assert_states(
+            "cannot be combined with a report path, `conversation`, an operator proposal, "
+            "a severity filter, or `--goal`.",
+            "does not make the companion route mutually exclusive with normal inputs",
+        )
+        self.assert_mode_states(
+            "This is the one alternative to the normal source-only procedure.",
+            "does not preserve normal source-only planning as the default route",
+        )
+        self.assert_mode_states(
+            "Do not run normal Step 1 for this invocation",
+            "would parse the companion as a findings report",
+        )
+
+    def test_companion_is_rederived_then_linted_at_one_frontier(self) -> None:
+        self.assertIn("active-planning-set --root .", self.section)
+        self.assertIn("--request docs/audits/active-planning-set-{review_artifact_id}.json", self.section)
+        self.assertIn("lineage-v4.py lint --root .", self.section)
+        self.assert_mode_states(
+            "Continue only when the re-derivation and lint are `complete`",
+            "does not require both detached reads to succeed",
+        )
+        self.assert_mode_states(
+            "`graph_heads` contain exactly one current head and `current_ref_set` is "
+            "exactly the current graph ref set.",
+            "would allow a sidecar from another frontier",
+        )
+
+    def test_sidecar_and_index_cannot_become_source_or_lifecycle_authority(self) -> None:
+        self.assert_mode_states(
+            "are **not** `source_artifact_id`, `based_on`, `source_artifact_ids`, or an "
+            "`ingest-findings` input.",
+            "does not deny the companion or index source authority",
+        )
+        self.assert_mode_states(
+            "This mode appends no finding, opens no case, starts no attempt, records no "
+            "verification, and closes no case merely by reading the census.",
+            "would let a planning projection change lifecycle state",
+        )
+        self.assert_mode_states(
+            "Use schema `lineage-active-backlog-coverage-index/v1`.",
+            "does not give the operational index a stable schema",
+        )
+        self.assertIn(
+            "docs/impl-guides/active-backlog-coverage-{coverage_id}.json",
+            self.section,
+        )
+        for field in (
+            '"census"',
+            '"rows"',
+            '"partitions"',
+            '"handoffs"',
+            '"completed_receipts"',
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, self.section)
+
+    def test_each_disposition_emits_an_executable_handoff(self) -> None:
+        for fragment in (
+            "`new_local_guide` — leave the row pending its source-bound partition",
+            "`existing_guide` — write a handoff containing the full registered guide receipt",
+            "the exact local `/start-impl <guide-path>` input",
+            "`verification_handoff` — write the attempt ID, its full guide receipt",
+            "the exact local `/impl-verify <guide-path>` input",
+            "`scoped_target_review` — write the foreign or unavailable `repo_id` and",
+            "`fresh_target_review_required: true`",
+            "`owner_carry` — write the named `owner`, `required_evidence`,",
+        ):
+            with self.subTest(fragment=fragment[:40]):
+                self.assert_mode_states(fragment, "does not preserve an executable handoff field")
+        self.assert_mode_states(
+            "Every handoff must be executable from the index alone",
+            "permits placeholder prose instead of an operational route",
+        )
+
+    def test_new_guides_are_partitioned_by_full_source_receipt(self) -> None:
+        self.assertIn("Partition **only** `new_local_guide` rows", self.section)
+        for field in (
+            "source.artifact_id",
+            "source.content_digest",
+            "source.run_id",
+            "source.ref_set",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, self.section)
+        self.assert_mode_states(
+            "The ordinary resolver identifies source observations from the graph rather than "
+            "accepting an override",
+            "would let a caller forge an observation binding",
+        )
+        self.assertIn("MISSING_REF:source_observation:{case_id}", self.section)
+        self.assert_mode_states(
+            "Never merge rows merely because they came from the same full or redo review companion.",
+            "would permit a mixed-source mega-guide",
+        )
+
+    def test_all_partitions_preflight_before_writers_and_cas_is_partial(self) -> None:
+        self.assert_mode_states(
+            "for **every** partition before registering the first guide.",
+            "does not validate all source groups before the first writer",
+        )
+        self.assert_mode_states(
+            "Immediately before every writer after the first partition, repeat that "
+            "partition's ordinary resolver against the **current** graph head",
+            "does not re-check later writers after the graph moves",
+        )
+        self.assert_mode_states(
+            "If an expected-head/CAS append fails, stop immediately: set the index to "
+            "`partial`",
+            "would misreport a failed multi-guide registration as success",
+        )
+        self.assert_mode_states(
+            "state that no atomic aggregate registration exists.",
+            "does not explicitly reject a false atomic-success claim",
+        )
+
+    def test_partial_resume_does_not_revalidate_its_own_stale_companion(self) -> None:
+        self.assert_mode_states(
+            "It does **not** re-derive the original companion after an earlier partition moved "
+            "the graph head",
+            "would treat its own recorded writer movement as an unexplained stale sidecar",
+        )
+        self.assert_mode_states(
+            "obtain a fresh post-ingress companion instead of relabelling the old one complete.",
+            "would hide a changed active census during a partial resumption",
         )
 
 
