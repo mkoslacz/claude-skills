@@ -1326,6 +1326,38 @@ on one guide share any case and repeat both digests, so folding the case set
 into the digested object would hand a narrowed retry a fresh digest for an
 unchanged strategy — exactly the bypass `## Independent state axes` forbids.
 
+**The hypothesis is what was tried, not necessarily what shipped.**
+`hypothesis_digest` is fixed when the attempt opens, is immutable, and is the
+value the blind-retry guard compares — so an attempt whose strategy execution
+refutes can neither correct it nor hand the correction to a second attempt. The
+divergence belongs in that attempt's **last** `attempt_progressed` evidence,
+which is already `<what was run and what it showed>` and therefore already the
+slot for *which route shipped and what refuted the recorded one*. Read a
+`hypothesis_id` as the strategy the attempt opened with; read its progress
+evidence to learn whether that strategy survived. `/start-impl` fixes the form
+of the clause and where it is reprinted.
+
+**A route change never mints a second attempt.** One coherent repair is one
+attempt, so splitting it makes `attempt_count` count routes instead of repairs —
+the same misreading `### A concurrent head move strands every open attempt`
+warns about for its re-bind pair. The split would also need a *different*
+hypothesis to clear `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`, which is how a ledger
+ends up holding two strategies for one repair with nothing saying which shipped.
+
+**Rejected: a structured route-change field on `attempt_progressed`.** It would
+be machine-checkable, and it loses to the digest rule directly above it. Outside
+the digested object it is the one part of the event no digest covers, unbound on
+an append-only ledger. Inside it the digested input changes, so every
+`evidence_digest` published under the current formula stops reproducing — and
+that value is compared, not decorative: `_apply_integration` refuses an
+integration whose stated `progress_evidence_digest` differs from the attempt's
+latest recorded one. Every historical `attempt_progressed` also lacks the field,
+so its absence would mean "not recorded" and never "no divergence", which is a
+field no check can read. The evidence clause needs no schema change, is covered
+by the digest that already exists, and is verifiable rather than merely present:
+recompute `evidence_digest` from the reprinted clause and the event either
+matches or it does not.
+
 Every `integration_recorded` event contains its `case_ids`, each source
 attempt's exact `result_ref_set` plus its latest `progress_evidence_digest`, and
 a finalized integration proof:
@@ -1639,6 +1671,11 @@ procedure, not an improvisation:
    claiming a new hypothesis would be false.
 4. Append its `attempt_progressed`, then the round's `integration_recorded`
    naming the new attempt.
+
+A re-bound attempt that then ships a different strategy from the one it
+inherited has changed route, not repair: the hypothesis is what was tried, and
+the divergence goes in its progress evidence — see `## Case-scoped attempts,
+integration proof, and partial verification`.
 
 Two consequences to expect rather than discover. The graph then carries two
 attempts for one piece of work, so `project-cases` reports an `attempt_count`

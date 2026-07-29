@@ -820,6 +820,28 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    be integrated at all. An attempt whose workstream ended `blocked` or
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
+
+   **Where the shipped strategy differs from that attempt's own hypothesis, its
+   last progress evidence must say so** — a clause opening `ROUTE CHANGE from the
+   recorded hypothesis:` that names the rejected route and what refuted it: the
+   failing test, the measurement, the rule it would have repealed. The
+   hypothesis digest is immutable and is what the blind-retry guard compares, so
+   the evidence is the only place the correction can land, and without it the
+   graph keeps describing the attempt by a strategy that execution disproved
+   (`## Case-scoped attempts, integration proof, and partial verification` in
+   `references/lineage-v4.md`). Three things are fixed here rather than left to
+   judgement. *Last* progress event, because that is the one the integration
+   binds as `progress_evidence_digest` — an attempt appending only one has
+   appended its last, so a route change settled before any progress event still
+   has a carrier. *One clause per attempt*, because the attempt is the unit: a
+   workstream whose cards moved for different reasons describes the attempt's
+   route, not each card's. And *that opening phrase*, unabbreviated, because it
+   has to be greppable across reports and has to name what the divergence is
+   from — a reader who finds it knows which `hypothesis_id` to stop trusting.
+   **Never open a second attempt for a route change**: one repair is one attempt,
+   and splitting it makes `attempt_count` count routes instead of repairs. Print
+   the clause verbatim in the report's Lineage block: the graph hashes the
+   evidence and never stores it.
 10. **Run the postflight `resolve` here, before the integration** — one per
    attempt, `flow: start-impl`, `mode: resume`, `expected_head_set` equal to the
    graph's current refs. This is the only window in which it can return
@@ -1295,6 +1317,7 @@ verified or released.
   - **Attempt:** {attempt_id}; attempt cases {case_ids}; hypothesis {hypothesis_id} ({hypothesis_digest}); root cause {root_cause_digest}
     **Base / expected / result refs:** {exact ref sets}
     **Work state:** {implemented | blocked | abandoned}; **integration state:** {candidate | merged | cherry-picked | ...}
+    **Route change:** {the `ROUTE CHANGE from the recorded hypothesis:` clause of this attempt's last progress evidence, verbatim} | none
   - [... one such entry per attempt, including the deferral attempt if the round opened one]
 - **Integrations:** one entry per `integration_recorded` that bound an attempt, in the order they were appended:
   - **Integration:** {event_id}; operation {merge | cherry_pick | rebase | revert | rollback | override}
@@ -1314,6 +1337,15 @@ round** (`#### The unit of an attempt`). Work state, integration state, the ref
 triple and both digests are attempt-level in `lineage/model.py`, so a single
 run-level value would be a claim no event carries — a round whose attempts ended
 differently prints different values and says so.
+
+**The route-change line is a reprint, not a summary.** The graph stores
+`evidence_digest` and never the sentence it hashes, so this line is the only
+place the evidence text survives — paraphrase it and the digest stops
+reproducing from anything a reader can reach. Keep the slot when the answer is
+`none`, for the same reason the movement list keeps its own: it distinguishes an
+attempt that shipped its recorded strategy from one that forgot to say. What the
+clause must contain, and why a route change never opens a second attempt, is
+step 9 of `**After merging all agents in a round:**`.
 
 **The integration list has one entry per event, and the proof triple lives
 inside it.** One integration binds several attempts, so the proof is not
