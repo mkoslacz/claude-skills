@@ -38,6 +38,7 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CLAUDE_MD = REPOSITORY_ROOT / "CLAUDE.md"
+README_MD = REPOSITORY_ROOT / "README.md"
 TEMPLATE_PATH = REPOSITORY_ROOT / "references" / "claude-md-template.md"
 LINEAGE_PACKAGE = REPOSITORY_ROOT / "lineage"
 
@@ -45,6 +46,7 @@ LINEAGE_PACKAGE = REPOSITORY_ROOT / "lineage"
 # words rather than a line number, because a line number in this repository is
 # stale roughly as often as it is right.
 LAYERING_BULLET_ANCHOR = "- `lineage/` layers so each module imports only downwards:"
+README_SKILL_INDEX_HEADING = "### Skills at a glance"
 
 
 def claude_md_text() -> str:
@@ -66,6 +68,34 @@ def layering_bullet() -> str:
 
 def modules_on_disk() -> set[str]:
     return {path.name for path in LINEAGE_PACKAGE.glob("*.py")}
+
+
+def skill_md_paths(root: Path = REPOSITORY_ROOT) -> list[Path]:
+    """Every skill declaration, derived from the filesystem rather than prose."""
+
+    return sorted(root.glob("*/SKILL.md"))
+
+
+def current_state_skill_count() -> int:
+    """The one remaining count, scoped to its Current State bullet."""
+
+    current_state = claude_md_text().split("## Current State\n", 1)[1].split("\n## ", 1)[0]
+    match = re.search(
+        r"^- (\d+) skills with bidirectional context management$",
+        current_state,
+        flags=re.MULTILINE,
+    )
+    if match is None:
+        raise AssertionError("CLAUDE.md's Current State has no scoped skill-count bullet")
+    return int(match.group(1))
+
+
+def readme_skill_index() -> set[str]:
+    """The compact README inventory, scoped to its one Markdown table."""
+
+    text = README_MD.read_text(encoding="utf-8")
+    section = text.split(f"{README_SKILL_INDEX_HEADING}\n", 1)[1].split("\n### ", 1)[0]
+    return set(re.findall(r"^\| `/(.+?)` \|", section, flags=re.MULTILINE))
 
 
 def package_entry_points(names: set[str]) -> set[str]:
@@ -216,6 +246,44 @@ class LineageModuleEnumerationTests(unittest.TestCase):
             int(match.group(1)),
             "the file count in `CLAUDE.md` contradicts `lineage/*.py` — this is "
             "the defect the check exists for, not a number to bump by hand",
+        )
+
+
+class SkillDirectoryEnumerationTests(unittest.TestCase):
+    """The Current State count and README index, both derived from `*/SKILL.md`."""
+
+    def test_the_skill_matcher_is_not_vacuously_empty(self) -> None:
+        self.assertGreater(
+            len(skill_md_paths()),
+            0,
+            "the */SKILL.md matcher found no skills, so every derived-count check would pass vacuously",
+        )
+
+    def test_the_current_state_count_matches_skill_declarations_on_disk(self) -> None:
+        self.assertEqual(
+            len(skill_md_paths()),
+            current_state_skill_count(),
+            "CLAUDE.md's Current State skill count contradicts */SKILL.md; derive it before changing prose",
+        )
+
+    def test_adding_a_temporary_skill_declaration_moves_the_derived_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_root = Path(tmp)
+            before = len(skill_md_paths(fixture_root))
+            fixture_skill = fixture_root / "temporary-skill"
+            fixture_skill.mkdir()
+            fixture_skill.joinpath("SKILL.md").write_text("---\nname: temporary-skill\n---\n", encoding="utf-8")
+            self.assertEqual(
+                before + 1,
+                len(skill_md_paths(fixture_root)),
+                "a new */SKILL.md did not change the derived count; the matcher no longer observes its subject",
+            )
+
+    def test_the_readme_skill_index_matches_skill_declarations_on_disk(self) -> None:
+        self.assertEqual(
+            {path.parent.name for path in skill_md_paths()},
+            readme_skill_index(),
+            "README's Skills at a glance table no longer matches */SKILL.md",
         )
 
 
