@@ -1,6 +1,6 @@
 # Claude Code & Codex Review-Driven Development Toolkit
 
-A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. 17 skills provide persistent project knowledge, structured reviews, guided implementation workflows, design-prototype construction, and a portable shared operational memory.
+A review-driven development toolkit for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and Codex. Its skills provide persistent project knowledge, structured reviews, guided implementation workflows, design-prototype construction, and a portable shared operational memory.
 
 ## The Problem
 
@@ -22,6 +22,29 @@ report creates no graph event and cannot plan or implement.
 Run a new root review before planning again.
 
 ## What You Get
+
+### Skills at a glance
+
+| Skill | Role |
+|---|---|
+| `/kickstart` | Bootstrap a new project with working conventions. |
+| `/learn-project` | Discover an existing project and prepare its durable context. |
+| `/design-prototype` | Build a fact-checked, clickable prototype and editable Figma export. |
+| `/extended-code-review` | Audit the codebase across the full review areas. |
+| `/redo-code-review` | Re-audit and compare against a previous review. |
+| `/latest-changes-review` | Review the current diff and latest code change. |
+| `/product-review` | Identify product gaps and development opportunities. |
+| `/ux-review` | Audit the user experience, interface, and data architecture. |
+| `/conversion-review` | Audit an e-commerce funnel for conversion loss. |
+| `/legal-review` | Map regulatory exposure for counsel handoff. |
+| `/vault-review` | Audit an agent-populated Obsidian vault and its bot configuration. |
+| `/merge-reviews` | Merge explicitly selected review receipts without changing cases. |
+| `/impl-guide` | Turn active cases into one immutable implementation guide. |
+| `/start-impl` | Implement one exact guide through tracked attempts and integration. |
+| `/impl-verify` | Independently verify one guide and record case outcomes. |
+| `/open-threads` | Re-derive open work across named lineage graphs into a dated operational sweep. |
+| `/session-wrap-up` | Preserve end-of-session project context and durable memory. |
+| `/brain-memory` | Read and consciously record shared operational memory. |
 
 ### Setup & Onboarding
 
@@ -227,6 +250,9 @@ NEW PROJECT                    EXISTING PROJECT           DESIGN ARTIFACT
 
   ─── at any time ───
 /latest-changes-review (review latest code changes)
+
+  ─── across explicitly named lineage graphs ───
+/open-threads ──→ dated operational sweep (not a graph artifact) ──→ lawful per-artifact route
 
   ─── shared operational memory ───
 /brain-memory (Codex / Claude Code / OpenClaw)
