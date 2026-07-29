@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:a487a7680e8d92a22bd4a40744da7dc4b8585bed26db40d78ffffb6426ea5d95",
+  "event_id": "evt_active_backlog_full_a_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_active_backlog_full_a_attempt_started_20260729"
+  ],
+  "parents": [
+    "evt_active_backlog_full_a_attempt_started_20260729"
+  ],
+  "payload": {
+    "attempt_id": "attempt_active_backlog_full_a_review_projection",
+    "case_ids": [
+      "case_2d8d176d1d8b3f2253b846f2"
+    ],
+    "evidence": "IMPL-1 is implemented in commit 0a441ee: shared read-only active-planning-set validates a complete active-case census from extended-code-review or redo-code-review, binds it to an ingress receipt and verifiable local target refs, and keeps the companion detached. Both review skills, profile harness, CLI, reference contract and focused tests were updated. Checks: 746 tests OK; Ruff clean; mypy clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:c052b72549d33c3f5c152d4ef2371156f1b23c21799d8355ce1b2f8bed1e0a16",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "head": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T18:44:08Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
