@@ -1,0 +1,45 @@
+{
+  "event_digest": "sha256:93a4c00e98700b1f40c63a7a8b151dc639ab3a8507b243d6af663cd9f7bd4e89",
+  "event_id": "evt_proto_f_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_active_backlog_plan_artifact_20260729"
+  ],
+  "parents": [
+    "evt_active_backlog_plan_artifact_20260729"
+  ],
+  "payload": {
+    "attempt_id": "attempt_proto_f_skill_and_release",
+    "case_ids": [
+      "case_d1906ee0a7f8e27c1a0eaadb",
+      "case_064fdb1c5143b09e75a4552e",
+      "case_be1f9051273bfbc33cb232ce",
+      "case_3907d37f34ef2ca7352cecfd"
+    ],
+    "evidence": "IMPL-11 through IMPL-15 integrated in commit fc986e0d4e88958b878dcf20aa40fb3b5e9238e2 and annotated tag v1.29.0. The design-prototype stakeholder loop documents the protected optional comment layer, changelog/use-case sheets and refresh boundary; contract tests cover export, untrusted data, graph boundary, rules/config and workflow guards. Final checks: 718 tests OK, ruff clean, mypy clean, coverage 78.6 percent, six node syntax checks and YAML parse OK. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:91f46f6fa44dc2da2e2a0a38f2e11eb8a94b0ed311cff791f2bc7016b2d1e7aa",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763",
+        "head": "sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T15:36:59Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:ad2c2219d0d715c466e3c5905cefd8f507889518799b6b07182f68d72d871090",
+  "event_id": "evt_proto_round2_integration_artifact_20260729",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_proto_round2_integration_run_20260729"
+  ],
+  "parents": [
+    "evt_proto_round2_integration_run_20260729"
+  ],
+  "payload": {
+    "artifact_id": "art_prototype_loop_round2_integration_20260729",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_prototype_loop_plan_20260728"
+    ],
+    "content_digest": "sha256:2859c76d190c3ffac0093bae28e3f5516644afb3a937541888e172ebb38d78e4",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763:docs/impl-guides/prototype-stakeholder-loop-art_prototype_loop_round2_integration_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763",
+        "head": "sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763"
+      }
+    ],
+    "run_id": "run_prototype_loop_round2_integration_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T15:38:23Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
