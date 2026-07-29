@@ -1,0 +1,219 @@
+"""Contract tests for the opt-in lineage profile registry."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from lineage.cli import SUBCOMMAND_HANDLERS
+from lineage.model import load_graph
+from lineage.profile_instrumentation import StageCollector, collecting
+from lineage.profile_harness import (
+    COMMAND_CLASSIFICATIONS,
+    ProfileHarness,
+    ProfileTemplates,
+    ROUTINE_OPERATIONS,
+    dispatcher_partition,
+    profile_census,
+    scan_skill_command_sites,
+    validate_profile_report,
+    validate_registry,
+)
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+class ProfileRegistryTests(unittest.TestCase):
+    def test_dispatcher_partition_is_complete_and_names_all_recovery_exclusions(self) -> None:
+        partition = dispatcher_partition()
+
+        self.assertEqual(set(SUBCOMMAND_HANDLERS), set(COMMAND_CLASSIFICATIONS))
+        self.assertEqual(
+            {
+                "snapshot",
+                "verify-snapshot",
+                "append",
+                "record-integration",
+                "register-artifact",
+                "verify-artifact",
+                "ingest-review",
+                "ingest-proposal",
+                "ingest-findings",
+                "ingest-merged-review",
+                "impl-verify-record",
+                "resolve",
+                "project-cases",
+                "lint",
+            },
+            {item.command for item in partition["routine"]},
+        )
+        self.assertEqual(
+            {
+                "init",
+                "recover-init",
+                "legacy-bootstrap-preflight",
+                "bootstrap-legacy-ledger",
+                "recover-legacy-bootstrap",
+                "verify-legacy-archive",
+                "legacy-detached-verify-preflight",
+            },
+            {item.command for item in partition["recovery"]},
+        )
+        self.assertTrue(all(item.reason for item in partition["recovery"]))
+
+    def test_registry_has_a_real_public_row_for_every_routine_handler(self) -> None:
+        validate_registry()
+        routine = {item.command for item in dispatcher_partition()["routine"]}
+        covered = {item.command for item in ROUTINE_OPERATIONS if item.command is not None}
+
+        self.assertTrue(routine <= covered)
+        self.assertTrue(all(item.public_api.startswith("lineage.") for item in ROUTINE_OPERATIONS))
+        self.assertTrue(all(item.stages for item in ROUTINE_OPERATIONS))
+
+    def test_missing_dispatcher_classification_fails_closed(self) -> None:
+        classifications = dict(COMMAND_CLASSIFICATIONS)
+        classifications.pop("lint")
+
+        with self.assertRaisesRegex(ValueError, "UNCLASSIFIED_DISPATCHER_COMMANDS:lint"):
+            dispatcher_partition(classifications=classifications)
+
+    def test_recovery_row_cannot_sneak_into_routine_suite(self) -> None:
+        mutated = (*ROUTINE_OPERATIONS, ROUTINE_OPERATIONS[2].__class__(
+            operation_id="forbidden-recovery-row",
+            command="init",
+            kind="write",
+            scenario="forbidden",
+            expected_status="complete",
+            event_delta=2,
+            stages=("writer.lock_wait",),
+            public_api="lineage.cli.run_init",
+        ))
+
+        with self.assertRaisesRegex(ValueError, "RECOVERY_COMMAND_IN_ROUTINE_SUITE:init"):
+            validate_registry(operations=mutated)
+
+    def test_skill_site_scan_and_census_are_derived_from_real_skill_documents(self) -> None:
+        root = REPOSITORY_ROOT
+        sites = scan_skill_command_sites(root)
+        census = profile_census(root)
+
+        self.assertIn("lint", sites)
+        self.assertIn("resolve", sites)
+        self.assertEqual(sorted(SUBCOMMAND_HANDLERS), census["dispatcher_commands"])
+        self.assertEqual(14, len(census["routine"]))
+        self.assertEqual(7, len(census["recovery"]))
+
+    def test_unknown_skill_command_site_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = root / "example" / "SKILL.md"
+            skill.parent.mkdir()
+            skill.write_text("python3 references/lineage-v4.py imaginary-command --root .\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "UNKNOWN_SKILL_COMMAND_SITE:imaginary-command"):
+                profile_census(root)
+
+
+class ProfileTemplateTests(unittest.TestCase):
+    def test_templates_are_deterministic_and_include_ledger_and_document_bytes(self) -> None:
+        with ProfileTemplates() as first, ProfileTemplates() as second:
+            first_manifests = {name: template.manifest for name, template in first.templates.items()}
+            second_manifests = {name: template.manifest for name, template in second.templates.items()}
+
+            self.assertEqual(first_manifests, second_manifests)
+            for template in first.templates.values():
+                paths = {entry["path"] for entry in template.manifest["entries"]}
+                self.assertTrue(any(path.startswith(".review-lineage/") for path in paths), template.name)
+                self.assertTrue(any(path.startswith("docs/") for path in paths), template.name)
+            multirepo = first.templates["multirepo"]
+            self.assertEqual(2, multirepo.metadata["repository_count"])
+            self.assertEqual(2, len(load_graph(multirepo.root).repositories))
+
+    def test_branch_fixture_proves_ambiguity_reconciliation_and_clone_boundary(self) -> None:
+        with ProfileTemplates() as templates:
+            branch = templates.templates["branch-reconcile"]
+            linear = templates.templates["linear"]
+            self.assertEqual("ambiguous", branch.metadata["ambiguous_status"])
+            self.assertEqual("complete", branch.metadata["complete_status"])
+
+            linear_collector = StageCollector()
+            with collecting(linear_collector):
+                load_graph(linear.root)
+            branch_collector = StageCollector()
+            with collecting(branch_collector):
+                load_graph(branch.root)
+
+            self.assertNotIn("graph.clone", linear_collector.values)
+            self.assertGreater(branch_collector.values["graph.clone"]["calls"], 0)
+            templates.assert_unchanged("branch-reconcile")
+
+
+class ProfileRunnerTests(unittest.TestCase):
+    def test_runner_emits_five_raw_samples_cprofile_and_writer_isolation(self) -> None:
+        selected_ids = {
+            "load-graph-branch-reconcile",
+            "append-conflict",
+            "ingest-findings-document",
+        }
+        selected = tuple(spec for spec in ROUTINE_OPERATIONS if spec.operation_id in selected_ids)
+
+        report = ProfileHarness(REPOSITORY_ROOT, samples=5, warmups=0).run(selected)
+
+        validate_profile_report(report)
+        self.assertEqual(5, report["measurement"]["samples_per_operation"])
+        operations = {operation["operation_id"]: operation for operation in report["operations"]}
+        self.assertEqual(selected_ids, set(operations))
+        self.assertTrue(all(len(operation["samples"]) == 5 for operation in operations.values()))
+        conflict = operations["append-conflict"]
+        self.assertTrue(all(sample["status"] == "stale" for sample in conflict["samples"]))
+        self.assertTrue(all(sample["isolation"]["event_delta"] == 1 for sample in conflict["samples"]))
+        branch = operations["load-graph-branch-reconcile"]
+        self.assertTrue(
+            any(counter["stage"] == "graph.clone" for counter in branch["samples"][0]["counters"])
+        )
+        function_names = {row["function"] for row in branch["function_profile"]["function_rows"]}
+        self.assertIn("lineage.model._clone_projection", function_names)
+
+    def test_runner_requires_five_samples(self) -> None:
+        with self.assertRaisesRegex(ValueError, "PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES"):
+            ProfileHarness(REPOSITORY_ROOT, samples=4)
+
+
+class ProfileLauncherTests(unittest.TestCase):
+    def test_launcher_refuses_explicit_current_directory_as_writer_root(self) -> None:
+        launcher = REPOSITORY_ROOT / "references" / "lineage-profile.py"
+        completed = subprocess.run(
+            [sys.executable, "-B", str(launcher), "--root", "."],
+            cwd=REPOSITORY_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("PROFILE_WRITER_ROOT_FORBIDDEN", completed.stderr)
+
+    def test_launcher_refuses_output_inside_source_checkout(self) -> None:
+        launcher = REPOSITORY_ROOT / "references" / "lineage-profile.py"
+        forbidden = REPOSITORY_ROOT / "profile-report-forbidden.json"
+        self.assertFalse(forbidden.exists())
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run(
+                [sys.executable, "-B", str(launcher), "--output", str(forbidden)],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("PROFILE_OUTPUT_MUST_BE_OUTSIDE_SOURCE_ROOT", completed.stderr)
+        self.assertFalse(forbidden.exists())
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

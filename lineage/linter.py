@@ -15,6 +15,7 @@ from .findings_table import (
 )
 from .locator import parse_document_ref
 from .model import CASE_OPENING_ARTIFACT_TYPES, Graph, GraphError, LedgerError, load_graph
+from .profile_instrumentation import increment, stage
 from .snapshot import SnapshotError, file_digest
 
 # The artifact types whose document is scanned for a findings table.
@@ -208,7 +209,8 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
             continue
         document_path = root_path.joinpath(*locator.path.split("/"))
         try:
-            actual_digest = file_digest(document_path)
+            with stage("document.hash"):
+                actual_digest = file_digest(document_path)
         except SnapshotError:
             # One seam for every "the bytes are not here" condition — missing,
             # moved, a directory now, unreadable — because `file_digest` already
@@ -268,13 +270,15 @@ def _scan_findings(
     if artifact["artifact_type"] not in FINDINGS_TABLE_ARTIFACT_TYPES:
         return "not_case_opening"
     try:
-        text = document_path.read_text(encoding="utf-8")
+        with stage("document.findings_parse"):
+            text = document_path.read_text(encoding="utf-8")
+            increment("document.findings_bytes", len(text.encode("utf-8")))
+            table = parse_findings_table(text)
     except (OSError, UnicodeDecodeError):
         # Readable as bytes a moment ago, not readable as text now: a race, or
         # a document that is not UTF-8.  It cannot be scanned, and "cannot be
         # scanned" already has a name in this census.
         return "unavailable"
-    table = parse_findings_table(text)
     if table.state != PARSED:
         # The parser's two non-parsing states map one-to-one onto census
         # buckets of the same name, so the mapping is the identity rather than

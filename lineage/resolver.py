@@ -27,6 +27,7 @@ from .model import (
     validate_digest,
     validate_ref_set,
 )
+from .profile_instrumentation import stage
 
 
 VALID_STATUSES = {"complete", "ambiguous", "stale", "unavailable", "invalid"}
@@ -720,14 +721,20 @@ def _attach_root_bootstrap_warning(
 
 def resolve(root: Path | str, request: Any) -> dict[str, Any]:
     graph: Graph | None = None
-    if isinstance(request, dict) and request.get("flow") == "root-review":
+    # The route itself is an explicit request check.  The individual flow
+    # validators remain where they are; this small seam makes a profiler able
+    # to distinguish caller-shape/routing from graph replay without adding a
+    # CLI flag or a normal-output field.
+    with stage("request.checks"):
+        flow = request.get("flow") if isinstance(request, dict) else None
+    if flow == "root-review":
         # Root admission is exceptional: on GENESIS it must validate a real
         # snapshot before creating the ledger, so it owns its root path rather
         # than asking this generic graph-only resolver to fabricate one.
         from .ingress import root_review_preflight
 
         result = root_review_preflight(root, request)
-    elif isinstance(request, dict) and request.get("flow") == "merge-reviews":
+    elif flow == "merge-reviews":
         # Merge admission is similarly root-aware: it validates the exact
         # detached source receipts against the on-disk graph and never chooses
         # a filename/version on a caller's behalf.

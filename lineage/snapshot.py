@@ -17,6 +17,8 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .profile_instrumentation import increment, stage
+
 
 SNAPSHOT_SCHEMA = "review-lineage/v4-snapshot"
 # Mandatory for every snapshot, always: the graph's own append-only ledger,
@@ -57,7 +59,10 @@ def file_digest(path: Path | str) -> str:
     """Return the immutable raw-byte digest of a finalized artifact file."""
 
     try:
-        return _sha256_bytes(Path(path).read_bytes())
+        with stage("snapshot.hash"):
+            contents = Path(path).read_bytes()
+            increment("snapshot.file_bytes", len(contents))
+            return _sha256_bytes(contents)
     except OSError as exc:
         raise SnapshotError(f"ARTIFACT_UNREADABLE:{Path(path).name}") from exc
 
@@ -208,6 +213,13 @@ def _entry(root: Path, relative: PurePosixPath) -> dict[str, str]:
 
 
 def _entries(root: Path, exclusions: list[str]) -> list[dict[str, str]]:
+    """Walk an eligible tree under one observable snapshot seam."""
+
+    with stage("snapshot.walk"):
+        return _walk_entries(root, exclusions)
+
+
+def _walk_entries(root: Path, exclusions: list[str]) -> list[dict[str, str]]:
     excluded = set(exclusions)
     collected: list[dict[str, str]] = []
     for current, directories, files in os.walk(root, topdown=True, followlinks=False):
