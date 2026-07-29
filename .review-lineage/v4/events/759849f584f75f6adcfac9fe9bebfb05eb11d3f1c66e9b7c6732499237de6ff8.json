@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:759849f584f75f6adcfac9fe9bebfb05eb11d3f1c66e9b7c6732499237de6ff8",
+  "event_id": "evt_pcpf_integration_artifact",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_pcpf_integration_run"
+  ],
+  "parents": [
+    "evt_pcpf_integration_run"
+  ],
+  "payload": {
+    "artifact_id": "artifact_pcpf_integration_20260729",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_pcp_findings_plan_20260729"
+    ],
+    "content_digest": "sha256:e3be9b5bc757e900aa574ee10afbe2bc8a2f6715965e1b1b7e97f80c71752cef",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5e7a9164d7b52acbf16af156a9bb020377005c326307d2c5a45566e89b1c2a5a:docs/impl-guides/route-change-provenance-artifact_pcpf_integration_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5e7a9164d7b52acbf16af156a9bb020377005c326307d2c5a45566e89b1c2a5a",
+        "head": "sha256:5e7a9164d7b52acbf16af156a9bb020377005c326307d2c5a45566e89b1c2a5a",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5e7a9164d7b52acbf16af156a9bb020377005c326307d2c5a45566e89b1c2a5a"
+      }
+    ],
+    "run_id": "run_pcpf_integration_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T07:46:17Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
