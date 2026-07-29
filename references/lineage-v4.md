@@ -356,6 +356,20 @@ exist, never which one the ledger's own directory is a checkout of. The check
 costs one read per artifact — measured at 2.2 ms over 62 artifacts, 0.1% of a
 lint — and has no opt-out.
 
+On the same walk, `lint` compares each registered case-opening artifact's
+`## Findings` table against the producer keys already admitted against it,
+reporting `ARTIFACT_FINDINGS_UNADMITTED:<ids>` as a **warning, not an
+error** — an unadmitted finding is a fact about work in progress, not a
+defect in the ledger, so `complete` stays `complete`. Every result carries
+an `unadmitted_findings` census — `all_rows_admitted`, `rows_unadmitted`,
+`no_findings_table`, `columns_unreadable`, `not_case_opening`,
+`unavailable`, `other_repository` — summing to the number of registered
+artifacts, and `unadmitted_findings_rows`, each carrying the artifact ID,
+its `document_ref` and the row number so the row can be opened without
+searching. A `proposal` is not scanned: its list is carried under `items`
+under a different producer scheme. The scan adds 5.2 ms over 38 scanned
+documents against a 148 ms graph load — 3.5% of a lint.
+
 `project-cases` is the graph's only read path for per-case history. It returns,
 per case, the case `title`, the current `outcome`, `attempt_count` and the
 `attempts` list with each attempt's `hypothesis_id`, `hypothesis_digest`,
