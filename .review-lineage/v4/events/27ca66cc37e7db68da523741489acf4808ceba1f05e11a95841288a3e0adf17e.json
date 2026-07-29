@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:27ca66cc37e7db68da523741489acf4808ceba1f05e11a95841288a3e0adf17e",
+  "event_id": "evt_attempt_fg_a_unadmitted_census_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_fg_a_unadmitted_census_started"
+  ],
+  "parents": [
+    "evt_attempt_fg_a_unadmitted_census_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_fg_a_unadmitted_census",
+    "case_ids": [
+      "case_209592ede3e31d0c4827f112",
+      "case_9359c4de19aa596ad50f9c73"
+    ],
+    "evidence_digest": "sha256:0537dfbff964fd3252f6c48c167d9a7bdcaa710b0a2517ec788e26f5c3d7143b",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a",
+        "head": "sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T08:32:33Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

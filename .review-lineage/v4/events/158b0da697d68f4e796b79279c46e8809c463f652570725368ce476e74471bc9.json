@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:158b0da697d68f4e796b79279c46e8809c463f652570725368ce476e74471bc9",
+  "event_id": "evt_fga_integration_artifact",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_fga_integration_run"
+  ],
+  "parents": [
+    "evt_fga_integration_run"
+  ],
+  "payload": {
+    "artifact_id": "artifact_fga_integration_20260729",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_fg_plan_20260729"
+    ],
+    "content_digest": "sha256:1807780916434d89efd5b34b750052a0a501bfaa028b1f59ec172cbb954df074",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a:docs/impl-guides/unadmitted-findings-census-artifact_fga_integration_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a",
+        "head": "sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5886b955fcb195bab614740ad9ca33263866e5d40984f9e9e5d3c19c5d2d861a"
+      }
+    ],
+    "run_id": "run_fga_integration_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T08:35:16Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
