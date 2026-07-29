@@ -1,0 +1,44 @@
+{
+ "project_id": "project_claude_skills",
+ "project_key": "github.com/mkoslacz/claude-skills",
+ "repo_id": "repo_claude_skills",
+ "repo_key": "github.com/mkoslacz/claude-skills",
+ "proposal_run_id": "run_open_threads_proposal_20260729",
+ "artifact_id": "art_open_threads_proposal_20260729",
+ "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/open-threads-sweep-art_open_threads_proposal_20260729.md",
+ "items": [
+  {
+   "producer_key": "PROP-d4b291c2287d",
+   "fingerprint": "sha256:d4b291c2287d3af6b6b929f3f50ee3d824309c8d032fd0d6bb41690af4377606",
+   "title": "A skill that collects every open thread into one re-derivable document"
+  },
+  {
+   "producer_key": "PROP-785875e3af44",
+   "fingerprint": "sha256:785875e3af4495091d9121fe62607994c86630cd420aef5843d9e25eeab9dc14",
+   "title": "Admission of unadmitted rows performed by the skill, with the producer reproduced"
+  },
+  {
+   "producer_key": "PROP-fd671995389d",
+   "fingerprint": "sha256:fd671995389df0414259ba65fdbef1790b69944d0a8a73930fc8d52298a2a416",
+   "title": "Separation of a live thread from one already fixed, by measurement"
+  },
+  {
+   "producer_key": "PROP-65d546deec24",
+   "fingerprint": "sha256:65d546deec249222b0789b897587f2e9cef768f13980df807543e54b02385e95",
+   "title": "Naming the repository a finding belongs to, and the route to a case there"
+  },
+  {
+   "producer_key": "PROP-59f1419834b8",
+   "fingerprint": "sha256:59f1419834b8fffe2b365fff847140b792d16e2d7cb0f35db34f99039ef5845d",
+   "title": "`lint` names the artifacts whose findings table it could not read"
+  },
+  {
+   "producer_key": "PROP-1ffa448b10f5",
+   "fingerprint": "sha256:1ffa448b10f5083c07726ba6ffa002294cfb464fe8a84fb8ff8747054920aa9b",
+   "title": "The toolkit's skill count is derivable rather than restated"
+  }
+ ],
+ "expected_graph_heads": [
+  "evt_planfix_20260729"
+ ]
+}

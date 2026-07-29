@@ -1,0 +1,24 @@
+{
+ "project_id": "project_claude_skills",
+ "project_key": "github.com/mkoslacz/claude-skills",
+ "repo_id": "repo_claude_skills",
+ "repo_key": "github.com/mkoslacz/claude-skills",
+ "proposal_run_id": "run_lang_proto_proposal_20260729",
+ "artifact_id": "art_lang_proto_proposal_20260729",
+ "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/repo-language-scaffold-art_lang_proto_proposal_20260729.md",
+ "items": [
+  {
+   "producer_key": "PROP-4a2f3cbdf023",
+   "fingerprint": "sha256:4a2f3cbdf0238a4ef8eae3e805995cc42bc53ae56b8a91dade890ac4abc9d035",
+   "title": "Everything in a repository is English except what a user reads"
+  },
+  {
+   "producer_key": "PROP-94dcd9385a97",
+   "fingerprint": "sha256:94dcd9385a976bec86ce0a64b8a6f55dcec98269ff54873ba600a655c5291da3",
+   "title": "A prototype can be scaffolded into an existing project and completed in place"
+  }
+ ],
+ "expected_graph_heads": [
+  "evt_ot_plan_artifact_20260729"
+ ]
+}

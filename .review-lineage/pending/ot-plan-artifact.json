@@ -1,0 +1,45 @@
+{
+ "event_id": "evt_ot_plan_artifact_20260729",
+ "event_type": "artifact_registered",
+ "schema": "review-lineage/v4",
+ "project": {
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills"
+ },
+ "scope": [
+  {
+   "repo_id": "repo_claude_skills",
+   "component": "toolkit"
+  }
+ ],
+ "payload": {
+  "artifact_id": "art_open_threads_plan_20260729",
+  "artifact_type": "guide",
+  "based_on": [
+   "art_open_threads_proposal_20260729"
+  ],
+  "case_ids": [
+   "case_49b1e892a5590b7057f32fd7",
+   "case_66f363d3b6cd91f12a2b70bf",
+   "case_1ca9c81135ca27b885234ac4",
+   "case_1287d70667cddcffeb4ddd9b",
+   "case_5bdb1270c92bc831df74fea7",
+   "case_efa45f7cb354ebb03dd332cb"
+  ],
+  "content_digest": "sha256:dd5db5f580bc713046cb07c5b8fbddedd47d07b9f39c01252150f94affcbb6ef",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/open-threads-plan-art_open_threads_plan_20260729.md",
+  "ref_set": [
+   {
+    "repo_id": "repo_claude_skills",
+    "component": "toolkit",
+    "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+    "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+    "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+   }
+  ],
+  "run_id": "run_open_threads_plan_20260729",
+  "source_artifact_ids": [
+   "art_open_threads_proposal_20260729"
+  ]
+ }
+}

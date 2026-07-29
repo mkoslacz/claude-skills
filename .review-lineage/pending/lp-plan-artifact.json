@@ -1,0 +1,41 @@
+{
+ "event_id": "evt_lp_plan_artifact_20260729",
+ "event_type": "artifact_registered",
+ "schema": "review-lineage/v4",
+ "project": {
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills"
+ },
+ "scope": [
+  {
+   "repo_id": "repo_claude_skills",
+   "component": "toolkit"
+  }
+ ],
+ "payload": {
+  "artifact_id": "art_lang_proto_plan_20260729",
+  "artifact_type": "guide",
+  "based_on": [
+   "art_lang_proto_proposal_20260729"
+  ],
+  "case_ids": [
+   "case_5331e5b9e2f7b87c1dac2f87",
+   "case_5b9e9be425ef575d6ff60255"
+  ],
+  "content_digest": "sha256:920d83bf3bbda1e54175633a7424046845a6b41ae7f88da00be0f08e0a7627f2",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/language-scaffold-plan-art_lang_proto_plan_20260729.md",
+  "ref_set": [
+   {
+    "repo_id": "repo_claude_skills",
+    "component": "toolkit",
+    "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+    "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+    "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+   }
+  ],
+  "run_id": "run_lang_proto_plan_20260729",
+  "source_artifact_ids": [
+   "art_lang_proto_proposal_20260729"
+  ]
+ }
+}
