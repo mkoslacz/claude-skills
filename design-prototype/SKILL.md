@@ -32,6 +32,12 @@ The claim this skill defends:
 
 This is a **build** skill, not a review skill. It writes a design artifact; it does not audit one. It creates no lineage event and opens no case — the prototype it produces is an **input** that `/ux-review`, `/conversion-review` and `/legal-review` then audit as a running artifact.
 
+**Repository language:** follow `references/repo-language-policy.md` (relative
+to this skill) for every repository-facing artifact this skill writes. Keep
+prototype code, comments, documentation, reports, and handoff material in
+English; preserve the product language for user-visible copy and fixtures that
+assert it.
+
 ---
 
 ## BOUNDARY WITH SIBLING SKILLS
@@ -59,7 +65,7 @@ These are the framework. Everything below is how to satisfy them.
 
 ## PHASE 0 — Scope
 
-Settle these five before writing HTML. Ask only what you cannot infer; state assumptions and continue.
+Classify the artifact state from disk first, then settle these five before writing HTML. Ask only what you cannot infer; state assumptions and continue.
 
 | | Decision | Default if unstated |
 |---|---|---|
@@ -68,6 +74,67 @@ Settle these five before writing HTML. Ask only what you cannot infer; state ass
 | 3 | **Languages** | Source language + English (`-en.html` siblings) |
 | 4 | **Sources** — design system, brand reference, live product | Ask; without at least one the output is generic and worthless |
 | 5 | **Variants** — how many concepts for the contested screen | One. Add B/C only when a real disagreement exists |
+
+### Artifact state — inspect the disk before choosing work
+
+Classify from what is on disk, never from what the invocation calls the job.
+First locate the prototype contract by its contents, not by a directory name: a
+prototype under a non-standard path is still present. Record the paths found and
+the evidence that made each piece count as present.
+
+| Entry | On-disk condition | Route |
+|---|---|---|
+| **build** | A new or empty prototype repository: no existing project conventions and no prototype contract pieces. | Build the full artifact through the phases below. |
+| **scaffold** | An existing project is present, but no prototype contract pieces are present. | Lay prototype boilerplate into one new, dedicated prototype directory. |
+| **complete** | One or more prototype contract pieces are present, but the contract-gap inventory below finds pieces absent. | Complete the existing prototype in place by adding only the missing pieces. |
+
+If every contract piece is already present, report `CONTRACT_COMPLETE` and use
+workshop mode for an operator-directed change. `complete` here names the
+complete-in-place route, not permission to rewrite an already complete
+prototype.
+
+#### Scaffold an existing project
+
+Read the existing project's directory layout, build tooling, and asset paths
+before writing anything. Preserve its conventions when choosing the dedicated
+prototype directory; do not make the host application adopt the prototype's
+tooling or layout. The scaffold boilerplate is only the prototype contract's
+own pieces:
+
+- the static desktop, mobile, and language screen set;
+- one token stylesheet and prototype-only stylesheet;
+- the shared desktop and mobile interaction engines;
+- the floating prototype settings panel;
+- the `index.html` review hub and its real `preview-*.png` images;
+- `research/`, `tools/`, assets, and `prototype.json` needed to reproduce the
+  artifact; and
+- one current, editable `.fig` export.
+
+Write only inside the chosen prototype directory; modify nothing outside it.
+Reading the host's conventions is an input, not permission to change its
+application code, build configuration, or shared assets.
+
+#### Complete an existing prototype in place
+
+Make a contract-gap inventory before writing: check every scaffold piece above
+for presence, record its path and evidence, then list each absent piece. Add
+exactly the missing pieces, then report both the additions and the pieces
+already present and left alone. An existing token stylesheet, screen, settings
+panel, review hub, preview, engine, or `.fig` is evidence to read and extend,
+not a template to replace.
+
+**Never regenerate an existing artifact because a phase would have produced
+one.** Read an existing token stylesheet, screen, or panel and extend it only
+where the inventory identifies a gap. A stale rather than absent `.fig` is
+workshop mode's business, not a completion gap.
+
+#### This is not workshop mode
+
+Workshop mode changes what exists at the operator's direction; scaffold and
+complete add only missing contract pieces. Workshop may iterate an approved
+variant or refresh an existing export after a decision; neither entry above
+uses a missing-piece check as a reason to redesign, regenerate, or overwrite an
+artifact.
 
 Mobile is a **separate file set with its own stylesheet and engine** (`m-*.html`, `*-m.css`, `proto-m.js`), not a media query. Rationale: the flows genuinely differ (sheets vs popovers, bars that rise from the bottom), and responsive CSS on a 4000px-tall prototype page is a tax paid on every edit for a viewport nobody is reviewing at that moment. The token block is shared verbatim; the components are not.
 
