@@ -13,6 +13,7 @@ cd /tmp
 python3 -B /absolute/path/to/claude-skills/references/lineage-profile.py \
   --root /absolute/path/to/claude-skills \
   --samples 5 \
+  --linear-events 512 \
   --output /tmp/lineage-profile.json \
   --profile-output /tmp/lineage-profile-cprofile.json
 ```
@@ -21,6 +22,12 @@ The full JSON carries wall and process-CPU samples, stage timings/counters,
 fixture manifests and counts, a separate cProfile invocation per operation,
 environment/cache boundaries, and a content digest. The cProfile JSON is a
 smaller extraction of the function-level rows.
+
+`--linear-events` is an exact scalable linear-history count, not a number of
+extra records. Its default is 512, deliberately above this repository's current
+roughly-503-event ledger; the selected count is recorded in both the report's
+measurement block and the linear-shape metadata/counts. Smaller values are
+useful only for fast local test slices.
 
 The supplied root is used only to derive the dispatcher and skill-site census.
 It is never profiled as a live ledger: every writer scenario receives a fresh
