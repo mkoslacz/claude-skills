@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:87c0d5e385fb86ec24baf4f72444b2634b09f985e5fe852c1f6ec7e414e6c65b",
+  "event_id": "evt_go_f_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_go_h_attempt_progressed_20260729"
+  ],
+  "parents": [
+    "evt_go_h_attempt_progressed_20260729"
+  ],
+  "payload": {
+    "attempt_id": "attempt_go_f_universal_preflight",
+    "case_ids": [
+      "case_a03b6a4f25ddec588ffa68e1"
+    ],
+    "evidence": "IMPL-9 implemented in round commit 2b3e8b7d9be99adb5993de9127b27efbc5e7c526. The filesystem-derived scan reports skills=17 cited=10 stated_reason=7 missing=0; cited skills are conversion-review, extended-code-review, impl-guide, impl-verify, merge-reviews, product-review, redo-code-review, session-wrap-up, start-impl and ux-review, while brain-memory, design-prototype, kickstart, latest-changes-review, learn-project, legal-review and vault-review state their graphless or non-routing reason. The test derives the set, asserts its matcher is nonempty and confirms brain-memory's stated boundary in a temporary root without a ledger. The lineage contract now gives the operator guarantee. Full gates at the result tree: 695 tests OK, ruff clean, mypy clean over 14 source files, branch coverage 78.6% against fail_under=73. Unverified.",
+    "evidence_digest": "sha256:51c4aabe5bd13fd4325279c776de73f75c98d9aa8a392f4def670238d133c4f7",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+        "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T12:27:57Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

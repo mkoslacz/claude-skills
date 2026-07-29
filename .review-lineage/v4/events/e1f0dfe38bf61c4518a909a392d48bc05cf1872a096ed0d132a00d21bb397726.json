@@ -1,0 +1,126 @@
+{
+  "event_digest": "sha256:e1f0dfe38bf61c4518a909a392d48bc05cf1872a096ed0d132a00d21bb397726",
+  "event_id": "evt_79d65de043138e6c1520b57b",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_go_impl_artifact_20260729"
+  ],
+  "parents": [
+    "evt_go_impl_artifact_20260729"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:9ef3647e90489669624c109a50e090a42b3fc5069556965ed57e5fb5bfc7112e",
+    "artifact_id": "art_graph_ops_impl_20260729",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_b1689d2123a6ab6d90a7aad9",
+          "fingerprint": "sha256:e76f1078d068d6cf2b0a300a8eb61740fd4a6454e5f32c3f0ce1775b12e68d39",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The contract defines inputs for hypothesis, root-cause and evidence digests but not `approach_digest`. Two planning runs independently used an approach-object convention, so a future capability planner can produce an incomparable value without a refusal."
+        },
+        "case_id": "case_b1689d2123a6ab6d90a7aad9",
+        "fingerprint": "sha256:e76f1078d068d6cf2b0a300a8eb61740fd4a6454e5f32c3f0ce1775b12e68d39",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_graph_ops_impl_20260729",
+          "case_id": "case_b1689d2123a6ab6d90a7aad9",
+          "observation_id": "obs_bddff3e182820f4a6f1a5dfb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+              "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"
+            }
+          ],
+          "run_id": "run_graph_ops_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_graph_ops_impl_20260729:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_77582addd05d76f701074b13",
+          "fingerprint": "sha256:549c56f55e8d1114a76bd09fe7e4ed6f421990a02d1e046000203314869a7d80",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`project-cases` does not expose a case `kind`, although a report that explains capability-specific attempt semantics needs to distinguish a capability from a defect without re-reading the event log."
+        },
+        "case_id": "case_77582addd05d76f701074b13",
+        "fingerprint": "sha256:549c56f55e8d1114a76bd09fe7e4ed6f421990a02d1e046000203314869a7d80",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_graph_ops_impl_20260729",
+          "case_id": "case_77582addd05d76f701074b13",
+          "observation_id": "obs_8e01c6a75ee2b185f39d408d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+              "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"
+            }
+          ],
+          "run_id": "run_graph_ops_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_graph_ops_impl_20260729:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_9abe27250f5146e547f4437f",
+          "fingerprint": "sha256:96ee4105baaa67aff738826bf210337a3aa43ac9e42b559b34b110340e7e36e0",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Capability attempts correctly carry `approach_digest` in their event, but current `project-cases` output presents that value under `root_cause_digest`; the report API therefore contradicts the capability contract it is meant to display."
+        },
+        "case_id": "case_9abe27250f5146e547f4437f",
+        "fingerprint": "sha256:96ee4105baaa67aff738826bf210337a3aa43ac9e42b559b34b110340e7e36e0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_graph_ops_impl_20260729",
+          "case_id": "case_9abe27250f5146e547f4437f",
+          "observation_id": "obs_d9adb7055b661dc4781d29e5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+              "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"
+            }
+          ],
+          "run_id": "run_graph_ops_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_graph_ops_impl_20260729:finding-3"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+        "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"
+      }
+    ],
+    "run_id": "run_graph_ops_impl_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T12:32:33Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

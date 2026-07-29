@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:f17554a0955f1d9d1222c9cc7144719e65eba878f75137c799efcc15b825613b",
+  "event_id": "evt_go_impl_artifact_20260729",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_go_impl_run_20260729"
+  ],
+  "parents": [
+    "evt_go_impl_run_20260729"
+  ],
+  "payload": {
+    "artifact_id": "art_graph_ops_impl_20260729",
+    "artifact_type": "implementation_report",
+    "based_on": [
+      "art_graph_ops_plan_20260729"
+    ],
+    "content_digest": "sha256:9ef3647e90489669624c109a50e090a42b3fc5069556965ed57e5fb5bfc7112e",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4:docs/impl-guides/graph-ops-art_graph_ops_impl_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+        "head": "sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d045efae6ac1aa8247faf9cce8e1ecd56843b6ffcf6cd55e02c6ac27ae8730d4"
+      }
+    ],
+    "run_id": "run_graph_ops_impl_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T12:32:19Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
