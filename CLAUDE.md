@@ -244,8 +244,12 @@ and integrated by the 2026-07-29 run; twelve have `attempt_count: 0`.
 - **8 process defects** the 2026-07-29 run observed while executing itself,
   admitted from its own `## Findings` table by `art_impl_20260729` — the first
   use of `ingest-findings --artifact-file`. Unplanned.
-- **4 capabilities** from `art_prototype_loop_proposal_20260728_r2`, unplanned;
-  they close on the prototype stakeholder-loop guide.
+- **4 capabilities** from the prototype stakeholder-loop proposals, **planned
+  and not started**: `art_prototype_loop_plan_20260728` is a registered guide
+  covering exactly those four cases across 15 cards, and no attempt has opened
+  against it. An earlier revision of this section called them unplanned while
+  naming the guide in the same sentence — read the guide's `case_ids`, not the
+  prose.
 
 The 2026-07-29 run took the three guides sequentially — all three edit
 `start-impl/SKILL.md`; its receipts are the four `*_integration_20260729`
