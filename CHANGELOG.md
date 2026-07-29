@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.29.0] - 2026-07-29
+
+### Added
+- `/design-prototype` can now run an opt-in stakeholder-comment workshop loop:
+  allowlisted Google reviewers pin, reply to and resolve threads on a published
+  static prototype; private dumps are applied back to the originating pin and
+  remain outside reviews and the lineage graph.
+- The prototype panel can lazily display generated changelog and documented
+  product-use-case sheets. `usecases.json` validation makes every state axis
+  and option explainable and every option covered by a declared scenario.
+- An opt-in refresh workflow regenerates committed changelog, use-case, preview
+  and Figma artifacts after screen changes while preserving plain `file://`
+  screens and loop guards against self-triggering.
+
 ## [1.28.0] - 2026-07-29
 
 ### Added

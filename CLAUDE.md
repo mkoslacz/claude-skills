@@ -15,7 +15,8 @@ A collection of Claude Code and Codex skills forming a review-driven development
 {skill-name}/
   SKILL.md           # required — skill definition with YAML frontmatter
   references -> ../references  # symlink — makes `references/file.md` resolve inside skill dir
-  tools/ templates/  # optional — executable material (design-prototype, brain-memory/setup)
+  templates/         # optional drop-ins and workflow templates (design-prototype)
+  tools/             # optional executable material (design-prototype, brain-memory/setup)
 references/          # shared files referenced by multiple skills
   claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
   review-areas.md        # 24-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
@@ -44,7 +45,7 @@ README.md            # pipeline docs, all skills listed
 
 | Skill | Purpose | Reads | Writes |
 |-------|---------|-------|--------|
-| design-prototype | Build a clickable, fact-checked design prototype + Figma export | `.fig` sources, live product, memory | prototype repo: screens, tokens.css, proto.js, index.html hub, previews, research/, tools/, one `.fig` |
+| design-prototype | Build a clickable, fact-checked design prototype + Figma export | `.fig` sources, live product, memory | prototype repo: screens, tokens.css, proto.js, hub/previews, research/, comment drop-ins, generated changelog/use cases, refresh workflow, one `.fig` |
 | kickstart | Bootstrap new project from scratch | memory, global memory | CLAUDE.md, code, docs/, .claude/ |
 | learn-project | Discover existing project, generate CLAUDE.md | code, README, memory | CLAUDE.md, docs/ dirs |
 | extended-code-review | Full 24-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
@@ -180,7 +181,7 @@ Review skills have no runtime dependencies or build step, and `lineage/` stays s
 - impl-guide has a `--goal` mode that emits a handoff package (goal-doc + completion condition) for Claude Code's built-in `/goal` command — `/goal` then drives the implement → verify → re-plan loop autonomously
 - brain-memory has a portable, machine-local bootstrap: `setup.sh --vault <absolute-path>` writes only marked pointer/hook entries, stores `vault_root` under XDG config, keeps MCP status separate, never auto-summarizes an untrusted Claude transcript, and provides V3 records with a semantic summary, delivery state and role-labelled provenance plus opt-in read-only structure and actual-retrieval checks. Its canonical bridge may expose only final `docs/impl-guides` and `docs/audits` as returned opaque artifact handles; it never mirrors or accepts the high-churn OpenClaw workspace stream.
 - The review lineage graph is repo-local, content-addressed and append-only: immutable artifacts/runs, stable cases, per-artifact observations, presentation-only merged-review projections, and many-to-many repair attempts. Linear replay shares a projection and clones only at a branch or reconciliation; the guard forbids the old one-clone-per-event cost. The shared resolver/linter returns `complete` / `ambiguous` / `stale` / `unavailable` / `invalid`, rejects dynamic refs, records manual integration operations, and keeps work, evidence, release, and case outcomes separate. `lint` re-reads registered local artifacts and reports a mutation as a warning; absent/archived documents are `unavailable`. Generic `append` accepts only ordinary lifecycle events; provenance writers re-check external evidence before CAS. `PROVENANCE_EVENT_WRITERS` is the map — read the symbol, never a copy. `ingest-findings --artifact-file` reads a registered document's `## Findings` table through the same parser `lint` uses, so producing runs admit their own rows without transcription. `project-cases` is the graph's only read path for per-case history — attempts with their hypothesis and approach/root-cause digest, earliest observation and last ingress `match` — and is read-only. Every skill either cites graph preflight or states why it cannot; review reports derive `Open on the graph` at report time and never carry it forward. Only impl-verify may emit `verified_resolved`; a V3 vault note is only a pointer receipt. A recognized pre-hardening integration/progress schema gap has one safe route: archive the old ledger byte-for-byte, initialize a fresh current root from a verified snapshot, and run a new root review; never retrofit proof or reuse old guide/attempt authority. The sole non-authoritative exception is a byte-pinned, snapshot-verified detached legacy assessment in impl-verify; it appends no graph event and cannot feed planning or implementation.
-- Four skills sit outside the repo-auditing norm, and each one's design argument — why conversion-review scores money only and carries an artifact-maturity axis, ux-review's Screen Job Map and split first-run pass, legal-review's counsel handoff instead of a verdict, design-prototype's `.fig` ↔ HTML contract — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#review-skill-design-decisions). The `### Key Modules (Skills)` table above states what each reads and writes; do not restate either here
+- Four skills sit outside the repo-auditing norm; their design arguments — conversion's money-only axis, UX's Screen Job Map, legal's counsel handoff, and design-prototype's `.fig` ↔ HTML, comment and generated-artifact contracts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#review-skill-design-decisions). The Key Modules table owns their I/O
 - Skill ownership is fenced explicitly: product-review asks *does this capability exist*, conversion-review *what does it cost at this funnel step*, ux-review *can the user understand and operate this*, legal-review *is it permitted, and what exactly is the question for counsel*, extended-code-review *is the implementation sound*
 - `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `findings_table.py` (canonical `## Findings` table reading, importing nothing from `lineage`), `projection.py` (the read-only `project-cases` path), `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 14 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Dependency-free stdlib, a fully offline `unittest` suite, branch coverage **78.3%** gated at `fail_under=73` plus a diff-coverage gate on PRs
 - How the current pipeline and lineage design was arrived at — the 1.17.0 rewrite-from-execution-evidence and the 1.18.0 currency window — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#release-history)
@@ -245,12 +246,11 @@ and integrated by the 2026-07-29 run; twelve have `attempt_count: 0`.
 - **8 process defects** the 2026-07-29 run observed while executing itself,
   admitted from its own `## Findings` table by `art_impl_20260729` — the first
   use of `ingest-findings --artifact-file`. Unplanned.
-- **4 capabilities** from the prototype stakeholder-loop proposals, **planned
-  and not started**: `art_prototype_loop_plan_20260728` is a registered guide
-  covering exactly those four cases across 15 cards, and no attempt has opened
-  against it. An earlier revision of this section called them unplanned while
-  naming the guide in the same sentence — read the guide's `case_ids`, not the
-  prose.
+- **4 capabilities** from the prototype stakeholder-loop proposals, **in
+  implementation and awaiting integration / `/impl-verify`**:
+  `art_prototype_loop_plan_20260728` covers exactly those four cases across 15
+  cards. Read the guide's `case_ids` and the graph for authoritative state,
+  never this summary prose.
 
 The 2026-07-29 run took the three guides sequentially — all three edit
 `start-impl/SKILL.md`; its receipts are the four `*_integration_20260729`
