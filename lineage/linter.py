@@ -103,10 +103,10 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
 
     The digest is already on the graph and the path is already inside
     ``document_ref``, so the whole check is one read per artifact.  **Measured**
-    on a copy of this toolkit's own ledger — 62 registered artifacts, 1.15 MiB
-    of ``docs/`` — at 2.2 ms, against 1795 ms for the :func:`load_graph` it runs
-    after: **0.1% of a lint**.  There is deliberately no opt-out, and the reason
-    is the ratio rather than the milliseconds, which will rot.  This check is
+    on this toolkit's 442-event ledger with 88 registered artifacts — at 9.3 ms,
+    against **173 ms** for the :func:`load_graph` it runs after: **5.4% of a
+    lint**.  There is deliberately no opt-out, and the reason is the ratio
+    rather than the milliseconds, which will rot.  This check is
     linear in artifact *bytes* and graph loading is linear in *events*; a ledger
     grows both together, so the share stays roughly where it is.  The criterion
     for revisiting is therefore stated and not a number: make it opt-out if a

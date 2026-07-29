@@ -763,7 +763,13 @@ def _assert_acyclic(edges: dict[str, set[str]], label: str) -> None:
 
 
 def _clone_projection(source: Graph, *, events: dict[str, dict[str, Any]], order: list[str], heads: tuple[str, ...]) -> Graph:
-    """Clone materialized state without treating sibling events as ancestors."""
+    """Clone materialized state without treating sibling events as ancestors.
+
+    ``event_ref_snapshots`` is assembled once after replay.  It is a read-only
+    index of every event's code head, not input to applying a child, so copying
+    its growing map here would turn a genuine branch copy into work proportional
+    to every earlier event.
+    """
 
     return Graph(
         events=events,
@@ -779,7 +785,7 @@ def _clone_projection(source: Graph, *, events: dict[str, dict[str, Any]], order
         merge_projections=copy.deepcopy(source.merge_projections),
         attempts=copy.deepcopy(source.attempts),
         current_refs=copy.deepcopy(source.current_refs),
-        event_ref_snapshots=copy.deepcopy(source.event_ref_snapshots),
+        event_ref_snapshots={},
         active_parent_ref_snapshots=copy.deepcopy(source.active_parent_ref_snapshots),
         active_parent_event_ids=tuple(source.active_parent_event_ids),
         active_event_id=source.active_event_id,
@@ -945,7 +951,12 @@ def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
     if not indexed:
         raise LedgerError("LEDGER_UNAVAILABLE")
     order, heads = _topological_order(indexed)
+    remaining_children = dict.fromkeys(indexed, 0)
+    for event in indexed.values():
+        for parent_id in event["parents"]:
+            remaining_children[parent_id] += 1
     states: dict[str, Graph] = {}
+    ref_snapshots: dict[str, dict[tuple[str, str], dict[str, Any]]] = {}
     for event_id in order:
         event = indexed[event_id]
         parent_ids = tuple(event["parents"])
@@ -954,33 +965,39 @@ def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
             parent_snapshots: tuple[dict[tuple[str, str], dict[str, Any]], ...] = ()
         else:
             parent_states = tuple(states[parent_id] for parent_id in parent_ids)
-            parent_snapshots = tuple(copy.deepcopy(parent.current_refs) for parent in parent_states)
+            parent_snapshots = tuple(copy.deepcopy(ref_snapshots[parent_id]) for parent_id in parent_ids)
             if len(parent_states) == 1:
-                graph = _clone_projection(parent_states[0], events=indexed, order=order, heads=heads)
+                parent_id = parent_ids[0]
+                if remaining_children[parent_id] == 1:
+                    # A sole child consumes its parent projection.  No later
+                    # event can name the parent directly, and its code-head
+                    # snapshot is already retained separately above.
+                    graph = states.pop(parent_id)
+                else:
+                    graph = _clone_projection(parent_states[0], events=indexed, order=order, heads=heads)
             elif event["event_type"] == "reconciliation_recorded":
                 graph = _merge_parent_projections(parent_states, events=indexed, order=order, heads=heads)
             else:
                 raise _error("MULTI_PARENT_REQUIRES_RECONCILIATION")
+            for parent_id in parent_ids:
+                remaining_children[parent_id] -= 1
+                if remaining_children[parent_id] == 0:
+                    states.pop(parent_id, None)
         graph.active_parent_ref_snapshots = parent_snapshots
         graph.active_parent_event_ids = parent_ids
         graph.apply(event)
-        graph.event_ref_snapshots = {
-            ancestor_id: copy.deepcopy(state.current_refs) for ancestor_id, state in states.items()
-        }
-        graph.event_ref_snapshots[event_id] = copy.deepcopy(graph.current_refs)
+        ref_snapshots[event_id] = copy.deepcopy(graph.current_refs)
         states[event_id] = graph
     if len(heads) == 1:
-        graph = _clone_projection(states[heads[0]], events=indexed, order=order, heads=heads)
+        graph = states[heads[0]]
     else:
         # There is intentionally no synthesized projection of concurrent
         # semantic state. The event files remain visible, while resolver/lint
         # report `ambiguous` until an explicit reconciliation is appended.
-        graph = _clone_projection(states[heads[0]], events=indexed, order=order, heads=heads)
+        graph = states[heads[0]]
         graph.errors.append("PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION")
         graph.current_refs = {}
-    graph.event_ref_snapshots = {
-        event_id: copy.deepcopy(state.current_refs) for event_id, state in states.items()
-    }
+    graph.event_ref_snapshots = ref_snapshots
     graph.active_parent_ref_snapshots = ()
     graph.active_parent_event_ids = ()
     graph.active_event_id = None
