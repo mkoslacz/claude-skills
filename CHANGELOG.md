@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.28.0] - 2026-07-29
+
+### Added
+- `references/repo-language-policy.md` establishes English as the default for
+  repository-facing material while preserving user-visible product language,
+  localized copy, and fixtures that assert it. Its source-derived guard covers
+  every repository-writing or -auditing skill, with `brain-memory` explicitly
+  excluded because it operates on the configured vault rather than a repository
+  artifact [IMPL-7].
+- `/design-prototype` now classifies disk state before Phase 0 as build,
+  scaffold, or complete. Scaffold reads host conventions and writes only a
+  dedicated prototype directory; complete inventories contract gaps and adds
+  only missing pieces without regenerating existing work [IMPL-8].
+
+### Changed
+- The shared code-review areas include the repository-language boundary and
+  require reader/behavior classification rather than a language scan or a
+  mass-translation backlog [IMPL-7].
+
 ## [1.27.0] - 2026-07-29
 
 ### Added
