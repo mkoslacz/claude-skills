@@ -1,0 +1,128 @@
+{
+  "event_digest": "sha256:4eccc38b7905b95e37c1d2eb65f573a75e795bcd92c1da547fd5dfb7760ce6ee",
+  "event_id": "evt_proto_round1_integration_20260729",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_proto_round1_integration_artifact_20260729"
+  ],
+  "parents": [
+    "evt_proto_round1_integration_artifact_20260729"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_proto_a_comment_layer",
+      "attempt_proto_b_dump_writeback",
+      "attempt_proto_c_generators",
+      "attempt_proto_d_panel_sheets",
+      "attempt_proto_e_self_refresh"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_proto_a_comment_layer",
+        "progress_evidence_digest": "sha256:382b407e4d42ebb0eb7305011f8b6238d5f6fcdda64421cefffe90d4a23bd873",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_proto_b_dump_writeback",
+        "progress_evidence_digest": "sha256:c62597ed88c25a07c9e4d0c004f43c78eed834af2d43fc0c87921413b1aec3fe",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_proto_c_generators",
+        "progress_evidence_digest": "sha256:3fbf857a424ef8abd6ed005d6a13ef7945d21181116479b6d5d2ea3da0d755c4",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_proto_d_panel_sheets",
+        "progress_evidence_digest": "sha256:ecc04e01f98c3aa998017c8f0ed9879d14e5ba3c1c9262c4c48dc07d1ff26f87",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_proto_e_self_refresh",
+        "progress_evidence_digest": "sha256:f3d9d2c687155da4a400804a648bf1d6a490bff711c0dd842940fbf06e1cd994",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_d1906ee0a7f8e27c1a0eaadb",
+      "case_064fdb1c5143b09e75a4552e",
+      "case_be1f9051273bfbc33cb232ce",
+      "case_3907d37f34ef2ca7352cecfd"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+        "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"
+      }
+    ],
+    "integration_proof_artifact_id": "art_prototype_loop_round1_integration_20260729",
+    "integration_proof_digest": "sha256:22fa4c7b5cfc4e230dd1672772a598e655318f509ff5a813767e5053952a4c92",
+    "integration_proof_run_id": "run_prototype_loop_round1_integration_20260729",
+    "operation": "cherry_pick",
+    "reason": "round 1 of art_prototype_loop_plan_20260728: workstreams A through E cherry-picked onto codex/impl-guides-20260729; the comment reply parent-update follow-up was included before integration",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+        "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T15:08:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

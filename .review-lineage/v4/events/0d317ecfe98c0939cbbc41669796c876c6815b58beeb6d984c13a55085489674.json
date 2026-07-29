@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:0d317ecfe98c0939cbbc41669796c876c6815b58beeb6d984c13a55085489674",
+  "event_id": "evt_proto_a_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_proto_e_attempt_started_20260729"
+  ],
+  "parents": [
+    "evt_proto_e_attempt_started_20260729"
+  ],
+  "payload": {
+    "attempt_id": "attempt_proto_a_comment_layer",
+    "case_ids": [
+      "case_d1906ee0a7f8e27c1a0eaadb"
+    ],
+    "evidence": "IMPL-1 and IMPL-2 integrated in round commit bc1f90145c6f071fca5549ae9137f2620bdd5e39. The opt-in Firebase comment layer provides the five-method adapter, anchoring and re-anchoring, deep links, export and file guards, configuration and restrictive rules. Combined checks: node --check, YAML parse, 707 tests OK, ruff clean, mypy clean, coverage 78.6 percent. Unverified.",
+    "evidence_digest": "sha256:382b407e4d42ebb0eb7305011f8b6238d5f6fcdda64421cefffe90d4a23bd873",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+        "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T15:02:26Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
