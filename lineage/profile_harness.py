@@ -60,6 +60,8 @@ from .snapshot import create_snapshot, file_digest, verify_snapshot
 
 
 PROFILE_SCHEMA = "lineage-profile/v1"
+DEFAULT_LINEAR_EVENT_COUNT = 512
+MIN_LINEAR_EVENT_COUNT = 6
 
 OperationKind = Literal["read", "write"]
 OperationGroup = Literal["routine", "recovery"]
@@ -710,10 +712,13 @@ class _FixtureBuilder:
 class ProfileTemplates:
     """Own deterministic templates and issue isolated copies for writer rows."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, linear_event_count: int = DEFAULT_LINEAR_EVENT_COUNT) -> None:
+        if not isinstance(linear_event_count, int) or isinstance(linear_event_count, bool) or linear_event_count < MIN_LINEAR_EVENT_COUNT:
+            raise ValueError(f"PROFILE_LINEAR_EVENT_COUNT_MINIMUM:{MIN_LINEAR_EVENT_COUNT}")
         self._temporary = tempfile.TemporaryDirectory(prefix="lineage-profile-")
         self.root = Path(self._temporary.name)
         self._templates: dict[str, ShapeTemplate] = {}
+        self.linear_event_count = linear_event_count
 
     def __enter__(self) -> ProfileTemplates:
         self.materialize()
@@ -770,7 +775,10 @@ class ProfileTemplates:
     def _build_linear(self, root: Path) -> dict[str, Any]:
         builder = self._base(root, "linear")
         builder.add_review("one", "review-one.md")
-        for number in range(1, 33):
+        # Initialization plus the review receipt creates six events.  The
+        # requested count is exact rather than a vague "extra history" knob,
+        # so reports at different scales remain comparable.
+        for number in range(1, self.linear_event_count - MIN_LINEAR_EVENT_COUNT + 1):
             builder.append(
                 f"linear-run-{number}",
                 "run_recorded",
@@ -782,7 +790,17 @@ class ProfileTemplates:
                     "status": "completed",
                 },
             )
-        return {"snapshot": builder.snapshot, "refs": builder.refs, "review": builder.artifacts["one"]}
+        actual_event_count = _event_file_count(root)
+        if actual_event_count != self.linear_event_count:
+            raise AssertionError(
+                f"PROFILE_LINEAR_EVENT_COUNT_MISMATCH:expected={self.linear_event_count};actual={actual_event_count}"
+            )
+        return {
+            "snapshot": builder.snapshot,
+            "refs": builder.refs,
+            "review": builder.artifacts["one"],
+            "linear_event_count": self.linear_event_count,
+        }
 
     def _build_document_heavy(self, root: Path) -> dict[str, Any]:
         builder = self._base(root, "document-heavy")
@@ -995,14 +1013,24 @@ def _as_complete(_: Any = None) -> dict[str, Any]:
 class ProfileHarness:
     """Run the derived routine suite only against deterministic disposable roots."""
 
-    def __init__(self, source_root: Path | str, *, samples: int = 5, warmups: int = 1) -> None:
+    def __init__(
+        self,
+        source_root: Path | str,
+        *,
+        samples: int = 5,
+        warmups: int = 1,
+        linear_event_count: int = DEFAULT_LINEAR_EVENT_COUNT,
+    ) -> None:
         if samples < 5:
             raise ValueError("PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES")
         if warmups < 0:
             raise ValueError("INVALID_PROFILE_WARMUPS")
+        if not isinstance(linear_event_count, int) or isinstance(linear_event_count, bool) or linear_event_count < MIN_LINEAR_EVENT_COUNT:
+            raise ValueError(f"PROFILE_LINEAR_EVENT_COUNT_MINIMUM:{MIN_LINEAR_EVENT_COUNT}")
         self.source_root = Path(source_root).resolve()
         self.samples = samples
         self.warmups = warmups
+        self.linear_event_count = linear_event_count
 
     @staticmethod
     def _shape_metadata(templates: ProfileTemplates, name: str) -> dict[str, Any]:
@@ -1668,7 +1696,7 @@ class ProfileHarness:
             raise ValueError("INVALID_PROFILE_OPERATION_SELECTION")
         census = profile_census(self.source_root)
         operation_reports: list[dict[str, Any]] = []
-        with ProfileTemplates() as templates:
+        with ProfileTemplates(linear_event_count=self.linear_event_count) as templates:
             shape_reports = [
                 {
                     "name": template.name,
@@ -1730,6 +1758,7 @@ class ProfileHarness:
             "measurement": {
                 "samples_per_operation": self.samples,
                 "warmups_per_operation": self.warmups,
+                "linear_event_count": self.linear_event_count,
                 "timers": ["time.perf_counter_ns", "time.process_time_ns"],
                 "function_profiler": "cProfile on one fresh invocation per operation, separate from timing samples",
                 "timed_interval": "public API invocation only; fixture construction, writer-copy creation and request construction excluded",
@@ -1763,6 +1792,8 @@ def validate_profile_report(report: Mapping[str, Any]) -> None:
     measurement = report.get("measurement")
     if not isinstance(measurement, Mapping) or int(measurement.get("samples_per_operation", 0)) < 5:
         raise ValueError("PROFILE_REPORT_REQUIRES_FIVE_SAMPLES")
+    if int(measurement.get("linear_event_count", 0)) < MIN_LINEAR_EVENT_COUNT:
+        raise ValueError("PROFILE_REPORT_LINEAR_EVENT_COUNT_REQUIRED")
     environment = report.get("environment")
     if not isinstance(environment, Mapping) or environment.get("filesystem_cache") != "uncontrolled":
         raise ValueError("PROFILE_REPORT_CACHE_BOUNDARY_REQUIRED")
@@ -1797,6 +1828,7 @@ def validate_profile_report(report: Mapping[str, Any]) -> None:
 
 __all__ = [
     "COMMAND_CLASSIFICATIONS",
+    "DEFAULT_LINEAR_EVENT_COUNT",
     "DOCUMENT_STAGES",
     "INGRESS_STAGES",
     "OperationSpec",

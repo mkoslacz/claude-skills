@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from lineage.profile_harness import ProfileHarness, profile_census  # noqa: E402
+from lineage.profile_harness import DEFAULT_LINEAR_EVENT_COUNT, ProfileHarness, profile_census  # noqa: E402
 
 
 def _external_path(raw: str, source_root: Path, parser: argparse.ArgumentParser) -> Path:
@@ -50,6 +50,12 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument("--samples", type=int, default=5, help="timing samples per operation (minimum: 5)")
     command.add_argument("--warmups", type=int, default=1, help="untimed warmups per operation")
+    command.add_argument(
+        "--linear-events",
+        type=int,
+        default=DEFAULT_LINEAR_EVENT_COUNT,
+        help="exact event count for the scalable linear history (default: 512)",
+    )
     command.add_argument("--census-only", action="store_true", help="print the derived dispatcher/skill census without profiling")
     command.add_argument("--output", help="optional full report JSON path; must be outside --root")
     command.add_argument(
@@ -77,7 +83,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.census_only:
         value: dict[str, Any] = {"schema": "lineage-profile-census/v1", "census": profile_census(source_root)}
     else:
-        value = ProfileHarness(source_root, samples=args.samples, warmups=args.warmups).run()
+        value = ProfileHarness(
+            source_root,
+            samples=args.samples,
+            warmups=args.warmups,
+            linear_event_count=args.linear_events,
+        ).run()
     if output_path is not None:
         _write_json(output_path, value)
     if profile_output_path is not None:

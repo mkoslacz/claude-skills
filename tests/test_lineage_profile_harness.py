@@ -13,6 +13,7 @@ from lineage.model import load_graph
 from lineage.profile_instrumentation import StageCollector, collecting
 from lineage.profile_harness import (
     COMMAND_CLASSIFICATIONS,
+    DEFAULT_LINEAR_EVENT_COUNT,
     ProfileHarness,
     ProfileTemplates,
     ROUTINE_OPERATIONS,
@@ -25,6 +26,7 @@ from lineage.profile_harness import (
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+TEST_LINEAR_EVENT_COUNT = 32
 
 
 class ProfileRegistryTests(unittest.TestCase):
@@ -120,7 +122,10 @@ class ProfileRegistryTests(unittest.TestCase):
 
 class ProfileTemplateTests(unittest.TestCase):
     def test_templates_are_deterministic_and_include_ledger_and_document_bytes(self) -> None:
-        with ProfileTemplates() as first, ProfileTemplates() as second:
+        with (
+            ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as first,
+            ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as second,
+        ):
             first_manifests = {name: template.manifest for name, template in first.templates.items()}
             second_manifests = {name: template.manifest for name, template in second.templates.items()}
 
@@ -132,9 +137,12 @@ class ProfileTemplateTests(unittest.TestCase):
             multirepo = first.templates["multirepo"]
             self.assertEqual(2, multirepo.metadata["repository_count"])
             self.assertEqual(2, len(load_graph(multirepo.root).repositories))
+            linear = first.templates["linear"]
+            self.assertEqual(TEST_LINEAR_EVENT_COUNT, linear.metadata["linear_event_count"])
+            self.assertEqual(TEST_LINEAR_EVENT_COUNT, linear.counts["events"])
 
     def test_branch_fixture_proves_ambiguity_reconciliation_and_clone_boundary(self) -> None:
-        with ProfileTemplates() as templates:
+        with ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as templates:
             branch = templates.templates["branch-reconcile"]
             linear = templates.templates["linear"]
             self.assertEqual("ambiguous", branch.metadata["ambiguous_status"])
@@ -161,10 +169,16 @@ class ProfileRunnerTests(unittest.TestCase):
         }
         selected = tuple(spec for spec in ROUTINE_OPERATIONS if spec.operation_id in selected_ids)
 
-        report = ProfileHarness(REPOSITORY_ROOT, samples=5, warmups=0).run(selected)
+        report = ProfileHarness(
+            REPOSITORY_ROOT,
+            samples=5,
+            warmups=0,
+            linear_event_count=TEST_LINEAR_EVENT_COUNT,
+        ).run(selected)
 
         validate_profile_report(report)
         self.assertEqual(5, report["measurement"]["samples_per_operation"])
+        self.assertEqual(TEST_LINEAR_EVENT_COUNT, report["measurement"]["linear_event_count"])
         operations = {operation["operation_id"]: operation for operation in report["operations"]}
         self.assertEqual(selected_ids, set(operations))
         self.assertTrue(all(len(operation["samples"]) == 5 for operation in operations.values()))
@@ -181,6 +195,11 @@ class ProfileRunnerTests(unittest.TestCase):
     def test_runner_requires_five_samples(self) -> None:
         with self.assertRaisesRegex(ValueError, "PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES"):
             ProfileHarness(REPOSITORY_ROOT, samples=4)
+
+    def test_linear_history_scale_is_explicit_and_has_a_512_event_default(self) -> None:
+        self.assertEqual(DEFAULT_LINEAR_EVENT_COUNT, ProfileHarness(REPOSITORY_ROOT).linear_event_count)
+        with self.assertRaisesRegex(ValueError, "PROFILE_LINEAR_EVENT_COUNT_MINIMUM:6"):
+            ProfileHarness(REPOSITORY_ROOT, linear_event_count=5)
 
 
 class ProfileLauncherTests(unittest.TestCase):
