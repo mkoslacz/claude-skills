@@ -251,12 +251,18 @@ function createCommentsStore(config, credentialPath) {
           agent: true,
         });
       }
-      if (entry.resolve) {
-        transaction.update(threadRef, {
-          status: 'resolved',
-          resolvedAt: now,
-          resolvedBy: agentAuthor,
-        });
+      // The browser subscribes to thread documents, while messages are a
+      // subcollection. Touch the parent for every reply so a live pin reloads
+      // its message list without waiting for a page refresh; resolving carries
+      // the same timestamp in the one transaction.
+      if (entry.reply || entry.resolve) {
+        const threadUpdate = { updatedAt: now };
+        if (entry.resolve) {
+          threadUpdate.status = 'resolved';
+          threadUpdate.resolvedAt = now;
+          threadUpdate.resolvedBy = agentAuthor;
+        }
+        transaction.update(threadRef, threadUpdate);
       }
       return { state: 'applied', threadId, replied: Boolean(entry.reply), resolved: Boolean(entry.resolve) };
     });
