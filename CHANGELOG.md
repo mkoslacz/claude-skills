@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.25.0] - 2026-07-29
+
+### Added
+- `lint` compares every registered case-opening artifact's `## Findings` table against the producer keys already admitted against it, on the walk that already re-reads the document for its byte check. Reports `ARTIFACT_FINDINGS_UNADMITTED` as a warning — `complete` stays `complete` — with an `unadmitted_findings` census over seven buckets that partitions every registered artifact, and an `unadmitted_findings_rows` list carrying artifact ID, `document_ref` and row number so a row can be opened without searching. Measured at 5.2 ms over 38 scanned documents against a 148 ms graph load; steady-state output cost +185 bytes [IMPL-1, IMPL-2]
+- `lineage/findings_table.py` — canonical `## Findings` table reading, importing nothing from `lineage`, shared by the detector and the admitter so a row one reports is the row the other admits. Handles an escaped `\|` inside a cell, refuses a table whose four fingerprinted columns are unreadable rather than guessing a mapping [IMPL-1]
+- `ingest-findings --artifact-file` reads the rows out of the registered document itself: the request carries a `producer` and no `findings` key, and nothing is transcribed by hand. `impl-verify` and `start-impl` may now admit their own artifact's findings as the step after `register-artifact` — opening a case, never closing one. Admitting inside `register-artifact` was the rejected route; its reason is recorded in the contract and beside `run_ingest_findings` [IMPL-3]
+- A third DoD marker, `**(record-required)**`, for an item whose deliverable is a record — a scan, a measurement, a reproduction, a negative. `impl-guide` writes it; `start-impl` refuses to close one on a bare conclusion at the agent's own DoD step and re-checks it at the merge. Its two siblings move *who* satisfies an item; this one moves *what counts as* satisfying it [IMPL-2 of verify-round-debt]
+- `start-impl` derives the implementation report's Files-changed column from a real `git diff` between the run's own commits rather than from card scope, names files the round changed that no card claims, and requires every `Ownership collision:` to reach `## Deviations from plan` [IMPL-1 of verify-round-debt]
+- An attempt whose shipped strategy differs from its recorded hypothesis must say so in its last `attempt_progressed` evidence, opening `ROUTE CHANGE from the recorded hypothesis:` and naming what refuted it, reprinted verbatim in the report's Lineage block so `evidence_digest` stays recomputable. A route change never mints a second attempt. A structured field on `attempt_progressed` was the rejected route — folding it into the digested object breaks every published `evidence_digest`, which `_apply_integration` compares [IMPL-1 of attempt-hypothesis-provenance]
+- A gate asserting `version.txt` equals the newest annotated `v*` tag, rejecting a lightweight tag by git object type and skipping with a stated reason in a checkout with no tags at all. The missing `v1.24.0` annotated tag was created on `17eb61a` [IMPL-4]
+
+### Fixed
+- A caller-supplied `recorded_at` ahead of the writing host's own UTC clock is refused at append time, at both write sites, with `RECORDED_AT_AHEAD_OF_WRITER_CLOCK`. The ceiling is `max(utc_now() + 5 minutes, the latest parent's instant)` — an event may inherit a future stamp but never widen one, so the documented parent-restatement recovery still appends. The tolerance is bounded below by real inter-host drift and above by the one-hour smallest non-zero civil UTC offset, with both bounds asserted against the constant. Write-time only; the stamps already on the ledger are untouched [IMPL-3 of verify-round-debt]
+- `references/lineage-v4.md` called `CASE_OPENING_ARTIFACT_TYPES` a three-member closed set; the code has held four since the operator-proposal route landed. The set is now named rather than re-listed, and a test derives the contract's provenance-writer table from `PROVENANCE_EVENT_WRITERS`, which had eight event types against the seven the contract listed
+- `CLAUDE.md`'s provenance-writer sentence said six event types and named five writers; the code has eight and six
+
 ## [1.24.0] - 2026-07-28
 
 ### Added
