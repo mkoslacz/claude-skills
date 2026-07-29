@@ -1,0 +1,50 @@
+{
+  "event_digest": "sha256:7d21294d6aa9e78fdba473c13f9c9b070b95db9270221e2b150115599e421696",
+  "event_id": "evt_active_backlog_plan_artifact_20260729",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_active_backlog_plan_run_20260729"
+  ],
+  "parents": [
+    "evt_active_backlog_plan_run_20260729"
+  ],
+  "payload": {
+    "artifact_id": "art_active_backlog_plan_20260729",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_active_backlog_proposal_20260729"
+    ],
+    "case_ids": [
+      "case_2d8d176d1d8b3f2253b846f2",
+      "case_3136de5fc22591bc1141f5d4",
+      "case_655c5cff5b9e3031f34143bf"
+    ],
+    "content_digest": "sha256:9f07a56d7faacd22bc7424cd05950f2f3afa2abc36fbe4490cd64d1cf24f6abd",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930:docs/impl-guides/active-backlog-plan-art_active_backlog_plan_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+        "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+      }
+    ],
+    "run_id": "run_active_backlog_plan_20260729",
+    "source_artifact_ids": [
+      "art_active_backlog_proposal_20260729"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T15:31:40Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

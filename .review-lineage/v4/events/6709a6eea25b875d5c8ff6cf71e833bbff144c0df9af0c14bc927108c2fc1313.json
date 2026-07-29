@@ -1,0 +1,146 @@
+{
+  "event_digest": "sha256:6709a6eea25b875d5c8ff6cf71e833bbff144c0df9af0c14bc927108c2fc1313",
+  "event_id": "evt_a0be8c1c2efc1d7ccf5cd5c4",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_proto_f_attempt_started_20260729"
+  ],
+  "parents": [
+    "evt_proto_f_attempt_started_20260729"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_active_backlog_proposal_20260729",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:7a333362ec8da98ca4de903d7acdadbef10e68cf3eec05b8b65c1b68eb4e08d7",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930:docs/impl-guides/active-backlog-art_active_backlog_proposal_20260729.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+          "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+        }
+      ],
+      "run_id": "run_active_backlog_proposal_20260729"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_3136de5fc22591bc1141f5d4",
+          "fingerprint": "sha256:c7e0e2b349dd5b0ec3854caff1933d6676991568708f2cdfbb2a56cd4d06f2ca",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "A redo-backed implementation guide produces a complete source-bound plan set for every active case."
+        },
+        "case_id": "case_3136de5fc22591bc1141f5d4",
+        "fingerprint": "sha256:c7e0e2b349dd5b0ec3854caff1933d6676991568708f2cdfbb2a56cd4d06f2ca",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_active_backlog_proposal_20260729",
+          "case_id": "case_3136de5fc22591bc1141f5d4",
+          "observation_id": "obs_d5c3543f1705925b8fdc0c26",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+              "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+            }
+          ],
+          "run_id": "run_active_backlog_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-800c3d21f6c2"
+      },
+      {
+        "case": {
+          "case_id": "case_2d8d176d1d8b3f2253b846f2",
+          "fingerprint": "sha256:3348ffeb797a0f2ae0e7a5df302e44a2828d562825dcf9003d47f5a1b4e4e2e0",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "A redo review re-derives every active case and emits a structured active-planning set for the planner."
+        },
+        "case_id": "case_2d8d176d1d8b3f2253b846f2",
+        "fingerprint": "sha256:3348ffeb797a0f2ae0e7a5df302e44a2828d562825dcf9003d47f5a1b4e4e2e0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_active_backlog_proposal_20260729",
+          "case_id": "case_2d8d176d1d8b3f2253b846f2",
+          "observation_id": "obs_0dab08c1a4501a2a2e25326c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+              "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+            }
+          ],
+          "run_id": "run_active_backlog_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-a24509eefd13"
+      },
+      {
+        "case": {
+          "case_id": "case_655c5cff5b9e3031f34143bf",
+          "fingerprint": "sha256:cdd6c5076d582e8c1f91ebb2be9a176feaed1e93d0889c4b8268bf8c4f8c1920",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Provenance and contract tests prevent active-backlog coverage regressions."
+        },
+        "case_id": "case_655c5cff5b9e3031f34143bf",
+        "fingerprint": "sha256:cdd6c5076d582e8c1f91ebb2be9a176feaed1e93d0889c4b8268bf8c4f8c1920",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_active_backlog_proposal_20260729",
+          "case_id": "case_655c5cff5b9e3031f34143bf",
+          "observation_id": "obs_900ac9f3b58c65c03df5569f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+              "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+            }
+          ],
+          "run_id": "run_active_backlog_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-f448a4a1cc5b"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+          "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+        }
+      ],
+      "run_id": "run_active_backlog_proposal_20260729",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T15:27:02Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
