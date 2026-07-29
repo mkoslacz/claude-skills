@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.27.0] - 2026-07-29
+
+### Added
+- `/open-threads` re-derives open work across explicitly named lineage graphs
+  into a dated operational sweep. It admits only reproducible registered rows,
+  measures them before routing, keeps foreign work in its target-review route,
+  and never closes a case or turns the sweep into a graph artifact [IMPL-1…4].
+- `lint` now names every artifact whose findings table has unreadable columns in
+  `unreadable_findings_artifacts`, alongside the existing census and unadmitted
+  row locators. The field is present on all census-bearing return paths and is
+  guarded by an `Area`-header fixture and source-derived absence test [IMPL-5].
+- A compact README skill index, checked against `*/SKILL.md`, and a derived
+  Current State skill count with a non-vacuity and temporary-skill regression
+  guard. The index and pipeline document `/open-threads` [IMPL-6].
+
+### Changed
+- The shared lineage ingress contract now gives later admissions a literal
+  producer-resolution ladder, permanent expiry boundary, and the one-source-
+  artifact guide rule enforced by `_resolve_guide` [IMPL-2].
+
 ## [1.26.0] - 2026-07-29
 
 ### Added
