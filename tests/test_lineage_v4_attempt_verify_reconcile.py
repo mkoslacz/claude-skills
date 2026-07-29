@@ -698,5 +698,100 @@ class IntegrationAttemptWindowContractTests(unittest.TestCase):
                 self.assertNotIn(elsewhere, self.section)
 
 
+class RouteChangeProvenanceContractTests(unittest.TestCase):
+    """IMPL-1, attempt-hypothesis-provenance guide (`case_f2fd8b33bf4217d8309b2f49`).
+
+    An attempt's `hypothesis_digest` is fixed when it opens, and
+    `attempt_pcp_c_integration_window` shipped a route its own recorded
+    hypothesis does not describe. The contract now says the hypothesis is what
+    was tried and `start-impl` requires the divergence in the attempt's last
+    progress evidence; these pin both statements inside their own sections, in
+    the shape `IntegrationAttemptWindowContractTests` above uses.
+    """
+
+    CONTRACT_START = "\n## Case-scoped attempts, integration proof, and partial verification\n"
+    CONTRACT_END = "\n## Required preflight and postflight\n"
+    MERGE_START = "\n**After merging all agents in a round:**\n"
+    MERGE_END = "\n### Worktree loss incident reporting\n"
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        self.contract_raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        self.impl_raw = (root / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        self.contract = self._slice(self.contract_raw, self.CONTRACT_START, self.CONTRACT_END)
+        self.merge = self._slice(self.impl_raw, self.MERGE_START, self.MERGE_END)
+
+    @staticmethod
+    def _slice(raw: str, start_anchor: str, end_anchor: str) -> str:
+        # Both anchors keep their newlines: the contract's own table of contents
+        # repeats the section title as a bold list item, and matching the bare
+        # string would start the slice there instead.
+        start = raw.index(start_anchor)
+        return raw[start : raw.index(end_anchor, start)]
+
+    def test_the_contract_says_the_hypothesis_is_what_was_tried(self) -> None:
+        for fragment in (
+            "**The hypothesis is what was tried, not necessarily what shipped.**",
+            "so an attempt whose strategy execution\nrefutes can neither correct it nor hand the correction to a second attempt",
+            "The\ndivergence belongs in that attempt's **last** `attempt_progressed` evidence",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.contract)
+
+    def test_the_contract_refuses_a_second_attempt_with_the_attempt_count_reason(self) -> None:
+        for fragment in (
+            "**A route change never mints a second attempt.**",
+            "splitting it makes `attempt_count` count routes instead of repairs",
+            "would also need a *different*\nhypothesis to clear `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.contract)
+
+    def test_the_rejected_schema_field_is_recorded_beside_the_digest_rules(self) -> None:
+        for fragment in (
+            "**Rejected: a structured route-change field on `attempt_progressed`.**",
+            "Outside\nthe digested object it is the one part of the event no digest covers, unbound on\nan append-only ledger.",
+            "so its absence would mean \"not recorded\" and never \"no divergence\", which is a\nfield no check can read",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.contract)
+
+    def test_start_impl_requires_the_clause_in_the_last_progress_evidence(self) -> None:
+        for fragment in (
+            "**Where the shipped strategy differs from that attempt's own hypothesis, its\n"
+            "   last progress evidence must say so**",
+            "a clause opening `ROUTE CHANGE from the\n   recorded hypothesis:` that names the rejected route and what refuted it",
+            "an attempt appending only one has\n   appended its last, so a route change settled before any progress event still\n"
+            "   has a carrier",
+            "**Never open a second attempt for a route change**: one repair is one attempt,\n"
+            "   and splitting it makes `attempt_count` count routes instead of repairs.",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.merge)
+
+    def test_the_report_restatement_is_outside_both_scoped_regions(self) -> None:
+        # `start-impl` states the rule twice on purpose — once where the event is
+        # appended, once where the report reprints the clause — and the contract
+        # states it twice for the re-bind pair. Each restatement must be absent
+        # from the slice its counterpart is pinned in, so a cross-reference
+        # provably cannot satisfy the pins above.
+        for elsewhere in (
+            "**The route-change line is a reprint, not a summary.**",
+            "What the\nclause must contain, and why a route change never opens a second attempt, is\n"
+            "step 9 of `**After merging all agents in a round:**`.",
+        ):
+            with self.subTest(elsewhere=elsewhere):
+                self.assertIn(elsewhere, self.impl_raw)
+                self.assertNotIn(elsewhere, self.merge)
+
+        contract_elsewhere = (
+            "A re-bound attempt that then ships a different strategy from the one it\n"
+            "inherited has changed route, not repair: the hypothesis is what was tried, and\n"
+            "the divergence goes in its progress evidence"
+        )
+        self.assertIn(contract_elsewhere, self.contract_raw)
+        self.assertNotIn(contract_elsewhere, self.contract)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
