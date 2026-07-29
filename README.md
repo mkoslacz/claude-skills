@@ -8,6 +8,8 @@ Every coding-agent session starts from zero. It doesn't know your project conven
 
 These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one. The review lineage graph adds a repo-local, append-only record of cases, so a repeated report is tied to the same logical problem and exact evidence instead of being mistaken for a fresh loop. `V4` is the version of that graph's on-disk format and of the contract it enforces, not the toolkit version — see [what "V4" versions](references/lineage-v4.md#what-v4-versions).
 
+For diagnostic measurements of the V4 public surface, see the [disposable lineage profiling harness](docs/lineage-profiling.md).
+
 ### Upgrading a pre-hardening V4 ledger
 
 A lineage graph already written in the valid V4 on-disk format version continues

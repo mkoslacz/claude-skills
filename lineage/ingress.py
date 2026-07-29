@@ -41,6 +41,7 @@ from .model import (
     validate_ref_set,
     validate_root_bootstrap,
 )
+from .profile_instrumentation import stage
 from .snapshot import SnapshotError, file_digest, verify_snapshot
 
 
@@ -66,6 +67,13 @@ def _require_complete_postflight(root: Path | str) -> None:
 
     if lint(root)["status"] != "complete":
         raise LedgerError("REVIEW_INGRESS_POSTFLIGHT_FAILED")
+
+
+def _run_profiled_postflight(root: Path | str) -> None:
+    """Keep the post-write integrity boundary visible to an opt-in collector."""
+
+    with stage("ingress.postflight"):
+        _require_complete_postflight(root)
 
 
 def _scope(ref_set: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -467,15 +475,16 @@ def ingest_findings(
     a status.
     """
 
-    admission = _admit_findings_ingress(
-        root,
-        project_id=project_id,
-        project_key=project_key,
-        artifact_id=artifact_id,
-        artifact_digest=artifact_digest,
-        findings=findings,
-        expected_graph_heads=expected_graph_heads,
-    )
+    with stage("ingress.preflight"), stage("request.checks"):
+        admission = _admit_findings_ingress(
+            root,
+            project_id=project_id,
+            project_key=project_key,
+            artifact_id=artifact_id,
+            artifact_digest=artifact_digest,
+            findings=findings,
+            expected_graph_heads=expected_graph_heads,
+        )
     if admission["status"] != "complete":
         return {**admission, "appended": False}
     graph = admission["graph"]
@@ -521,7 +530,8 @@ def ingest_findings(
         if recorded_at is not None:
             event["recorded_at"] = recorded_at
         appended = append_event(root, event, tuple(normalized_heads))
-        postflight = lint(root)
+        with stage("ingress.postflight"):
+            postflight = lint(root)
         if postflight["status"] != "complete":
             raise LedgerError("FINDINGS_INGRESS_POSTFLIGHT_FAILED")
     except StaleGraphHead as exc:
@@ -530,15 +540,16 @@ def ingest_findings(
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": [], "appended": False}
     except GraphError as exc:
         return {"status": "invalid", "reasons": [str(exc)], "warnings": [], "appended": False}
-    return {
-        "status": "complete",
-        "reasons": [],
-        "warnings": postflight.get("warnings", []),
-        "appended": True,
-        "event_id": appended["event_id"],
-        "case_mapping": mapping,
-        "graph_heads": [appended["event_id"]],
-    }
+    with stage("ingress.result_projection"):
+        return {
+            "status": "complete",
+            "reasons": [],
+            "warnings": postflight.get("warnings", []),
+            "appended": True,
+            "event_id": appended["event_id"],
+            "case_mapping": mapping,
+            "graph_heads": [appended["event_id"]],
+        }
 
 
 def _admit_review_ingress(
@@ -606,7 +617,8 @@ def _admit_review_ingress(
         return {"status": "invalid", "reasons": ["PROPOSAL_HAS_NO_ITEMS"], "warnings": []}
     try:
         ref_set = _validate_snapshot_identity(root, snapshot_manifest, repo_id=repo_id, repo_key=repo_key)
-        artifact_digest = file_digest(artifact_file)
+        with stage("document.hash"):
+            artifact_digest = file_digest(artifact_file)
     except SnapshotError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
     except GraphError as exc:
@@ -793,7 +805,12 @@ def ingest_review(
     run_type: str = "review",
     recorded_at: str | None = None,
 ) -> dict[str, Any]:
-    """Create a legal source artifact or return a safe blocked explanation.
+    """Deliberately left whole: one admission owns one atomic source receipt.
+
+    The preflight, projected case operations, bootstrap/non-bootstrap writer
+    choice and status mapping form one transaction boundary. Splitting their
+    orchestration would make the frontier that authorizes the append harder to
+    follow than the named helpers already make it.
 
     ``source_available=False`` deliberately appends nothing.  It keeps a
     conversion/UX report useful to humans while making it impossible to treat
@@ -811,24 +828,25 @@ def ingest_review(
     atomic write and the mapping from a failed write back to a status.
     """
 
-    admission = _admit_review_ingress(
-        root,
-        snapshot_manifest=snapshot_manifest,
-        artifact_file=artifact_file,
-        project_id=project_id,
-        project_key=project_key,
-        repo_id=repo_id,
-        repo_key=repo_key,
-        review_run_id=review_run_id,
-        artifact_id=artifact_id,
-        document_ref=document_ref,
-        findings=findings,
-        expected_graph_heads=expected_graph_heads,
-        source_available=source_available,
-        bootstrap=bootstrap,
-        artifact_type=artifact_type,
-        run_type=run_type,
-    )
+    with stage("ingress.preflight"), stage("request.checks"):
+        admission = _admit_review_ingress(
+            root,
+            snapshot_manifest=snapshot_manifest,
+            artifact_file=artifact_file,
+            project_id=project_id,
+            project_key=project_key,
+            repo_id=repo_id,
+            repo_key=repo_key,
+            review_run_id=review_run_id,
+            artifact_id=artifact_id,
+            document_ref=document_ref,
+            findings=findings,
+            expected_graph_heads=expected_graph_heads,
+            source_available=source_available,
+            bootstrap=bootstrap,
+            artifact_type=artifact_type,
+            run_type=run_type,
+        )
     if admission["status"] != "complete":
         return {**admission, "appended": False}
     ref_set = admission["ref_set"]
@@ -889,11 +907,11 @@ def ingest_review(
                 repo_key=repo_key,
                 initial_ref_set=ref_set,
                 receipt_event=event,
-                postflight=lambda: _require_complete_postflight(root),
+                postflight=lambda: _run_profiled_postflight(root),
             )[-1]
         else:
             appended = append_event(root, event, admission_heads)
-            _require_complete_postflight(root)
+            _run_profiled_postflight(root)
     except StaleGraphHead as exc:
         return {"status": "stale", "reasons": [str(exc)], "warnings": [], "appended": False}
     except LedgerError as exc:
@@ -903,23 +921,25 @@ def ingest_review(
         # frontier, not a malformed request.
         status = "stale" if str(exc) == "LEDGER_ALREADY_INITIALIZED" else "invalid"
         return {"status": status, "reasons": [str(exc)], "warnings": [], "appended": False}
-    return {
-        "status": "complete",
-        "reasons": [],
-        # A carried head is surfaced, never swallowed: the admission already
-        # collected it, and suppressing it would hide that this repository's
-        # code arrived without an integration.
-        "warnings": list(admission["warnings"]),
-        "appended": True,
-        "review_run_id": review_run_id,
-        "artifact_id": artifact_id,
-        "artifact_digest": artifact_digest,
-        "source_ref_set": ref_set,
-        "case_mapping": mapping,
-        "graph_heads": list(load_graph(root).heads),
-        "event_id": appended["event_id"],
-        "event_digest": appended["event_digest"],
-    }
+    with stage("ingress.result_projection"):
+        graph_heads_after = list(load_graph(root).heads)
+        return {
+            "status": "complete",
+            "reasons": [],
+            # A carried head is surfaced, never swallowed: the admission already
+            # collected it, and suppressing it would hide that this repository's
+            # code arrived without an integration.
+            "warnings": list(admission["warnings"]),
+            "appended": True,
+            "review_run_id": review_run_id,
+            "artifact_id": artifact_id,
+            "artifact_digest": artifact_digest,
+            "source_ref_set": ref_set,
+            "case_mapping": mapping,
+            "graph_heads": graph_heads_after,
+            "event_id": appended["event_id"],
+            "event_digest": appended["event_digest"],
+        }
 
 
 # The legal (artifact_type, run_type) pairs `ingest_review` may materialize.
@@ -1053,7 +1073,8 @@ def _prepare_merge_sources(
             raise GraphError("ARTIFACT_DIGEST_MISMATCH:source_artifact")
         source_file = require_string(raw.get("source_file"), "source_artifact.source_file")
         try:
-            actual_digest = file_digest(source_file)
+            with stage("document.hash"):
+                actual_digest = file_digest(source_file)
         except SnapshotError as exc:
             raise GraphError(f"MISSING_REF:source_artifact_file:{artifact_id}") from exc
         if actual_digest != artifact["content_digest"]:
@@ -1292,14 +1313,16 @@ def ingest_merged_review(
         "expected_graph_heads": normalized_expected_heads,
         "source_available": source_available,
     }
-    preflight = merge_review_preflight(root, request)
+    with stage("ingress.preflight"), stage("request.checks"):
+        preflight = merge_review_preflight(root, request)
     if preflight["status"] != "complete":
         return {**preflight, "appended": False}
     # As on the root path: the caller's validated frontier authorizes the
     # write, never a frontier re-read after the preflight proved it.
     admission_heads = tuple(normalized_expected_heads)
     try:
-        artifact_digest = file_digest(artifact_file)
+        with stage("document.hash"):
+            artifact_digest = file_digest(artifact_file)
         event = {
             "event_id": _stable_id("evt_", merge_run_id + "\x00" + artifact_id),
             "event_type": "review_merged",
@@ -1330,7 +1353,8 @@ def ingest_merged_review(
         if recorded_at is not None:
             event["recorded_at"] = recorded_at
         appended = append_event(root, event, admission_heads)
-        postflight = lint(root)
+        with stage("ingress.postflight"):
+            postflight = lint(root)
         if postflight["status"] != "complete":
             raise LedgerError("MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED")
     except SnapshotError as exc:
@@ -1341,24 +1365,25 @@ def ingest_merged_review(
         return {"status": "stale", "reasons": [str(exc)], "warnings": [], "appended": False}
     except GraphError as exc:
         return {"status": _merge_status_for_error(exc), "reasons": [str(exc)], "warnings": [], "appended": False}
-    graph = load_graph(root)
-    projection = {
-        key: value
-        for (merged_artifact_id, key), value in graph.merge_projections.items()
-        if merged_artifact_id == artifact_id
-    }
-    return {
-        "status": "complete",
-        "reasons": [],
-        "warnings": [],
-        "appended": True,
-        "merge_run_id": merge_run_id,
-        "artifact_id": artifact_id,
-        "artifact_digest": artifact_digest,
-        "source_ref_set": preflight["source_ref_set"],
-        "source_artifact_ids": preflight["source_artifact_ids"],
-        "presentation_projection": projection,
-        "graph_heads": list(graph.heads),
-        "event_id": appended["event_id"],
-        "event_digest": appended["event_digest"],
-    }
+    with stage("ingress.result_projection"):
+        graph = load_graph(root)
+        projection = {
+            key: value
+            for (merged_artifact_id, key), value in graph.merge_projections.items()
+            if merged_artifact_id == artifact_id
+        }
+        return {
+            "status": "complete",
+            "reasons": [],
+            "warnings": [],
+            "appended": True,
+            "merge_run_id": merge_run_id,
+            "artifact_id": artifact_id,
+            "artifact_digest": artifact_digest,
+            "source_ref_set": preflight["source_ref_set"],
+            "source_artifact_ids": preflight["source_artifact_ids"],
+            "presentation_projection": projection,
+            "graph_heads": list(graph.heads),
+            "event_id": appended["event_id"],
+            "event_digest": appended["event_digest"],
+        }

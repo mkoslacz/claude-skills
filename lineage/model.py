@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - exercised outside Windows.
 
 
 from .projection_handlers import ProjectionHandlers
+from .profile_instrumentation import increment, stage
 
 # The V4 vocabulary and its validators live in `schema.py`, one layer below both
 # this module and the projection handlers, so the two can share one definition of
@@ -771,6 +772,7 @@ def _clone_projection(source: Graph, *, events: dict[str, dict[str, Any]], order
     to every earlier event.
     """
 
+    increment("graph.clone")
     return Graph(
         events=events,
         topological_order=order,
@@ -1009,16 +1011,21 @@ def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
 def _load_event_files(directory: Path) -> list[dict[str, Any]]:
     if not directory.exists():
         raise LedgerError("LEDGER_UNAVAILABLE")
-    event_files = sorted(path for path in directory.glob("*.json") if path.is_file())
+    with stage("event.discovery"):
+        event_files = sorted(path for path in directory.glob("*.json") if path.is_file())
     if not event_files:
         raise LedgerError("LEDGER_UNAVAILABLE")
     events: list[dict[str, Any]] = []
     for path in event_files:
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            with stage("event.bytes"):
+                text = path.read_text(encoding="utf-8")
+            with stage("event.json"):
+                raw = json.loads(text)
         except (OSError, json.JSONDecodeError) as exc:
             raise LedgerError(f"UNREADABLE_EVENT:{path.name}") from exc
-        event = validate_envelope(raw)
+        with stage("event.validation"):
+            event = validate_envelope(raw)
         if not _matches_event_filename(path, event["event_digest"]):
             raise LedgerError(f"EVENT_FILENAME_DIGEST_MISMATCH:{path.name}")
         events.append(event)
@@ -1110,7 +1117,11 @@ def load_graph(root: Path | str) -> Graph:
     _raise_if_legacy_bootstrap_pending(root)
     if _read_initialization_transaction(root) is not None:
         raise LedgerError("LEDGER_INITIALIZATION_RECOVERY_REQUIRED")
-    return build_graph(_load_event_files(events_path(root)))
+    events = _load_event_files(events_path(root))
+    with stage("event.replay"):
+        graph = build_graph(events)
+    increment("event.count", len(events))
+    return graph
 
 
 def graph_heads(root: Path | str) -> tuple[str, ...]:
@@ -1132,7 +1143,7 @@ def _write_event_file(directory: Path, event: dict[str, Any]) -> Path:
     except FileExistsError as exc:
         raise GraphError("EVENT_ALREADY_EXISTS") from exc
     try:
-        with os.fdopen(descriptor, "wb") as handle:
+        with stage("writer.atomic_write_fsync"), os.fdopen(descriptor, "wb") as handle:
             handle.write(body)
             handle.flush()
             os.fsync(handle.fileno())
@@ -1176,7 +1187,8 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
     """
 
     with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
-        _acquire_local_lock(bootstrap_lock)
+        with stage("writer.lock_wait"):
+            _acquire_local_lock(bootstrap_lock)
         try:
             _raise_if_legacy_bootstrap_pending(root)
             directory = events_path(root)
@@ -1184,11 +1196,13 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
             lock_path = directory.parent / LOCK_FILE
             lock_path.touch(exist_ok=True)
             with lock_path.open("a+") as lock:
-                _acquire_local_lock(lock)
+                with stage("writer.lock_wait"):
+                    _acquire_local_lock(lock)
                 try:
                     _raise_if_legacy_bootstrap_pending(root)
-                    actual_heads = graph_heads(root)
-                    normalized_expected = normalize_heads(expected_heads)
+                    with stage("writer.head_cas"):
+                        actual_heads = graph_heads(root)
+                        normalized_expected = normalize_heads(expected_heads)
                     if not normalized_expected:
                         normalized_expected = (GENESIS,) if actual_heads == (GENESIS,) else ()
                     if normalized_expected != actual_heads:
@@ -1196,13 +1210,15 @@ def _append_event(root: Path | str, event: dict[str, Any], expected_heads: Itera
                             "STALE_GRAPH_HEAD:expected=" + ",".join(normalized_expected) + ";actual=" + ",".join(actual_heads)
                         )
                     sealed = seal_event(event, actual_heads)
-                    existing_events = [] if actual_heads == (GENESIS,) else _load_event_files(directory)
+                    with stage("writer.candidate_replay"):
+                        existing_events = [] if actual_heads == (GENESIS,) else _load_event_files(directory)
                     # The parents are already in hand for the CAS check, so both
                     # clock comparisons cost nothing extra and happen before any
                     # file is created.
                     _require_recorded_at_not_before_parents(sealed, existing_events)
                     _require_recorded_at_not_ahead_of_writer_clock(sealed, existing_events)
-                    build_graph([*existing_events, sealed])
+                    with stage("writer.candidate_replay"):
+                        build_graph([*existing_events, sealed])
                     _write_event_file(directory, sealed)
                     return sealed
                 finally:
@@ -1285,12 +1301,13 @@ def append_lifecycle_event(
     is free text.  Both are unguarded imports on the record, not reclassified.
     """
 
-    event_type = event.get("event_type") if isinstance(event, dict) else None
-    # A non-string ``event_type`` can never match a writer key, so narrowing here
-    # changes nothing except making that reasoning visible.
-    command = PROVENANCE_EVENT_WRITERS.get(event_type) if isinstance(event_type, str) else None
-    if command is not None and event_type != "verification_recorded":
-        raise _error(f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}")
+    with stage("request.checks"):
+        event_type = event.get("event_type") if isinstance(event, dict) else None
+        # A non-string ``event_type`` can never match a writer key, so narrowing here
+        # changes nothing except making that reasoning visible.
+        command = PROVENANCE_EVENT_WRITERS.get(event_type) if isinstance(event_type, str) else None
+        if command is not None and event_type != "verification_recorded":
+            raise _error(f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}")
     return append_event(root, event, expected_heads)
 
 
@@ -1305,16 +1322,17 @@ def append_verification_event(
     accidentally claiming the ``impl-verify`` role.
     """
 
-    if not isinstance(event, dict) or event.get("event_type") != "verification_recorded":
-        raise _error("IMPL_VERIFY_WRITER_REQUIRES_VERIFICATION_EVENT")
-    raw = copy.deepcopy(event)
-    payload = raw.get("payload")
-    if not isinstance(payload, dict):
-        raise _error("INVALID_PAYLOAD")
-    supplied_emitter = payload.get("emitted_by")
-    if supplied_emitter is not None and supplied_emitter != "impl-verify":
-        raise _error("VERIFICATION_WRITER_MISMATCH")
-    payload["emitted_by"] = "impl-verify"
+    with stage("request.checks"):
+        if not isinstance(event, dict) or event.get("event_type") != "verification_recorded":
+            raise _error("IMPL_VERIFY_WRITER_REQUIRES_VERIFICATION_EVENT")
+        raw = copy.deepcopy(event)
+        payload = raw.get("payload")
+        if not isinstance(payload, dict):
+            raise _error("INVALID_PAYLOAD")
+        supplied_emitter = payload.get("emitted_by")
+        if supplied_emitter is not None and supplied_emitter != "impl-verify":
+            raise _error("VERIFICATION_WRITER_MISMATCH")
+        payload["emitted_by"] = "impl-verify"
     return _append_event(root, raw, expected_heads)
 
 
@@ -1341,20 +1359,22 @@ def append_integration_event(
 
     from .snapshot import SnapshotError, file_digest
 
-    if not isinstance(event, dict) or event.get("event_type") != "integration_recorded":
-        raise _error("INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT")
-    payload = event.get("payload")
-    if not isinstance(payload, dict):
-        raise _error("INVALID_PAYLOAD")
-    declared_digest = validate_digest(
-        payload.get("integration_proof_digest"), "integration.integration_proof_digest"
-    )
-    try:
-        actual_digest = file_digest(receipt_file)
-    except SnapshotError as exc:
-        raise LedgerError(str(exc)) from exc
-    if declared_digest != actual_digest:
-        raise _error("INTEGRATION_RECEIPT_BYTES_MISMATCH")
+    with stage("request.checks"):
+        if not isinstance(event, dict) or event.get("event_type") != "integration_recorded":
+            raise _error("INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT")
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            raise _error("INVALID_PAYLOAD")
+        declared_digest = validate_digest(
+            payload.get("integration_proof_digest"), "integration.integration_proof_digest"
+        )
+        try:
+            with stage("document.hash"):
+                actual_digest = file_digest(receipt_file)
+        except SnapshotError as exc:
+            raise LedgerError(str(exc)) from exc
+        if declared_digest != actual_digest:
+            raise _error("INTEGRATION_RECEIPT_BYTES_MISMATCH")
     return _append_event(root, event, expected_heads)
 
 
@@ -1386,30 +1406,32 @@ def register_finalized_artifact(
     from .locator import bind_document_ref
     from .snapshot import SnapshotError, file_digest
 
-    if not isinstance(event, dict) or event.get("event_type") != "artifact_registered":
-        raise _error("FINALIZED_ARTIFACT_REQUIRES_ARTIFACT_EVENT")
-    payload = event.get("payload")
-    if not isinstance(payload, dict):
-        raise _error("INVALID_PAYLOAD")
-    try:
-        actual_digest = file_digest(artifact_file)
-    except SnapshotError as exc:
-        raise LedgerError(str(exc)) from exc
-    declared_digest = payload.get("content_digest")
-    if declared_digest != actual_digest:
-        raise _error("ARTIFACT_DIGEST_BYTES_MISMATCH")
-    # Loading the graph for the registered repository keys is a second read on a
-    # path that already takes a lock further down.  A repository registered
-    # between this read and the append can only make the CAS refuse the write,
-    # never make an unadmitted locator pass.
-    bind_document_ref(
-        payload.get("document_ref"),
-        "document_ref",
-        ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
-        repo_keys_by_repo_id={
-            repo_id: repository["repo_key"] for repo_id, repository in load_graph(root).repositories.items()
-        },
-    )
+    with stage("request.checks"):
+        if not isinstance(event, dict) or event.get("event_type") != "artifact_registered":
+            raise _error("FINALIZED_ARTIFACT_REQUIRES_ARTIFACT_EVENT")
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            raise _error("INVALID_PAYLOAD")
+        try:
+            with stage("document.hash"):
+                actual_digest = file_digest(artifact_file)
+        except SnapshotError as exc:
+            raise LedgerError(str(exc)) from exc
+        declared_digest = payload.get("content_digest")
+        if declared_digest != actual_digest:
+            raise _error("ARTIFACT_DIGEST_BYTES_MISMATCH")
+        # Loading the graph for the registered repository keys is a second read on a
+        # path that already takes a lock further down.  A repository registered
+        # between this read and the append can only make the CAS refuse the write,
+        # never make an unadmitted locator pass.
+        bind_document_ref(
+            payload.get("document_ref"),
+            "document_ref",
+            ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
+            repo_keys_by_repo_id={
+                repo_id: repository["repo_key"] for repo_id, repository in load_graph(root).repositories.items()
+            },
+        )
     return append_event(root, event, expected_heads)
 
 
@@ -1421,7 +1443,8 @@ def verify_finalized_artifact(root: Path | str, artifact_id: str, artifact_file:
     graph = load_graph(root)
     artifact = graph._artifact(artifact_id)
     try:
-        actual_digest = file_digest(artifact_file)
+        with stage("document.hash"):
+            actual_digest = file_digest(artifact_file)
     except SnapshotError as exc:
         return {"status": "unavailable", "reasons": [str(exc)]}
     if actual_digest != artifact["content_digest"]:

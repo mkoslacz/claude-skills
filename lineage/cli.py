@@ -32,6 +32,7 @@ from .model import (
     write_atomic_json,
 )
 from .projection import project_cases
+from .profile_instrumentation import increment, stage
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, file_digest, verify_snapshot
 from .ingress import (
@@ -804,7 +805,8 @@ def findings_from_registered_document(
     if not isinstance(artifact_id, str) or not artifact_id.strip():
         return {"status": "invalid", "reasons": ["MISSING_REF:artifact_id"], "warnings": []}
     try:
-        actual_digest = file_digest(artifact_file)
+        with stage("document.hash"):
+            actual_digest = file_digest(artifact_file)
     except SnapshotError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
     if actual_digest != artifact_digest:
@@ -827,10 +829,12 @@ def findings_from_registered_document(
             "warnings": [],
         }
     try:
-        text = Path(artifact_file).read_text(encoding="utf-8")
+        with stage("document.findings_parse"):
+            text = Path(artifact_file).read_text(encoding="utf-8")
+            increment("document.findings_bytes", len(text.encode("utf-8")))
+            table = parse_findings_table(text)
     except (OSError, UnicodeDecodeError) as exc:
         return {"status": "unavailable", "reasons": [f"ARTIFACT_FILE_UNREADABLE:{exc.__class__.__name__}"], "warnings": []}
-    table = parse_findings_table(text)
     if table.state == COLUMNS_UNREADABLE:
         # The one parse state that is refused rather than reported as empty. A
         # table sitting under a findings heading without the four columns plainly

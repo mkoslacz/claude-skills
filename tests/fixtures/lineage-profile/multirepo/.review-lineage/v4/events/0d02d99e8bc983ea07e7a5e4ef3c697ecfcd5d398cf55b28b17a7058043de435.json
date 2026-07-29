@@ -1,0 +1,39 @@
+{
+  "event_digest": "sha256:0d02d99e8bc983ea07e7a5e4ef3c697ecfcd5d398cf55b28b17a7058043de435",
+  "event_id": "evt-profile-multirepo-observation",
+  "event_type": "observation_recorded",
+  "expected_graph_heads": [
+    "evt-profile-multirepo-case"
+  ],
+  "parents": [
+    "evt-profile-multirepo-case"
+  ],
+  "payload": {
+    "artifact_id": "artifact-profile-multirepo-review",
+    "case_id": "case-profile-multirepo",
+    "observation_id": "observation-profile-multirepo",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:4f2e5d0ca7937663d1454a58a04c30a420638652abbd12cbc1071959e69476fb",
+        "head": "sha256:4f2e5d0ca7937663d1454a58a04c30a420638652abbd12cbc1071959e69476fb",
+        "repo_id": "repo-profile-primary",
+        "tree": "tree:sha256:4f2e5d0ca7937663d1454a58a04c30a420638652abbd12cbc1071959e69476fb"
+      }
+    ],
+    "run_id": "run-profile-multirepo-review",
+    "status": "open"
+  },
+  "project": {
+    "project_id": "project-profile-multirepo",
+    "project_key": "github.com/example/profile-multirepo"
+  },
+  "recorded_at": "2025-01-01T00:00:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo-profile-primary"
+    }
+  ]
+}
