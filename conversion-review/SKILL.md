@@ -27,6 +27,7 @@ description: >
 # Conversion Review
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 Audit a running e-commerce product for **conversion**, not for aesthetics and not for code quality. The question this skill answers is: *where does money leak out of the funnel, and what exactly do we change?*

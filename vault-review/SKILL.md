@@ -17,6 +17,7 @@ description: >
 # Vault Review
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 **Routing preflight: not run.** This skill audits an external vault and writes its report to the bot workspace, not a lineage event for a possibly different repository.

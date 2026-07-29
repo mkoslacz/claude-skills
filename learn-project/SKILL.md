@@ -15,6 +15,7 @@ description: >
 # Learn Project
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
 **Routing preflight: not run.** This skill discovers a project and writes context, not a graph artifact or event; a subsequent review is its graph-touching entry point.

@@ -17,6 +17,7 @@ description: >
 # Start Implementation
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the implementation report metadata.
 
 Execute an implementation guide. You are the lead developer — you read the plan, spin up agents for parallel workstreams, and drive the implementation to completion.

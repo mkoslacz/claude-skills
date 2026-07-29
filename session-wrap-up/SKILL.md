@@ -13,6 +13,7 @@ description: >
 # Session Wrap-Up
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
 This skill does one essential thing: makes CLAUDE.md so good that a fresh session can work like an expert on this codebase from the first message. Everything else is secondary.

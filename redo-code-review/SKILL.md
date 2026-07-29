@@ -11,6 +11,7 @@ description: >
 # Redo Code Review — Delta Audit
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 Perform a full re-audit of the codebase and compare results with the previous iteration.

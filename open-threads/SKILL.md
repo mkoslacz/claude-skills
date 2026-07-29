@@ -14,6 +14,7 @@ description: >
 # Open Threads
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the sweep metadata.
 **Byte budget:** follow `references/skill-byte-budget.md` (relative to this skill). This is a
 procedure-only skill; keep `open-threads/SKILL.md` within that reference's 10,000–35,000 B band

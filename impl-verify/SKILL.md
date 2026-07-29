@@ -18,6 +18,7 @@ description: >
 # Implementation Verification
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 Verify whether the implementation matches the plan. Check EVERY card from the impl-guide, then perform a holistic consistency audit of the whole.

@@ -26,6 +26,7 @@ description: >
 # Legal Review
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 **Routing preflight: not run.** This skill audits a running product and emits no graph event; its report is handled later by the graph-touching flow that is invoked for it.

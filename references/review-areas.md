@@ -10,6 +10,12 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 ### 1. Code Quality & Clean Code
 - Idiomatic usage, language/framework conventions
 - Naming — do names reveal intent
+- **Repository-language boundary:** repository-facing code, identifiers,
+  comments, docstrings, documentation, reports, tests and commits are English;
+  product-language UI/CLI copy, localizations and fixtures asserting them are
+  exempt. Apply `references/repo-language-policy.md`; classify the reader and
+  behavior, never a language scan alone, and do not turn existing content into
+  a mass-translation backlog.
 - Dead code, commented-out code, contextless TODOs
 - Comments explain "why", not "what"
 - Style consistency, magic numbers extracted to constants
