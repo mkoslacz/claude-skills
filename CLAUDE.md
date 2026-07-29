@@ -211,14 +211,14 @@ against its `earliest_observation` artifact.
 `ambiguous` (divergent frontier) or `unavailable` (unknown ID) blocks it — say
 so, don't fall back to reading. **No test asserts these outcomes**: the ledger
 changes on every legitimate append, so one would fail on each; it belongs to the
-post-report procedure. Last re-derived 2026-07-28 over **97** cases — 93
-`verified_resolved` and 4 `open`, none of which carries an attempt.
+post-report procedure. Last re-derived 2026-07-29 over **105** cases — 93
+`verified_resolved` and 12 `open`, none of which carries an attempt.
 
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
-**Every case any guide has ever planned in this project is now
-`verified_resolved`** — the last 20, the 2026-07-28 process-debt round, closed
-against `sha256:b68e01fb…` by four verification reports run as one session, one
-per guide, all four postflights `complete` with `outstanding_case_ids` empty:
+**Every case planned before 2026-07-29 is `verified_resolved`** — the last 20,
+the process-debt round, closed against `sha256:b68e01fb…` by four verification
+reports run as one session, one per guide, all four postflights `complete` with
+`outstanding_case_ids` empty:
 [v5-process](docs/impl-guides/v5-process-verify-art_pd_v5p_verify_20260728.md) (12),
 [pc-process](docs/impl-guides/pc-process-verify-art_pd_pcp_verify_20260728.md) (5),
 [v5-verify](docs/impl-guides/v5-verify-findings-art_pd_v5v_verify_20260728.md) (2),
@@ -232,19 +232,23 @@ pipeline, not because it has authority.
 
 ### Open cases on the graph
 
-**4 cases, all `attempt_count: 0`, all `kind: capability`** —
-`case_064fdb1c5143b09e75a4552e`, `case_3907d37f34ef2ca7352cecfd`,
-`case_be1f9051273bfbc33cb232ce`, `case_d1906ee0a7f8e27c1a0eaadb`, from
-`art_prototype_loop_proposal_20260728_r2`. They belong to the concurrent
-prototype stakeholder-loop flow and close on its guide. **No defect case is
-open**, and for the first time nothing here awaits verification.
+**12 cases, all `attempt_count: 0`.** Eight are planned; four are not.
 
-**Five findings are observed but not admitted**: four in
-`art_pd_v5p_verify_20260728` — an untagged 1.24.0 release, a Files-changed
-column omitting two source files, a head stamped ~2h ahead of true UTC, two
-report-the-result DoD bullets closed by omission — and one in
-`art_pd_pcp_verify_20260728`, an attempt whose hypothesis the shipped route
-refuted. `ingest-findings` can admit them; until then they have no case.
+- **5 defects** admitted 2026-07-29 from the process-debt round's two
+  verification reports and planned the same day: untagged 1.24.0, a
+  Files-changed column taken from card scope not the diff, a head stamped ~2h
+  ahead of true UTC, two report-the-result DoD bullets closed by omission
+  ([verify-round-debt](docs/impl-guides/verify-round-debt-art_v5p_findings_plan_20260729.md)),
+  and an attempt whose hypothesis the shipped route refuted
+  ([attempt-hypothesis-provenance](docs/impl-guides/attempt-hypothesis-provenance-art_pcp_findings_plan_20260729.md)).
+- **3 capabilities** from `art_findings_graph_proposal_20260729` — findings
+  should reach the graph by themselves
+  ([findings-graph-plan](docs/impl-guides/findings-graph-plan-art_fg_plan_20260729.md)).
+- **4 capabilities** from `art_prototype_loop_proposal_20260728_r2`, unplanned;
+  they close on the prototype stakeholder-loop guide.
+
+All three 2026-07-29 guides edit `start-impl/SKILL.md`, so their rounds run
+sequentially.
 
 ### Not graph cases — no review has observed these, so nothing can plan them
 
@@ -258,13 +262,10 @@ missing capability-specific DoD check. Getting one planned means getting it
 **observed** first — a scoped review, or a row in the next audit's findings
 table.
 
-**Re-derived 2026-07-28 against all 97 titles, and one entry was wrong.** Five
-match no title; two gave keyword hits and had to be read.
-`case_13f27e7c06ff5aee3f1ca7e6` is *not* the cherry-pick item (it is the
-dirty-worktree refusal), but `case_c468e83cbcdf5e4271c73a7d` **is** "nothing
-states which exclusion set a run's snapshot uses" — a graph case all along, now
-`verified_resolved`, so that entry is rewritten above to the residual that
-really is unobserved. A keyword hit is not a match: read the title.
+**A keyword hit is not a match — read the title.** The 2026-07-28 re-derivation
+over all 97 titles found one of these seven was a graph case all along; that
+entry is rewritten above, and the episode is in
+[docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list).
 
 ### Closed work — kept for the lessons, not the cases
 

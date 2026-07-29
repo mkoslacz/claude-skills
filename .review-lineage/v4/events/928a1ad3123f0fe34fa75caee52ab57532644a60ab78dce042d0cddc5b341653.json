@@ -1,0 +1,51 @@
+{
+  "event_digest": "sha256:928a1ad3123f0fe34fa75caee52ab57532644a60ab78dce042d0cddc5b341653",
+  "event_id": "evt_art_v5p_findings_plan_20260729",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_run_v5p_findings_plan_20260729_r2"
+  ],
+  "parents": [
+    "evt_run_v5p_findings_plan_20260729_r2"
+  ],
+  "payload": {
+    "artifact_id": "art_v5p_findings_plan_20260729",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_pd_v5p_verify_20260728"
+    ],
+    "case_ids": [
+      "case_37e0b5cce794ca5901964b22",
+      "case_2b2500b718c6d3c90f70ab52",
+      "case_7c7c1489131de208f998f70c",
+      "case_c25f6650f2b5f0a740705e2a"
+    ],
+    "content_digest": "sha256:2165e01c411d71576cb7ef4ed97a21f2b23c8ea49961813cdd30d25b6c1e56ed",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/verify-round-debt-art_v5p_findings_plan_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+        "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+      }
+    ],
+    "run_id": "run_v5p_findings_plan_20260729_r2",
+    "source_artifact_ids": [
+      "art_pd_v5p_verify_20260728"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T06:16:08Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

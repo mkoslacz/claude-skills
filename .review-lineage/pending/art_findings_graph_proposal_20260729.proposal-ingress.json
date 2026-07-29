@@ -1,0 +1,29 @@
+{
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills",
+  "repo_id": "repo_claude_skills",
+  "repo_key": "github.com/mkoslacz/claude-skills",
+  "proposal_run_id": "run_findings_graph_proposal_20260729",
+  "artifact_id": "art_findings_graph_proposal_20260729",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:60c004f5d1ec6d55650b71ea92d72089d536593852e907776789a65864114f41:docs/impl-guides/findings-on-graph-art_findings_graph_proposal_20260729.md",
+  "expected_graph_heads": [
+    "evt_cf8ac730b0be07208a0c2f11"
+  ],
+  "items": [
+    {
+      "producer_key": "PROP-88c2017b4c22",
+      "fingerprint": "sha256:88c2017b4c22bbd7792f804c24e58980b421cdc7ffb0431c621a92705aa1f6de",
+      "title": "Findings reach the graph without anyone remembering to put them there"
+    },
+    {
+      "producer_key": "PROP-1e160661206e",
+      "fingerprint": "sha256:1e160661206e514f3e4d3d39c81303e747da22b4317cf57502bd2841d1a24129",
+      "title": "The graph answers which findings are not yet cases"
+    },
+    {
+      "producer_key": "PROP-9089df657f3a",
+      "fingerprint": "sha256:9089df657f3abd7e2f6407e4982219f287f35e68f7a51df1ea6f84f5c615baba",
+      "title": "Getting from the graph to a finding does not require knowing its file"
+    }
+  ]
+}

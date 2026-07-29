@@ -1,0 +1,155 @@
+{
+  "event_digest": "sha256:55a8f9d5d042a9f76b8351186241562987016ec0d6dd6a2af1c5ed308a9b0371",
+  "event_id": "evt_70107029d19eb6614e129347",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_pd_pcv_verification_recorded"
+  ],
+  "parents": [
+    "evt_pd_pcv_verification_recorded"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:0eb2bf31004d4f7390fc020bdf87fd9fa4d6d035cd24f3842cc76187bb90ca2a",
+    "artifact_id": "art_pd_v5p_verify_20260728",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_37e0b5cce794ca5901964b22",
+          "fingerprint": "sha256:351d8c70a00c3d9cee99b798fd6ba01ddfbb2fd7e69dddd19fcbab1d3b100d8b",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The round released 1.24.0 — `version.txt` says `1.24.0` and `CHANGELOG.md` carries a `## [1.24.0] - 2026-07-28"
+        },
+        "case_id": "case_37e0b5cce794ca5901964b22",
+        "fingerprint": "sha256:351d8c70a00c3d9cee99b798fd6ba01ddfbb2fd7e69dddd19fcbab1d3b100d8b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pd_v5p_verify_20260728",
+          "case_id": "case_37e0b5cce794ca5901964b22",
+          "observation_id": "obs_d925808d7750a448b5e3aff4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+            }
+          ],
+          "run_id": "run_pd_v5p_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "art_pd_v5p_verify_20260728:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_2b2500b718c6d3c90f70ab52",
+          "fingerprint": "sha256:3733b4026ad8fc2e40ffdae03771c98fb5a96272f7adaa28e47a19b5540f6760",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The Files-changed column omits source files the round actually changed: `lineage/legacy_bootstrap.py` (changed"
+        },
+        "case_id": "case_2b2500b718c6d3c90f70ab52",
+        "fingerprint": "sha256:3733b4026ad8fc2e40ffdae03771c98fb5a96272f7adaa28e47a19b5540f6760",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pd_v5p_verify_20260728",
+          "case_id": "case_2b2500b718c6d3c90f70ab52",
+          "observation_id": "obs_50b827268392d52b1dfe2379",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+            }
+          ],
+          "run_id": "run_pd_v5p_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "art_pd_v5p_verify_20260728:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_7c7c1489131de208f998f70c",
+          "fingerprint": "sha256:4dc54e81ab27fae38ecba83172c3718771210d76150ba62e8969e2a0dbc3a341",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Every event this round appended carries local CEST wall-clock labelled `Z`. The head `evt_pd_impl_artifact` re"
+        },
+        "case_id": "case_7c7c1489131de208f998f70c",
+        "fingerprint": "sha256:4dc54e81ab27fae38ecba83172c3718771210d76150ba62e8969e2a0dbc3a341",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pd_v5p_verify_20260728",
+          "case_id": "case_7c7c1489131de208f998f70c",
+          "observation_id": "obs_3927130a41ed2d4e61ea309d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+            }
+          ],
+          "run_id": "run_pd_v5p_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "art_pd_v5p_verify_20260728:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_c25f6650f2b5f0a740705e2a",
+          "fingerprint": "sha256:708ffcc516221c8a78efa797b1e1dc6559c693a28d2ff0c9d47a7d11a51cff82",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Two DoD bullets require a *result to be reported* — v5-verify IMPL-2's \"the file is scanned for other inlined "
+        },
+        "case_id": "case_c25f6650f2b5f0a740705e2a",
+        "fingerprint": "sha256:708ffcc516221c8a78efa797b1e1dc6559c693a28d2ff0c9d47a7d11a51cff82",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pd_v5p_verify_20260728",
+          "case_id": "case_c25f6650f2b5f0a740705e2a",
+          "observation_id": "obs_e4f505bc7d40bfdd8e466e2d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+            }
+          ],
+          "run_id": "run_pd_v5p_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "art_pd_v5p_verify_20260728:finding-4"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+        "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+      }
+    ],
+    "run_id": "run_pd_v5p_verify_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T06:01:59Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

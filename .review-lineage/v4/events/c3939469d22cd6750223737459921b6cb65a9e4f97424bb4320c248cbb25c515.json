@@ -1,0 +1,50 @@
+{
+  "event_digest": "sha256:c3939469d22cd6750223737459921b6cb65a9e4f97424bb4320c248cbb25c515",
+  "event_id": "evt_art_fg_plan_20260729",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_run_fg_plan_20260729"
+  ],
+  "parents": [
+    "evt_run_fg_plan_20260729"
+  ],
+  "payload": {
+    "artifact_id": "art_fg_plan_20260729",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_findings_graph_proposal_20260729"
+    ],
+    "case_ids": [
+      "case_58608dce44ce7d9fb91eb791",
+      "case_209592ede3e31d0c4827f112",
+      "case_9359c4de19aa596ad50f9c73"
+    ],
+    "content_digest": "sha256:0047d795da39a112cc45e544847d61b60384a0c875b42057792060d22518516b",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:60c004f5d1ec6d55650b71ea92d72089d536593852e907776789a65864114f41:docs/impl-guides/findings-graph-plan-art_fg_plan_20260729.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:60c004f5d1ec6d55650b71ea92d72089d536593852e907776789a65864114f41",
+        "head": "sha256:60c004f5d1ec6d55650b71ea92d72089d536593852e907776789a65864114f41",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:60c004f5d1ec6d55650b71ea92d72089d536593852e907776789a65864114f41"
+      }
+    ],
+    "run_id": "run_fg_plan_20260729",
+    "source_artifact_ids": [
+      "art_findings_graph_proposal_20260729"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T06:13:55Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
