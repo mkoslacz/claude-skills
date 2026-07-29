@@ -18,6 +18,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "firebase-admin": "^13.10.0",
     "kiwi-schema": "^0.5.0",
     "pako": "^3.0.1",
     "puppeteer-core": "^25.4.0"
