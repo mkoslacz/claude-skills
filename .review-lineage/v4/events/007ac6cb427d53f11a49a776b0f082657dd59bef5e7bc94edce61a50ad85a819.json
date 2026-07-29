@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:007ac6cb427d53f11a49a776b0f082657dd59bef5e7bc94edce61a50ad85a819",
+  "event_id": "evt_pd_pcv_verify_artifact",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_pd_pcv_verify_run"
+  ],
+  "parents": [
+    "evt_pd_pcv_verify_run"
+  ],
+  "payload": {
+    "artifact_id": "art_pd_pcv_verify_20260728",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "artifact_pc_verify_plan_20260728",
+      "art_pd_impl_report_20260728"
+    ],
+    "content_digest": "sha256:01c119b1add5bfefe22672bb121fd5f6c1635145aee3a43a42f6c9cd164226a4",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/pc-verify-findings-art_pd_pcv_verify_20260728.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+        "head": "sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e"
+      }
+    ],
+    "run_id": "run_pd_pcv_verify_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-28T22:55:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

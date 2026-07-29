@@ -211,21 +211,18 @@ against its `earliest_observation` artifact.
 `ambiguous` (divergent frontier) or `unavailable` (unknown ID) blocks it — say
 so, don't fall back to reading. **No test asserts these outcomes**: the ledger
 changes on every legitimate append, so one would fail on each; it belongs to the
-post-report procedure. Last re-derived 2026-07-28 over **97** cases — 73
-`verified_resolved` and 24 `open`, of which 20 carry exactly one attempt.
+post-report procedure. Last re-derived 2026-07-28 over **97** cases — 93
+`verified_resolved` and 4 `open`, none of which carries an attempt.
 
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
-All 22 pipeline-review cases, all 16 code-review-v4 cases, 10 of the 13 v3
-cases, **all 16 code-review-v5 cases and all 9 pipeline-contract cases** are
-`verified_resolved` and gone from this list. The last 25 closed on 2026-07-28
-against `sha256:44699a9c…` — v5 by
-[`artifact_v5_verify_report_20260728`](docs/impl-guides/v5-remediation-verify-artifact_v5_verify_report_20260728.md)
-and the pipeline contract by
-[`artifact_pc_verify_report_20260728`](docs/impl-guides/pipeline-contract-verify-artifact_pc_verify_report_20260728.md).
-**Every open case that any guide planned now has an attempt, and none is
-verified.** `/impl-verify` is the next step for all 20 — the first time in this
-project's history that it is, since an attempt is what it needs and previously
-none existed.
+**Every case any guide has ever planned in this project is now
+`verified_resolved`** — the last 20, the 2026-07-28 process-debt round, closed
+against `sha256:b68e01fb…` by four verification reports run as one session, one
+per guide, all four postflights `complete` with `outstanding_case_ids` empty:
+[v5-process](docs/impl-guides/v5-process-verify-art_pd_v5p_verify_20260728.md) (12),
+[pc-process](docs/impl-guides/pc-process-verify-art_pd_pcp_verify_20260728.md) (5),
+[v5-verify](docs/impl-guides/v5-verify-findings-art_pd_v5v_verify_20260728.md) (2),
+[pc-verify](docs/impl-guides/pc-verify-findings-art_pd_pcv_verify_20260728.md) (1).
 
 **An engineering verdict in a report changes no case outcome — only a
 `verification_recorded` event does.** One earlier verification run was BLOCKED
@@ -235,37 +232,39 @@ pipeline, not because it has authority.
 
 ### Open cases on the graph
 
-**24 cases: 20 attempted and awaiting verification, 4 not attempted.**
-
-**20 process cases, `attempt_count: 1`** — the 17 opened by the findings tables
-of `artifact_v5_impl_report_20260728` and `artifact_pc_impl_report_20260728`,
-plus the 3 opened when both verification reports' findings were admitted. All
-were planned across four guides and implemented in the 2026-07-28 process-debt
-round, whose three integration receipts are
-[round 1](docs/impl-guides/process-debt-round1-art_pd_r1_integration_20260728.md),
-[round 2](docs/impl-guides/process-debt-round2-art_pd_r2_integration_20260728.md)
-and [round 3](docs/impl-guides/process-debt-round3-art_pd_r3_integration_20260728.md).
-Read each case's attempt from the graph, never from a report: two of the twenty
-were implemented against the card's *rejected* route after the suite refused the
-preferred one, and two more had half their card's premise proved false at the
-base and carry a regression guard instead of a repair.
-
-**4 capability cases** — `case_064fdb1c5143b09e75a4552e`,
-`case_3907d37f34ef2ca7352cecfd`, `case_be1f9051273bfbc33cb232ce`,
-`case_d1906ee0a7f8e27c1a0eaadb`, opened from
+**4 cases, all `attempt_count: 0`, all `kind: capability`** —
+`case_064fdb1c5143b09e75a4552e`, `case_3907d37f34ef2ca7352cecfd`,
+`case_be1f9051273bfbc33cb232ce`, `case_d1906ee0a7f8e27c1a0eaadb`, from
 `art_prototype_loop_proposal_20260728_r2`. They belong to the concurrent
-prototype stakeholder-loop flow and close on its own guide, not on this one.
+prototype stakeholder-loop flow and close on its guide. **No defect case is
+open**, and for the first time nothing here awaits verification.
+
+**Five findings are observed but not admitted**: four in
+`art_pd_v5p_verify_20260728` — an untagged 1.24.0 release, a Files-changed
+column omitting two source files, a head stamped ~2h ahead of true UTC, two
+report-the-result DoD bullets closed by omission — and one in
+`art_pd_pcp_verify_20260728`, an attempt whose hypothesis the shipped route
+refuted. `ingest-findings` can admit them; until then they have no case.
 
 ### Not graph cases — no review has observed these, so nothing can plan them
 
 Seven items, in
 [docs/pipeline-notes.md](docs/pipeline-notes.md#unobserved-debt--not-graph-cases):
-the commit/cherry-pick recovery tension, the unrecorded exclusion set, the
-POST-REPORT write that invalidates its own snapshot, `legal-review` and
-`vault-review` not being graph nodes, silent parallel agent execution, the
-template's missing monorepo guidance, and `/impl-verify`'s missing
-capability-specific DoD check. Getting one planned means getting it **observed**
-first — a scoped review, or a row in the next audit's findings table.
+the commit/cherry-pick recovery tension, the exclusion set not being bound to
+the ref it produced, the POST-REPORT write that invalidates its own snapshot,
+`legal-review` and `vault-review` not being graph nodes, silent parallel agent
+execution, the template's missing monorepo guidance, and `/impl-verify`'s
+missing capability-specific DoD check. Getting one planned means getting it
+**observed** first — a scoped review, or a row in the next audit's findings
+table.
+
+**Re-derived 2026-07-28 against all 97 titles, and one entry was wrong.** Five
+match no title; two gave keyword hits and had to be read.
+`case_13f27e7c06ff5aee3f1ca7e6` is *not* the cherry-pick item (it is the
+dirty-worktree refusal), but `case_c468e83cbcdf5e4271c73a7d` **is** "nothing
+states which exclusion set a run's snapshot uses" — a graph case all along, now
+`verified_resolved`, so that entry is rewritten above to the residual that
+really is unobserved. A keyword hit is not a match: read the title.
 
 ### Closed work — kept for the lessons, not the cases
 
@@ -283,13 +282,14 @@ The pipeline review's 22 cases are `verified_resolved` and not listed here. What
 - **`tests/` asserts exact strings inside SKILL.md files — the markdown layer is NOT untested.** `test_lineage_v4_code_product_contract.py`, `test_lineage_v4_conversion_ux_contract.py`, `test_lineage_v4_legacy_bootstrap.py`, `test_lineage_v4_merge.py`, `test_lineage_v4_routing_contract.py` and `test_brain_memory_local_only.py` read every skill's SKILL.md and assert literal headings and sentences — including line-wrapping and indentation. Any prose edit or vocabulary rename must run `python3 -m unittest discover -s tests -t .` before it is called done; a heading is not free to rename just because it is markdown
 - **An exact-string test on a sentence the file also cross-references pins nothing.** These skills deliberately cite their own rules, so an unscoped `assertIn` passes even when the real instruction is deleted — the pointer satisfies it. Found by mutation sweep, twice, in tests written the same session. Scope every such assertion between two anchors (`start_impl_report_template`, `start_impl_lineage_block` are the helpers for this) and **mutation-check new pins**: break the subject, confirm the failure, restore. Three agents did this in one round and between them found one vacuous test and two vacuous assertions. **Corollary, from the verification that closed those 22 cases: probe the artifact the DoD names, not the nearest sentence.** Two of its 19 probes passed against prose the DoD never required — "A card carries no hypothesis" and the `Quality tier:` header line — while the things the DoD does require (the fenced card template, the whole tier-detection step) were pinned and caught the moment they were the mutation target. A probe that passes means "wrong target" at least as often as it means "vacuous test", and the two are told apart by re-reading the DoD, not by rewriting the test
 - **`git merge-base --is-ancestor` cannot tell you whether cherry-picked work landed.** Cherry-pick mints a new hash, so the tagged commit is never an ancestor of `main` even when its content merged perfectly — measured `ancestor-of-main=no`, `patch-on-main=yes` on every tag this round. Use `git cherry main {tag}` (`-` = already in, `+` = not in) or `git log --cherry-pick --right-only main...{tag}` (empty = in). Ancestry is still the right check for the *other* question — did this agent build on the base I declared — and both uses now sit in `start-impl/SKILL.md` cross-referenced to each other. Beware when probing this: cherry-picking onto an unchanged parent reproduces the identical hash, so a naive experiment "proves" ancestry works
-- **A fix that names its sites will be incomplete, and the guard is an absence test.** Three separate rounds hit this: a card named one site and had two (three times in one round); IMPL-4 fixed the guide-name composition in one skill and left six sites standing in two others; and `CASE_OPENING_ARTIFACT_TYPES` gained a type its counterpart in the resolver never did. A DoD phrased against whichever site the reviewer looked at is satisfied while the defect is live. Two habits fix it: `start-impl`'s "find all occurrences" step, which caught all three under-counts, and a test that asserts the **absence of the pattern across every file that could hold it** (`tests/test_lineage_v4_artifact_names.py`) rather than the presence of the fix in the file you touched. Where two sets must agree, assert the **containment direction** — `tests/test_lineage_v4_planning_window.py` does this for the case-opening / plannable pair, because equality would be the wrong assertion and a list drifts. **Fourth instance, and the first where the DoD asked for the inventory and the inventory is what got dropped:** pipeline-contract IMPL-1 required every other silent `request.get(key, [])` in `lineage/cli.py` to be listed, and `run_ingest_findings` plus `run_ingest_merged_review` were listed nowhere. An inventory bullet needs the same absence test as the fix, or it is the bullet most likely to be skipped
+- **A fix that names its sites will be incomplete, and the guard is an absence test.** Three separate rounds hit this: a card named one site and had two (three times in one round); IMPL-4 fixed the guide-name composition in one skill and left six sites standing in two others; and `CASE_OPENING_ARTIFACT_TYPES` gained a type its counterpart in the resolver never did. A DoD phrased against whichever site the reviewer looked at is satisfied while the defect is live. Two habits fix it: `start-impl`'s "find all occurrences" step, and a test asserting the **absence of the pattern across every file that could hold it** (`tests/test_lineage_v4_artifact_names.py`) rather than the presence of the fix where you touched. Where two sets must agree, assert the **containment direction** (`tests/test_lineage_v4_planning_window.py`) — equality is the wrong assertion and a list drifts. **The fourth instance closed on 2026-07-28 with the shape to copy**: `SilentRequestDefaultInventoryTests` classifies every `request.get` default in `lineage/cli.py` from the source, asserts no unguarded one survives, and separately asserts the classifier is not vacuously empty. All three parts are needed — the first two both pass when the matcher is broken. It also found four sites the card's own wording would have missed (fail-open scalars), which is the rule applying to the card that states it
 - **Scope an exact-string pin between anchors *and* assert the cross-reference is absent from the slice.** `MergeReviewsMatchColumnContractTests` (`tests/test_lineage_v4_merge.py`) goes one step past the anchor rule: it asserts the restating sentence is **not** inside the scoped region, so a pointer provably cannot satisfy the pin. Anchors alone still let a nearby cross-reference pass; this is the shape to copy
 - **Broken symlinks are silent, and a worktree makes a healthy repo look broken.** `install.sh` now fails loudly on a non-resolving `{skill}/references`, and a test asserts all 17 — but that test **skips** inside Claude Code's `isolation: "worktree"`, which is a `core.symlinks=false` checkout where every link materializes as a 13-byte regular file and `git status` still reports clean. Run the check in the main tree only; an agent that "fixes" it from inside a worktree commits regular files over 17 symlinks. Full history in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
-- **The snapshot deliberately does not read `.gitignore`, so a gitignored cache still moves the code head.** `lineage/snapshot.py`'s own docstring says so, and installing the quality gate made it bite: `.coverage`, `.ruff_cache/` and `.mypy_cache/` are generated inside the audited tree, are ignored by git, and would enter the ref set — making the recorded head depend on when someone last ran the linter. **Fixed at the source, not by cleanup**: the gate commands under Environment & Setup now redirect all three outside the tree, so running the published commands verbatim cannot move the head; only a bare, undocumented invocation still writes in-tree and needs deleting before a `snapshot`. The durable fix is *not* to add them to `DEFAULT_EXCLUSIONS`: that constant is an input to every ref set already on the ledger, so changing it makes historical refs unreproducible. Since 1.24 the durable route does exist and it is not that constant: record the path in `.review-lineage/snapshot-exclusions.json`, which `create_snapshot` unions in and `verify_snapshot` deliberately ignores, so a recorded set changes new heads only
+- **The snapshot deliberately does not read `.gitignore`, so a gitignored cache still moves the code head.** Fixed at the source: the gate commands under Environment & Setup redirect `.coverage`, `.ruff_cache/` and `.mypy_cache/` outside the tree, and running all four verbatim was re-measured on 2026-07-28 to leave the digest identical. Only a bare, undocumented invocation still writes in-tree. Never fix this by editing `DEFAULT_EXCLUSIONS` — it is an input to every ref set on the ledger; record the path in `.review-lineage/snapshot-exclusions.json` instead, which `create_snapshot` unions in and `verify_snapshot` ignores, so a recorded set changes new heads only. Full history in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
+- **A probe that "passes" may be pointed at nothing, and the byte count will not tell you.** One verification session produced four vacuous probes in a row, each reporting `BYTE-IDENTICAL` over a usage error or a short-circuit — one of them the same 288 bytes as the real answer. Assert on the exit code **and** the output's first characters before believing any purity comparison or CLI reproduction ([shapes](docs/pipeline-notes.md#gotchas--full-list))
 - **Line-number citations are already ~75% stale before anyone moves code.** Splitting `model.py` required updating 16 `model.py:NNN` / `cli.py:NNN` citations, and **12 were wrong at the base commit** — `model.py:509`, described as "inside `_apply_artifact`", was a dataclass comment; `:2514` pointed at `directory.mkdir`. Two arguments recorded in this very file rested on them. Cite the **symbol**, not the line; a symbol reference cannot drift on a move. Grep both `(model|cli)\.py:[0-9]+` **and** bare `` `:NNN` `` continuations — the second form sits on a different line from its anchor and survived the first sweep
 
-Fourteen more — a defect surviving a large suite on a boundary no test crosses, a two-commit refactor halved by a single-commit pick, a gate carrying a second rule documented in another skill's `SKILL.md`, a marker phrase satisfied by prose that merely quotes it, the byte-identical CLI diff proving a refactor pure, directing tool caches outside the audited tree instead of deleting them after, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the silent-symlink history, the `fs.readFileSync` `length` trap, and three install/settings facts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
+The overflow — a defect surviving a large suite on a boundary no test crosses, a two-commit refactor halved by a single-commit pick, a gate carrying a second rule documented in another skill's `SKILL.md`, a marker phrase satisfied by prose that merely quotes it, a report-the-result DoD bullet closing by omission, a Files-changed column that comes from card scope rather than the diff, hand-authored `recorded_at` blocking the ledger for the length of the offset, the four vacuous-probe shapes, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the silent-symlink history, the `fs.readFileSync` `length` trap, and three install/settings facts — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list). Count it there, not here
 
 ### Things That Look Wrong But Aren't
 - **Skills are globally installed** (`~/.claude/skills/` and `~/.codex/skills/`): available in every project, not per-repo — intentional
