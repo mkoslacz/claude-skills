@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -25,8 +26,18 @@ from lineage import (
     load_graph,
 )
 from lineage.cli import main as cli_main
-from lineage.linter import lint
+from lineage.findings_table import (
+    FINGERPRINTED_COLUMNS,
+    NO_FINDINGS_TABLE,
+    PARSED,
+    finding_producer_key,
+    parse_findings_table,
+    split_table_row,
+)
+from lineage.ingress import review_case_fingerprint
+from lineage.linter import FINDINGS_TABLE_ARTIFACT_TYPES, lint
 from lineage.model import (
+    CASE_OPENING_ARTIFACT_TYPES,
     PROVENANCE_EVENT_WRITERS,
     RFC3339_PATTERN,
     append_integration_event,
@@ -2296,6 +2307,639 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
         self.assertEqual(0, exit_code, "a mutated document must not make the lint subcommand fail")
         self.assertIn(f"ARTIFACT_BYTES_MUTATED:{artifact_id}", payload["warnings"])
         self.assertEqual(1, payload["document_integrity"]["mutated"])
+
+
+class UnadmittedFindingsCensusTests(unittest.TestCase):
+    """A finding written into a registered artifact but never admitted.
+
+    The state this closes was real and silent: `/impl-verify` observed five
+    findings, wrote them into two registered `verification_report` artifacts,
+    and could not admit them.  The rows existed, were bound to immutable bytes,
+    and were on the graph in no form at all — `project-cases` could not see
+    them, no event carried their text, and their only pointer was a paragraph
+    in `CLAUDE.md`, inside the section whose own preamble mandates deleting it.
+    Nothing could answer "does this artifact hold rows the graph has no case
+    for", so "already admitted?" was answered from memory.
+
+    `lint` already re-reads every registered document to compare its bytes, so
+    the question is answered on a walk that was happening anyway.  The answer is
+    a **warning and never an error**: an unadmitted finding is a fact about work
+    in progress, not a defect in the ledger, and a run that writes its report
+    and admits a moment later must not fail its own postflight in between.
+    """
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def registered_document(
+        self,
+        h: LedgerHarness,
+        prefix: str,
+        *,
+        relative_path: str,
+        text: str,
+        artifact_type: str,
+        run_type: str,
+    ) -> tuple[str, str, str]:
+        """Register an artifact whose document really sits at its locator's path.
+
+        The findings scan can only read a document it can resolve, so — like
+        the byte check beside it — these tests need the arrangement
+        `LedgerHarness.run_and_artifact` deliberately does not build.  Returns
+        the run ID, the artifact ID and the artifact's bound digest, because
+        `ingest_findings` needs all three.
+        """
+
+        document = h.root.joinpath(*relative_path.split("/"))
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text(text, encoding="utf-8")
+        refs = h.base_refs
+        run_id = f"run-{prefix}"
+        artifact_id = f"artifact-{prefix}"
+        h.append(
+            f"evt-run-{prefix}",
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": run_type,
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(refs),
+        )
+        content_digest = file_digest(document)
+        register_finalized_artifact(
+            h.root,
+            h.raw_event(
+                f"evt-artifact-{prefix}",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": artifact_type,
+                    "document_ref": (
+                        f"repo:{h.graph.repositories[refs[0]['repo_id']]['repo_key']}"
+                        f"@{refs[0]['head']}:{relative_path}"
+                    ),
+                    "content_digest": content_digest,
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+                scope=h.scope(refs),
+            ),
+            h.heads,
+            document,
+        )
+        return run_id, artifact_id, content_digest
+
+    @staticmethod
+    def findings_document(rows: list[tuple[str, str, str, str]]) -> str:
+        header = "| # | Type | Severity | Location | Problem | Recommendation |\n"
+        separator = "|---|------|----------|----------|---------|----------------|\n"
+        body = "".join(
+            f"| {number} | {type_} | {severity} | {location} | {problem} | do the thing |\n"
+            for number, (type_, severity, location, problem) in enumerate(rows, start=1)
+        )
+        return "# report\n\n## Findings\n\n" + header + separator + body + "\n## Recommendation\n\nDone.\n"
+
+    def admit(self, h: LedgerHarness, artifact_id: str, digest_value: str, run_id: str, numbers: list[int]) -> None:
+        ingest_findings(
+            h.root,
+            project_id=h.project["project_id"],
+            project_key=h.project["project_key"],
+            artifact_id=artifact_id,
+            artifact_digest=digest_value,
+            run_id=run_id,
+            findings=[
+                {
+                    "producer_key": finding_producer_key(artifact_id, number),
+                    "fingerprint": review_case_fingerprint("impl-verify", {"row": number}),
+                    "title": f"row {number}",
+                }
+                for number in numbers
+            ],
+            expected_graph_heads=list(h.heads),
+        )
+
+    @staticmethod
+    def unadmitted_warnings(result: dict[str, Any]) -> list[str]:
+        return [warning for warning in result["warnings"] if warning.startswith("ARTIFACT_FINDINGS_UNADMITTED:")]
+
+    def test_three_rows_with_one_admitted_report_the_other_two_by_row_number(self) -> None:
+        h = self.harness()
+        run_id, artifact_id, digest_value = self.registered_document(
+            h,
+            "unadmitted-three",
+            relative_path="docs/impl-guides/unadmitted-three.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document(
+                [
+                    ("Contract gap", "⚠️ medium", "`lineage/model.py`", "the first problem"),
+                    ("Process defect", "💡 low", "`references/lineage-v4.md`", "the second problem"),
+                    ("Clock defect", "⚠️ medium", "`lineage/cli.py`", "the third problem"),
+                ]
+            ),
+        )
+        self.admit(h, artifact_id, digest_value, run_id, [2])
+
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual(
+            [f"ARTIFACT_FINDINGS_UNADMITTED:{artifact_id}"],
+            self.unadmitted_warnings(result),
+        )
+        self.assertEqual(1, result["unadmitted_findings"]["rows_unadmitted"])
+        # By row number, not only a count: the whole point is reaching the row.
+        self.assertEqual([1, 3], [row["row_number"] for row in result["unadmitted_findings_rows"]])
+
+    def test_admitting_every_row_leaves_no_warning_and_a_clean_bucket(self) -> None:
+        h = self.harness()
+        run_id, artifact_id, digest_value = self.registered_document(
+            h,
+            "unadmitted-none",
+            relative_path="docs/impl-guides/unadmitted-none.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`lineage/model.py`", "the only problem")]
+            ),
+        )
+        self.admit(h, artifact_id, digest_value, run_id, [1])
+
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual([], self.unadmitted_warnings(result))
+        self.assertEqual([], result["unadmitted_findings_rows"])
+        # Told apart from "scanned nothing" by the bucket, not by the silence.
+        self.assertEqual(1, result["unadmitted_findings"]["all_rows_admitted"])
+        self.assertEqual(0, result["unadmitted_findings"]["rows_unadmitted"])
+
+    def test_an_unadmitted_row_keeps_lint_complete(self) -> None:
+        # The load-bearing half of the design: this is a fact about work, not a
+        # defect in the ledger. A run that writes its report and admits a moment
+        # later would otherwise fail its own postflight in between.
+        h = self.harness()
+        self.registered_document(
+            h,
+            "unadmitted-complete",
+            relative_path="docs/impl-guides/unadmitted-complete.md",
+            artifact_type="implementation_report",
+            run_type="implementation",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/cli.py`", "never admitted")]),
+        )
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual([], result["errors"])
+        self.assertEqual(1, len(result["unadmitted_findings_rows"]))
+
+    def test_a_guide_is_not_scanned_even_when_its_bytes_hold_a_findings_table(self) -> None:
+        """A plan states intent nobody observed against code.
+
+        The guide's document here holds a findings table in the exact shape the
+        parser reads, and it sits at a locator that resolves — so the only thing
+        standing between it and a fabricated case is the type check.  Its cards
+        are not findings, and the boundary must not erode into "well, it parsed".
+        """
+
+        h = self.harness()
+        run_id, source_id, digest_value = self.registered_document(
+            h,
+            "unadmitted-guide-source",
+            relative_path="docs/impl-guides/unadmitted-guide-source.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/model.py`", "a real finding")]),
+        )
+        self.admit(h, source_id, digest_value, run_id, [1])
+        case_ids = sorted(load_graph(h.root).cases)
+
+        guide_path = "docs/impl-guides/unadmitted-guide.md"
+        document = h.root.joinpath(*guide_path.split("/"))
+        document.write_text(
+            self.findings_document([("Contract gap", "⚠️ medium", "`lineage/cli.py`", "a card, not a finding")]),
+            encoding="utf-8",
+        )
+        repo_key = h.graph.repositories[h.base_refs[0]["repo_id"]]["repo_key"]
+        h.guide(
+            "unadmitted-guide",
+            h.base_refs,
+            inputs=[source_id],
+            case_ids=case_ids,
+            document_ref=f"repo:{repo_key}@{h.base_refs[0]['head']}:{guide_path}",
+            content_digest=file_digest(document),
+        )
+
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual([], result["unadmitted_findings_rows"], "a guide's cards became findings")
+        self.assertEqual(1, result["unadmitted_findings"]["not_case_opening"])
+        self.assertEqual(0, result["unadmitted_findings"]["rows_unadmitted"])
+        # The guide's document really is readable and really does parse — so the
+        # assertion above is about the type check, not about a failed read.
+        self.assertEqual(2, result["document_integrity"]["verified"], "both documents resolved and matched")
+        self.assertEqual(PARSED, parse_findings_table(document.read_text(encoding="utf-8")).state)
+        self.assertNotIn("guide", FINDINGS_TABLE_ARTIFACT_TYPES)
+
+    def test_a_document_with_no_findings_section_is_zero_rows_and_not_an_error(self) -> None:
+        # The common case by a wide margin: measured over this repository's own
+        # `docs/`, 71 of 97 committed documents have no findings table at all.
+        h = self.harness()
+        self.registered_document(
+            h,
+            "unadmitted-absent-section",
+            relative_path="docs/impl-guides/unadmitted-absent-section.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text="# report\n\n## Recommendation\n\nNothing to see.\n",
+        )
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual([], result["errors"])
+        self.assertEqual([], self.unadmitted_warnings(result))
+        self.assertEqual(1, result["unadmitted_findings"]["no_findings_table"])
+
+    def test_a_findings_section_saying_none_in_prose_opens_nothing(self) -> None:
+        # What the 2026-07-28 verification reports actually do when they found
+        # nothing: the word "None." as prose under the heading, no table.
+        h = self.harness()
+        self.registered_document(
+            h,
+            "unadmitted-none-prose",
+            relative_path="docs/impl-guides/unadmitted-none-prose.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=(
+                "# report\n\n## Findings (sorted by severity)\n\nNone. The round-wide findings are"
+                " recorded once, elsewhere.\n\n## Case outcomes\n\n| Case | Attempts |\n|---|---|\n| c1 | 0 |\n"
+            ),
+        )
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual([], result["unadmitted_findings_rows"])
+        # And in particular the `## Case outcomes` table below it is not read as
+        # a findings table: the section ends at the next heading.
+        self.assertEqual(1, result["unadmitted_findings"]["no_findings_table"])
+
+    def test_a_table_without_the_fingerprinted_columns_is_counted_not_skipped(self) -> None:
+        # Collapsing this into `no_findings_table` would let a table full of
+        # real findings report as "nothing here", which is the exact
+        # detectable-but-not-detected shape this check exists to close.
+        h = self.harness()
+        self.registered_document(
+            h,
+            "unadmitted-columns",
+            relative_path="docs/impl-guides/unadmitted-columns.md",
+            artifact_type="review",
+            run_type="review",
+            text=(
+                "# report\n\n## Findings (sorted by severity)\n\n"
+                "| # | Area | Severity | Problem | Proposed Fix |\n"
+                "|---|------|----------|---------|---------------|\n"
+                "| 1 | 5 | medium | something | something else |\n"
+            ),
+        )
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual(1, result["unadmitted_findings"]["columns_unreadable"])
+        self.assertEqual([], result["unadmitted_findings_rows"])
+
+    def test_an_absent_document_is_unavailable_in_both_censuses(self) -> None:
+        # The choice stated where a reader meets it: a document that is not here
+        # cannot be scanned, and "cannot be scanned" already has a name. It is
+        # neither an error nor a warning, exactly as the byte check treats it.
+        h = self.harness()
+        document = h.root / "docs" / "impl-guides" / "unadmitted-absent-doc.md"
+        self.registered_document(
+            h,
+            "unadmitted-absent-doc",
+            relative_path="docs/impl-guides/unadmitted-absent-doc.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`a.py`", "archived away")]),
+        )
+        # Archived, moved, or simply a worktree without `docs/` — the ordinary
+        # states, which is why this must warn about nothing.
+        document.unlink()
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual([], result["warnings"])
+        self.assertEqual([], result["unadmitted_findings_rows"])
+        self.assertEqual(
+            result["document_integrity"]["unavailable"],
+            result["unadmitted_findings"]["unavailable"],
+            "one file, one fact: the two censuses must not disagree about presence",
+        )
+        self.assertEqual(1, result["unadmitted_findings"]["unavailable"])
+
+    def test_a_document_that_is_not_utf8_is_unavailable_rather_than_fatal(self) -> None:
+        # Its bytes digest fine — `file_digest` never decodes — so this is the
+        # one condition the byte check passes and the scan cannot. It resolves
+        # to "cannot be scanned", which already has a name, rather than raising
+        # out of a read-only linter.
+        h = self.harness()
+        document = h.root / "docs" / "impl-guides" / "unadmitted-binary.md"
+        self.registered_document(
+            h,
+            "unadmitted-binary",
+            relative_path="docs/impl-guides/unadmitted-binary.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text="# placeholder\n",
+        )
+        document.write_bytes(b"## Findings\n\xff\xfe not utf-8 at all\n")
+        result = lint(h.root)
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual(1, result["unadmitted_findings"]["unavailable"])
+        # The byte check still sees it — and reports the edit, which is real.
+        self.assertEqual(1, result["document_integrity"]["mutated"])
+        self.assertEqual([], result["unadmitted_findings_rows"])
+
+    def test_the_census_sums_to_every_registered_artifact(self) -> None:
+        """The non-vacuity guard, in the shape `document_integrity` established.
+
+        Two assertions, and both are needed.  The sum alone passes when the
+        scanner resolves nothing at all — every artifact landing in one skip
+        bucket sums just as well as every artifact being read.  The second
+        assertion is what makes the first mean something: at least one artifact
+        must have reached a *scanned* bucket, so a clean census is provably
+        distinct from one that scanned nothing.
+        """
+
+        h = self.harness()
+        self.registered_document(
+            h,
+            "unadmitted-sum-scanned",
+            relative_path="docs/impl-guides/unadmitted-sum-scanned.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/model.py`", "a problem")]),
+        )
+        # An artifact whose document is absent, so both a scanned and a skipped
+        # bucket are populated and neither total is trivially the other.
+        absent = h.root / "docs" / "impl-guides" / "unadmitted-sum-absent.md"
+        self.registered_document(
+            h,
+            "unadmitted-sum-absent",
+            relative_path="docs/impl-guides/unadmitted-sum-absent.md",
+            artifact_type="review",
+            run_type="review",
+            text="# archived\n",
+        )
+        absent.unlink()
+        result = lint(h.root)
+        artifacts = result["counts"]["artifacts"]
+        self.assertEqual(artifacts, sum(result["unadmitted_findings"].values()))
+        self.assertEqual(artifacts, sum(result["document_integrity"].values()))
+        scanned = (
+            result["unadmitted_findings"]["all_rows_admitted"]
+            + result["unadmitted_findings"]["rows_unadmitted"]
+            + result["unadmitted_findings"]["no_findings_table"]
+            + result["unadmitted_findings"]["columns_unreadable"]
+        )
+        self.assertGreater(scanned, 0, "the census sums correctly while having scanned nothing")
+        self.assertLess(scanned, artifacts, "no artifact reached a skip bucket; the partition is untested")
+
+    def test_the_census_still_partitions_when_no_document_is_checkable(self) -> None:
+        """The `other_repository` branch of the partition, which the sum needs.
+
+        Added because the sum test above could not reach this branch and a
+        mutation proved it: deleting the `other_repository` increment left that
+        test green.  A second registered repository makes the root
+        un-establishable as any one checkout, so `lint` resolves *nothing* —
+        which is precisely the state where "summed correctly" and "scanned
+        something" must stay distinguishable.
+        """
+
+        h = self.harness()
+        self.registered_document(
+            h,
+            "unadmitted-two-repos",
+            relative_path="docs/impl-guides/unadmitted-two-repos.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`a.py`", "unreachable from here")]),
+        )
+        other_refs = ref_set("repo-mobile", "app", "unadmitted-other-repo")
+        h.register_repository("repo-mobile", "github.com/acme/mobile", other_refs)
+
+        result = lint(h.root)
+        artifacts = result["counts"]["artifacts"]
+        self.assertEqual(artifacts, sum(result["unadmitted_findings"].values()))
+        self.assertEqual(artifacts, result["unadmitted_findings"]["other_repository"])
+        self.assertEqual(
+            result["document_integrity"]["other_repository"],
+            result["unadmitted_findings"]["other_repository"],
+            "one file, one fact: the two censuses must not disagree about reachability",
+        )
+        # Nothing was scanned, and the census says so rather than looking clean.
+        self.assertEqual(0, result["unadmitted_findings"]["all_rows_admitted"])
+        self.assertEqual(0, result["unadmitted_findings"]["no_findings_table"])
+        self.assertEqual([], result["unadmitted_findings_rows"])
+
+    def test_the_scanned_types_are_derived_from_the_case_opening_set(self) -> None:
+        """Containment, not equality — the direction that fails safe.
+
+        `CASE_OPENING_ARTIFACT_TYPES` and a hand-listed copy of it are how this
+        package has twice shipped two sets that disagreed.  Deriving by
+        subtraction means a type added to the case-opening set is scanned from
+        that moment on; asserting equality here would instead demand that this
+        file be edited in the same commit, which is the coupling that failed.
+        """
+
+        self.assertLess(FINDINGS_TABLE_ARTIFACT_TYPES, CASE_OPENING_ARTIFACT_TYPES)
+        self.assertEqual({"proposal"}, CASE_OPENING_ARTIFACT_TYPES - FINDINGS_TABLE_ARTIFACT_TYPES)
+        # Guard the derivation itself: were the subtraction ever to empty the
+        # set, every assertion above would still pass while nothing was scanned.
+        self.assertGreater(len(FINDINGS_TABLE_ARTIFACT_TYPES), 0)
+
+    def test_each_reported_row_can_be_opened_without_searching_the_repository(self) -> None:
+        # IMPL-2's whole subject: "nie trzeba było pamiętać gdzie w jakim pliku".
+        h = self.harness()
+        _, artifact_id, _ = self.registered_document(
+            h,
+            "unadmitted-reachable",
+            relative_path="docs/impl-guides/unadmitted-reachable.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/model.py`", "reach me")]),
+        )
+        (row,) = lint(h.root)["unadmitted_findings_rows"]
+        self.assertEqual(artifact_id, row["artifact_id"])
+        self.assertEqual(1, row["row_number"])
+        self.assertEqual(finding_producer_key(artifact_id, 1), row["producer_key"])
+        # The portable locator, not this checkout's path: it stays true elsewhere.
+        self.assertEqual(load_graph(h.root).artifacts[artifact_id]["document_ref"], row["document_ref"])
+        self.assertTrue(row["document_ref"].endswith(":docs/impl-guides/unadmitted-reachable.md"))
+
+    def test_the_cli_surfaces_the_unadmitted_warning_and_its_census(self) -> None:
+        h = self.harness()
+        _, artifact_id, _ = self.registered_document(
+            h,
+            "unadmitted-cli",
+            relative_path="docs/impl-guides/unadmitted-cli.md",
+            artifact_type="verification_report",
+            run_type="verification",
+            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/cli.py`", "surfaced")]),
+        )
+        exit_code, output = run_cli("lint", "--root", str(h.root))
+        payload = json.loads(output)
+        self.assertEqual(0, exit_code, "an unadmitted finding must not make the lint subcommand fail")
+        self.assertIn(f"ARTIFACT_FINDINGS_UNADMITTED:{artifact_id}", payload["warnings"])
+        self.assertEqual(1, payload["unadmitted_findings"]["rows_unadmitted"])
+        self.assertEqual(1, payload["unadmitted_findings_rows"][0]["row_number"])
+
+
+class FindingsTableParserTests(unittest.TestCase):
+    """The parser, checked against this repository's own committed documents.
+
+    Synthetic tables prove a parser reads what its author imagined.  These pin
+    it against files that are in git, were registered on the real ledger, and
+    whose rows opened cases whose IDs are written down in this repository's own
+    guides — so a normalization that drifts from the one that actually admitted
+    them fails here rather than in a year's silent under-reporting.
+    """
+
+    DOCS = Path(__file__).resolve().parents[1] / "docs" / "impl-guides"
+    # The one committed findings row containing an escaped pipe.
+    ESCAPED_PIPE_DOCUMENT = DOCS / "v5-process-verify-art_pd_v5p_verify_20260728.md"
+
+    def test_an_escaped_pipe_in_a_real_committed_row_parses_as_one_cell(self) -> None:
+        table = parse_findings_table(self.ESCAPED_PIPE_DOCUMENT.read_text(encoding="utf-8"))
+        self.assertEqual(PARSED, table.state)
+        row = table.rows[0]
+        self.assertEqual(1, row.row_number)
+        # Seven columns, not eight: the `\|` inside the Problem cell is content.
+        self.assertEqual(
+            ["#", "Type", "Severity", "Source", "Location", "Problem", "Recommendation"],
+            list(row.cells),
+        )
+        self.assertIn(r"--sort=-version:refname \| head -1", row.cells["Problem"])
+        # The neighbouring cells are intact, which is what a mis-split destroys.
+        self.assertEqual("Release-step gap", row.cells["Type"])
+        self.assertEqual("holistic", row.cells["Source"])
+        self.assertEqual("`version.txt`; `CHANGELOG.md`; git tags", row.cells["Location"])
+        # A naive split on every pipe would have produced one cell more.
+        raw = self.ESCAPED_PIPE_DOCUMENT.read_text(encoding="utf-8").splitlines()
+        header_index = next(i for i, line in enumerate(raw) if line.startswith("| # | Type | Severity | Source |"))
+        self.assertEqual(8, len(raw[header_index + 2].strip().strip("|").split("|")))
+        self.assertEqual(7, len(split_table_row(raw[header_index + 2])))
+
+    def test_the_normalization_reproduces_cases_admitted_on_2026_07_29(self) -> None:
+        """The parser and `review_case_fingerprint` agree, proved by case ID.
+
+        Every one of these five cases is on this repository's ledger, admitted
+        on 2026-07-29 from the two verification reports named below.  A case ID
+        is `"case_" + sha256(fingerprint)[:24]`, so reproducing the ID end to
+        end from the committed bytes proves the whole chain: the cell split, the
+        trim, the lowercasing, the four-column selection and the producer.
+
+        This is also what pins the escaped pipe.  `case_37e0b5cce794ca5901964b22`
+        comes from the one row containing `\\|`, and it reproduces **only** when
+        those two characters are kept verbatim — unescaping them to a bare pipe
+        yields a different fingerprint, and the row that is admitted would be
+        reported unadmitted forever.
+        """
+
+        expected = {
+            "v5-process-verify-art_pd_v5p_verify_20260728.md": [
+                (1, "case_37e0b5cce794ca5901964b22"),
+                (2, "case_2b2500b718c6d3c90f70ab52"),
+                (3, "case_7c7c1489131de208f998f70c"),
+                (4, "case_c25f6650f2b5f0a740705e2a"),
+            ],
+            "pc-process-verify-art_pd_pcp_verify_20260728.md": [(1, "case_f2fd8b33bf4217d8309b2f49")],
+        }
+        for name, rows in expected.items():
+            table = parse_findings_table((self.DOCS / name).read_text(encoding="utf-8"))
+            self.assertEqual(PARSED, table.state, name)
+            by_number = {row.row_number: row for row in table.rows}
+            for row_number, case_id in rows:
+                with self.subTest(document=name, row=row_number):
+                    fingerprint = review_case_fingerprint("impl-verify", by_number[row_number].normalized)
+                    derived = "case_" + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:24]
+                    self.assertEqual(case_id, derived)
+
+    def test_the_normalized_object_is_exactly_the_four_contract_columns(self) -> None:
+        table = parse_findings_table((self.DOCS / "v5-process-verify-art_pd_v5p_verify_20260728.md").read_text("utf-8"))
+        self.assertEqual(("type", "severity", "location", "problem"), FINGERPRINTED_COLUMNS)
+        for row in table.rows:
+            self.assertEqual(set(FINGERPRINTED_COLUMNS), set(row.normalized))
+            for value in row.normalized.values():
+                self.assertEqual(value, value.strip().lower())
+        # The row number and the recommendation stay out of the fingerprint, so
+        # a re-measurement that changes a number does not open a second case.
+        self.assertNotIn("recommendation", table.rows[0].normalized)
+
+    def test_a_prose_only_findings_section_yields_no_table(self) -> None:
+        for name in (
+            "pc-verify-findings-art_pd_pcv_verify_20260728.md",
+            "v5-verify-findings-art_pd_v5v_verify_20260728.md",
+        ):
+            with self.subTest(document=name):
+                table = parse_findings_table((self.DOCS / name).read_text(encoding="utf-8"))
+                self.assertEqual(NO_FINDINGS_TABLE, table.state)
+                self.assertEqual((), table.rows)
+
+    def test_the_producer_key_matches_the_scheme_the_contract_fixes(self) -> None:
+        self.assertEqual("art_x:finding-1", finding_producer_key("art_x", 1))
+        self.assertEqual("art_x:finding-12", finding_producer_key("art_x", 12))
+
+    def test_a_row_too_short_to_carry_the_columns_is_counted_but_not_returned(self) -> None:
+        # `| None. |` is a sentence someone wrote in a table, not an
+        # observation. Counting it keeps the later row numbers equal to the
+        # document's own, which is what the graph's producer keys were built on.
+        table = parse_findings_table(
+            "## Findings\n\n"
+            "| # | Type | Severity | Location | Problem |\n"
+            "|---|------|----------|----------|---------|\n"
+            "| None. |\n"
+            "| 2 | Contract gap | medium | `a.py` | real |\n"
+        )
+        self.assertEqual(PARSED, table.state)
+        self.assertEqual([2], [row.row_number for row in table.rows])
+
+    def test_a_findings_heading_with_no_table_at_all_is_not_an_error(self) -> None:
+        table = parse_findings_table("## Findings\n\nNone.\n\n## Next\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")
+        self.assertEqual(NO_FINDINGS_TABLE, table.state)
+
+    def test_a_pipe_line_with_no_separator_under_it_is_not_read_as_a_table(self) -> None:
+        # A prose line or a fenced example that happens to start with `|` must
+        # not be mistaken for a header; a Markdown table is header *plus*
+        # separator, and only the pair makes one.
+        table = parse_findings_table(
+            "## Findings\n\n"
+            "| this line looks like a table but nothing separates it\n\n"
+            "| # | Type | Severity | Location | Problem |\n"
+            "|---|------|----------|----------|---------|\n"
+            "| 1 | Contract gap | medium | `a.py` | the real one |\n"
+        )
+        self.assertEqual(PARSED, table.state)
+        self.assertEqual(1, len(table.rows))
+        self.assertEqual("the real one", table.rows[0].cells["Problem"])
+
+    def test_a_row_whose_fingerprinted_cells_are_all_empty_is_not_a_finding(self) -> None:
+        table = parse_findings_table(
+            "## Findings\n\n"
+            "| # | Type | Severity | Location | Problem |\n"
+            "|---|------|----------|----------|---------|\n"
+            "| 1 |  |  |  |  |\n"
+            "| 2 | Contract gap | medium | `a.py` | real |\n"
+        )
+        self.assertEqual([2], [row.row_number for row in table.rows])
+
+    def test_a_cell_ending_in_an_escaped_pipe_keeps_its_trailing_escape(self) -> None:
+        # The closing `|` of a row and an escaped `\|` that happens to sit at
+        # the very end of the last cell are different characters, and stripping
+        # the wrong one would silently corrupt the fingerprinted text.
+        cells = split_table_row(r"| a | b\|")
+        self.assertEqual(["a", r"b\|"], cells)
+
+    def test_a_row_without_a_leading_pipe_still_splits(self) -> None:
+        self.assertEqual(["a", "b", "c"], split_table_row("a | b | c"))
 
 
 if __name__ == "__main__":  # pragma: no cover
