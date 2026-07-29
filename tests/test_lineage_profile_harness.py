@@ -16,6 +16,7 @@ from lineage.profile_harness import (
     DEFAULT_LINEAR_EVENT_COUNT,
     ProfileHarness,
     ProfileTemplates,
+    READ_STAGES,
     ROUTINE_OPERATIONS,
     dispatcher_partition,
     profile_census,
@@ -76,6 +77,17 @@ class ProfileRegistryTests(unittest.TestCase):
         self.assertTrue(routine <= covered)
         self.assertTrue(all(item.public_api.startswith("lineage.") for item in ROUTINE_OPERATIONS))
         self.assertTrue(all(item.stages for item in ROUTINE_OPERATIONS))
+
+    def test_active_planning_operation_is_a_zero_write_public_read(self) -> None:
+        operation = next(item for item in ROUTINE_OPERATIONS if item.operation_id == "active-planning-set")
+
+        self.assertEqual("active-planning-set", operation.command)
+        self.assertEqual("read", operation.kind)
+        self.assertEqual("wide", operation.scenario)
+        self.assertEqual("complete", operation.expected_status)
+        self.assertEqual(0, operation.event_delta)
+        self.assertEqual(READ_STAGES, operation.stages)
+        self.assertEqual("lineage.active_planning.project_active_planning_set", operation.public_api)
 
     def test_missing_dispatcher_classification_fails_closed(self) -> None:
         classifications = dict(COMMAND_CLASSIFICATIONS)
@@ -196,6 +208,20 @@ class ProfileRunnerTests(unittest.TestCase):
     def test_runner_requires_five_samples(self) -> None:
         with self.assertRaisesRegex(ValueError, "PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES"):
             ProfileHarness(REPOSITORY_ROOT, samples=4)
+
+    def test_active_planning_profile_sample_remains_read_only(self) -> None:
+        operation = next(item for item in ROUTINE_OPERATIONS if item.operation_id == "active-planning-set")
+        report = ProfileHarness(
+            REPOSITORY_ROOT,
+            samples=5,
+            warmups=0,
+            linear_event_count=TEST_LINEAR_EVENT_COUNT,
+        ).run((operation,))
+
+        measured = report["operations"][0]
+        self.assertEqual("active-planning-set", measured["operation_id"])
+        self.assertTrue(all(sample["status"] == "complete" for sample in measured["samples"]))
+        self.assertTrue(all(sample["isolation"]["event_delta"] == 0 for sample in measured["samples"]))
 
     def test_linear_history_scale_is_explicit_and_has_a_512_event_default(self) -> None:
         self.assertEqual(DEFAULT_LINEAR_EVENT_COUNT, ProfileHarness(REPOSITORY_ROOT).linear_event_count)

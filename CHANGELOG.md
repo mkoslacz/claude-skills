@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.30.0] - 2026-07-29
+
+### Added
+- `extended-code-review` and `redo-code-review` can now emit an opt-in,
+  detached active-planning companion after completed ingress. It is a total,
+  read-only census rather than a report rewrite or graph authority.
+- `/impl-guide --active-backlog <companion>` revalidates either producer's
+  companion, partitions only lawful local work by its original source receipt,
+  and records executable implementation, verification, target-review, or
+  owner-carry handoffs in a resumable non-authoritative coverage index.
+
+### Changed
+- Active-planning regression coverage now exercises the 6-new / 16-historical
+  case split, carried-forward source refs, mixed-provenance resolver refusal,
+  byte-identical read purity, public API registration, and zero-write profile
+  classification.
+
 ## [1.29.0] - 2026-07-29
 
 ### Added

@@ -9,6 +9,7 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 OPEN_GRAPH_HEADING = "\n## Open on the graph\n"
 TEMPLATE_POINTER = "`## Open on the graph` section"
+ACTIVE_BACKLOG_HEADING = "\n### Optional `--active-backlog` — detached total routing companion\n"
 
 
 def open_graph_section(raw: str, *, next_heading: str) -> str:
@@ -21,6 +22,14 @@ def open_graph_section(raw: str, *, next_heading: str) -> str:
 
     start = raw.index(OPEN_GRAPH_HEADING)
     end = raw.index(next_heading, start)
+    return raw[start:end]
+
+
+def active_backlog_section(raw: str, *, next_heading: str) -> str:
+    """Return only the opt-in routing section, never a nearby cross-reference."""
+
+    start = raw.index(ACTIVE_BACKLOG_HEADING)
+    end = raw.index(next_heading, start + len(ACTIVE_BACKLOG_HEADING))
     return raw[start:end]
 
 
@@ -74,25 +83,47 @@ class OpenGraphReportFormatContractTests(unittest.TestCase):
 class ActiveBacklogReviewModeContractTests(unittest.TestCase):
     """Both review entry points opt in after ingress without rewriting reports."""
 
-    PRODUCERS = {
-        "extended-code-review/SKILL.md": "extended-code-review",
-        "redo-code-review/SKILL.md": "redo-code-review",
+    MODES = {
+        "extended-code-review/SKILL.md": {
+            "producer": "extended-code-review",
+            "next_heading": "\n---\n\n## RESULTS OUTPUT PROCEDURE\n",
+            "totality": "enumerate **every** current active case once",
+            "report_boundary": "does not alter the report template",
+            "source_boundary": "never a registered source artifact",
+        },
+        "redo-code-review/SKILL.md": {
+            "producer": "redo-code-review",
+            "next_heading": "\n---\n\n## REPORT FORMAT\n",
+            "totality": "enumerate **every** active case exactly once",
+            "report_boundary": "does not change the report format",
+            "source_boundary": "has no graph authority and is not a guide source",
+        },
     }
 
-    def test_both_review_skills_define_the_same_detached_opt_in_boundary(self) -> None:
-        for relative_path, producer in self.PRODUCERS.items():
+    def test_both_review_skills_define_the_same_scoped_detached_boundary(self) -> None:
+        for relative_path, mode in self.MODES.items():
             with self.subTest(skill=relative_path):
                 raw = (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
-                prose = " ".join(raw.split())
-                self.assertIn("Optional `--active-backlog`", raw)
-                self.assertIn("post-ingress", raw)
-                self.assertIn("active-planning-set --root .", raw)
-                self.assertIn(f"`producer` to `{producer}`", prose)
-                self.assertIn("docs/audits/active-planning-set-<artifact_id>.json", raw)
-                self.assertIn("active-planning.result.json", raw)
-                self.assertIn("Only if `status` is `complete`", raw)
-                self.assertIn("never amend", raw)
-                self.assertIn("ordinary source-only planning", raw)
+                self.assertEqual(1, raw.count(ACTIVE_BACKLOG_HEADING))
+                section = active_backlog_section(raw, next_heading=mode["next_heading"])
+                prose = " ".join(section.split())
+                for fragment in (
+                    "post-ingress",
+                    "active-planning-set --root .",
+                    f"`producer` to `{mode['producer']}`",
+                    mode["totality"],
+                    "docs/audits/active-planning-set-<artifact_id>.json",
+                    "active-planning.result.json",
+                    "Only if `status` is `complete`",
+                    "never amend",
+                    "ordinary source-only planning",
+                    "read-only validator",
+                    "source-bound guide partitions",
+                ):
+                    with self.subTest(fragment=fragment):
+                        self.assertIn(fragment, prose)
+                self.assertIn(mode["report_boundary"], prose)
+                self.assertIn(mode["source_boundary"], prose)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -516,6 +516,7 @@ class _FixtureBuilder:
                 "|---|---|---|---|---|---|\n"
                 "| 1 | defect | low | lineage/linter.py | Document scan is measured | Keep bytes visible |\n"
             ),
+            "active-companion.md": "# Profile active-planning companion\n",
             "guide.md": "# Profile implementation guide\n",
             "integration-receipt.md": "# Profile integration receipt\n",
             "verification-report.md": "# Profile verification report\n",
@@ -840,6 +841,24 @@ class ProfileTemplates:
         builder.add_guide("guide", labels, ["one"])
         for number, label in enumerate(labels, start=1):
             builder.add_attempt(f"attempt-{number}", "guide", [label])
+        companion = ingest_review(
+            root,
+            snapshot_manifest=builder.snapshot,
+            artifact_file=builder.document_path("active-companion.md"),
+            project_id=_PROJECT_ID,
+            project_key=_PROJECT_KEY,
+            repo_id=_PRIMARY_REPO_ID,
+            repo_key=_PRIMARY_REPO_KEY,
+            review_run_id="run-profile-wide-active-companion",
+            artifact_id="artifact-profile-wide-active-companion",
+            document_ref=builder.document_ref("active-companion.md"),
+            findings=[],
+            expected_graph_heads=graph_heads(root),
+            recorded_at=builder._timestamp(),
+        )
+        if companion["status"] != "complete" or not companion["appended"]:
+            raise AssertionError(f"PROFILE_WIDE_ACTIVE_COMPANION_FAILED:{companion['status']}")
+        builder.event_number += 1
         return {
             "snapshot": builder.snapshot,
             "refs": builder.refs,
@@ -1161,30 +1180,38 @@ class ProfileHarness:
 
     @staticmethod
     def _active_planning_request(root: Path) -> dict[str, Any]:
-        """Build a valid local-existing-guide request from the wide fixture."""
+        """Build a full, current verification-handoff request from the wide fixture."""
 
         graph = load_graph(root)
-        review_id = next(
-            artifact_id
-            for artifact_id, artifact in sorted(graph.artifacts.items())
-            if artifact["artifact_type"] == "review"
+        ingress = next(
+            event
+            for _event_id, event in sorted(graph.events.items())
+            if event["event_type"] == "review_ingested"
         )
-        guide_id = next(
-            artifact_id
-            for artifact_id, artifact in sorted(graph.artifacts.items())
-            if artifact["artifact_type"] == "guide"
-        )
+        ingress_artifact = ingress["payload"]["artifact"]
+        review_id = ingress_artifact["artifact_id"]
+        review = graph.artifacts[review_id]
         current_ref_set = [graph.current_refs[key] for key in sorted(graph.current_refs)]
         target = {
             "kind": "local",
             "repo_id": _PRIMARY_REPO_ID,
             "component": _PRIMARY_COMPONENT,
             "measurement": "current",
+            "measurement_ref_set": current_ref_set,
         }
         return {
             "schema": ACTIVE_PLANNING_SCHEMA,
             "producer": "redo-code-review",
-            "review": {"artifact_id": review_id},
+            "review": {
+                "artifact_id": review_id,
+                "content_digest": review["content_digest"],
+                "run_id": review["run_id"],
+                "artifact_type": review["artifact_type"],
+                "document_ref": review["document_ref"],
+                "ref_set": review["ref_set"],
+                "ingress_event_id": ingress["event_id"],
+                "ingress_event_digest": ingress["event_digest"],
+            },
             "graph_heads": list(graph.heads),
             "current_ref_set": current_ref_set,
             "rows": [
@@ -1192,8 +1219,11 @@ class ProfileHarness:
                     "case_id": case_id,
                     "source_observation_id": graph.cases[case_id]["observations"][0],
                     "target": target,
-                    "disposition": "existing_guide",
-                    "receipt": {"guide_artifact_id": guide_id},
+                    "disposition": "verification_handoff",
+                    "receipt": {
+                        "attempt_id": graph.cases[case_id]["attempts"][0],
+                        "missing_evidence": "Profile fixture leaves implemented work unverified.",
+                    },
                 }
                 for case_id, case in sorted(graph.cases.items())
                 if case["outcome"] not in INACTIVE_OUTCOMES
