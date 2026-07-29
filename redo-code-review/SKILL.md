@@ -6,6 +6,8 @@ description: >
   "next review iteration", "check again", "compare with previous audit".
   IMPORTANT: This skill MUST analyze code from scratch — do not rely on context
   from the current session. The user expects code changes between iterations.
+  Optional `--active-backlog` keeps the ordinary delta review source-only, then
+  derives a detached planning companion after complete ingress.
 ---
 
 # Redo Code Review — Delta Audit
@@ -135,6 +137,55 @@ regression but may not emit `verified_resolved`.
 Immediately before finalizing, re-derive the `## Open on the graph` section in
 the report template from this repository; it is a read-only current-graph
 readout, not a delta copied from the previous audit.
+
+Before treating this delta as a planning source, run the same finalized-review
+receipt as `### Root-review ingress` in `references/lineage-v4.md`: capture and
+verify the exact source snapshot, then use `ingest-review` with the final delta
+bytes, stable producer keys/fingerprints and expected graph heads. Run `lint`
+afterwards. This produces the detached ingress receipt required below; without
+a complete receipt, the report stays useful but non-plannable.
+
+### Optional `--active-backlog` — detached total routing companion
+
+The normal invocation remains the source-bound delta report and its detached
+ingress receipt. Only when the operator explicitly supplies
+`--active-backlog`, perform this additional post-ingress operation; it does not
+change the report format, the read-only `## Open on the graph` section, or
+ordinary source-only planning.
+
+1. Require this delta's ingress receipt **and** postflight `lint` to be
+   `complete`. Read the exact `artifact_id`, `artifact_digest`, `review_run_id`,
+   ingress `event_id`/digest, graph head, source ref set and `case_mapping` from
+   that receipt. The review Markdown is already immutable; never amend it with
+   this later data.
+2. At that post-ingress frontier, make
+   `.review-lineage/pending/<artifact_id>.active-planning.request.json` in the
+   normative `lineage-active-planning-set/v1` format from
+   `references/lineage-v4.md` (`#### Active-planning set`). Set `producer` to
+   `redo-code-review`, enumerate **every** active case exactly once, and record
+   for each its graph source observation, measured target root (or explicit
+   unavailable/external boundary), one disposition and the mandatory receipt.
+   A local `current`/`stale` target carries its `measurement_ref_set`; a foreign
+   target is unavailable until a fresh target review measures it. Do not infer
+   source, guide, attempt or ref facts from the previous delta; the validator
+   resolves them from the current graph.
+3. Run the read-only validator into a pending result file:
+
+   ```text
+   python3 references/lineage-v4.py active-planning-set --root . \
+     --request .review-lineage/pending/<artifact_id>.active-planning.request.json \
+     > .review-lineage/pending/<artifact_id>.active-planning.result.json
+   ```
+
+   Read that exact JSON. Only if `status` is `complete`, copy its bytes without
+   alteration to `docs/audits/active-planning-set-<artifact_id>.json`. A
+   non-complete result is a failed detached projection, not a partial sidecar:
+   retain its diagnostic receipt under `.review-lineage/pending/`, preserve the
+   report bytes, and do not call `/impl-guide --active-backlog`.
+4. The companion has no graph authority and is not a guide source. Give its
+   exact path only to `/impl-guide --active-backlog`; that planner must
+   revalidate it and create only source-bound guide partitions or documented
+   handoffs.
 
 ---
 

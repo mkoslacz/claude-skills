@@ -9,7 +9,8 @@ description: >
   error handling, observability, clean code, and more. The result is displayed
   to the user and saved in docs/audits/.
   Optional argument: comma-separated area numbers to review (e.g., "/extended-code-review 1,5,7,14").
-  Defaults to all 24 areas.
+  Optional `--active-backlog` keeps the ordinary review source-only, then derives
+  a detached planning companion after complete ingress. Defaults to all 24 areas.
 ---
 
 # Extended Code Review
@@ -195,6 +196,46 @@ immutable `review_ingested` graph event and its detached CLI receipt.
    ref”; do not call it fixed/resolved, delete its history, or emit
    `verified_resolved`. Only a valid `impl-verify` flow may make that case
    transition.
+
+### Optional `--active-backlog` — detached total routing companion
+
+The normal invocation ends at the immutable report plus detached ingress
+receipt. Only when the operator explicitly supplies `--active-backlog`, add
+this post-ingress step; it does not alter the report template, the read-only
+`## Open on the graph` section, or ordinary source-only planning.
+
+1. Require this review's ingress receipt **and** postflight `lint` to be
+   `complete`. Read the receipt's exact `artifact_id`, `artifact_digest`,
+   `review_run_id`, ingress `event_id`/digest, graph head, source ref set and
+   `case_mapping`; never amend the already-hashed Markdown to put them in it.
+2. At that post-ingress frontier, make
+   `.review-lineage/pending/<artifact_id>.active-planning.request.json` using
+   the normative `lineage-active-planning-set/v1` schema in
+   `references/lineage-v4.md` (`#### Active-planning set`). Set
+   `producer` to `extended-code-review`, enumerate **every** current active
+   case once, and record for every row its source observation, measured target
+   root (or explicit unavailability/external boundary), one disposition and
+   the required receipt. A local `current`/`stale` target carries its
+   `measurement_ref_set`; do not claim a foreign target is current from this
+   checkout. Resolve source, guide, attempt and ref facts from the command
+   result; never copy them forward from a prior report.
+3. Run the read-only validator into a pending result file:
+
+   ```text
+   python3 references/lineage-v4.py active-planning-set --root . \
+     --request .review-lineage/pending/<artifact_id>.active-planning.request.json \
+     > .review-lineage/pending/<artifact_id>.active-planning.result.json
+   ```
+
+   Read that exact JSON. Only if `status` is `complete`, copy its bytes without
+   alteration to `docs/audits/active-planning-set-<artifact_id>.json`. A
+   non-complete result is a failed detached projection, not a partial sidecar;
+   preserve its diagnostic receipt under `.review-lineage/pending/`, leave the
+   immutable report alone, and do not invoke `/impl-guide --active-backlog`.
+4. The companion is an operational read-only projection, never a registered
+   source artifact or lifecycle authority. Pass the exact path only to
+   `/impl-guide --active-backlog`; that later step revalidates the frontier and
+   creates only source-bound guide partitions or explicit handoffs.
 
 ---
 

@@ -71,5 +71,29 @@ class OpenGraphReportFormatContractTests(unittest.TestCase):
                 self.assertNotIn(TEMPLATE_POINTER, section)
 
 
+class ActiveBacklogReviewModeContractTests(unittest.TestCase):
+    """Both review entry points opt in after ingress without rewriting reports."""
+
+    PRODUCERS = {
+        "extended-code-review/SKILL.md": "extended-code-review",
+        "redo-code-review/SKILL.md": "redo-code-review",
+    }
+
+    def test_both_review_skills_define_the_same_detached_opt_in_boundary(self) -> None:
+        for relative_path, producer in self.PRODUCERS.items():
+            with self.subTest(skill=relative_path):
+                raw = (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
+                prose = " ".join(raw.split())
+                self.assertIn("Optional `--active-backlog`", raw)
+                self.assertIn("post-ingress", raw)
+                self.assertIn("active-planning-set --root .", raw)
+                self.assertIn(f"`producer` to `{producer}`", prose)
+                self.assertIn("docs/audits/active-planning-set-<artifact_id>.json", raw)
+                self.assertIn("active-planning.result.json", raw)
+                self.assertIn("Only if `status` is `complete`", raw)
+                self.assertIn("never amend", raw)
+                self.assertIn("ordinary source-only planning", raw)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

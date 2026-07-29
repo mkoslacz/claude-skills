@@ -55,7 +55,9 @@ from .model import (
 )
 from .profile_instrumentation import StageCollector, collecting
 from .projection import project_cases
+from .active_planning import ACTIVE_PLANNING_SCHEMA, project_active_planning_set
 from .resolver import VALID_FLOWS, resolve
+from .schema import INACTIVE_OUTCOMES
 from .snapshot import create_snapshot, file_digest, verify_snapshot
 
 
@@ -131,6 +133,7 @@ COMMAND_CLASSIFICATIONS: dict[str, CommandClassification] = {
     "impl-verify-record": CommandClassification("impl-verify-record", "routine"),
     "resolve": CommandClassification("resolve", "routine"),
     "project-cases": CommandClassification("project-cases", "routine"),
+    "active-planning-set": CommandClassification("active-planning-set", "routine"),
     "lint": CommandClassification("lint", "routine"),
 }
 
@@ -209,6 +212,16 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
     _operation("lint-document-heavy", "lint", "read", "document-heavy", "complete", 0, (*READ_STAGES, *DOCUMENT_STAGES), "lineage.linter.lint"),
     _operation("project-cases-all", "project-cases", "read", "wide", "complete", 0, READ_STAGES, "lineage.projection.project_cases"),
     _operation("project-cases-one", "project-cases", "read", "wide", "complete", 0, READ_STAGES, "lineage.projection.project_cases"),
+    _operation(
+        "active-planning-set",
+        "active-planning-set",
+        "read",
+        "wide",
+        "complete",
+        0,
+        READ_STAGES,
+        "lineage.active_planning.project_active_planning_set",
+    ),
     _operation("resolve-root-review", "resolve", "read", "fresh-root", "complete", 0, ("request.checks",), "lineage.resolver.resolve"),
     _operation("resolve-merge-reviews", "resolve", "read", "document-heavy", "complete", 0, ("request.checks", *READ_STAGES, *DOCUMENT_STAGES), "lineage.resolver.resolve"),
     _operation("resolve-impl-guide", "resolve", "read", "document-heavy", "complete", 0, ("request.checks", *READ_STAGES), "lineage.resolver.resolve"),
@@ -1092,6 +1105,9 @@ class ProfileHarness:
             return lambda: project_cases(root)
         if operation == "project-cases-one":
             return lambda: project_cases(root, [metadata["case_ids"][0]])
+        if operation == "active-planning-set":
+            request = self._active_planning_request(root)
+            return lambda: project_active_planning_set(root, request)
         if operation.startswith("resolve-"):
             request = self._resolve_request(operation, root, metadata, sample)
             return lambda: resolve(root, request)
@@ -1142,6 +1158,47 @@ class ProfileHarness:
         if operation.startswith("ingest-"):
             return self._ingress_action(operation, root, metadata, sample)
         raise ValueError(f"UNKNOWN_PROFILE_OPERATION:{operation}")
+
+    @staticmethod
+    def _active_planning_request(root: Path) -> dict[str, Any]:
+        """Build a valid local-existing-guide request from the wide fixture."""
+
+        graph = load_graph(root)
+        review_id = next(
+            artifact_id
+            for artifact_id, artifact in sorted(graph.artifacts.items())
+            if artifact["artifact_type"] == "review"
+        )
+        guide_id = next(
+            artifact_id
+            for artifact_id, artifact in sorted(graph.artifacts.items())
+            if artifact["artifact_type"] == "guide"
+        )
+        current_ref_set = [graph.current_refs[key] for key in sorted(graph.current_refs)]
+        target = {
+            "kind": "local",
+            "repo_id": _PRIMARY_REPO_ID,
+            "component": _PRIMARY_COMPONENT,
+            "measurement": "current",
+        }
+        return {
+            "schema": ACTIVE_PLANNING_SCHEMA,
+            "producer": "redo-code-review",
+            "review": {"artifact_id": review_id},
+            "graph_heads": list(graph.heads),
+            "current_ref_set": current_ref_set,
+            "rows": [
+                {
+                    "case_id": case_id,
+                    "source_observation_id": graph.cases[case_id]["observations"][0],
+                    "target": target,
+                    "disposition": "existing_guide",
+                    "receipt": {"guide_artifact_id": guide_id},
+                }
+                for case_id, case in sorted(graph.cases.items())
+                if case["outcome"] not in INACTIVE_OUTCOMES
+            ],
+        }
 
     def _append_conflict_action(
         self, root: Path, refs: list[dict[str, Any]], sample: int

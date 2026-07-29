@@ -32,6 +32,7 @@ from .model import (
     write_atomic_json,
 )
 from .projection import project_cases
+from .active_planning import project_active_planning_set
 from .profile_instrumentation import increment, stage
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, file_digest, verify_snapshot
@@ -114,7 +115,7 @@ def resolve_expected_heads(args: argparse.Namespace) -> str:
 def parser() -> argparse.ArgumentParser:
     """Register every subcommand and its flags. Deliberately left whole.
 
-    This function is long — 21 ``add_parser`` calls and 62 ``add_argument``
+    This function is long — 22 ``add_parser`` calls and 64 ``add_argument``
     calls — and it stays long on purpose.  It is a flat declarative
     registration block: one ``return``, no ``if``, no loop, no comprehension,
     so its length is the size of the CLI surface rather than complexity that
@@ -339,6 +340,13 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         help="restrict to this case; repeatable. An unknown id answers unavailable rather than being silently absent",
     )
+
+    active_planning_parser = subparsers.add_parser(
+        "active-planning-set",
+        help="read-only validated active-backlog planning projection",
+    )
+    active_planning_parser.add_argument("--root", required=True)
+    active_planning_parser.add_argument("--request", required=True)
 
     lint_parser = subparsers.add_parser("lint", help="read-only integrity check")
     lint_parser.add_argument("--root", required=True)
@@ -1131,6 +1139,14 @@ def run_project_cases(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
+def run_active_planning_set(args: argparse.Namespace) -> int:
+    # Like project-cases, this only replays and validates graph facts. The
+    # detached companion is written by the calling review, never by this CLI.
+    result = project_active_planning_set(args.root, load_json(args.request))
+    emit(result)
+    return EXIT_BY_STATUS[result["status"]]
+
+
 def run_lint(args: argparse.Namespace) -> int:
     result = lint(args.root)
     emit(result)
@@ -1163,6 +1179,7 @@ SUBCOMMAND_HANDLERS = {
     "impl-verify-record": run_impl_verify_record,
     "resolve": run_resolve,
     "project-cases": run_project_cases,
+    "active-planning-set": run_active_planning_set,
     "lint": run_lint,
 }
 

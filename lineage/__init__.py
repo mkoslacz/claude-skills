@@ -26,6 +26,7 @@ from .model import (
     write_atomic_json,
 )
 from .projection import project_cases
+from .active_planning import project_active_planning_set
 from .resolver import resolve
 from .snapshot import SnapshotError, create_snapshot, verify_snapshot
 from .ingress import (
@@ -59,6 +60,7 @@ __all__ = [
     "append_verification_event",
     "load_graph",
     "project_cases",
+    "project_active_planning_set",
     "recover_initialization",
     "register_finalized_artifact",
     "verify_finalized_artifact",

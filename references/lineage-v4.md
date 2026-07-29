@@ -393,6 +393,68 @@ a review ingest is atomic, a non-`complete` ingress appended nothing, so a
 missing verdict is never `new`. Filling any of these values from a previous
 report instead is the banned carry-forward.
 
+#### Active-planning set
+
+`active-planning-set` is the separate, read-only answer to a different
+question: how does a reviewer route **every currently active case** after one
+specific full or delta code-review ingress? It is an opt-in companion of
+`extended-code-review` or `redo-code-review`, not a replacement for either
+skill's source-only report flow or its `## Open on the graph` display.
+
+Run it only after that review's ingress receipt and postflight lint are
+`complete`. Its JSON request has exactly these top-level facts:
+
+```json
+{
+  "schema": "lineage-active-planning-set/v1",
+  "producer": "extended-code-review | redo-code-review",
+  "review": {"artifact_id": "art_...", "content_digest": "sha256:...", "run_id": "run_...", "artifact_type": "review", "document_ref": "repo:...", "ref_set": [], "ingress_event_id": "evt_...", "ingress_event_digest": "sha256:..."},
+  "graph_heads": ["evt_..."],
+  "current_ref_set": [{"repo_id": "repo_...", "component": "...", "head": "...", "tree": "...", "content_digest": "sha256:..."}],
+  "rows": [{"case_id": "case_...", "source_observation_id": "obs_...", "target": {}, "disposition": "...", "receipt": {}}]
+}
+```
+
+The producer literal is a declared entry point, not a new artifact type: both
+skills register ordinary `review` artifacts. `review` must name the exact
+completed `review_ingested` or `findings_observed` receipt and digest that bound
+its artifact/run/ref; the graph does not cryptographically store a skill name.
+The helper re-resolves that receipt, every case's chosen source observation →
+artifact/run/ref, current case state, attempts and registered guides from the
+graph; optional rendered copies of those facts must match exactly. The supplied
+graph heads and current ref set must also still equal the resolved frontier. A
+companion from a moved graph or code tree is `stale`, never carried forward by
+prose.
+
+`rows` is an exact canonical-ID census of cases whose outcome is not in
+`INACTIVE_OUTCOMES`: no omission, duplicate, inactive extra row, unknown ID or
+unmeasured target is permitted. Each target names one of `local`, `foreign` or
+`external` and its measurement (`current`, `stale`, `unavailable` or
+`external`). A local `current` or `stale` target supplies a
+`measurement_ref_set`: it must include the named component, and `current` must
+equal the graph's current component ref while `stale` must differ. A local
+`unavailable` target has no fabricated measurement. A foreign target is only
+`unavailable` here — its current tree is measured by the required target review,
+not asserted from this checkout. Each row has exactly one disposition and its
+mandatory receipt:
+
+| Disposition | Target | Required receipt | Meaning |
+|---|---|---|---|
+| `new_local_guide` | current local source-root target | `guide_subject` | A new, source-bound guide may be planned. It cannot retry an implemented attempt. |
+| `existing_guide` | current local source-root target | `guide_artifact_id` | That registered guide already names this case. |
+| `verification_handoff` | current local source-root target | `attempt_id`, `missing_evidence` | An implemented or environmental attempt needs `/impl-verify` or named proof. |
+| `scoped_target_review` | foreign target, or a stale/unavailable repository target | `review_scope`, `prerequisite` | A fresh target review is required. |
+| `owner_carry` | external target | `owner`, `required_evidence`, `return_trigger` | An owner-controlled boundary stays visible without claiming a repository repair. |
+
+Write a successful result as the detached companion
+`docs/audits/active-planning-set-{review_artifact_id}.json`. It is neither a
+registered artifact nor a guide source, attempt, verification record, lifecycle
+writer, or case-closing evidence. The command appends no event and may run
+beside a live ledger. `/impl-guide --active-backlog` revalidates the exact
+companion before it makes a source-bound guide partition; it may not use the
+companion itself as a source artifact or merge unrelated observation/ref groups
+into one guide.
+
 The graph's identity is portable:
 
 - `project_id` and `project_key` identify the logical project or initiative.
@@ -1314,6 +1376,7 @@ python3 references/lineage-v4.py impl-verify-record --root . --event verificatio
 python3 references/lineage-v4.py resolve --root . --request preflight.json
 python3 references/lineage-v4.py lint    --root .
 python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...]   # read-only
+python3 references/lineage-v4.py active-planning-set --root . --request active-planning-set.json   # read-only
 ```
 
 ### Which events the generic writer may emit

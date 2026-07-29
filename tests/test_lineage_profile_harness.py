@@ -49,6 +49,7 @@ class ProfileRegistryTests(unittest.TestCase):
                 "impl-verify-record",
                 "resolve",
                 "project-cases",
+                "active-planning-set",
                 "lint",
             },
             {item.command for item in partition["routine"]},
@@ -106,7 +107,7 @@ class ProfileRegistryTests(unittest.TestCase):
         self.assertIn("lint", sites)
         self.assertIn("resolve", sites)
         self.assertEqual(sorted(SUBCOMMAND_HANDLERS), census["dispatcher_commands"])
-        self.assertEqual(14, len(census["routine"]))
+        self.assertEqual(15, len(census["routine"]))
         self.assertEqual(7, len(census["recovery"]))
 
     def test_unknown_skill_command_site_is_refused(self) -> None:
