@@ -10,7 +10,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .linter import lint
+from .findings_table import (
+    COLUMNS_UNREADABLE,
+    FindingRow,
+    finding_producer_key,
+    parse_findings_table,
+)
+from .linter import FINDINGS_TABLE_ARTIFACT_TYPES, lint
 from .model import (
     GraphError,
     LedgerError,
@@ -19,6 +25,7 @@ from .model import (
     append_lifecycle_event,
     append_verification_event,
     init_ledger,
+    load_graph,
     recover_initialization,
     register_finalized_artifact,
     verify_finalized_artifact,
@@ -26,8 +33,14 @@ from .model import (
 )
 from .projection import project_cases
 from .resolver import resolve
-from .snapshot import SnapshotError, create_snapshot, verify_snapshot
-from .ingress import ingest_findings, ingest_merged_review, ingest_proposal, ingest_review
+from .snapshot import SnapshotError, create_snapshot, file_digest, verify_snapshot
+from .ingress import (
+    ingest_findings,
+    ingest_merged_review,
+    ingest_proposal,
+    ingest_review,
+    review_case_fingerprint,
+)
 from .legacy_bootstrap import (
     bootstrap_legacy_ledger,
     legacy_detached_verify_preflight,
@@ -235,6 +248,13 @@ def parser() -> argparse.ArgumentParser:
         "--request",
         required=True,
         help="findings ingress JSON: project identity, artifact ID/digest, run ID, findings and exact graph frontier",
+    )
+    findings_ingress.add_argument(
+        "--artifact-file",
+        help=(
+            "read the rows out of the registered document instead of transcribing them "
+            "into the request; the request then carries `producer` and no `findings`"
+        ),
     )
 
     merged_ingress = subparsers.add_parser(
@@ -652,6 +672,7 @@ FINDINGS_REQUEST_KEYS = frozenset({
     "artifact_id",
     "expected_graph_heads",
     "findings",
+    "producer",
     "project_id",
     "project_key",
     "recorded_at",
@@ -687,6 +708,170 @@ def findings_request_key_reasons(request: dict[str, Any]) -> list[str]:
     )
 
 
+#: Every row of a table this parser reads carried no findings the scheme could
+#: admit.  A warning and a `complete`, never a refusal: a verification report
+#: whose findings table says "None." is a real result, and the run that produced
+#: it must not fail its own finalization for having found nothing.  It is a
+#: *distinct* answer from `FINDINGS_ALREADY_ADMITTED`, which is what an empty
+#: list would otherwise return — and telling those two apart is the whole point,
+#: because "you wrote no findings" and "every finding you wrote is already a
+#: case" call for opposite reactions from the operator reading the output.
+FINDINGS_DOCUMENT_HAS_NO_ROWS = "FINDINGS_DOCUMENT_HAS_NO_ROWS"
+
+#: One row of the table states no problem, so there is no text to name the case
+#: it would open.  `review_case_fingerprint` would still produce a value and
+#: `_prepare_case_operations` would still refuse it — as
+#: `MISSING_REF:review.finding.title`, which names neither the row nor the
+#: document.  Named here instead, with the row number, because that is the only
+#: form of the answer an operator can act on.  No committed document in this
+#: repository has such a row; the state is reachable and the message is what
+#: makes it cheap to fix.
+FINDINGS_ROW_HAS_NO_PROBLEM_TEXT = "FINDINGS_ROW_HAS_NO_PROBLEM_TEXT"
+
+
+def _row_cell(row: FindingRow, column: str) -> str:
+    """One fingerprinted cell as the document wrote it, not lowercased.
+
+    :attr:`FindingRow.cells` is keyed by the header exactly as the table spells
+    it, and :attr:`FindingRow.normalized` by the four canonical names — so the
+    original casing of a column is reachable only by matching the header
+    case-insensitively, which is what :func:`_column_positions` did to find it.
+    The normalized value is the fallback rather than an error: it is the same
+    text, and a title in lower case is a worse title, not a wrong one.
+    """
+
+    for header, value in row.cells.items():
+        if header.strip().lower() == column:
+            return value
+    return row.normalized[column]
+
+
+def findings_from_registered_document(
+    root: str,
+    artifact_file: str,
+    *,
+    artifact_id: Any,
+    artifact_digest: Any,
+    producer: Any,
+) -> dict[str, Any]:
+    """Compose the findings list out of the artifact's own registered bytes.
+
+    **This is the seam the whole card is about.** `ingest-findings` could always
+    open cases from a report; what it could not do was *read* one. Every
+    `producer_key`, every `fingerprint` and every `title` had to be transcribed
+    into the request by hand — and a `fingerprint` is a sha256 over a canonical
+    object, which is not something a skill composes reliably from a document it
+    is looking at. So the command existed, the authority existed, and admission
+    was a step a human had to remember; the five findings that produced this
+    card were admitted a day late for exactly that reason.
+
+    Two checks run here and neither is redundant with the ingress below:
+
+    ``the file is the registered artifact's bytes``
+        :func:`lineage.ingress._admit_findings_ingress` compares the *stated*
+        ``artifact_digest`` against the graph's. That leaves the document
+        unchecked: a request naming the right digest while the rows are read out
+        of an edited file would admit findings nobody registered. Digesting the
+        file and requiring it to equal the stated value closes it, and it is
+        precisely the shape of check `### Which events the generic writer may
+        emit` says a dedicated writer exists to run — a fact about bytes outside
+        the event log that projection cannot see.
+    ``the artifact type may open cases from a findings table``
+        :data:`lineage.linter.FINDINGS_TABLE_ARTIFACT_TYPES`, imported rather
+        than restated, so the set the detector scans and the set the admitter
+        admits from cannot drift apart. A `guide` and a `proposal` are each
+        refused by name. The `proposal` half is not cosmetic: it *is* in
+        ``CASE_OPENING_ARTIFACT_TYPES``, so nothing downstream would stop it,
+        and its items are admitted under producer keys of an entirely different
+        shape — deriving `<artifact_id>:finding-<n>` from one would open cases
+        that no re-admission could ever match.
+
+    ``MISSING_REF:artifact:<id>`` is reused verbatim from the ingress rather than
+    given a second name. It is one fact about one artifact, and the linter's
+    census already sets the precedent of reusing a state's name instead of
+    answering it a second way.
+
+    **What derivation does not do: declare a relation.** A row carried forward
+    from another producer admits as `related` only when the request names
+    `related_case_ids`, and a document has no way to say which case a row
+    continues. Such a row is admitted here as an independent observation. A run
+    that needs the relation composes that findings list explicitly, which is the
+    route this one sits beside rather than replaces.
+    """
+
+    if not isinstance(producer, str) or not producer.strip():
+        return {"status": "invalid", "reasons": ["MISSING_REF:producer"], "warnings": []}
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        return {"status": "invalid", "reasons": ["MISSING_REF:artifact_id"], "warnings": []}
+    try:
+        actual_digest = file_digest(artifact_file)
+    except SnapshotError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    if actual_digest != artifact_digest:
+        return {
+            "status": "stale",
+            "reasons": ["FINDINGS_ARTIFACT_FILE_DIGEST_MISMATCH"],
+            "warnings": [],
+        }
+    try:
+        artifact = load_graph(root).artifacts.get(artifact_id)
+    except (GraphError, LedgerError) as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    if artifact is None:
+        return {"status": "unavailable", "reasons": [f"MISSING_REF:artifact:{artifact_id}"], "warnings": []}
+    artifact_type = artifact["artifact_type"]
+    if artifact_type not in FINDINGS_TABLE_ARTIFACT_TYPES:
+        return {
+            "status": "invalid",
+            "reasons": [f"ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:{artifact_type}"],
+            "warnings": [],
+        }
+    try:
+        text = Path(artifact_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"status": "unavailable", "reasons": [f"ARTIFACT_FILE_UNREADABLE:{exc.__class__.__name__}"], "warnings": []}
+    table = parse_findings_table(text)
+    if table.state == COLUMNS_UNREADABLE:
+        # The one parse state that is refused rather than reported as empty. A
+        # table sitting under a findings heading without the four columns plainly
+        # holds findings; admitting zero from it would be the silent loss this
+        # command's whole request-key whitelist exists to prevent, one layer up.
+        return {"status": "invalid", "reasons": ["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], "warnings": []}
+    findings = []
+    warnings = []
+    for row in table.rows:
+        title = _row_cell(row, "problem")
+        if not title.strip():
+            # Skipped and named, not refused, and the difference matters. An
+            # artifact is immutable, so refusing the whole admission over one
+            # malformed row would strand every real finding beside it forever.
+            # Skipping strands only the row that says nothing — and `lint` goes
+            # on reporting that row as unadmitted, which is the truth: it has no
+            # case, and it should not have one. The row numbers of everything
+            # else are untouched, because the parser fixed them by position
+            # before this loop ran.
+            warnings.append(f"{FINDINGS_ROW_HAS_NO_PROBLEM_TEXT}:{row.row_number}")
+            continue
+        findings.append({
+            # The same function the detector keys on, so a row `lint` reports as
+            # unadmitted is the row this admits — the card's requirement taken
+            # literally, rather than by two implementations happening to agree.
+            "producer_key": finding_producer_key(artifact_id, row.row_number),
+            "fingerprint": review_case_fingerprint(producer, row.normalized),
+            # The `problem` cell whole, and deliberately not cut short. Every
+            # title an ingesting skill wrote by hand was truncated to ~110
+            # characters, which is why `project-cases` needs `TITLE_TRUNCATED` at
+            # all and why such a case can be matched to a described subject only
+            # by opening its artifact. Nothing in this package caps a title; the
+            # cost of keeping it whole is output size, and the cost of the
+            # alternative is a case whose subject is unrecoverable.
+            "title": title,
+        })
+    if not findings:
+        warnings.append(FINDINGS_DOCUMENT_HAS_NO_ROWS)
+    return {"status": "complete", "reasons": [], "warnings": warnings, "findings": findings}
+
+
 def run_ingest_findings(args: argparse.Namespace) -> int:
     request = load_json(args.request)
     if not isinstance(request, dict):
@@ -700,6 +885,60 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
     unread_keys = findings_request_key_reasons(request)
     if unread_keys:
         return emit_unread_request_key_refusal(unread_keys)
+    # Two ways in, and they are mutually exclusive rather than layered.  A
+    # request that both lists rows and names a file to read them from has stated
+    # two answers to one question, and picking either silently is how a
+    # transcription drifts from the document it was supposed to copy.
+    #
+    # **The route this repository rejected is recorded here, beside the code that
+    # invites it.**  The alternative was to admit the rows inside
+    # `register-artifact`, so nothing would ever have to run this at all.  It was
+    # refused on the criterion `### Which events the generic writer may emit`
+    # states: a dedicated writer exists to run exactly *one* check the graph
+    # cannot run for itself, and `register-artifact`'s is "these bytes are this
+    # digest, at an admitted revision".  Folding admission in would put a second
+    # provenance-establishing event type behind that one command and make
+    # `_apply_artifact` — which asserts nothing about cases today — a
+    # case-opening handler for every artifact type that exists, `guide`,
+    # `merged_review`, `session_note` and `legacy` included.  Registration is
+    # also the one step no flow can skip, so admission would become unavoidable
+    # exactly where it is sometimes wrong: `merge-reviews` registers a document
+    # over observations whose cases already exist.  `references/lineage-v4.md`
+    # `#### Reading the rows out of the registered document` carries the same
+    # decision in the contract.
+    findings = request.get("findings", [])
+    derived_warnings: list[str] = []
+    if args.artifact_file is None:
+        if "producer" in request:
+            return emit_unread_request_key_refusal(["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"])
+    else:
+        if "findings" in request:
+            return emit_unread_request_key_refusal(["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"])
+        derived = findings_from_registered_document(
+            args.root,
+            args.artifact_file,
+            artifact_id=request.get("artifact_id"),
+            artifact_digest=request.get("artifact_digest"),
+            producer=request.get("producer"),
+        )
+        if derived["status"] != "complete":
+            emit({**derived, "appended": False})
+            return EXIT_BY_STATUS[derived["status"]]
+        findings = derived["findings"]
+        derived_warnings = derived["warnings"]
+        if not findings:
+            # Short-circuited rather than passed down as `[]`, because `[]` is
+            # the one input `ingest_findings` answers with
+            # `FINDINGS_ALREADY_ADMITTED` — true for a re-admitted report and a
+            # falsehood for a report that found nothing.
+            emit({
+                "status": "complete",
+                "reasons": [],
+                "warnings": derived_warnings,
+                "appended": False,
+                "case_mapping": [],
+            })
+            return 0
     result = ingest_findings(
         args.root,
         project_id=request.get("project_id"),
@@ -715,12 +954,19 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
         # arrived under a name this handler does not look at.  That `ingress`
         # cannot yet tell "you sent nothing" from "everything you sent was
         # already there" is a separate defect in `lineage/ingress.py`, reported
-        # rather than smuggled in here.
-        findings=request.get("findings", []),
+        # rather than smuggled in here.  The derived route above answers that
+        # question before it reaches this call, and only for itself: it knows
+        # whether the document held rows, so it never sends `[]` down at all.
+        findings=findings,
         expected_graph_heads=request.get("expected_graph_heads"),
         recorded_at=request.get("recorded_at"),
     )
-    emit(result)
+    # A row the derivation could not admit is the operator's to know about
+    # whatever the ingress then did, so it is carried through rather than
+    # replaced by the ingress's own list.  `## Required preflight and postflight`
+    # is explicit that suppressing a warning to present a clean result is the one
+    # thing the contract cannot detect.
+    emit({**result, "warnings": derived_warnings + list(result.get("warnings", []))})
     return EXIT_BY_STATUS[result["status"]]
 
 

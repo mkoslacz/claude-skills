@@ -1245,6 +1245,28 @@ a later `ingest-findings` can read, so a process finding written into
 lost at the same moment the bytes are bound. Rows there become cases like any
 other finding, and `/impl-guide` can plan them.
 
+**This run admits that table itself**, immediately after registering the report,
+so a finding it observed does not wait for someone to remember — which is how
+five of them once spent a day on the graph in no form:
+
+```bash
+python3 references/lineage-v4.py ingest-findings --root . \
+  --request findings-request.json --artifact-file <the report just registered>
+```
+
+The request carries `project_id`, `project_key`, the `artifact_id` and
+`artifact_digest` just registered, this run's `run_id`, `producer: start-impl`,
+and `expected_graph_heads` — and **no `findings` key**. The rows come out of the
+registered bytes through the same parser `lint`'s unadmitted-findings detector
+uses, so nothing is transcribed and no fingerprint is composed by hand
+(`#### Reading the rows out of the registered document`,
+`references/lineage-v4.md`). A report with no findings returns
+`FINDINGS_DOCUMENT_HAS_NO_ROWS` and opens nothing; re-running returns
+`FINDINGS_ALREADY_ADMITTED` and appends nothing. A row that continues another
+producer's case is the one shape derivation cannot express — admit that one with
+an explicit `findings` list naming its `related_case_ids`. This opens cases and
+closes none: a case opened here has no attempt, and this skill may not verify.
+
 Collecting writes no file, so this step sits outside `### The last snapshot
 follows the last in-scope write` and does not move in the ordering that section
 fixes. It has one deadline and it is the finalization below.

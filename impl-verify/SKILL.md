@@ -224,6 +224,25 @@ merge, deployment, or live URL cannot substitute for that transition.
    `verification_run_id` and its verification artifact digest. Then run `lint`
    and a `verification_phase: recorded` resolver request on the final graph
    frontier. Save or display the result only if both are `complete`.
+10. **Normal graph flow only:** Admit this report's own `## Findings` rows, so a
+    finding this run observed does not wait for someone to remember:
+
+    ```bash
+    python3 references/lineage-v4.py ingest-findings --root . \
+      --request findings-request.json --artifact-file <the report just registered>
+    ```
+
+    The request carries `project_id`, `project_key`, the `artifact_id` and
+    `artifact_digest` just registered, this run's `run_id`, `producer:
+    impl-verify`, and `expected_graph_heads`. It carries **no `findings` key** —
+    the rows are read out of the registered bytes by the same parser `lint` uses,
+    so nothing is transcribed and no fingerprint is composed by hand
+    (`#### Reading the rows out of the registered document`,
+    `references/lineage-v4.md`). A report whose findings section is the prose
+    "None." returns `FINDINGS_DOCUMENT_HAS_NO_ROWS` and opens nothing; re-running
+    returns `FINDINGS_ALREADY_ADMITTED` and appends nothing. This opens cases and
+    closes none — a case opened here has no attempt, so nothing this run appends
+    can resolve it.
 
 A verification run can cover a selected subset, but its report must list the
 resolver's `outstanding_case_ids`. `outcome: partial` is required whenever the
@@ -535,7 +554,10 @@ the columns `**Producer keys and fingerprints**` pins in
 `### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
 nothing and a paraphrase opens a different case. `## Next step` is the section
 that has already swallowed findings this way — it points at the next skill and
-states no finding of its own.
+states no finding of its own. Step 10 then admits that table without reading it
+again, so a row written correctly is a case before this run ends; a row that
+names an existing case as `related_case_ids` is the one shape derivation cannot
+express, and it is admitted with an explicit `findings` list instead.
 
 For a detached legacy assessment, do not use the lineage, case-outcome,
 closure, or `/impl-guide` portions of this template. Use the alternative
