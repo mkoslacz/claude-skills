@@ -786,16 +786,24 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    state **this run has none of** — a graphless root has no ledger at all — is
    recorded `not applicable` with that reason, and counts as neither met nor
    unmet. Marking an item never makes it unsatisfiable; it moves who satisfies it.
-3. Run the full test suite to catch cross-workstream conflicts.
-4. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
+3. **Confirm every `**(record-required)**` DoD item closed with pasted output.**
+   Re-read each round's cards for this marker and check the owning workstream
+   report's per-card entry: a checked box with no pasted scan result,
+   measurement, reproduction, or explicit negative is not closed. Ask the
+   agent for the output, or re-run the check yourself against the merged tree,
+   before counting the item met — do not accept a bare conclusion. A negative
+   ("scanned X, found none") is output and satisfies this; a restated
+   conclusion with no scan shown does not.
+4. Run the full test suite to catch cross-workstream conflicts.
+5. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
    **If this is the run's last round, do `## AFTER ALL CARDS`'s in-scope writes
    before this commit** — the final check, the mandatory CLAUDE.md update, and
    the version bump with its changelog entry — so the tree this commit records is
    the tree the integration pins. `### The last snapshot follows the last
    in-scope write` says which files those are and how to derive the list in
    another repository.
-5. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
-6. **Remove the round's worktrees.** For each path under `.claude/worktrees`, run
+6. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
+7. **Remove the round's worktrees.** For each path under `.claude/worktrees`, run
    `git worktree remove --force {path}`, then `git worktree prune` once. Do this
    only here, after the picks landed and the tags were cleared: removing a
    worktree deletes its branch too, so a worktree removed before its commit is
@@ -804,15 +812,15 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    surviving worktree no longer poisons the snapshot — this step exists because
    worktrees otherwise accumulate across rounds, and that exclusion stays where it
    is as defence in depth.
-7. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
-8. **Append one `attempt_progressed` per attempt**, before the integration and
+8. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
+9. **Append one `attempt_progressed` per attempt**, before the integration and
    after the round commit its `result_ref_set` names. The integration reads each
    attempt's `result_ref_set` and latest `progress_evidence_digest` and refuses an
    attempt that is not `implemented`, so an attempt with no progress event cannot
    be integrated at all. An attempt whose workstream ended `blocked` or
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
-9. **Run the postflight `resolve` here, before the integration** — one per
+10. **Run the postflight `resolve` here, before the integration** — one per
    attempt, `flow: start-impl`, `mode: resume`, `expected_head_set` equal to the
    graph's current refs. This is the only window in which it can return
    `complete`, and `## Required preflight and postflight`
@@ -821,7 +829,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    requires those two values to be equal. Record the result now; after the
    integration below no ref set returns `complete` and asking again produces a
    `stale` that describes the check rather than the round.
-10. Compute that union before you write anything: `case_ids` must equal it exactly
+11. Compute that union before you write anything: `case_ids` must equal it exactly
    — not a subset, not a superset (`INTEGRATION_CASE_SCOPE_MISMATCH`) — and the
    receipt is registered from finalized bytes before the event is appended, so a
    receipt authored from a guess states a scope its own event contradicts,
@@ -846,7 +854,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    event: record the competing heads and use `reconciliation_recorded` first.
    Manual hotfix, rebase, revert, rollback, and override are also named events
    with a reason; they must never disappear behind a rewritten branch.
-11. A lost competing head is never recreated. Use the explicit
+12. A lost competing head is never recreated. Use the explicit
     `single_head_recovery` reconciliation mode only with the surviving parent
     snapshot, unavailable-head provenance, and an immutable recovery proof; it
     cannot alter refs or close cases.
@@ -962,6 +970,14 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    leave it out of your tally, so `DoD: 4/4 met, 1 orchestrator-owned` rather than `4/5`.
    Under `**(orchestrator-confirms)**` your half — the in-process equivalent the card
    names — is still yours, and reporting the item without it is a false report.
+   A criterion marked `**(record-required)**` is yours to close, but only with the
+   actual output pasted beside the checkbox — the scan result, the measurement, the
+   reproduction, or the explicit negative ("scanned `tests/` for X, found none").
+   Checking the box on a bare conclusion does not close it; the merge step re-reads
+   this and reopens an item that has no pasted output. Output too large to paste
+   whole follows the baseline capture's own rule (`### Read the plan and establish a
+   baseline`, step 6) — retention, not a byte cap: keep the full run outside the
+   tree and paste the relevant stanza, never a summary line.
 
 ### Step 5: Quality feedback loop
 
@@ -1315,6 +1331,35 @@ among integrations that did bind attempts is the substitution
 prevent. Keep the slot when the answer is `none`: it is what distinguishes a run
 that moved no code from a run that forgot to say.
 
+### The Files changed column is derived from the diff, not from card scope
+
+**Compute the `## Results` table's Files changed column from a real `git diff`,
+never from what each card's own Scope section claims.** The ref sets in the
+Lineage block above are content digests (`sha256:…`) from `create_snapshot`,
+not git revisions, so they cannot be passed to `git diff` directly — use the
+git commits this run already produced instead: `{base}` is the commit this
+run's first round filled into `### The expected base in the agent briefing`,
+and `{result}` is `git rev-parse HEAD` on the main checkout at the moment this
+report is written — the run's own last commit, whatever produced it (round
+merge, cross-file deferral, CLAUDE.md update, version bump). Then:
+
+```bash
+git diff {base}..{result} --name-only -- . ':!.review-lineage'
+```
+
+`.review-lineage/` is excluded explicitly — its churn is graph bookkeeping, not
+code, and would dominate a naive diff. A file this run wrote after its last
+snapshot (this report, the integration receipts) is still a file the diff
+finds; leave it in rather than special-casing it out.
+
+Keep the per-card attribution — which IMPL claims which file is still useful —
+but reconcile the two lists: **a file the diff contains that no card's own
+Scope claims still appears in the table**, in the Files changed column of a
+row attributed `(round — no card claims this)` rather than silently dropped.
+That gap is exactly the signal this rule exists to surface: a sanctioned
+cross-file edit (`Ownership collision:`, `#### Cross-file work an agent could
+not apply`) reaches the diff without ever being on a card's own Scope list.
+
 Save the report body as:
 
 ```markdown
@@ -1344,6 +1389,8 @@ Save the report body as:
 |------|-------|--------|------------|-----------|---------------|-----------|-------|
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
+
+**Files changed by the round, claimed by no card:** {list of paths, or `none`}
 
 ## Architectural changes
 [Shared mechanisms introduced, patterns extracted, layers added/changed — with rationale]
@@ -1386,6 +1433,15 @@ the columns `**Producer keys and fingerprints**` pins in
 `### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
 nothing and a paraphrase opens a different case. `## Warnings`,
 `## Deviations from plan` and `## Follow-up` state no finding of their own.
+
+Every workstream report's `Ownership collision:` line — the file it does not
+own, the minimal edit it applied, and the failure that made reporting without
+editing impossible (`#### Cross-file work an agent could not apply`) — must
+reach this report's `## Deviations from plan`, one bullet per collision naming
+the same file and edit. The workstream report is discarded once its commit is
+picked; `## Deviations from plan` is the artifact the graph binds, and it is
+the only place a reader of the finished run can see that the edit happened at
+all.
 
 ### Summary to user
 
