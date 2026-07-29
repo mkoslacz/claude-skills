@@ -1,0 +1,271 @@
+{
+  "event_digest": "sha256:79565438b5a569ef269e520feb9ad1e484f54ab5d2c57c3b6e43cf53333e8b9d",
+  "event_id": "evt_d4cfbcb5b2af5067db65d973",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_impl_artifact_20260729"
+  ],
+  "parents": [
+    "evt_impl_artifact_20260729"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:94c4ff66c058a4a5d10ad3e05e5d427750e7ae379b8ae5cdbd4f972e591b5012",
+    "artifact_id": "art_impl_20260729",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_33ecce742657436568793f83",
+          "fingerprint": "sha256:d64ba80d75da22ae3feb9dead161eac09b2f513ba9ea7ea497f81e7266bf3de6",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The dynamic-ref matcher rejects any string containing `/head`, which matches a *filename* as readily as a symbolic revision. Measured this run: registering an integration receipt at `docs/impl-guides/head-move-artifact_headmove_20260729.md` returned `DYNAMIC_REF:document_ref` and appended nothing; renaming the file to `tree-move-…` with no other change registered cleanly. The token is meant to catch `refs/head`-style revisions, and the guard has no anchoring to the revision portion of a locator, so any document whose path segment begins with `head` is unregisterable."
+        },
+        "case_id": "case_33ecce742657436568793f83",
+        "fingerprint": "sha256:d64ba80d75da22ae3feb9dead161eac09b2f513ba9ea7ea497f81e7266bf3de6",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_33ecce742657436568793f83",
+          "observation_id": "obs_fff9746173e91227200c0b06",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_0173e4c6310fcca3f028b17f",
+          "fingerprint": "sha256:f6b98944a3e5eefb674100799b64e51d727e217005503c9fdd0da9086375b4ec",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The contract fixes `root_cause_digest = sha256({\"root_cause\": <statement>})` and gives a reproducible worked example. All six `hypothesis_digest` values the three guides published reproduce exactly from the sibling formula; **not one of the six `root_cause_digest` / `approach_digest` values does**. Swept 9 key names × 6 text transforms × 4 wrapper forms, including the double-`canonical_json` trap the section itself warns about — no match. The anti-loop guard `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` compares exactly these digests, so values from two conventions silently stop discriminating retries, which is the failure the digest-input section exists to prevent."
+        },
+        "case_id": "case_0173e4c6310fcca3f028b17f",
+        "fingerprint": "sha256:f6b98944a3e5eefb674100799b64e51d727e217005503c9fdd0da9086375b4ec",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_0173e4c6310fcca3f028b17f",
+          "observation_id": "obs_6e46099205b9355084155fb5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_7c038fc7e95321a7f318247d",
+          "fingerprint": "sha256:7027044bfd464548be51b22ea2010d123d5da365e2cc91236e4bd00140854062",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Three of this run's eight cards were planned against premises that were false at the base commit: a report's ref sets described as git-diffable when `create_snapshot` always writes a content digest; the `recorded_at` recovery route described as passing a host-clock check when restating a future parent is ahead of it by definition; and a join placed on `graph.observations`, which holds no `producer_key` at all (216 observations, five keys each). Nothing in the planning skill requires a card's stated premise about code to be re-verified against that code before the card is written; the only thing that catches it is the implementing agent's \"card conflicts with the code → trust the code\". Two rounds have now hit this, five cards total."
+        },
+        "case_id": "case_7c038fc7e95321a7f318247d",
+        "fingerprint": "sha256:7027044bfd464548be51b22ea2010d123d5da365e2cc91236e4bd00140854062",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_7c038fc7e95321a7f318247d",
+          "observation_id": "obs_cae0f8a16c6bc4323c75a37e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_facbc3236e7c001f9ac9d940",
+          "fingerprint": "sha256:7c103818729875f799c950b22c7fd4762c5027f148a24e0055dc82821df72a5f",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The mandatory post-implementation `CLAUDE.md` update has no guidance for a `CLAUDE.md` that is already at its 40,000-byte hard cap. It bound twice in this single run: once at 40,053 bytes when a workstream's required cross-file edit was applied, and once at 40,260 when the mandatory update itself was written. Both times the orchestrator had to invent the consolidation. A workstream had separately declined a conditional edit to the same file with 42 bytes of headroom. The step reads as append-only while the cap makes it a replace-or-overflow operation."
+        },
+        "case_id": "case_facbc3236e7c001f9ac9d940",
+        "fingerprint": "sha256:7c103818729875f799c950b22c7fd4762c5027f148a24e0055dc82821df72a5f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_facbc3236e7c001f9ac9d940",
+          "observation_id": "obs_effacbfb82832205e58867fc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_77c21ecbdde5a35eecece09f",
+          "fingerprint": "sha256:9689cf422ea4d1a3779d5e632b3b398ea591dc3270638f7a5c871e88ba2ee529",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A guide's `## Handoff — observations this planning run made about the pipeline` table reaches no case and now no detector either. `guide` is excluded from `CASE_OPENING_ARTIFACT_TYPES` by name, and the new unadmitted-findings scan derives its type set from that constant, so a guide's handoff rows are invisible to both. The three 2026-07-29 guides carry four such rows routed to \"a scoped review\" nobody has run; they have been unactionable since the guides were finalized and immutable."
+        },
+        "case_id": "case_77c21ecbdde5a35eecece09f",
+        "fingerprint": "sha256:9689cf422ea4d1a3779d5e632b3b398ea591dc3270638f7a5c871e88ba2ee529",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_77c21ecbdde5a35eecece09f",
+          "observation_id": "obs_e8fe84805429c4b2d602533c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_b3950697f0ba9e5ae9611c8f",
+          "fingerprint": "sha256:e9b10f6b67290cba0239d0174ae7c9851ff41ca3c019c9a00393ab32a1809b82",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`start-impl/SKILL.md` is 93,219 bytes against the general 88,000-byte cap, under a named exemption whose own text says the next round adding a procedure step \"should expect to argue the split rather than absorb it. It crossed that line during the 2026-07-28 process-debt round.\" Two further rounds have added procedure steps since, both declining the split on the grounds that the reference says it must be argued in its own measured round — so the exemption's escalation clause has now been deferred three times by the same reasoning."
+        },
+        "case_id": "case_b3950697f0ba9e5ae9611c8f",
+        "fingerprint": "sha256:e9b10f6b67290cba0239d0174ae7c9851ff41ca3c019c9a00393ab32a1809b82",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_b3950697f0ba9e5ae9611c8f",
+          "observation_id": "obs_aea0112351d58b3f4c769a9c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_cae14bf57153b235df6b79de",
+          "fingerprint": "sha256:ebac3e032298b68345bea2dd01549d5ece933119025d7a44799e4ad79e145a67",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The capability this run delivered immediately found 56 finding rows across 7 registered artifacts with no case on the graph, including the 14 rows of `art_pd_impl_report_20260728` that `CLAUDE.md` already describes as \"remaining to be planned from that artifact\". They are now detectable and admissible with one `ingest-findings --artifact-file` per artifact, but nothing schedules that, and the carry-forward rule refuses an artifact at a ref the head chain no longer carries forward — so the window is not open indefinitely."
+        },
+        "case_id": "case_cae14bf57153b235df6b79de",
+        "fingerprint": "sha256:ebac3e032298b68345bea2dd01549d5ece933119025d7a44799e4ad79e145a67",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_cae14bf57153b235df6b79de",
+          "observation_id": "obs_537f2071a916d6404f2ea0a1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_bc794ebd44bd8ece0c109cd4",
+          "fingerprint": "sha256:3d69de7d37b1411eaff49505a0bf3e8a2c8487e9546569535e852e067ccd81a1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Every graph command re-materializes the whole projection from every event file. Measured at 412 events on a warm cache: `load_graph` alone 10.8 s, `lint` 9.9–15.4 s, one `resolve` 36.9 s under concurrent test load (2.5 s user, 11% CPU — I/O bound on ~400 small files). This run made roughly 30 such invocations across its four rounds, so ledger reading rather than agent work dominated its orchestration wall-clock, and the cost grows linearly with a ledger that only ever appends."
+        },
+        "case_id": "case_bc794ebd44bd8ece0c109cd4",
+        "fingerprint": "sha256:3d69de7d37b1411eaff49505a0bf3e8a2c8487e9546569535e852e067ccd81a1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_impl_20260729",
+          "case_id": "case_bc794ebd44bd8ece0c109cd4",
+          "observation_id": "obs_62ddfe0dc58deb29d5d3799c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+            }
+          ],
+          "run_id": "run_impl_20260729",
+          "status": "open"
+        },
+        "producer_key": "art_impl_20260729:finding-8"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+        "head": "sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:2e4e33dc20fdbfee2d7c13d65086419c84cf317b8a083922d87fcce93f817baa"
+      }
+    ],
+    "run_id": "run_impl_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T09:45:23Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -209,8 +209,8 @@ against its `earliest_observation` artifact.
 so, don't fall back to reading. **No test asserts these outcomes**: the ledger
 changes on every legitimate append, so one would fail on each; it belongs to the
 post-report procedure. Last re-derived 2026-07-29, after the implementation
-round, over **105** cases — 93 `verified_resolved` and 12 `open`, eight of
-which now carry one `implemented` attempt each.
+round admitted its own findings, over **113** cases — 93 `verified_resolved`
+and 20 `open`, eight of which carry one `implemented` attempt each.
 
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
 **Every case planned before 2026-07-29 is `verified_resolved`** — the last 20,
@@ -230,8 +230,8 @@ pipeline, not because it has authority.
 
 ### Open cases on the graph
 
-**12 cases.** Eight carry exactly one attempt, all `implemented` / `unverified`
-and integrated by the 2026-07-29 run; four have `attempt_count: 0`.
+**20 cases.** Eight carry exactly one attempt, all `implemented` / `unverified`
+and integrated by the 2026-07-29 run; twelve have `attempt_count: 0`.
 
 - **5 defects + 3 capabilities — implemented, awaiting `/impl-verify`.** The
   five came from the process-debt round's two verification reports
@@ -241,6 +241,9 @@ and integrated by the 2026-07-29 run; four have `attempt_count: 0`.
   ([findings-graph-plan](docs/impl-guides/findings-graph-plan-art_fg_plan_20260729.md)).
   **`implemented` is not resolved** — only an `impl-verify` event closes one, so
   they stay here until that runs.
+- **8 process defects** the 2026-07-29 run observed while executing itself,
+  admitted from its own `## Findings` table by `art_impl_20260729` — the first
+  use of `ingest-findings --artifact-file`. Unplanned.
 - **4 capabilities** from `art_prototype_loop_proposal_20260728_r2`, unplanned;
   they close on the prototype stakeholder-loop guide.
 
