@@ -131,6 +131,10 @@ user. Never overwrite a prior audit revision. Record one observation per case;
 use `case_related` for split/merge/duplicate decisions. This skill may record a
 regression but may not emit `verified_resolved`.
 
+Immediately before finalizing, re-derive the `## Open on the graph` section in
+the report template from this repository; it is a read-only current-graph
+readout, not a delta copied from the previous audit.
+
 ---
 
 ## REPORT FORMAT
@@ -224,6 +228,35 @@ source for whether the matcher related this row to a previously
 `verified_resolved` case — the `Regression` status requires that verdict, and a
 row whose `absent` list contains `NO_INGRESS_MATCH_RECORDED` has no verdict at
 all and must not be defaulted to `new`.
+
+## Open on the graph
+
+**Derived at report time, never carried forward.** Immediately before finalizing
+this report, run the read-only full-graph projection:
+
+```bash
+python3 references/lineage-v4.py project-cases --root .
+```
+
+When it returns `complete`, list every case whose `outcome` is not in the
+graph's inactive outcomes. Do not summarize or silently truncate that set. For
+each case, render its title, outcome, attempt count, evidence state and earliest
+observation from the projection:
+
+| Case ID | Title | Outcome | Kind | Attempt count | Evidence state | Earliest observation |
+|---------|-------|---------|------|---------------|----------------|----------------------|
+| case_... | ... | ... | Kind: unavailable — project-cases does not expose it | N | ... | artifact / run / ref set, or the stated absence |
+
+`project-cases` currently does not expose a case kind, so preserve that exact
+absence rather than inferring it from a previous report or another source. This
+section reports only: it admits nothing, triages nothing, and closes nothing. A
+thread that needs cross-artifact triage goes to `/open-threads`; an implementation
+choice goes to `/impl-guide`, never to this review.
+
+If the projection returns `ambiguous` or `unavailable` (including a repository
+with no graph), make that status and its reason the content of this section,
+name the routing preflight for a missing graph, and keep the section rather than
+omitting it.
 
 ## Verified resolved since v{N-1}
 

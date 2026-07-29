@@ -200,8 +200,10 @@ immutable `review_ingested` graph event and its detached CLI receipt.
 ## RESULTS OUTPUT PROCEDURE
 
 1. Create `docs/audits/` if it does not exist.
-2. Build the complete report, including its static source-lineage header, then
-   atomically save its final bytes to `docs/audits/code-review-report-v{N}.md`.
+2. Re-derive the `## Open on the graph` section in the report template from
+   this repository immediately before finalization, then build the complete
+   report, including its static source-lineage header, and atomically save its
+   final bytes to `docs/audits/code-review-report-v{N}.md`.
 3. Execute the detached ingress procedure above before calling the report a
    planning source. Never rewrite the Markdown after hashing.
 4. Display the full report and its detached receipt status to the user. On a
@@ -257,6 +259,35 @@ the reason here, e.g. "Match unpopulated — this report was finalized before it
 detached ingress; read `case_mapping` from the receipt for run
 `{review_run_id}` / artifact `{artifact_id}`." Omit this line once the column is
 populated.]
+
+## Open on the graph
+
+**Derived at report time, never carried forward.** Immediately before finalizing
+this report, run the read-only full-graph projection:
+
+```bash
+python3 references/lineage-v4.py project-cases --root .
+```
+
+When it returns `complete`, list every case whose `outcome` is not in the
+graph's inactive outcomes. Do not summarize or silently truncate that set. For
+each case, render its title, outcome, attempt count, evidence state and earliest
+observation from the projection:
+
+| Case ID | Title | Outcome | Kind | Attempt count | Evidence state | Earliest observation |
+|---------|-------|---------|------|---------------|----------------|----------------------|
+| case_... | ... | ... | Kind: unavailable — project-cases does not expose it | N | ... | artifact / run / ref set, or the stated absence |
+
+`project-cases` currently does not expose a case kind, so preserve that exact
+absence rather than inferring it from a previous report or another source. This
+section reports only: it admits nothing, triages nothing, and closes nothing. A
+thread that needs cross-artifact triage goes to `/open-threads`; an implementation
+choice goes to `/impl-guide`, never to this review.
+
+If the projection returns `ambiguous` or `unavailable` (including a repository
+with no graph), make that status and its reason the content of this section,
+name the routing preflight for a missing graph, and keep the section rather than
+omitting it.
 
 ## Details per Area
 
