@@ -770,6 +770,10 @@ filesystem and fails when the union of the two lists is not equal to it, or
 their intersection is not empty. A skill added tomorrow fails there until
 someone places it.
 
+**Operator guarantee:** An unmanaged or outdated repository is onboarded by
+whichever skill is invoked; a skill that does not do so says why where it is
+invoked.
+
 ## Graph vocabulary
 
 | Node / edge | Meaning | Cardinality rule |

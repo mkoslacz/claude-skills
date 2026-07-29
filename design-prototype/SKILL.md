@@ -22,6 +22,8 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the handoff summary.
 
+**Routing preflight: not run.** This build skill records neither a lineage event nor a case; a review that audits the prototype is the graph-touching entry point.
+
 Build the artifact that settles a design argument: a prototype a stakeholder can **use**, a designer can **open in Figma and edit**, and a developer can **measure**. One repository, one URL, one `.fig`.
 
 The claim this skill defends:

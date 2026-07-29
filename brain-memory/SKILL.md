@@ -21,6 +21,8 @@ Shared operational memory for every AI assistant working with Mateusz — Claude
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
+**Routing preflight: not run.** This skill operates on the configured Obsidian vault rather than a repository artifact, writes only a V3 pointer receipt, and creates no lineage event.
+
 ## Resolve the local vault first
 
 The vault has the same synced content on several hosts, but its filesystem path is **machine-specific**. Resolve it from:

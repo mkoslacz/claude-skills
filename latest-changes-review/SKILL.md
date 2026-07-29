@@ -17,6 +17,8 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
+**Routing preflight: not run.** This ephemeral diff review writes no artifact or graph event and may run at any time against the changes it was given.
+
 Fast review of ONLY the latest code changes. Not a full project audit — that's `/extended-code-review`. This skill checks what you just wrote.
 
 ## SCOPE DETECTION

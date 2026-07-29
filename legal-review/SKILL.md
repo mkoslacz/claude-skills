@@ -28,6 +28,8 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
+**Routing preflight: not run.** This skill audits a running product and emits no graph event; its report is handled later by the graph-touching flow that is invoked for it.
+
 ## WHAT THIS SKILL IS, AND WHAT IT IS NOT
 
 **This is not legal advice and this report never returns a verdict.** You are not counsel, you cannot weigh national case law, and a confident-sounding compliance ruling from an AI is worse than no ruling at all — it gets relied on.

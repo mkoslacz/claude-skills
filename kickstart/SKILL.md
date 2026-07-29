@@ -16,6 +16,8 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
+**Routing preflight: not run.** `/kickstart` begins with an empty greenfield repository — `### The one state that cannot be routed` — so no reviewable graph base exists to onboard.
+
 Set up a new project with foundations for code that passes code review. Establish structure, conventions, CLAUDE.md, and tooling from day zero.
 
 ## GOVERNING PRINCIPLE

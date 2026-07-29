@@ -19,6 +19,8 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
+**Routing preflight: not run.** This skill audits an external vault and writes its report to the bot workspace, not a lineage event for a possibly different repository.
+
 Audit a knowledge vault that is co-written by a human and an AI agent. This is NOT a code review of the bot — it evaluates what the bot PRODUCES (notes, facts, intelligence, artifacts) and traces defects back to the bot's configuration. Two deliverables in one report: a quality audit of the vault content, and a repair & development guide for the bot that populates it.
 
 ## PREPARATION

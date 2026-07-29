@@ -17,6 +17,8 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
+**Routing preflight: not run.** This skill discovers a project and writes context, not a graph artifact or event; a subsequent review is its graph-touching entry point.
+
 Deeply learn an existing project and configure Claude's memory (CLAUDE.md) so that future work is consistent with existing conventions and passes code review.
 
 ## GOVERNING PRINCIPLE
