@@ -17,11 +17,14 @@ chain carries forward, and both still refuse one reachable only through a
 
 from __future__ import annotations
 
+import ast
+import inspect
 import unittest
 
-from lineage import GraphError, ingest_findings, load_graph, resolve, review_case_fingerprint
+from lineage import GraphError, ingest_findings, load_graph, register_finalized_artifact, resolve, review_case_fingerprint
 from lineage.linter import lint
 from lineage.model import CASE_OPENING_ARTIFACT_TYPES, StaleGraphHead, append_lifecycle_event
+from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, ref_set
 
@@ -60,6 +63,93 @@ class FindingsIngressTests(unittest.TestCase):
             findings=findings,
             expected_graph_heads=list(h.heads),
         )
+
+    def register_unreadable_findings_document(self, h: LedgerHarness) -> str:
+        """Register a review whose ``Area`` header cannot open cases.
+
+        This deliberately uses the ordinary finalized-artifact writer instead
+        of a synthetic graph projection: the linter can only report an artifact
+        after its locator and digest both bind to a real document.
+        """
+
+        relative_path = "docs/audits/area-headed-findings.md"
+        document = h.root.joinpath(*relative_path.split("/"))
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text(
+            "# Review\n\n## Findings\n\n"
+            "| # | Area | Severity | Location | Problem |\n"
+            "|---|------|----------|----------|---------|\n"
+            "| 1 | lineage | medium | `lineage/linter.py` | header cannot open a case |\n",
+            encoding="utf-8",
+        )
+        refs = h.base_refs
+        run_id = "run-area-headed-findings"
+        artifact_id = "artifact-area-headed-findings"
+        h.append(
+            "evt-run-area-headed-findings",
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "review",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(refs),
+        )
+        repository = h.graph.repositories[refs[0]["repo_id"]]
+        register_finalized_artifact(
+            h.root,
+            h.raw_event(
+                "evt-artifact-area-headed-findings",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "review",
+                    "document_ref": f"repo:{repository['repo_key']}@{refs[0]['head']}:{relative_path}",
+                    "content_digest": file_digest(document),
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+                scope=h.scope(refs),
+            ),
+            h.heads,
+            document,
+        )
+        return artifact_id
+
+    def test_lint_names_the_area_headed_findings_artifact(self) -> None:
+        h = self.harness()
+        artifact_id = self.register_unreadable_findings_document(h)
+
+        result = lint(h.root)
+
+        self.assertEqual("complete", result["status"], result)
+        self.assertEqual(1, result["unadmitted_findings"]["columns_unreadable"])
+        self.assertEqual([artifact_id], result["unreadable_findings_artifacts"])
+        self.assertEqual([], result["unadmitted_findings_rows"])
+
+    def test_every_lint_return_with_the_findings_census_names_unreadable_artifacts(self) -> None:
+        # This guard discovers the return sites from the implementation source.
+        # A future ambiguous branch that exposes the census cannot silently omit
+        # the parallel artifact locator field.
+        source = ast.parse(inspect.getsource(lint))
+        census_returns = []
+        for node in ast.walk(source):
+            if not isinstance(node, ast.Return) or not isinstance(node.value, ast.Dict):
+                continue
+            keys = {
+                key.value
+                for key in node.value.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            }
+            if "unadmitted_findings" in keys:
+                census_returns.append(keys)
+
+        self.assertGreater(len(census_returns), 0, "return-site matcher must not be vacuous")
+        for keys in census_returns:
+            self.assertIn("unreadable_findings_artifacts", keys)
 
     def test_a_verification_report_opens_cases_and_impl_guide_can_plan_them(self) -> None:
         h = self.harness()

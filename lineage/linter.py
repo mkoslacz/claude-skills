@@ -68,6 +68,7 @@ class DocumentScan:
     mutated_artifacts: tuple[str, ...] = ()
     unadmitted_findings: dict[str, int] = field(default_factory=dict)
     unadmitted_rows: tuple[dict[str, Any], ...] = ()
+    unreadable_findings_artifacts: tuple[str, ...] = ()
 
 
 def _admitted_producer_keys(graph: Graph) -> dict[str, set[str]]:
@@ -198,6 +199,7 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
     admitted_keys = _admitted_producer_keys(graph)
     mutated: list[str] = []
     unadmitted_rows: list[dict[str, Any]] = []
+    unreadable_findings_artifacts: list[str] = []
     for artifact_id, artifact in sorted(graph.artifacts.items()):
         locator = parse_document_ref(artifact["document_ref"], "document_ref")
         if locator.repo_key not in checkout_keys:
@@ -229,6 +231,7 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
                 artifact=artifact,
                 admitted=admitted_keys.get(artifact_id, frozenset()),
                 unadmitted_rows=unadmitted_rows,
+                unreadable_findings_artifacts=unreadable_findings_artifacts,
             )
         ] += 1
     return DocumentScan(
@@ -236,6 +239,7 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
         mutated_artifacts=tuple(mutated),
         unadmitted_findings=findings_census,
         unadmitted_rows=tuple(unadmitted_rows),
+        unreadable_findings_artifacts=tuple(unreadable_findings_artifacts),
     )
 
 
@@ -246,6 +250,7 @@ def _scan_findings(
     artifact: dict[str, Any],
     admitted: frozenset[str] | set[str],
     unadmitted_rows: list[dict[str, Any]],
+    unreadable_findings_artifacts: list[str],
 ) -> str:
     """Compare one present document's findings table to what was admitted.
 
@@ -274,6 +279,11 @@ def _scan_findings(
         # The parser's two non-parsing states map one-to-one onto census
         # buckets of the same name, so the mapping is the identity rather than
         # a second vocabulary to keep in step with the first.
+        if table.state == COLUMNS_UNREADABLE:
+            # The outer walk is sorted by artifact ID, so this remains a full,
+            # deterministic locator list without a second pass or a set whose
+            # ordering a caller would have to reconstruct.
+            unreadable_findings_artifacts.append(artifact_id)
         return {NO_FINDINGS_TABLE: "no_findings_table", COLUMNS_UNREADABLE: "columns_unreadable"}[table.state]
     missing = [row for row in table.rows if finding_producer_key(artifact_id, row.row_number) not in admitted]
     if not missing:
@@ -365,6 +375,7 @@ def lint(root: Path | str) -> dict[str, Any]:
             "document_integrity": document_integrity,
             "unadmitted_findings": scan.unadmitted_findings,
             "unadmitted_findings_rows": list(scan.unadmitted_rows),
+            "unreadable_findings_artifacts": list(scan.unreadable_findings_artifacts),
         }
     if len(graph.heads) != 1:
         return {
@@ -375,6 +386,7 @@ def lint(root: Path | str) -> dict[str, Any]:
             "document_integrity": document_integrity,
             "unadmitted_findings": scan.unadmitted_findings,
             "unadmitted_findings_rows": list(scan.unadmitted_rows),
+            "unreadable_findings_artifacts": list(scan.unreadable_findings_artifacts),
         }
     return {
         "status": "complete",
@@ -405,4 +417,8 @@ def lint(root: Path | str) -> dict[str, Any]:
         # for the file.  Empty in the steady state, which is why this costs
         # nothing to carry: see `check_registered_documents` for the measurement.
         "unadmitted_findings_rows": list(scan.unadmitted_rows),
+        # Tables whose headers cannot be read into case-opening columns are
+        # still work someone can resolve.  Return their artifact locators on
+        # every result for the same reason the census is unconditional.
+        "unreadable_findings_artifacts": list(scan.unreadable_findings_artifacts),
     }
