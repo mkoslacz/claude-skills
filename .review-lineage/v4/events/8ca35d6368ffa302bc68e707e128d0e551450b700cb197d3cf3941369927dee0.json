@@ -1,0 +1,146 @@
+{
+  "event_digest": "sha256:8ca35d6368ffa302bc68e707e128d0e551450b700cb197d3cf3941369927dee0",
+  "event_id": "evt_43c53ac0f64d5cbf94fad0fa",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_5315c1782ef48316aa5a53fd"
+  ],
+  "parents": [
+    "evt_5315c1782ef48316aa5a53fd"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_graph_ops_proposal_20260729",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:bc55476b6afea637b6167152e7e166a3df4824c0878fdeb5db42cb9fa00b86f6",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/graph-onboarding-cost-art_graph_ops_proposal_20260729.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+        }
+      ],
+      "run_id": "run_graph_ops_proposal_20260729"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_e7c67a66d7ad819c15c5ff10",
+          "fingerprint": "sha256:1f4f92610927d42e8891d4715de7829b1f1f516c4c2ecc85dd807cb1ec5397bd",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Graph commands cost what the operator was told they cost"
+        },
+        "case_id": "case_e7c67a66d7ad819c15c5ff10",
+        "fingerprint": "sha256:1f4f92610927d42e8891d4715de7829b1f1f516c4c2ecc85dd807cb1ec5397bd",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_graph_ops_proposal_20260729",
+          "case_id": "case_e7c67a66d7ad819c15c5ff10",
+          "observation_id": "obs_2750aa9fe138dbcb291f83f4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_graph_ops_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-1f4f92610927"
+      },
+      {
+        "case": {
+          "case_id": "case_a03b6a4f25ddec588ffa68e1",
+          "fingerprint": "sha256:390a05ed1c7543c01dd394960a2fdfcac6f21a7c2a5eec814adaa171d3748867",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Any skill brings an unmanaged or outdated repository onto the graph by itself"
+        },
+        "case_id": "case_a03b6a4f25ddec588ffa68e1",
+        "fingerprint": "sha256:390a05ed1c7543c01dd394960a2fdfcac6f21a7c2a5eec814adaa171d3748867",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_graph_ops_proposal_20260729",
+          "case_id": "case_a03b6a4f25ddec588ffa68e1",
+          "observation_id": "obs_b912bf020cfb255670da79b2",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_graph_ops_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-390a05ed1c75"
+      },
+      {
+        "case": {
+          "case_id": "case_9f3cd8c345601c0abb2ffaf4",
+          "fingerprint": "sha256:623b1ef3b7ab822ff020faf4d6366649c106088afd48c47b8d5801e2b01284c4",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Every review report lists what the graph still holds open"
+        },
+        "case_id": "case_9f3cd8c345601c0abb2ffaf4",
+        "fingerprint": "sha256:623b1ef3b7ab822ff020faf4d6366649c106088afd48c47b8d5801e2b01284c4",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_graph_ops_proposal_20260729",
+          "case_id": "case_9f3cd8c345601c0abb2ffaf4",
+          "observation_id": "obs_1fb5f60dd42749125b179a2b",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_graph_ops_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-623b1ef3b7ab"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+        }
+      ],
+      "run_id": "run_graph_ops_proposal_20260729",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T11:23:39Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

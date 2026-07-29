@@ -1,0 +1,117 @@
+{
+  "event_digest": "sha256:34f7041aa4ed831c08df6c4d815d8802ff283f4421fc435a33ab0cc434fdd26e",
+  "event_id": "evt_5315c1782ef48316aa5a53fd",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_ot_plan_artifact_20260729"
+  ],
+  "parents": [
+    "evt_ot_plan_artifact_20260729"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_lang_proto_proposal_20260729",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:ca04858e5f382bd8712ec141d59c92d8b32bce02c28317560b4966b2c3afd419",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/repo-language-scaffold-art_lang_proto_proposal_20260729.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+        }
+      ],
+      "run_id": "run_lang_proto_proposal_20260729"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_5331e5b9e2f7b87c1dac2f87",
+          "fingerprint": "sha256:4a2f3cbdf0238a4ef8eae3e805995cc42bc53ae56b8a91dade890ac4abc9d035",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Everything in a repository is English except what a user reads"
+        },
+        "case_id": "case_5331e5b9e2f7b87c1dac2f87",
+        "fingerprint": "sha256:4a2f3cbdf0238a4ef8eae3e805995cc42bc53ae56b8a91dade890ac4abc9d035",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lang_proto_proposal_20260729",
+          "case_id": "case_5331e5b9e2f7b87c1dac2f87",
+          "observation_id": "obs_d7175f0a3f63d19bb0e2c086",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_lang_proto_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-4a2f3cbdf023"
+      },
+      {
+        "case": {
+          "case_id": "case_5b9e9be425ef575d6ff60255",
+          "fingerprint": "sha256:94dcd9385a976bec86ce0a64b8a6f55dcec98269ff54873ba600a655c5291da3",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "A prototype can be scaffolded into an existing project and completed in place"
+        },
+        "case_id": "case_5b9e9be425ef575d6ff60255",
+        "fingerprint": "sha256:94dcd9385a976bec86ce0a64b8a6f55dcec98269ff54873ba600a655c5291da3",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lang_proto_proposal_20260729",
+          "case_id": "case_5b9e9be425ef575d6ff60255",
+          "observation_id": "obs_97345ff3f9e22410eac17321",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_lang_proto_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-94dcd9385a97"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+        }
+      ],
+      "run_id": "run_lang_proto_proposal_20260729",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T11:11:51Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

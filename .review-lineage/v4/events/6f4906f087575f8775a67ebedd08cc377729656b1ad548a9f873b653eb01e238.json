@@ -1,0 +1,233 @@
+{
+  "event_digest": "sha256:6f4906f087575f8775a67ebedd08cc377729656b1ad548a9f873b653eb01e238",
+  "event_id": "evt_4e5b1184471f243ef2740e07",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_planfix_20260729"
+  ],
+  "parents": [
+    "evt_planfix_20260729"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_open_threads_proposal_20260729",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:a9c627fee62ee3b1eae26fb16b9f6d8d2eb6bdfb54f6a88edcf3255886451e0c",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f:docs/impl-guides/open-threads-sweep-art_open_threads_proposal_20260729.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+        }
+      ],
+      "run_id": "run_open_threads_proposal_20260729"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_efa45f7cb354ebb03dd332cb",
+          "fingerprint": "sha256:1ffa448b10f5083c07726ba6ffa002294cfb464fe8a84fb8ff8747054920aa9b",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "The toolkit's skill count is derivable rather than restated"
+        },
+        "case_id": "case_efa45f7cb354ebb03dd332cb",
+        "fingerprint": "sha256:1ffa448b10f5083c07726ba6ffa002294cfb464fe8a84fb8ff8747054920aa9b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_proposal_20260729",
+          "case_id": "case_efa45f7cb354ebb03dd332cb",
+          "observation_id": "obs_e014d9c5bfc808eabccbc99f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_open_threads_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-1ffa448b10f5"
+      },
+      {
+        "case": {
+          "case_id": "case_5bdb1270c92bc831df74fea7",
+          "fingerprint": "sha256:59f1419834b8fffe2b365fff847140b792d16e2d7cb0f35db34f99039ef5845d",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "`lint` names the artifacts whose findings table it could not read"
+        },
+        "case_id": "case_5bdb1270c92bc831df74fea7",
+        "fingerprint": "sha256:59f1419834b8fffe2b365fff847140b792d16e2d7cb0f35db34f99039ef5845d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_proposal_20260729",
+          "case_id": "case_5bdb1270c92bc831df74fea7",
+          "observation_id": "obs_0419960b9366c2d6af734a46",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_open_threads_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-59f1419834b8"
+      },
+      {
+        "case": {
+          "case_id": "case_1287d70667cddcffeb4ddd9b",
+          "fingerprint": "sha256:65d546deec249222b0789b897587f2e9cef768f13980df807543e54b02385e95",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Naming the repository a finding belongs to, and the route to a case there"
+        },
+        "case_id": "case_1287d70667cddcffeb4ddd9b",
+        "fingerprint": "sha256:65d546deec249222b0789b897587f2e9cef768f13980df807543e54b02385e95",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_proposal_20260729",
+          "case_id": "case_1287d70667cddcffeb4ddd9b",
+          "observation_id": "obs_837a632a1dc04b407cbd87b4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_open_threads_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-65d546deec24"
+      },
+      {
+        "case": {
+          "case_id": "case_66f363d3b6cd91f12a2b70bf",
+          "fingerprint": "sha256:785875e3af4495091d9121fe62607994c86630cd420aef5843d9e25eeab9dc14",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Admission of unadmitted rows performed by the skill, with the producer reproduced"
+        },
+        "case_id": "case_66f363d3b6cd91f12a2b70bf",
+        "fingerprint": "sha256:785875e3af4495091d9121fe62607994c86630cd420aef5843d9e25eeab9dc14",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_proposal_20260729",
+          "case_id": "case_66f363d3b6cd91f12a2b70bf",
+          "observation_id": "obs_5043466bf89eb54bd87c73ac",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_open_threads_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-785875e3af44"
+      },
+      {
+        "case": {
+          "case_id": "case_49b1e892a5590b7057f32fd7",
+          "fingerprint": "sha256:d4b291c2287d3af6b6b929f3f50ee3d824309c8d032fd0d6bb41690af4377606",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "A skill that collects every open thread into one re-derivable document"
+        },
+        "case_id": "case_49b1e892a5590b7057f32fd7",
+        "fingerprint": "sha256:d4b291c2287d3af6b6b929f3f50ee3d824309c8d032fd0d6bb41690af4377606",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_proposal_20260729",
+          "case_id": "case_49b1e892a5590b7057f32fd7",
+          "observation_id": "obs_771f24939c1ee4b164cfe1f6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_open_threads_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-d4b291c2287d"
+      },
+      {
+        "case": {
+          "case_id": "case_1ca9c81135ca27b885234ac4",
+          "fingerprint": "sha256:fd671995389df0414259ba65fdbef1790b69944d0a8a73930fc8d52298a2a416",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Separation of a live thread from one already fixed, by measurement"
+        },
+        "case_id": "case_1ca9c81135ca27b885234ac4",
+        "fingerprint": "sha256:fd671995389df0414259ba65fdbef1790b69944d0a8a73930fc8d52298a2a416",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_open_threads_proposal_20260729",
+          "case_id": "case_1ca9c81135ca27b885234ac4",
+          "observation_id": "obs_bb9ff13b1cd5f7cd9cd06e32",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+            }
+          ],
+          "run_id": "run_open_threads_proposal_20260729",
+          "status": "open"
+        },
+        "producer_key": "PROP-fd671995389d"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "head": "sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0c5c7b8714863b64dd565c25377682c2feb43b8f517ddcd81dadfbf7defef62f"
+        }
+      ],
+      "run_id": "run_open_threads_proposal_20260729",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T10:46:32Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
