@@ -60,6 +60,7 @@ GRAPH_TOUCHING_SKILLS = (
     "redo-code-review",
     "merge-reviews",
     "session-wrap-up",
+    "open-threads",
 )
 
 # The other side of the same sentence, enumerated for the same reason: a skill
@@ -170,6 +171,7 @@ CARVE_OUT_BY_SKILL = {
     "ux-review": RUNNING_APP_CARVE_OUT,
     "conversion-review": RUNNING_APP_CARVE_OUT,
     "session-wrap-up": PIPELINE_CARVE_OUT,
+    "open-threads": PIPELINE_CARVE_OUT,
 }
 
 # One sentence, identical in every skill.  The warning itself is produced
@@ -355,11 +357,11 @@ class RoutingPreflightContractTests(ContractTextAssertions):
             "admission no longer prefers an existing report to a new review",
         )
 
-    def test_who_runs_this_names_exactly_the_ten_graph_touching_skills(self) -> None:
+    def test_who_runs_this_names_exactly_the_eleven_graph_touching_skills(self) -> None:
         self.assert_states(
             CONTRACT_PATH,
             self.text,
-            "Ten skills touch the graph, and each invokes this procedure by name",
+            "Eleven skills touch the graph, and each invokes this procedure by name",
             "the reference no longer states how many skills run this procedure",
         )
         section = normalized(self.raw.split("### Who runs this", 1)[1].split("\n## ", 1)[0])
