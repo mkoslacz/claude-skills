@@ -1133,6 +1133,22 @@ stamp. The refusal names what you need:
 procedure is in `lineage/model.py`, `utc_now` and
 `_require_recorded_at_not_before_parents`.
 
+**A future stamp is now refused where it is written.** An event may inherit a
+future `recorded_at` from its parents, but may never add to one: the ceiling is
+`max(utc_now() + 5 minutes, the latest parent's instant)`, checked at both write
+sites before any file is created. On a healthy ledger that refuses a wall clock
+labelled `Z` at the moment it is authored — the tolerance is bounded below by
+real inter-host clock drift and above by the one-hour smallest non-zero civil
+UTC offset, argued at `lineage/model.py`'s `RECORDED_AT_FUTURE_TOLERANCE`. On a
+ledger whose head is already skewed the ceiling is that head's own instant, so
+restating the parent's stamp still appends and only widening it is refused. The
+refusal is
+`RECORDED_AT_AHEAD_OF_WRITER_CLOCK:{yours}:{the writing host's utc_now()}:{tolerance in seconds}`;
+fix it by omitting the field or carrying your real offset
+(`2026-07-28T22:55:10+02:00`), never by relabelling local time `Z`. The check is
+write-time only and cannot be retroactive — an event's digest covers its
+`recorded_at` — so the stamps already on this ledger are untouched.
+
 The shared launcher is `references/lineage-v4.py` relative to an installed
 skill. It exposes only deterministic local operations:
 
