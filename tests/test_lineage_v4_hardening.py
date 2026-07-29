@@ -1489,6 +1489,16 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         instant*: the refused stamp below reads later than its parent as text
         and earlier as a moment, so a comparison that ignored the offset would
         accept it.
+
+        The accepted stamp restates the parent's instant in `+02:00`, so it
+        reads two hours later than the parent's `Z` text and is admitted
+        precisely because the two are the same moment. It used to be the parent
+        plus thirty minutes, which
+        `_require_recorded_at_not_ahead_of_writer_clock` now refuses: on a head
+        already stamped an hour ahead of true UTC, extending the skew is the
+        defect that check exists to stop, and the third assertion below pins
+        that. The offset-versus-text proof is untouched by the change — it lives
+        in the refusal above and in the accepted stamp's spelling.
         """
 
         h = self.harness()
@@ -1507,9 +1517,10 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                     "history_incomplete": False,
                 },
             )
-            # The +02:00 spelling of an instant 30 minutes either side of the
-            # parent. Written as text these read 13:30 and 14:30 against a
-            # parent of 12:00, so both look later; as instants one is earlier.
+            # The +02:00 spelling of an instant at or either side of the parent.
+            # Written as text these read 13:30, 14:00 and 14:30 against a parent
+            # of 12:00, so all three look later; as instants one is earlier and
+            # one is the parent itself.
             raw["recorded_at"] = instant.astimezone(timezone(timedelta(hours=2))).isoformat()
             return raw
 
@@ -1517,9 +1528,15 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             append_lifecycle_event(h.root, case_event("earlier", anchor - timedelta(minutes=30)), h.heads)
         self.assertIn("RECORDED_AT_PRECEDES_PARENT", str(raised.exception))
 
-        later = append_lifecycle_event(h.root, case_event("later", anchor + timedelta(minutes=30)), h.heads)
+        later = append_lifecycle_event(h.root, case_event("restated", anchor), h.heads)
         self.assertTrue(later["recorded_at"].endswith("+02:00"), later["recorded_at"])
-        self.assertIn("case-offset-later", load_graph(h.root).cases)
+        self.assertIn("case-offset-restated", load_graph(h.root).cases)
+
+        with self.assertRaises(GraphError) as widened:
+            append_lifecycle_event(
+                h.root, case_event("widened", anchor + timedelta(minutes=30)), load_graph(h.root).heads
+            )
+        self.assertIn("RECORDED_AT_AHEAD_OF_WRITER_CLOCK", str(widened.exception))
         self.assertEqual("complete", lint(h.root)["status"])
 
     def test_the_stamping_convention_and_the_future_head_procedure_are_written_down(self) -> None:
@@ -1575,6 +1592,417 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         raw["parents"] = list(h.heads)
         raw["recorded_at"] = instant.isoformat().replace("+00:00", "Z")
         return write_unchecked_event(h.root, raw)
+
+
+class WriterClockCeilingTests(unittest.TestCase):
+    """A hand-authored stamp is now compared against the writing host's clock.
+
+    `_require_recorded_at_not_before_parents` refuses a stamp that contradicts
+    the chain, and nothing refused one that contradicted the *writer*. That is
+    how every skewed stamp on this repository's ledger arrived: local CEST
+    wall-clock relabelled `Z`, accepted without comment, promoted to the
+    frontier, and then refusing every `utc_now()` writer for the length of the
+    offset — about two hours on 2026-07-28.
+
+    The rule these tests pin is `an event may inherit a future stamp from its
+    parents, but may never add to one`. Both halves matter and only one of them
+    is obvious: the card that asked for this check asserted that restating a
+    parent's stamp "produces a stamp that is *not* ahead of the host clock", and
+    told the implementer to verify rather than assume. It is false — restating a
+    two-hour-ahead parent is two hours ahead of the host clock by definition —
+    so a bare host-clock comparison would have refused the one recovery the
+    contract documents. The parent ceiling is what keeps that route open, and
+    `IngressRecordedAtEscapeTests` above is what proves it still runs for all
+    four ingresses.
+    """
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def event_count(self, h: LedgerHarness) -> int:
+        return len(list(events_path(h.root).glob("*.json")))
+
+    @staticmethod
+    def case_event(h: LedgerHarness, suffix: str, recorded_at: str | None) -> dict[str, Any]:
+        raw = h.raw_event(
+            f"evt-case-writer-clock-{suffix}",
+            "case_opened",
+            {
+                "case_id": f"case-writer-clock-{suffix}",
+                "fingerprint": digest(f"writer-clock:{suffix}"),
+                "title": f"writer clock {suffix}",
+                "history_incomplete": False,
+            },
+        )
+        if recorded_at is not None:
+            raw["recorded_at"] = recorded_at
+        return raw
+
+    def test_a_stamp_two_hours_ahead_of_the_writer_is_refused_naming_both_instants(self) -> None:
+        """The defect itself: local wall-clock relabelled `Z`, caught where written.
+
+        The refusal has to name the supplied stamp *and* the host's own, because
+        those two values are the whole diagnosis — their difference is the
+        writer's UTC offset, which is what tells an operator that the request
+        carried a wall clock rather than an instant.
+        """
+
+        h = self.harness()
+        ahead = (datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2))
+        supplied = ahead.isoformat().replace("+00:00", "Z")
+
+        before = self.event_count(h)
+        with self.assertRaises(GraphError) as raised:
+            append_lifecycle_event(h.root, self.case_event(h, "ahead", supplied), h.heads)
+        reason = str(raised.exception)
+        prefix = f"RECORDED_AT_AHEAD_OF_WRITER_CLOCK:{supplied}:"
+        self.assertTrue(reason.startswith(prefix), reason)
+        # `{supplied}` and `{host}` both contain colons, so the tolerance is
+        # taken off the right-hand end rather than by splitting the whole string.
+        host_stamp, _, tolerance = reason[len(prefix) :].rpartition(":")
+        self.assertEqual("300", tolerance, reason)
+        self.assertLess(
+            abs((datetime.fromisoformat(host_stamp) - datetime.now(UTC)).total_seconds()),
+            120,
+            f"the refusal named {host_stamp}, which is not this host's own clock",
+        )
+        # Refused before any file is created: a rejected write must leave the
+        # ledger exactly as it found it.
+        self.assertEqual(before, self.event_count(h))
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_the_same_instant_written_with_a_real_offset_is_accepted(self) -> None:
+        """The remedy the convention offers must not be refused by the guard.
+
+        `utc_now()` and the `+02:00` spelling of the same moment are one
+        instant, so the check has to compare instants. A string comparison would
+        refuse this one: its text reads two hours later than the host's `Z`.
+        """
+
+        h = self.harness()
+        now = datetime.now(UTC).replace(microsecond=0)
+        offset_form = now.astimezone(timezone(timedelta(hours=2))).isoformat()
+        self.assertTrue(offset_form.endswith("+02:00"), offset_form)
+
+        appended = append_lifecycle_event(h.root, self.case_event(h, "offset", offset_form), h.heads)
+        self.assertEqual(offset_form, appended["recorded_at"])
+        self.assertIn("case-writer-clock-offset", load_graph(h.root).cases)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_stamp_hours_in_the_past_is_accepted(self) -> None:
+        """The guard is a ceiling, and only a ceiling.
+
+        Backdating is the sibling check's business — an event may not precede
+        its parents — and this one must stay out of it. The fixture puts the
+        head three hours *behind* true UTC so a child two hours behind is both
+        legal against the chain and unmistakably in the past, which a stamp
+        merely a few milliseconds old would not prove.
+        """
+
+        h = self.harness()
+        old_head = self.unchecked_head_at_offset(h, hours=-3)
+        behind = (
+            datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
+        ).isoformat().replace("+00:00", "Z")
+
+        appended = append_lifecycle_event(
+            h.root, self.case_event(h, "behind", behind), [old_head["event_id"]]
+        )
+        self.assertEqual(behind, appended["recorded_at"])
+        self.assertLess(
+            datetime.fromisoformat(appended["recorded_at"]),
+            datetime.now(UTC) - timedelta(hours=1),
+            "the accepted stamp was not actually in the past",
+        )
+        self.assertIn("case-writer-clock-behind", load_graph(h.root).cases)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_stamp_equal_to_the_host_clock_to_the_second_is_accepted(self) -> None:
+        """The ordinary case, and the one a strict-greater comparison would break.
+
+        An honest hand-authored event carries exactly what `utc_now()` would
+        have produced. The tolerance means equality is not the boundary being
+        tested, so this assertion is a guard against a future tightening rather
+        than against today's code — which is why it drives a real append instead
+        of comparing the constant.
+        """
+
+        h = self.harness()
+        appended = append_lifecycle_event(h.root, self.case_event(h, "equal", utc_now()), h.heads)
+        self.assertIn("case-writer-clock-equal", load_graph(h.root).cases)
+        self.assertTrue(appended["recorded_at"].endswith("Z"), appended["recorded_at"])
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_the_tolerance_admits_inter_host_drift_and_refuses_the_smallest_real_offset(self) -> None:
+        """The number is a decision, so both of its bounds are asserted.
+
+        A tolerance too small refuses ordinary machines; one at or near an hour
+        admits every `UTC+01:00` host writing local-as-`Z`, which is the defect
+        rather than an edge of it. This pins the window from both sides against
+        `RECORDED_AT_FUTURE_TOLERANCE` itself, so changing the constant either
+        keeps the argument true or fails here.
+        """
+
+        from lineage.model import RECORDED_AT_FUTURE_TOLERANCE
+
+        self.assertGreaterEqual(
+            RECORDED_AT_FUTURE_TOLERANCE,
+            timedelta(minutes=1),
+            "a tolerance under a minute refuses ordinary hosts whose clock has merely drifted",
+        )
+        self.assertLess(
+            RECORDED_AT_FUTURE_TOLERANCE,
+            timedelta(hours=1),
+            "an hour admits every UTC+01:00 host writing a wall clock labelled Z — the defect itself",
+        )
+
+        h = self.harness()
+        now = datetime.now(UTC).replace(microsecond=0)
+        inside = (now + RECORDED_AT_FUTURE_TOLERANCE - timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
+        outside = (now + RECORDED_AT_FUTURE_TOLERANCE + timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+
+        append_lifecycle_event(h.root, self.case_event(h, "inside", inside), h.heads)
+        self.assertIn("case-writer-clock-inside", load_graph(h.root).cases)
+
+        with self.assertRaises(GraphError) as raised:
+            append_lifecycle_event(
+                h.root, self.case_event(h, "outside", outside), load_graph(h.root).heads
+            )
+        self.assertIn("RECORDED_AT_AHEAD_OF_WRITER_CLOCK", str(raised.exception))
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_a_skewed_head_may_be_restated_but_never_extended(self) -> None:
+        """The whole rule on one ledger: inherit the frontier, never add to it.
+
+        This is the state the 2026-07-28 round left behind. Restating is the
+        documented recovery and has to append; anything past the parent extends
+        a defect into an append-only log and is refused with the host's clock
+        named, which is where the operator should be looking.
+        """
+
+        h = self.harness()
+        skewed = self.unchecked_head_at_offset(h, hours=2)
+
+        restated = append_lifecycle_event(
+            h.root, self.case_event(h, "restated", skewed["recorded_at"]), [skewed["event_id"]]
+        )
+        self.assertEqual(skewed["recorded_at"], restated["recorded_at"])
+        self.assertIn("case-writer-clock-restated", load_graph(h.root).cases)
+
+        widened = (
+            datetime.fromisoformat(skewed["recorded_at"]) + timedelta(seconds=1)
+        ).isoformat().replace("+00:00", "Z")
+        before = self.event_count(h)
+        with self.assertRaises(GraphError) as raised:
+            append_lifecycle_event(
+                h.root, self.case_event(h, "widened", widened), load_graph(h.root).heads
+            )
+        self.assertIn("RECORDED_AT_AHEAD_OF_WRITER_CLOCK", str(raised.exception))
+        self.assertEqual(before, self.event_count(h))
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def unchecked_head_at_offset(self, h: LedgerHarness, *, hours: int) -> dict[str, Any]:
+        """Put a head on the ledger stamped off true UTC, past the writer.
+
+        Same reproduction as `IngressRecordedAtEscapeTests.unchecked_head_ahead_of_utc`
+        — the real skew arrived through hand-authored event files, so
+        `_append_event` has to be bypassed to build one — generalized to accept
+        a negative offset, because the ceiling this class tests has to be shown
+        *not* firing on an old head as well as firing on a future one. It is
+        repeated rather than shared because the two classes test different sides
+        of the same skew and neither should be able to change the other's
+        fixture.
+        """
+
+        instant = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=hours)
+        raw = h.raw_event(
+            "evt-writer-clock-skewed-head",
+            "case_opened",
+            {
+                "case_id": "case-writer-clock-skewed-head",
+                "fingerprint": digest("writer-clock:skewed-head"),
+                "title": "a head stamped off true UTC",
+                "history_incomplete": False,
+            },
+        )
+        raw["parents"] = list(h.heads)
+        raw["recorded_at"] = instant.isoformat().replace("+00:00", "Z")
+        return write_unchecked_event(h.root, raw)
+
+    def test_the_initialization_receipt_is_checked_against_the_writer_clock_too(self) -> None:
+        """The second write site, which is not reached through `_append_event`.
+
+        `_initialize_ledger` seals the root review's receipt inside its own
+        batch, so a guard added only to the CAS writer would leave the very
+        first event of a ledger free to carry a future stamp — and that stamp
+        becomes the frontier every later event inherits. A refusal here must
+        also leave nothing behind, because a half-written genesis is the failure
+        `case_90ded47282637a0fc9000cb4` is about.
+        """
+
+        directory = Path(tempfile.mkdtemp(prefix="lineage-writer-clock-"))
+        self.addCleanup(__import__("shutil").rmtree, directory, True)
+        artifacts = directory / "docs"
+        artifacts.mkdir(parents=True, exist_ok=True)
+        report = artifacts / "root-review.md"
+        report.write_text("# root review\n", encoding="utf-8")
+        manifest = create_snapshot(
+            directory, repo_id="repo-writer-clock", repo_key="github.com/acme/writer-clock", component="web"
+        )
+        ahead = (datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2))
+
+        result = ingest_review(
+            directory,
+            snapshot_manifest=manifest,
+            artifact_file=report,
+            project_id="project-writer-clock",
+            project_key="acme/writer-clock",
+            repo_id="repo-writer-clock",
+            repo_key="github.com/acme/writer-clock",
+            review_run_id="run-writer-clock",
+            artifact_id="artifact-writer-clock",
+            document_ref=f"repo:github.com/acme/writer-clock@{manifest['snapshot_digest']}:docs/root-review.md",
+            findings=[],
+            expected_graph_heads="GENESIS",
+            recorded_at=ahead.isoformat().replace("+00:00", "Z"),
+        )
+        self.assertEqual("invalid", result["status"], result)
+        self.assertFalse(result["appended"])
+        self.assertIn("RECORDED_AT_AHEAD_OF_WRITER_CLOCK", result["reasons"][0])
+        self.assertFalse(
+            list(events_path(directory).glob("*.json")),
+            "the refused batch left a partially initialized ledger behind",
+        )
+
+
+class WriterClockGuardInventoryTests(unittest.TestCase):
+    """No write path in `lineage/model.py` may seal an event past both clock checks.
+
+    This repository has hit "a fix that names its sites will be incomplete" four
+    times, and the shape that finally held is an inventory derived from the
+    source rather than a list of names: classify every candidate site, assert no
+    unguarded one survives, and separately assert the classifier is not
+    vacuously empty. `SilentRequestDefaultInventoryTests` is the model.
+
+    The candidate class here is every function in `lineage/model.py` that calls
+    `seal_event`, because sealing is what turns a caller's dict — including a
+    caller-supplied `recorded_at` — into an event that can be written. Two must
+    run both guards; two are exemptions that state their reason at the symbol.
+    A new sealing function is a new row and fails until it is classified.
+    """
+
+    MODEL = Path(__file__).resolve().parents[1] / "lineage" / "model.py"
+
+    GUARDS = (
+        "_require_recorded_at_not_before_parents",
+        "_require_recorded_at_not_ahead_of_writer_clock",
+    )
+
+    # Every function here seals a *caller-supplied* event and writes it durably.
+    MUST_GUARD = {"_append_event", "_initialize_ledger"}
+
+    # Exempt, with the reason recorded on each function's own docstring.
+    # `write_unchecked_event` exists to reproduce the states the guards refuse;
+    # `_expected_initialization_events` builds both of its events with no
+    # `recorded_at` key, so `seal_event` stamps them with `utc_now()` and there
+    # is no caller value to check.
+    EXEMPT = {"write_unchecked_event", "_expected_initialization_events"}
+
+    def sealing_functions(self) -> dict[str, set[str]]:
+        """Map every `seal_event` caller in `lineage/model.py` to the guards it runs.
+
+        Read from the AST rather than by string search, so a call inside a
+        docstring or a comment cannot enter the inventory and a rename cannot
+        quietly leave it.
+        """
+
+        tree = ast.parse(self.MODEL.read_text(encoding="utf-8"))
+        found: dict[str, set[str]] = {}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            called = {
+                inner.func.id
+                for inner in ast.walk(node)
+                if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)
+            }
+            if "seal_event" in called:
+                found[node.name] = called & set(self.GUARDS)
+        return found
+
+    def test_every_sealing_site_is_either_guarded_or_a_recorded_exemption(self) -> None:
+        inventory = self.sealing_functions()
+        unclassified = sorted(set(inventory) - self.MUST_GUARD - self.EXEMPT)
+        self.assertEqual(
+            [],
+            unclassified,
+            "these functions in `lineage/model.py` seal an event and are classified neither "
+            f"as guarded nor as exempt: {unclassified}. Run both clock checks beside the "
+            "seal, or record at the symbol why the stamp cannot be caller-supplied.",
+        )
+        unguarded = sorted(
+            name for name in self.MUST_GUARD if inventory.get(name, set()) != set(self.GUARDS)
+        )
+        self.assertEqual(
+            [],
+            unguarded,
+            f"these write paths do not run both clock checks: {unguarded}",
+        )
+
+    def test_the_inventory_is_read_from_the_source_and_is_not_vacuously_empty(self) -> None:
+        """A classifier that finds nothing passes the test above for the wrong reason.
+
+        Both halves are needed: a broken AST walk, a renamed `seal_event` or a
+        moved module all make the inventory empty, and an empty inventory has no
+        unclassified members and no unguarded ones.
+        """
+
+        inventory = self.sealing_functions()
+        self.assertGreaterEqual(
+            len(inventory), 4, f"the walk found implausibly few sealing sites: {sorted(inventory)}"
+        )
+        missing = sorted((self.MUST_GUARD | self.EXEMPT) - set(inventory))
+        self.assertEqual(
+            [],
+            missing,
+            f"these classified functions no longer seal an event — the inventory is stale: {missing}",
+        )
+
+    def test_the_tolerance_argument_and_the_write_time_only_reason_live_at_the_refusal(self) -> None:
+        """The decision has to be readable where it is enforced, not only in a guide.
+
+        Scoped to the one function's docstring by AST node, and asserting the
+        cross-reference is *absent* from the scoped region — this repository's
+        recorded failure is an unscoped pin satisfied by a sentence that merely
+        points at the rule.
+        """
+
+        procedure = IngressRecordedAtEscapeTests.docstring_of(
+            "_require_recorded_at_not_ahead_of_writer_clock"
+        )
+        self.assertIn(
+            "an event may inherit a future stamp from its parents, but may never add to one",
+            procedure,
+        )
+        self.assertIn("write-time only, and it cannot be retroactive", procedure)
+        self.assertIn("digest covers its ``recorded_at``", procedure)
+        # What a refused caller should do instead, at the refusal rather than
+        # only in the contract document.
+        self.assertIn("carries its real offset", procedure)
+        self.assertNotIn(
+            "an order of magnitude above the drift",
+            procedure,
+            "the tolerance derivation is restated here instead of living once at the constant",
+        )
+
+        source = self.MODEL.read_text(encoding="utf-8")
+        start = source.index("# How far ahead of the writing host's own UTC clock")
+        end = source.index("RECORDED_AT_FUTURE_TOLERANCE = ")
+        argument = source[start:end]
+        self.assertIn("smallest non-zero offset in civil use is\n# one hour", argument)
+        self.assertIn("under a minute would refuse ordinary writes", argument)
 
 
 class RegisteredDocumentIntegrityTests(unittest.TestCase):
