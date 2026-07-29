@@ -1,0 +1,41 @@
+{
+  "event_digest": "sha256:d8e91d5051a616d46c75a5ada08e118a1a97fdfa4a1a43bdd04f16179d704a34",
+  "event_id": "evt_attempt_v5pf_b_ledger_clock_progress",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_v5pf_a_report_mechanics_progress"
+  ],
+  "parents": [
+    "evt_attempt_v5pf_a_report_mechanics_progress"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v5pf_b_ledger_clock",
+    "case_ids": [
+      "case_7c7c1489131de208f998f70c"
+    ],
+    "evidence_digest": "sha256:9faca1cdd4465044609945fef7b476c18d5746317f2b071f600b0b7cebc5867c",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:92f516743a6cc02022c85efc7bd078db27d87fc2ba4fe0a3b8e7b951ba989aa8",
+        "head": "sha256:92f516743a6cc02022c85efc7bd078db27d87fc2ba4fe0a3b8e7b951ba989aa8",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:92f516743a6cc02022c85efc7bd078db27d87fc2ba4fe0a3b8e7b951ba989aa8"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T07:19:32Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
