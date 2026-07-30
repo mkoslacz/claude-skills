@@ -1,0 +1,32 @@
+{
+  "event_id": "evt_quality_r2_bcd_integration_run_20260730",
+  "event_type": "run_recorded",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "run_id": "run_v6_quality_r2_bcd_integration_20260730",
+    "run_type": "integration",
+    "status": "completed",
+    "input_artifact_ids": [
+      "art_v6_quality_plan_20260730_r2"
+    ],
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ]
+  }
+}

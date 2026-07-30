@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:949bd70851486a5507570031094db0511ce19057a83195b47f132ddf1f27073d",
+  "event_id": "evt_quality_r2_c_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_quality_r2_b_attempt_progressed_20260730"
+  ],
+  "parents": [
+    "evt_quality_r2_b_attempt_progressed_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v6_frame_dump_20260730",
+    "case_ids": [
+      "case_3ac8c2bf8dfd6fe0fc564164"
+    ],
+    "evidence": "IMPL-5 is implemented in commits d6e1573 and c67dabf: dump-frames validates finite capped JOBS and FRAME_TIMEOUT_MS before creating a dump directory or spawning Chrome, exposes injected seams, and routes spawn error, timeout, and close through one idempotent cleanup path. Focused frame tests cover invalid inputs and error/timeout/close races. Integrated checks: Python 776 tests OK (1 skipped); Ruff format and lint clean; mypy clean for 18 source files; branch coverage 78.4%; Node 21 tests, Prettier, ESLint, and ShellCheck clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:8907cd3e1f48cfc7b39d53b4c5536e070c7ec6dfce517b18c8533bee5b6fcfca",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T09:48:56Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "event_id": "evt_quality_r2_bcd_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "artifact_id": "art_v6_quality_r2_bcd_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "content_digest": "sha256:0635488d6debb01792a3f9eba29df9e746f311f937ffa30cacb4a4ba2c74a73d",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da:docs/impl-guides/quality-r2-bcd-integration-art_v6_quality_r2_bcd_integration_20260730.md",
+    "based_on": [
+      "art_v6_quality_plan_20260730_r2"
+    ],
+    "run_id": "run_v6_quality_r2_bcd_integration_20260730",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ]
+  }
+}
