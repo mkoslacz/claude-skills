@@ -13,6 +13,15 @@ Classify a change by its intended reader and behavior, not by which language
 appears in nearby lines. A repository can serve users in any language while its
 engineering record remains readable to its maintainers in English.
 
+## Polish operational-output exception
+
+Shared-memory session records and paste-ready `/goal` conditions are intentional
+Polish operator-facing output. Follow
+[`references/polish-output-profile.md`](polish-output-profile.md) for that narrow
+exception: it preserves machine tokens verbatim and does not cover source code,
+identifiers, comments, documentation, reports, guides, test names, or commit
+messages. The repository-facing English default remains intact.
+
 ## Product-language exemption
 
 Keep content in the product's user language when a product user reads it or

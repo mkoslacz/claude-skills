@@ -199,7 +199,7 @@ machine's bare absolute path where possible. Do not retrofit historical append-o
 notes solely to make them match a newer contract. Skip empty conditional sections
 rather than leaving a heading with "none".
 
-**Write in Polish**, densely and factually — this is material for a model to read, not a status report for a human. Absolute dates only.
+**Write session records in Polish under [`references/polish-output-profile.md`](references/polish-output-profile.md). Preserve commands, paths, opaque IDs, and exact machine status values verbatim; do not translate or inflect them.** Keep records dense and factual — this is material for a model to read, not a status report for a human. Absolute dates only.
 
 Write at the *end*, not during — mid-session you would be recording hypotheses instead of results.
 
