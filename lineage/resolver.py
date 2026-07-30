@@ -27,7 +27,7 @@ from .model import (
     validate_digest,
     validate_ref_set,
 )
-from .profile_instrumentation import stage
+from .profile_instrumentation import increment, stage
 
 
 VALID_STATUSES = {"complete", "ambiguous", "stale", "unavailable", "invalid"}
@@ -240,9 +240,12 @@ def _carried_forward_ref_gate(
         ref_set = validate_ref_set(raw_ref_set, label)
     except GraphError as exc:
         return response(_error_status(exc), str(exc)), None
-    if not ref_set_is_current_or_carried_forward(
+    increment("resolver.carried_ref_gates")
+    carried = ref_set_is_current_or_carried_forward(
         ref_set, graph.current_refs, graph.head_moves
-    ):
+    )
+    if not carried:
+        increment("resolver.carried_ref_refused")
         return (
             response(
                 "stale",
@@ -252,6 +255,7 @@ def _carried_forward_ref_gate(
             ),
             None,
         )
+    increment("resolver.carried_ref_accepted")
     return None, ref_set
 
 
@@ -621,6 +625,7 @@ def _resolve_verify(
     if ref_gate:
         return ref_gate
     assert verified_ref_set is not None
+    increment("resolver.verification_carry_checks")
     carried_heads = heads_carried_into(graph.head_moves, verified_ref_set)
     for attempt in attempts:
         direct_progress = (

@@ -79,3 +79,9 @@ def increment(name: str, amount: int = 1) -> None:
     collector = _ACTIVE.get()
     if collector is not None:
         collector.count(name, amount)
+
+
+def is_collecting() -> bool:
+    """Whether the current call path is inside an opt-in profile collection."""
+
+    return _ACTIVE.get() is not None

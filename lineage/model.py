@@ -35,7 +35,7 @@ except ImportError:  # pragma: no cover - exercised outside Windows.
 
 
 from .projection_handlers import ProjectionHandlers
-from .profile_instrumentation import increment, stage
+from .profile_instrumentation import increment, is_collecting, stage
 
 # The V4 vocabulary and its validators live in `schema.py`, one layer below both
 # this module and the projection handlers, so the two can share one definition of
@@ -1040,6 +1040,7 @@ def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
     if not indexed:
         raise LedgerError("LEDGER_UNAVAILABLE")
     order, heads = _topological_order(indexed)
+    profile_active = is_collecting()
     remaining_children = dict.fromkeys(indexed, 0)
     for event in indexed.values():
         for parent_id in event["parents"]:
@@ -1049,6 +1050,9 @@ def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
     for event_id in order:
         event = indexed[event_id]
         parent_ids = tuple(event["parents"])
+        if profile_active:
+            increment("replay.event_nodes")
+            increment("replay.event_edges", len(parent_ids))
         if not parent_ids:
             graph = Graph(events=indexed, topological_order=order, heads=heads)
             parent_snapshots: tuple[dict[tuple[str, str], dict[str, Any]], ...] = ()
@@ -1082,6 +1086,8 @@ def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
         graph.active_parent_event_ids = parent_ids
         graph.apply(event)
         ref_snapshots[event_id] = copy.deepcopy(graph.current_refs)
+        if profile_active:
+            increment("replay.ref_snapshots")
         states[event_id] = graph
     if len(heads) == 1:
         graph = states[heads[0]]

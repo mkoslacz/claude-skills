@@ -11,6 +11,12 @@ from pathlib import Path
 
 from lineage.cli import SUBCOMMAND_HANDLERS
 from lineage.model import load_graph
+from lineage.resolver import resolve
+from lineage.schema import (
+    heads_carried_into,
+    ref_set_is_current_or_carried_forward,
+    ref_sets_equal,
+)
 from lineage.snapshot import create_snapshot
 from lineage.profile_instrumentation import StageCollector, collecting
 from lineage.profile_harness import (
@@ -21,6 +27,8 @@ from lineage.profile_harness import (
     READ_STAGES,
     REAL_SHAPE_EVENT_COUNT,
     REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+    REAL_SHAPE_NON_CARRY_OPERATIONS,
+    REAL_SHAPE_PRE_NON_CARRY_MOVES,
     ROUTINE_OPERATIONS,
     dispatcher_partition,
     profile_census,
@@ -213,6 +221,65 @@ class ProfileTemplateTests(unittest.TestCase):
         self.assertEqual(1, topology["verification_records"])
         self.assertEqual(REAL_SHAPE_HEAD_MOVEMENT_COUNT, len(graph.head_moves))
         self.assertEqual(
+            REAL_SHAPE_HEAD_MOVEMENT_COUNT - len(REAL_SHAPE_NON_CARRY_OPERATIONS),
+            topology["carry_movements"],
+        )
+        self.assertEqual(
+            len(REAL_SHAPE_NON_CARRY_OPERATIONS), topology["non_carry_movements"]
+        )
+        self.assertEqual(
+            list(REAL_SHAPE_NON_CARRY_OPERATIONS), topology["non_carry_operations"]
+        )
+        self.assertEqual(
+            list(REAL_SHAPE_NON_CARRY_OPERATIONS),
+            [
+                move["operation"]
+                for move in graph.head_moves[
+                    REAL_SHAPE_PRE_NON_CARRY_MOVES : REAL_SHAPE_PRE_NON_CARRY_MOVES
+                    + len(REAL_SHAPE_NON_CARRY_OPERATIONS)
+                ]
+            ],
+        )
+        pre_barrier_carried = heads_carried_into(
+            graph.head_moves[:REAL_SHAPE_PRE_NON_CARRY_MOVES],
+            real_shape.metadata["pre_barrier_refs"],
+        )
+        final_carried = heads_carried_into(
+            graph.head_moves, real_shape.metadata["refs"]
+        )
+        self.assertTrue(
+            any(
+                ref_sets_equal(real_shape.metadata["initial_refs"], state)
+                for state in pre_barrier_carried
+            )
+        )
+        self.assertFalse(
+            any(
+                ref_sets_equal(real_shape.metadata["initial_refs"], state)
+                for state in final_carried
+            )
+        )
+        self.assertTrue(
+            any(
+                ref_sets_equal(real_shape.metadata["post_barrier_refs"], state)
+                for state in final_carried
+            )
+        )
+        self.assertTrue(
+            ref_set_is_current_or_carried_forward(
+                real_shape.metadata["post_barrier_refs"],
+                graph.current_refs,
+                graph.head_moves,
+            )
+        )
+        self.assertFalse(
+            ref_set_is_current_or_carried_forward(
+                real_shape.metadata["initial_refs"],
+                graph.current_refs,
+                graph.head_moves,
+            )
+        )
+        self.assertEqual(
             "verified_resolved",
             graph.cases["case-profile-real-shape-verified"]["outcome"],
         )
@@ -221,28 +288,96 @@ class ProfileTemplateTests(unittest.TestCase):
             graph.attempts["attempt-profile-real-shape-pending"]["integration_state"],
         )
 
-    def test_real_shape_exposes_structural_baseline_counters_without_time_gate(
+    def test_real_shape_collects_execution_counters_per_operation_without_time_gate(
         self,
     ) -> None:
-        operation = next(
-            item for item in ROUTINE_OPERATIONS if item.operation_id == "load-graph"
+        selected_ids = {
+            "load-graph",
+            "resolve-impl-guide",
+            "resolve-impl-verify",
+        }
+        selected = tuple(
+            item for item in ROUTINE_OPERATIONS if item.operation_id in selected_ids
         )
         report = ProfileHarness(
             REPOSITORY_ROOT,
             samples=5,
             warmups=0,
             linear_event_count=TEST_LINEAR_EVENT_COUNT,
-        ).run((operation,))
+        ).run(selected)
 
-        counters = {
-            row["stage"]: row["calls"]
-            for row in report["operations"][0]["samples"][0]["counters"]
+        operations = {
+            operation["operation_id"]: {
+                row["stage"]: row["calls"]
+                for row in operation["samples"][0]["counters"]
+            }
+            for operation in report["operations"]
         }
-        self.assertEqual(REAL_SHAPE_EVENT_COUNT, counters["fixture.events"])
-        self.assertEqual(REAL_SHAPE_EVENT_COUNT - 1, counters["fixture.causal_edges"])
-        self.assertEqual(REAL_SHAPE_HEAD_MOVEMENT_COUNT, counters["fixture.head_moves"])
-        self.assertEqual(0, counters["cache.memoized_closure_hits"])
-        self.assertGreater(counters["signature.ref_set_reuses"], 0)
+        self.assertEqual(selected_ids, set(operations))
+        for counters in operations.values():
+            self.assertEqual(REAL_SHAPE_EVENT_COUNT, counters["replay.event_nodes"])
+            self.assertEqual(REAL_SHAPE_EVENT_COUNT - 1, counters["replay.event_edges"])
+            self.assertEqual(REAL_SHAPE_EVENT_COUNT, counters["replay.ref_snapshots"])
+            self.assertGreater(counters["signature.calls"], 0)
+            self.assertGreater(counters["cache.ref_signature_misses"], 0)
+            self.assertGreater(counters["cache.ref_signature_hits"], 0)
+
+        self.assertFalse(
+            any(name.startswith("resolver.") for name in operations["load-graph"])
+        )
+        self.assertEqual(
+            1, operations["resolve-impl-guide"]["resolver.carried_ref_gates"]
+        )
+        self.assertEqual(
+            1, operations["resolve-impl-guide"]["resolver.carried_ref_accepted"]
+        )
+        self.assertGreater(
+            operations["resolve-impl-guide"]["carry.non_carry_edges"],
+            operations["load-graph"]["carry.non_carry_edges"],
+        )
+        self.assertEqual(
+            1,
+            operations["resolve-impl-verify"]["resolver.verification_carry_checks"],
+        )
+
+    def test_real_shape_refuses_a_pre_boundary_source_and_counts_the_refusal(
+        self,
+    ) -> None:
+        with ProfileTemplates(
+            linear_event_count=TEST_LINEAR_EVENT_COUNT,
+            required_shapes={"real-shape"},
+        ) as templates:
+            real_shape = templates.templates["real-shape"]
+            metadata = real_shape.metadata
+            request = ProfileHarness(
+                REPOSITORY_ROOT,
+                samples=5,
+                warmups=0,
+                linear_event_count=TEST_LINEAR_EVENT_COUNT,
+            )._resolve_request("resolve-impl-guide", real_shape.root, metadata, 0)
+            source = load_graph(real_shape.root).artifacts[
+                metadata["non_carry_source_artifact"]
+            ]
+            request.update(
+                {
+                    "case_ids": [metadata["non_carry_source_case"]],
+                    "source_artifact_id": metadata["non_carry_source_artifact"],
+                    "source_artifact_digest": source["content_digest"],
+                    "source_run_id": metadata["non_carry_source_run"],
+                    "source_ref_set": metadata["non_carry_source_refs"],
+                }
+            )
+            collector = StageCollector()
+            with collecting(collector):
+                result = resolve(real_shape.root, request)
+
+        self.assertEqual("stale", result["status"])
+        self.assertEqual(["STALE_CODE_HEAD:source_ref_set"], result["reasons"])
+        counters = {name: values["calls"] for name, values in collector.values.items()}
+        self.assertEqual(1, counters["resolver.carried_ref_gates"])
+        self.assertEqual(1, counters["resolver.carried_ref_refused"])
+        self.assertNotIn("resolver.carried_ref_accepted", counters)
+        self.assertGreater(counters["carry.non_carry_edges"], 0)
 
     def test_branch_fixture_proves_ambiguity_reconciliation_and_clone_boundary(
         self,

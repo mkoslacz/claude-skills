@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .profile_instrumentation import increment
+
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{2,127}$")
 SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 GIT_PATTERN = re.compile(r"^git:[0-9a-f]{40}(?:[0-9a-f]{24})?$")
@@ -200,21 +202,47 @@ def heads_carried_into(
     it repairs got in.
     """
 
+    # The cache is intentionally local to one semantic query.  It cannot leak a
+    # ref signature across graphs or calls, while it makes the measured cost of
+    # repeatedly asking whether a carried state has already been seen explicit.
+    # This preserves the old equality semantics exactly: cache keys are object
+    # identities and cached values remain canonical `revision_signature`s.
+    signature_cache: dict[int, tuple[tuple[str, str, str, str, str], ...]] = {}
+
+    def signature(
+        ref_set: list[dict[str, Any]],
+    ) -> tuple[tuple[str, str, str, str, str], ...]:
+        cache_key = id(ref_set)
+        cached = signature_cache.get(cache_key)
+        if cached is not None:
+            increment("cache.ref_signature_hits")
+            return cached
+        increment("cache.ref_signature_misses")
+        value = revision_signature(ref_set)
+        signature_cache[cache_key] = value
+        return value
+
     reached = [verified_ref_set]
+    reached_signatures = {signature(verified_ref_set)}
     growing = True
     while growing:
         growing = False
         for move in head_moves:
+            increment("carry.traversal_edges")
             if move.get("operation") not in CARRY_FORWARD_OPERATIONS:
+                increment("carry.non_carry_edges")
                 continue
             target, previous = move.get("to"), move.get("from")
             if not target or not previous:
                 continue
-            if not any(ref_sets_equal(target, state) for state in reached):
+            if signature(target) not in reached_signatures:
                 continue
-            if any(ref_sets_equal(previous, state) for state in reached):
+            previous_signature = signature(previous)
+            if previous_signature in reached_signatures:
                 continue
             reached.append(previous)
+            reached_signatures.add(previous_signature)
+            increment("carry.reached_states")
             growing = True
     return reached
 
@@ -286,6 +314,8 @@ def revision_key(revision: dict[str, Any]) -> tuple[str, str]:
 def revision_signature(
     ref_set: list[dict[str, Any]],
 ) -> tuple[tuple[str, str, str, str, str], ...]:
+    increment("signature.calls")
+    increment("signature.refs", len(ref_set))
     return tuple(
         sorted(
             (
