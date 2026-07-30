@@ -62,6 +62,7 @@ class ProfileRegistryTests(unittest.TestCase):
                 "ingest-findings",
                 "ingest-merged-review",
                 "impl-verify-record",
+                "impl-verify-batch",
                 "resolve",
                 "project-cases",
                 "active-planning-set",
@@ -73,6 +74,7 @@ class ProfileRegistryTests(unittest.TestCase):
             {
                 "init",
                 "recover-init",
+                "recover-verification-batch",
                 "legacy-bootstrap-preflight",
                 "bootstrap-legacy-ledger",
                 "recover-legacy-bootstrap",
@@ -152,8 +154,8 @@ class ProfileRegistryTests(unittest.TestCase):
         self.assertIn("lint", sites)
         self.assertIn("resolve", sites)
         self.assertEqual(sorted(SUBCOMMAND_HANDLERS), census["dispatcher_commands"])
-        self.assertEqual(15, len(census["routine"]))
-        self.assertEqual(7, len(census["recovery"]))
+        self.assertEqual(16, len(census["routine"]))
+        self.assertEqual(8, len(census["recovery"]))
 
     def test_unknown_skill_command_site_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

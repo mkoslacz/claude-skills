@@ -44,6 +44,7 @@ from .model import (
     StaleGraphHead,
     append_integration_event,
     append_lifecycle_event,
+    append_verification_batch,
     append_verification_event,
     graph_heads,
     init_ledger,
@@ -129,6 +130,11 @@ COMMAND_CLASSIFICATIONS: dict[str, CommandClassification] = {
         "recovery",
         "Completes only an interrupted initialization transaction.",
     ),
+    "recover-verification-batch": CommandClassification(
+        "recover-verification-batch",
+        "recovery",
+        "Completes only the durable fixed verification batch.",
+    ),
     "snapshot": CommandClassification("snapshot", "routine"),
     "verify-snapshot": CommandClassification("verify-snapshot", "routine"),
     "append": CommandClassification("append", "routine"),
@@ -165,6 +171,7 @@ COMMAND_CLASSIFICATIONS: dict[str, CommandClassification] = {
         "Read-only assessment of a byte-pinned pre-hardening guide after cutover.",
     ),
     "impl-verify-record": CommandClassification("impl-verify-record", "routine"),
+    "impl-verify-batch": CommandClassification("impl-verify-batch", "routine"),
     "resolve": CommandClassification("resolve", "routine"),
     "project-cases": CommandClassification("project-cases", "routine"),
     "active-planning-set": CommandClassification("active-planning-set", "routine"),
@@ -442,6 +449,16 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         1,
         WRITER_STAGES,
         "lineage.model.append_verification_event",
+    ),
+    _operation(
+        "impl-verify-batch",
+        "impl-verify-batch",
+        "write",
+        "real-shape",
+        "complete",
+        4,
+        (*WRITER_STAGES, "document.hash"),
+        "lineage.model.append_verification_batch",
     ),
     _operation(
         "ingest-review-fresh",
@@ -2142,6 +2159,8 @@ class ProfileHarness:
             )
         if operation == "impl-verify-record":
             return self._verification_action(root, metadata, sample)
+        if operation == "impl-verify-batch":
+            return self._verification_batch_action(root, metadata, sample)
         if operation.startswith("ingest-"):
             return self._ingress_action(operation, root, metadata, sample)
         raise ValueError(f"UNKNOWN_PROFILE_OPERATION:{operation}")
@@ -2306,6 +2325,88 @@ class ProfileHarness:
         )
         return lambda: _as_complete(
             append_verification_event(root, event, expected_heads)
+        )
+
+    def _verification_batch_action(
+        self, root: Path, metadata: dict[str, Any], sample: int
+    ) -> Callable[[], dict[str, Any]]:
+        """Profile the only journaled multi-event writer on an isolated root."""
+
+        refs = metadata["refs"]
+        report = root / "docs" / "profile-verification-batch.md"
+        report.write_text("# Profile verification batch\n", encoding="utf-8")
+        run_id = f"run-profile-verification-batch-{sample}"
+        artifact_id = f"artifact-profile-verification-batch-{sample}"
+        run = self._sample_event(
+            "impl-verify-batch",
+            sample,
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "verification",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            refs,
+        )
+        artifact = self._sample_event(
+            "impl-verify-batch-artifact",
+            sample,
+            "artifact_registered",
+            {
+                "artifact_id": artifact_id,
+                "artifact_type": "verification_report",
+                "document_ref": f"repo:{_PRIMARY_REPO_KEY}@{refs[0]['content_digest']}:docs/profile-verification-batch.md",
+                "content_digest": file_digest(report),
+                "ref_set": refs,
+                "run_id": run_id,
+                "based_on": [],
+            },
+            refs,
+        )
+        observation = self._sample_event(
+            "impl-verify-batch-observation",
+            sample,
+            "observation_recorded",
+            {
+                "observation_id": f"observation-profile-verification-batch-{sample}",
+                "artifact_id": artifact_id,
+                "run_id": run_id,
+                "case_id": metadata["case_id"],
+                "status": "persists",
+                "ref_set": refs,
+            },
+            refs,
+        )
+        verification = self._sample_event(
+            "impl-verify-batch-closure",
+            sample,
+            "verification_recorded",
+            {
+                "verify_artifact_id": artifact_id,
+                "verification_run_id": run_id,
+                "guide_artifact_id": metadata["guide_artifact"],
+                "attempt_ids": [metadata["attempt_id"]],
+                "verified_ref_set": refs,
+                "outcome": "failed",
+                "case_results": [
+                    {"case_id": metadata["case_id"], "result": "unresolved"}
+                ],
+            },
+            refs,
+        )
+        expected_heads = graph_heads(root)
+        return lambda: _as_complete(
+            append_verification_batch(
+                root,
+                run_event=run,
+                artifact_event=artifact,
+                observation_events=[observation],
+                verification_event=verification,
+                expected_heads=expected_heads,
+                artifact_file=report,
+            )
         )
 
     def _resolve_request(

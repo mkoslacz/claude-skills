@@ -2108,8 +2108,8 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
 
     The candidate class here is every function in `lineage/model.py` that calls
     `seal_event`, because sealing is what turns a caller's dict — including a
-    caller-supplied `recorded_at` — into an event that can be written. Two must
-    run both guards; two are exemptions that state their reason at the symbol.
+    caller-supplied `recorded_at` — into an event that can be written. Three
+    must run both guards; two are exemptions that state their reason at the symbol.
     A new sealing function is a new row and fails until it is classified.
     """
 
@@ -2121,7 +2121,7 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
     )
 
     # Every function here seals a *caller-supplied* event and writes it durably.
-    MUST_GUARD = {"_append_event", "_initialize_ledger"}
+    MUST_GUARD = {"_append_event", "_initialize_ledger", "_seal_verification_batch"}
 
     # Exempt, with the reason recorded on each function's own docstring.
     # `write_unchecked_event` exists to reproduce the states the guards refuse;

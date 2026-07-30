@@ -32,8 +32,6 @@ from .schema import (
     VERIFY_OUTCOMES,
     StaleGraphHead,
     _error,
-    heads_carried_into,
-    ref_set_is_current_or_carried_forward,
     ref_set_matches_current,
     ref_sets_equal,
     ref_snapshot_signature,
@@ -88,6 +86,18 @@ class ProjectionHandlers:
         def _validate_single_head_recovery(
             self, payload: dict[str, Any], result: list[dict[str, Any]]
         ) -> None: ...
+        def _record_head_move(
+            self,
+            operation: str,
+            previous: list[dict[str, Any]],
+            target: list[dict[str, Any]],
+        ) -> None: ...
+        def heads_carried_into(
+            self, verified_ref_set: list[dict[str, Any]]
+        ) -> list[list[dict[str, Any]]]: ...
+        def ref_set_is_current_or_carried_forward(
+            self, ref_set: list[dict[str, Any]]
+        ) -> bool: ...
 
     def _apply_run(self, payload: dict[str, Any]) -> None:
         run_id = require_id(payload.get("run_id"), "run_id")
@@ -486,9 +496,7 @@ class ProjectionHandlers:
             raise StaleGraphHead("STALE_CODE_HEAD:observed_movement.expected_head_set")
         for ref in result:
             self.current_refs[revision_key(ref)] = ref
-        self.head_moves.append(
-            {"operation": "observed", "from": expected, "to": result}
-        )
+        self._record_head_move("observed", expected, result)
 
     def _apply_review_ingested(self, payload: dict[str, Any]) -> None:
         """Apply one atomic root/re-review ingress receipt.
@@ -966,9 +974,7 @@ class ProjectionHandlers:
             # This applies to every route into this handler — `findings_observed`,
             # `review_ingested` and a standalone `observation_recorded` — because
             # the claim being checked is the same claim in all three.
-            carried_forward = ref_set_is_current_or_carried_forward(
-                ref_set, self.current_refs, self.head_moves
-            )
+            carried_forward = self.ref_set_is_current_or_carried_forward(ref_set)
             if not carried_forward or case["outcome"] in VERIFIED_OUTCOMES:
                 raise StaleGraphHead("STALE_CODE_HEAD:observation")
         self.observations[observation_id] = {
@@ -1372,7 +1378,7 @@ class ProjectionHandlers:
         }[operation]
         for ref in result:
             self.current_refs[revision_key(ref)] = ref
-        self.head_moves.append({"operation": operation, "from": expected, "to": result})
+        self._record_head_move(operation, expected, result)
         for attempt in attempts:
             attempt["integration_state"] = state
             attempt["integrated_ref_sets"].append(result)
@@ -1615,7 +1621,7 @@ class ProjectionHandlers:
         artifact on the graph.
         """
 
-        carried_heads = heads_carried_into(self.head_moves, verified_ref_set)
+        carried_heads = self.heads_carried_into(verified_ref_set)
         for attempt in attempts:
             exact_attempt_ref = attempt["result_ref_set"]
             direct_progress = (

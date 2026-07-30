@@ -23,10 +23,12 @@ from .model import (
     StaleGraphHead,
     append_integration_event,
     append_lifecycle_event,
+    append_verification_batch,
     append_verification_event,
     init_ledger,
     load_graph,
     recover_initialization,
+    recover_verification_batch,
     register_finalized_artifact,
     verify_finalized_artifact,
     write_atomic_json,
@@ -181,6 +183,16 @@ def parser() -> argparse.ArgumentParser:
         "recover-init", help="finish an interrupted initialization batch"
     )
     recover_init.add_argument("--root", required=True)
+
+    recover_verification = subparsers.add_parser(
+        "recover-verification-batch",
+        help="finish only the exact pending verification run/artifact/observation batch",
+    )
+    recover_verification.add_argument("--root", required=True)
+    recover_verification.add_argument(
+        "--artifact-file",
+        help="verification report bytes required when a pending batch exists",
+    )
 
     snapshot = subparsers.add_parser(
         "snapshot", help="write a canonical dirty-worktree snapshot manifest"
@@ -399,6 +411,23 @@ def parser() -> argparse.ArgumentParser:
     )
     add_expected_heads_argument(verify_append)
 
+    verify_batch = subparsers.add_parser(
+        "impl-verify-batch",
+        help="journal one fixed verification run, artifact, observations and closure",
+    )
+    verify_batch.add_argument("--root", required=True)
+    verify_batch.add_argument(
+        "--request",
+        required=True,
+        help="fixed verification batch JSON: run_event, artifact_event, observation_events, verification_event",
+    )
+    verify_batch.add_argument(
+        "--artifact-file",
+        required=True,
+        help="finalized verification report bytes; re-hashed under the batch CAS lock",
+    )
+    add_expected_heads_argument(verify_batch)
+
     resolve_parser = subparsers.add_parser(
         "resolve", help="resolve one explicit flow request"
     )
@@ -455,6 +484,18 @@ def run_recover_init(args: argparse.Namespace) -> int:
     recovered = recover_initialization(args.root)
     emit(
         {"status": "complete", "recovered": recovered is not None, "events": recovered}
+    )
+    return 0
+
+
+def run_recover_verification_batch(args: argparse.Namespace) -> int:
+    recovered = recover_verification_batch(args.root, artifact_file=args.artifact_file)
+    emit(
+        {
+            "status": "complete",
+            "recovered": recovered is not None,
+            "events": recovered,
+        }
     )
     return 0
 
@@ -1277,6 +1318,29 @@ def run_impl_verify_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_impl_verify_batch(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    required = {
+        "run_event",
+        "artifact_event",
+        "observation_events",
+        "verification_event",
+    }
+    if not isinstance(request, dict) or set(request) != required:
+        raise ValueError("INVALID_VERIFICATION_BATCH_REQUEST")
+    events = append_verification_batch(
+        args.root,
+        run_event=request["run_event"],
+        artifact_event=request["artifact_event"],
+        observation_events=request["observation_events"],
+        verification_event=request["verification_event"],
+        expected_heads=resolve_expected_heads(args),
+        artifact_file=args.artifact_file,
+    )
+    emit({"status": "complete", "events": events})
+    return 0
+
+
 def run_resolve(args: argparse.Namespace) -> int:
     result = resolve(args.root, load_json(args.request))
     emit(result)
@@ -1313,6 +1377,7 @@ def run_lint(args: argparse.Namespace) -> int:
 SUBCOMMAND_HANDLERS = {
     "init": run_init,
     "recover-init": run_recover_init,
+    "recover-verification-batch": run_recover_verification_batch,
     "snapshot": run_snapshot,
     "verify-snapshot": run_verify_snapshot,
     "append": run_append,
@@ -1329,6 +1394,7 @@ SUBCOMMAND_HANDLERS = {
     "verify-legacy-archive": run_verify_legacy_archive,
     "legacy-detached-verify-preflight": run_legacy_detached_verify_preflight,
     "impl-verify-record": run_impl_verify_record,
+    "impl-verify-batch": run_impl_verify_batch,
     "resolve": run_resolve,
     "project-cases": run_project_cases,
     "active-planning-set": run_active_planning_set,
