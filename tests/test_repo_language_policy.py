@@ -22,7 +22,9 @@ POLICY_END = "## Polish operational-output exception\n"
 OPERATIONAL_EXCEPTION_START = POLICY_END
 OPERATIONAL_EXCEPTION_END = "## Product-language exemption\n"
 PROFILE_SCOPE_START = "## Scope and boundary\n"
-PROFILE_SCOPE_END = "## Verbatim machine tokens\n"
+PROFILE_RENDER_START = "## Rendered-prose rule\n"
+PROFILE_RENDER_END = "## Verbatim machine tokens\n"
+PROFILE_SCOPE_END = PROFILE_RENDER_END
 PROFILE_TOKENS_START = PROFILE_SCOPE_END
 PROFILE_TOKENS_END = "## Accepted technical vocabulary\n"
 PROFILE_VOCABULARY_START = PROFILE_TOKENS_END
@@ -108,6 +110,7 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
     def test_polish_operational_profile_has_substantive_contracts(self) -> None:
         raw = POLISH_PROFILE_PATH.read_text(encoding="utf-8")
         scope = normalized(between(raw, PROFILE_SCOPE_START, PROFILE_SCOPE_END))
+        render = normalized(between(raw, PROFILE_RENDER_START, PROFILE_RENDER_END))
         tokens = normalized(between(raw, PROFILE_TOKENS_START, PROFILE_TOKENS_END))
         vocabulary = normalized(
             between(raw, PROFILE_VOCABULARY_START, PROFILE_VOCABULARY_END)
@@ -134,6 +137,14 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
             "`test`, `commit`, `branch`, `worktree`, `cache`, `log`, `timeout`, and `workflow`",
             vocabulary,
         )
+        for phrase in (
+            "Render every surrounding sentence in idiomatic Polish.",
+            "The whitelist is not an escape hatch for ordinary prose",
+            "`plan`, `graf`, `próba`, `przypadek`, and `ustalenie`",
+            "only an actual literal such as `case_1c6c1fc2e37a901cc1f1a28a`",
+        ):
+            with self.subTest(section="render", phrase=phrase):
+                self.assertIn(phrase, render)
         for phrase in (
             "`zdeployuj`, `zmerguj`, `zrollbackuj`, `zdebuguj`, and `wylistuj`",
             "`zaadresować problem` and `przesunąć igłę`",
@@ -168,6 +179,19 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
         self.assertIn("Write session records in Polish under", save)
         self.assertIn("Tekst operacyjny pisz po polsku", condition)
         self.assertIn("bez tłumaczenia i odmiany", condition)
+        self.assertIn(
+            "na dokładnym planie, próbie i zweryfikowanym odniesieniu", condition
+        )
+        for hybrid in (
+            "attempcie",
+            "case'a",
+            "nowy attempt",
+            "identycznego fixa",
+            "scoped case",
+            "ważona liczba findings",
+        ):
+            with self.subTest(consumer="goal-loop", hybrid=hybrid):
+                self.assertNotIn(hybrid, condition)
         self.assertIn(TERMINAL_PROFILE_CITATION, terminal_contract)
         self.assertIn(
             "rendered handoff and persisted continuation are intentional Polish operator-facing output",

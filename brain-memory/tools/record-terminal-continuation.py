@@ -117,8 +117,8 @@ def _generic_handoff() -> str:
     return (
         "Kontynuuj wyłącznie na podstawie zweryfikowanych faktów terminalnych. "
         "Lokalny zapis kontynuacji nie został wykonany; napraw wskazany warunek, "
-        "ponownie przygotuj ten sam bounded payload i nie zmieniaj graphu ani "
-        "sealed artifacts podczas odzyskiwania pamięci."
+        "ponownie przygotuj ten sam ograniczony zestaw danych i nie zmieniaj grafu "
+        "ani zapieczętowanych artefaktów podczas odzyskiwania pamięci."
     )
 
 
@@ -145,7 +145,7 @@ def _read_fd_limited(fd: int, maximum: int) -> bytes:
             "blocked",
             "REQUEST_INVALID",
             "Dane wejściowe przekraczają dozwolony limit.",
-            "Przygotuj ponownie zwarty payload przez terminal router.",
+            "Przygotuj ponownie zwarty zestaw danych przez lokalny moduł trasujący.",
         )
     return content
 
@@ -298,7 +298,7 @@ def _load_config() -> dict[str, object]:
             "unavailable",
             "CONFIG_INVALID",
             "Lokalny config.json musi być obiektem zgodnym z kontraktem bootstrapu.",
-            "Uruchom ponownie setup Brain Memory dla tego hosta.",
+            "Uruchom ponownie konfigurację Brain Memory na tym komputerze.",
         )
     installed = value.get("installed_agents")
     if (
@@ -312,7 +312,7 @@ def _load_config() -> dict[str, object]:
             "unavailable",
             "CONFIG_INVALID",
             "Lokalny config.json nie spełnia kontraktu Brain Memory v1.",
-            "Uruchom ponownie setup Brain Memory dla tego hosta.",
+            "Uruchom ponownie konfigurację Brain Memory na tym komputerze.",
         )
     return value
 
@@ -452,7 +452,7 @@ def _prepare_request(path: Path) -> dict[str, Any]:
             "blocked",
             "REQUEST_INVALID",
             "Żądanie kontynuacji nie jest poprawnym JSON-em UTF-8.",
-            "Przygotuj nowy payload bezpośrednio przez terminal router.",
+            "Przygotuj nowy zestaw danych bezpośrednio przez lokalny moduł trasujący.",
         ) from exc
     if not isinstance(supplied, dict) or set(supplied) != {
         "contract",
@@ -472,7 +472,7 @@ def _prepare_request(path: Path) -> dict[str, Any]:
             "blocked",
             "REQUEST_INVALID",
             "Żądanie musi być dokładnym pełnym wynikiem prepare_terminal_continuation.",
-            "Przygotuj ponownie payload przez aktualny terminal router.",
+            "Przygotuj ponownie zestaw danych przez aktualny lokalny moduł trasujący.",
         )
     try:
         expected = router.prepare_terminal_continuation(supplied["facts"])
@@ -480,15 +480,15 @@ def _prepare_request(path: Path) -> dict[str, Any]:
         raise WriterError(
             "blocked",
             "REQUEST_INVALID",
-            "Fakty terminalne nie przechodzą walidacji wspólnego routera.",
-            "Napraw fakty terminalne i przygotuj nowy payload routera.",
+            "Fakty terminalne nie przechodzą walidacji wspólnego modułu trasującego.",
+            "Napraw fakty terminalne i przygotuj nowy zestaw danych modułu trasującego.",
         ) from exc
     if _canonical_json(supplied) != _canonical_json(expected):
         raise WriterError(
             "blocked",
             "REQUEST_INVALID",
-            "Żądanie nie odpowiada dokładnie deterministycznemu wynikowi routera.",
-            "Nie modyfikuj payloadu ręcznie; przekaż świeży wynik routera.",
+            "Żądanie nie odpowiada dokładnie deterministycznemu wynikowi modułu trasującego.",
+            "Nie modyfikuj zestawu danych ręcznie; przekaż świeży wynik modułu trasującego.",
         )
     return expected
 
@@ -516,24 +516,24 @@ def _continuation_filename(prepared: dict[str, Any]) -> str:
         raise WriterError(
             "blocked",
             "REQUEST_INVALID",
-            "Payload routera ma niepoprawny klucz nazwy kontynuacji.",
-            "Przygotuj świeży payload przez aktualny terminal router.",
+            "Zestaw danych modułu trasującego ma niepoprawny klucz nazwy kontynuacji.",
+            "Przygotuj świeży zestaw danych przez aktualny lokalny moduł trasujący.",
         )
     skill = facts["invocation"].get("skill")
     if not isinstance(skill, str) or not _SKILL.fullmatch(skill):
         raise WriterError(
             "blocked",
             "REQUEST_INVALID",
-            "Payload routera ma niepoprawną nazwę skilla.",
-            "Przygotuj świeży payload przez aktualny terminal router.",
+            "Zestaw danych modułu trasującego ma niepoprawną nazwę umiejętności.",
+            "Przygotuj świeży zestaw danych przez aktualny lokalny moduł trasujący.",
         )
     expected_key = f"{stamp}-{skill}-{continuation_id}"
     if prepared.get("filename_key") != expected_key:
         raise WriterError(
             "blocked",
             "REQUEST_INVALID",
-            "filename_key nie odpowiada faktom routera.",
-            "Przygotuj świeży payload przez aktualny terminal router.",
+            "`filename_key` nie odpowiada faktom modułu trasującego.",
+            "Przygotuj świeży zestaw danych przez aktualny lokalny moduł trasujący.",
         )
     return f"{stamp}-record-terminal-continuation-{skill}-{continuation_id}.md"
 
@@ -849,7 +849,7 @@ def _record_bytes(prepared: dict[str, Any], portable_reference: str) -> bytes:
         "- Lokalny zapis potwierdza tylko pamięć i dokładne bajty pod "
         "`handoff_digest`; nie jest dowodem renderowania handoffu w UI.",
         "- To jest jeden append-only wskaźnik doradczy. Nie jest wpisem sesji V3, "
-        "zdarzeniem graphu, kopią raportu, transkrypcją ani dyspozycją dla Bota.",
+        "zdarzeniem grafu, kopią raportu, transkrypcją ani dyspozycją dla Bota.",
         "",
     ]
     content = "\n".join(lines).encode("utf-8")
@@ -858,7 +858,7 @@ def _record_bytes(prepared: dict[str, Any], portable_reference: str) -> bytes:
             "blocked",
             "REQUEST_INVALID",
             "Zwarty rekord kontynuacji przekracza ustalony limit rozmiaru.",
-            "Skróć fakty terminalne i przygotuj nowy payload routera.",
+            "Skróć fakty terminalne i przygotuj nowy zestaw danych modułu trasującego.",
         )
     return content
 
@@ -937,7 +937,7 @@ def _validate_record_references(fields: dict[str, str]) -> None:
         state = fields["terminal_state"]
         if state == "graphless":
             if frontier or graph_ref_set_raw != []:
-                raise _record_error("graphless rekord zawiera dane graphu")
+                raise _record_error("rekord w stanie `graphless` zawiera dane grafu")
         else:
             if not frontier:
                 raise _record_error("rekord graphowy nie ma graph_frontier")
@@ -979,8 +979,8 @@ def _validate_record_sections(body_lines: list[str]) -> None:
 def _record_handoff_bytes(content: bytes) -> bytes:
     """Extract the exact persisted handoff bytes without treating it as markup."""
 
-    prefix = "## Handoff następnej sesji\n\n".encode("utf-8")
-    suffix = "\n\n## Routing pamięci\n".encode("utf-8")
+    prefix = "## Handoff następnej sesji\n\n".encode()
+    suffix = "\n\n## Routing pamięci\n".encode()
     start = content.find(prefix)
     if start < 0:
         raise _record_error("brakuje sekcji handoffu")
@@ -1160,7 +1160,7 @@ def _write_prepared(layout: VaultLayout, prepared: dict[str, Any]) -> dict[str, 
                 "blocked",
                 "COLLISION_CONFLICT",
                 "Istnieje inny rekord o tym samym continuation_id albo innych bajtach.",
-                "Nie nadpisuj go; sprawdź konflikt i przygotuj nowy terminal boundary.",
+                "Nie nadpisuj go; sprawdź konflikt i przygotuj nową terminalną granicę zakresu.",
             )
         created = _publish_exclusive(continuations_fd, filename, expected)
         if not created:
@@ -1173,7 +1173,7 @@ def _write_prepared(layout: VaultLayout, prepared: dict[str, Any]) -> dict[str, 
                 "blocked",
                 "COLLISION_CONFLICT",
                 "Wyścig zapisu wykrył niezgodny rekord o tym samym continuation_id.",
-                "Nie nadpisuj go; sprawdź konflikt i przygotuj nowy terminal boundary.",
+                "Nie nadpisuj go; sprawdź konflikt i przygotuj nową terminalną granicę zakresu.",
             )
         return _write_result(
             prepared, created=True, portable_reference=portable_reference
@@ -1229,13 +1229,13 @@ def main(argv: list[str] | None = None) -> int:
         _result_line(_failure(error, handoff, prepared_candidate))
         return 1
     except Exception:
-        error = WriterError(
+        unexpected_error = WriterError(
             "write_failed",
             "WRITE_OPEN_FAILED",
             "Wystąpił nieoczekiwany lokalny błąd zapisu kontynuacji.",
-            "Sprawdź lokalny vault i ponów ten sam payload bez zmiany graphu.",
+            "Sprawdź lokalną pamięć i ponów ten sam zestaw danych bez zmiany grafu.",
         )
-        _result_line(_failure(error, handoff, prepared_candidate))
+        _result_line(_failure(unexpected_error, handoff, prepared_candidate))
         return 1
     finally:
         if layout is not None:

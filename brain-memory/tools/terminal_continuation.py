@@ -590,8 +590,8 @@ def _validate_payload_size(raw: object) -> None:
         raise TerminalContinuationError("PAYLOAD_TOO_LARGE", str(MAX_PAYLOAD_BYTES))
 
 
-def validate_terminal_facts(raw: object) -> dict[str, Any]:
-    """Validate and canonically normalize the sole allowed router input."""
+def _validate_root(raw: object) -> dict[str, Any]:
+    """Validate the envelope before examining any terminal section."""
 
     _validate_payload_size(raw)
     root = _require_mapping(raw, "payload")
@@ -622,8 +622,13 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
         raise TerminalContinuationError("INCOMPLETE_PAYLOAD", "payload")
     if root["contract"] != CONTRACT_VERSION:
         raise TerminalContinuationError("UNSUPPORTED_CONTRACT", "contract")
+    return root
 
-    invocation_raw = _require_mapping(root["invocation"], "invocation")
+
+def _validate_invocation(value: object) -> dict[str, str]:
+    """Validate invocation identity and its optional literal goal condition."""
+
+    invocation_raw = _require_mapping(value, "invocation")
     _reject_unknown(
         invocation_raw,
         {
@@ -667,8 +672,22 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
         raise TerminalContinuationError(
             "GOAL_CONDITION_OUTSIDE_GOAL", "invocation.goal_condition"
         )
+    invocation: dict[str, str] = {
+        "skill": skill,
+        "mode": mode,
+        "invocation_key": invocation_key,
+        "interaction": interaction,
+        "occurred_at": occurred_at,
+    }
+    if goal_condition is not None:
+        invocation["goal_condition"] = goal_condition
+    return invocation
 
-    terminal_raw = _require_mapping(root["terminal"], "terminal")
+
+def _validate_terminal(value: object) -> dict[str, str]:
+    """Validate the terminal outcome/state pair and its bounded blocker."""
+
+    terminal_raw = _require_mapping(value, "terminal")
     _reject_unknown(terminal_raw, {"outcome", "state", "blocker"}, "terminal")
     if not {"outcome", "state"}.issubset(terminal_raw):
         raise TerminalContinuationError("INCOMPLETE_TERMINAL", "terminal")
@@ -690,8 +709,16 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
         and not blocker
     ):
         raise TerminalContinuationError("BLOCKER_REQUIRED", "terminal.blocker")
+    terminal: dict[str, str] = {"outcome": outcome, "state": terminal_state}
+    if blocker is not None:
+        terminal["blocker"] = blocker
+    return terminal
 
-    context_raw = _require_mapping(root["context"], "context")
+
+def _validate_context(value: object) -> dict[str, str]:
+    """Validate the bounded project/repository context."""
+
+    context_raw = _require_mapping(value, "context")
     _reject_unknown(context_raw, {"project", "repository", "vault_context"}, "context")
     if not {"project", "repository"}.issubset(context_raw):
         raise TerminalContinuationError("INCOMPLETE_CONTEXT", "context")
@@ -710,8 +737,13 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
                 "INVALID_VAULT_REFERENCE", "context.vault_context"
             )
         context["vault_context"] = vault_context
+    return context
 
-    evidence_raw = _require_mapping(root["evidence"], "evidence")
+
+def _validate_evidence(value: object, terminal_state: str) -> dict[str, Any]:
+    """Validate evidence receipts and graph facts independently of routing."""
+
+    evidence_raw = _require_mapping(value, "evidence")
     _reject_unknown(
         evidence_raw, {"source", "output", "graph", "guide", "findings"}, "evidence"
     )
@@ -743,17 +775,37 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
             raise TerminalContinuationError(
                 "CURRENT_REQUIRES_ONE_HEAD", "evidence.graph.frontier"
             )
-    refresh_proof = root.get("refresh_proof")
-    if terminal_state in _REFRESH_STATES:
-        if refresh_proof is None:
-            raise TerminalContinuationError("REFRESH_PROOF_REQUIRED", "refresh_proof")
-        refresh_proof = _require_refresh_proof(
-            refresh_proof, terminal_state, graph, source
-        )
-    elif refresh_proof is not None:
-        raise TerminalContinuationError("UNEXPECTED_REFRESH_PROOF", "refresh_proof")
+    evidence: dict[str, Any] = {"source": source, "output": output}
+    if guide is not None:
+        evidence["guide"] = guide
+    if findings is not None:
+        evidence["findings"] = findings
+    if graph is not None:
+        evidence["graph"] = graph
+    return evidence
 
-    boundary_raw = _require_mapping(root["boundary"], "boundary")
+
+def _validate_refresh(
+    value: object | None,
+    terminal_state: str,
+    evidence: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Validate refresh/reconciliation proof only for states that require it."""
+
+    graph = evidence.get("graph")
+    if terminal_state in _REFRESH_STATES:
+        if value is None:
+            raise TerminalContinuationError("REFRESH_PROOF_REQUIRED", "refresh_proof")
+        return _require_refresh_proof(value, terminal_state, graph, evidence["source"])
+    if value is not None:
+        raise TerminalContinuationError("UNEXPECTED_REFRESH_PROOF", "refresh_proof")
+    return None
+
+
+def _validate_boundary(value: object) -> dict[str, Any]:
+    """Validate the explicit work, evidence, release, and case boundary."""
+
+    boundary_raw = _require_mapping(value, "boundary")
     _reject_unknown(
         boundary_raw,
         {
@@ -809,8 +861,20 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
         and not boundary["attempt_ids"]
     ):
         raise TerminalContinuationError("ATTEMPT_IDS_REQUIRED", "boundary.attempt_ids")
+    return boundary
 
-    routing_raw = _require_mapping(root["routing"], "routing")
+
+def _validate_routing(
+    value: object,
+    *,
+    source: list[dict[str, Any]],
+    guide: dict[str, Any] | None,
+    findings: dict[str, Any] | None,
+    boundary: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate only the facts that drive pure route selection."""
+
+    routing_raw = _require_mapping(value, "routing")
     routing_required = {
         "source_count",
         "source_actionable",
@@ -887,26 +951,29 @@ def validate_terminal_facts(raw: object) -> dict[str, Any]:
         raise TerminalContinuationError(
             "IMPLEMENTED_BOUNDARY_REQUIRES_ATTEMPT", "routing.attempt_exists"
         )
+    return routing
 
-    invocation: dict[str, str] = {
-        "skill": skill,
-        "mode": mode,
-        "invocation_key": invocation_key,
-        "interaction": interaction,
-        "occurred_at": occurred_at,
-    }
-    if goal_condition is not None:
-        invocation["goal_condition"] = goal_condition
-    terminal: dict[str, str] = {"outcome": outcome, "state": terminal_state}
-    if blocker is not None:
-        terminal["blocker"] = blocker
-    evidence: dict[str, Any] = {"source": source, "output": output}
-    if guide is not None:
-        evidence["guide"] = guide
-    if findings is not None:
-        evidence["findings"] = findings
-    if graph is not None:
-        evidence["graph"] = graph
+
+def validate_terminal_facts(raw: object) -> dict[str, Any]:
+    """Validate and canonically normalize the sole allowed router input."""
+
+    root = _validate_root(raw)
+    invocation = _validate_invocation(root["invocation"])
+    terminal = _validate_terminal(root["terminal"])
+    context = _validate_context(root["context"])
+    evidence = _validate_evidence(root["evidence"], terminal["state"])
+    refresh_proof = _validate_refresh(
+        root.get("refresh_proof"), terminal["state"], evidence
+    )
+    boundary = _validate_boundary(root["boundary"])
+    routing = _validate_routing(
+        root["routing"],
+        source=evidence["source"],
+        guide=evidence.get("guide"),
+        findings=evidence.get("findings"),
+        boundary=boundary,
+    )
+
     facts = {
         "contract": CONTRACT_VERSION,
         "invocation": invocation,
@@ -973,174 +1040,270 @@ def _refresh_handoff(
     return refresh
 
 
-def route_terminal(facts: object) -> dict[str, Any]:
-    """Choose exactly one lawful primary and one advisory proactive branch."""
+def _primary_blocked(blocker: str) -> dict[str, str]:
+    return _action(
+        "unblock",
+        "teraz",
+        "wynik końcowy ma status `blocked`",
+        blocker,
+        "usuń nazwany bloker",
+        "nie zaczynaj kolejnego etapu",
+    )
 
-    validated = validate_terminal_facts(facts)
-    terminal = validated["terminal"]
-    boundary = validated["boundary"]
-    routing = validated["routing"]
-    graph = validated["evidence"].get("graph")
-    state = terminal["state"]
-    blocker = terminal.get("blocker", "brak podanego blokera")
-    evidence = _reference_evidence(validated)
-    refresh: dict[str, Any] | None = None
 
-    if terminal["outcome"] == "blocked":
-        primary = _action(
-            "unblock",
-            "teraz",
-            "wynik terminalny jest blocked",
-            blocker,
-            "usunąć nazwany blocker",
-            "nie zaczynaj kolejnej fazy",
-        )
-    elif state == "request_stale":
-        refresh = _refresh_handoff(
-            validated,
-            "request_stale",
-            "po potwierdzeniu ponów dokładnie ten sam resolver bez appendu",
-            required_action="refresh_same_request",
-        )
-        primary = _action(
+def _primary_request_stale(
+    facts: dict[str, Any], evidence: str
+) -> tuple[dict[str, str], dict[str, Any]]:
+    refresh = _refresh_handoff(
+        facts,
+        "request_stale",
+        "po potwierdzeniu sprawdź ponownie dokładnie ten sam zestaw danych bez dopisywania zdarzeń",
+        required_action="refresh_same_request",
+    )
+    return (
+        _action(
             "refresh_request",
             "po potwierdzeniu",
-            "żądanie jest stale, a nie kod",
+            "żądanie jest nieaktualne, a nie kod",
             evidence,
-            "ponownie rozwiązać ten sam immutable input",
-            "nie zmieniaj źródła ani case scope",
-        )
-    elif state == "code_moved":
-        refresh = _refresh_handoff(
-            validated,
-            "code_moved",
-            "najpierw zweryfikuj snapshot; manual_hotfix wyłącznie po zgodzie",
-            required_action="record_manual_hotfix_then_preflight",
-        )
-        primary = _action(
+            "ponownie rozstrzygnij ten sam niezmienny zestaw danych",
+            "nie zmieniaj źródła ani zakresu przypadków",
+        ),
+        refresh,
+    )
+
+
+def _primary_code_moved(
+    facts: dict[str, Any], evidence: str
+) -> tuple[dict[str, str], dict[str, Any]]:
+    refresh = _refresh_handoff(
+        facts,
+        "code_moved",
+        "najpierw zweryfikuj migawkę; `manual_hotfix` wyłącznie po zgodzie",
+        required_action="record_manual_hotfix_then_preflight",
+    )
+    return (
+        _action(
             "confirm_manual_hotfix",
             "po potwierdzeniu",
-            "jeden graph head nie opisuje zweryfikowanego ruchu kodu",
+            "pojedyncze czoło grafu nie opisuje zweryfikowanego ruchu kodu",
             evidence,
-            "udokumentować ruch i ponowić ten sam preflight",
+            "udokumentuj ruch i ponów tę samą kontrolę wstępną",
             "nie zapisuj przed zgodą",
-        )
-    elif state == "carried_forward":
-        refresh = _refresh_handoff(
-            validated,
-            "carried_forward",
-            "odbuduj dokładny request z aktualnych immutable facts",
-            required_action="rebuild_same_request",
-        )
-        primary = _action(
+        ),
+        refresh,
+    )
+
+
+def _primary_carried_forward(
+    facts: dict[str, Any], evidence: str
+) -> tuple[dict[str, str], dict[str, Any]]:
+    refresh = _refresh_handoff(
+        facts,
+        "carried_forward",
+        "odbuduj dokładne żądanie z aktualnych niezmiennych faktów",
+        required_action="rebuild_same_request",
+    )
+    return (
+        _action(
             "rebuild_carried_forward",
             "po potwierdzeniu",
             "źródło zostało legalnie przeniesione",
             evidence,
-            "odbudować handoff i uruchomić ten sam preflight",
-            "nie kopiuj starego headu",
-        )
-    elif state == "parallel":
-        refresh = _refresh_handoff(
-            validated,
-            "parallel",
-            "wymagana reconciliation, nie zwykłe odświeżenie",
-            required_action="reconcile",
-        )
-        primary = _action(
+            "odbuduj przekazanie i uruchom tę samą kontrolę wstępną",
+            "nie kopiuj starego identyfikatora zmiany",
+        ),
+        refresh,
+    )
+
+
+def _primary_parallel(
+    facts: dict[str, Any], evidence: str
+) -> tuple[dict[str, str], dict[str, Any]]:
+    refresh = _refresh_handoff(
+        facts,
+        "parallel",
+        "wymagane jest uzgodnienie, nie zwykłe odświeżenie",
+        required_action="reconcile",
+    )
+    return (
+        _action(
             "reconcile",
             "po potwierdzeniu",
-            "graph ma równoległe heady",
+            "graf ma równoległe czoła",
             evidence,
-            "przygotować reconciliation",
-            "nie wybieraj jednego heada samodzielnie",
-        )
-    elif state in {"changed_source", "missing_prerequisite", "invalid", "unavailable"}:
-        primary = _action(
-            "fresh_source_or_unblock",
-            "teraz",
-            "aktualny input nie jest kontynuowalny",
-            blocker,
-            "uzyskać nazwane źródło lub prerequisite",
-            "nie odświeżaj przez podmianę źródła",
-        )
-    elif graph is not None and graph["lint"] != "complete":
-        primary = _action(
-            "repair_graph_lint",
-            "teraz",
-            "graph lint nie potwierdza kompletnego stanu",
-            graph["lint"],
-            "usunąć named graph-lint blocker i ponowić ten sam preflight",
-            "nie planuj ani nie rozpoczynaj implementacji na niekompletnym graphie",
-        )
-    elif validated["invocation"]["mode"] == "goal":
-        primary = _action(
-            "goal_condition",
-            "po własnych gate’ach",
-            "goal mode ma już wygenerowany warunek",
-            evidence,
-            validated["invocation"]["goal_condition"],
-            "nie uruchamiaj automatycznie",
-        )
-    elif (
+            "przygotuj uzgodnienie",
+            "nie wybieraj jednego czoła samodzielnie",
+        ),
+        refresh,
+    )
+
+
+def _primary_uncontinuable(blocker: str) -> dict[str, str]:
+    return _action(
+        "fresh_source_or_unblock",
+        "teraz",
+        "aktualnego wejścia nie można kontynuować",
+        blocker,
+        "uzyskaj nazwane źródło lub warunek wstępny",
+        "nie odświeżaj przez podmianę źródła",
+    )
+
+
+def _primary_graph_lint(graph: dict[str, Any]) -> dict[str, str]:
+    return _action(
+        "repair_graph_lint",
+        "teraz",
+        "kontrola grafu nie potwierdza kompletnego stanu",
+        graph["lint"],
+        "usuń nazwany bloker kontroli grafu i ponów tę samą kontrolę wstępną",
+        "nie planuj ani nie rozpoczynaj implementacji na niekompletnym grafie",
+    )
+
+
+def _primary_goal(facts: dict[str, Any], evidence: str) -> dict[str, str]:
+    return _action(
+        "goal_condition",
+        "po własnych kontrolach",
+        "tryb celu ma już wygenerowany warunek",
+        evidence,
+        facts["invocation"]["goal_condition"],
+        "nie uruchamiaj automatycznie",
+    )
+
+
+def _primary_impl_verify(evidence: str) -> dict[str, str]:
+    return _action(
+        "impl_verify",
+        "teraz",
+        "zintegrowana próba ma jedynie status `unverified`",
+        evidence,
+        "/impl-verify z dokładnym planem, próbą i odniesieniem",
+        "impl-verify jest jedyną ścieżką zamknięcia",
+    )
+
+
+def _primary_follow_findings(evidence: str) -> dict[str, str]:
+    return _action(
+        "follow_findings",
+        "teraz",
+        "pełny, dobrowolnie wybrany zestaw ustaleń jest jawny",
+        evidence,
+        "/impl-guide --follow-findings z tym dokładnym zestawem",
+        "nie twórz pliku pobocznego ani syntetycznego planu",
+    )
+
+
+def _primary_impl_guide(evidence: str) -> dict[str, str]:
+    return _action(
+        "impl_guide",
+        "teraz",
+        "jedno nadające się do działania źródło jest dokładnie wskazane",
+        evidence,
+        "/impl-guide z dokładnym potwierdzeniem źródła",
+        "nie używaj ścieżki bez potwierdzenia",
+    )
+
+
+def _primary_start_impl(evidence: str) -> dict[str, str]:
+    return _action(
+        "start_impl",
+        "teraz",
+        "zarejestrowany plan nie ma jeszcze próby",
+        evidence,
+        "/start-impl z dokładnym potwierdzeniem planu",
+        "najpierw aktualne rozstrzygnięcie i kontrola",
+    )
+
+
+def _primary_coverage_index(evidence: str) -> dict[str, str]:
+    return _action(
+        "coverage_index",
+        "teraz",
+        "kilka zestawów źródeł wymaga rozdzielenia",
+        evidence,
+        "przygotuj indeks pokrycia i osobne przekazania",
+        "nie łącz ich w jeden zwykły plan",
+    )
+
+
+def _primary_scoped_review(evidence: str) -> dict[str, str]:
+    return _action(
+        "scoped_review",
+        "teraz",
+        "brak uprawnienia grafu albo niepełne pokrycie korzenia",
+        evidence,
+        "uruchom wskazany przegląd częściowy lub pełny",
+        "nie wymyślaj artefaktu ani tożsamości grafu",
+    )
+
+
+def _primary_next_cycle(evidence: str) -> dict[str, str]:
+    return _action(
+        "next_cycle",
+        "przy następnym uzasadnionym cyklu",
+        "zakres ma status `verified` i nie ma otwartego sygnału",
+        evidence,
+        "zachowaj warunek na kolejny przegląd",
+        "nie generuj rytualnego przeglądu",
+    )
+
+
+def _primary_preserve_open_scope(evidence: str) -> dict[str, str]:
+    return _action(
+        "preserve_open_scope",
+        "teraz",
+        "granica zakresu nadal zawiera pracę, dowody albo przypadki bez niezależnego potwierdzenia",
+        evidence,
+        "uruchom dokładną kontrolę wstępną dla nazwanej otwartej ścieżki",
+        "nie deklaruj częściowej pracy jako `verified` ani nie przechodź do kolejnego cyklu",
+    )
+
+
+def _select_primary(
+    facts: dict[str, Any], evidence: str
+) -> tuple[dict[str, str], dict[str, Any] | None]:
+    """Apply the ordered, side-effect-free primary-route decision table."""
+
+    terminal = facts["terminal"]
+    boundary = facts["boundary"]
+    routing = facts["routing"]
+    graph = facts["evidence"].get("graph")
+    state = terminal["state"]
+    blocker = terminal.get("blocker", "brak podanego blokera")
+    if terminal["outcome"] == "blocked":
+        return _primary_blocked(blocker), None
+    if state == "request_stale":
+        return _primary_request_stale(facts, evidence)
+    if state == "code_moved":
+        return _primary_code_moved(facts, evidence)
+    if state == "carried_forward":
+        return _primary_carried_forward(facts, evidence)
+    if state == "parallel":
+        return _primary_parallel(facts, evidence)
+    if state in {"changed_source", "missing_prerequisite", "invalid", "unavailable"}:
+        return _primary_uncontinuable(blocker), None
+    if graph is not None and graph["lint"] != "complete":
+        return _primary_graph_lint(graph), None
+    if facts["invocation"]["mode"] == "goal":
+        return _primary_goal(facts, evidence), None
+    if (
         boundary["work"] == "implemented"
         and boundary["integration"] == "integrated"
         and boundary["evidence"] == "unverified"
     ):
-        primary = _action(
-            "impl_verify",
-            "teraz",
-            "zintegrowana próba jest tylko unverified",
-            evidence,
-            "/impl-verify z dokładnym guide/attempt/ref",
-            "impl-verify jest jedyną ścieżką closure",
-        )
-    elif routing["verification_findings"] and routing["full_findings_opt_in"]:
-        primary = _action(
-            "follow_findings",
-            "teraz",
-            "pełny opt-in findings set jest jawny",
-            evidence,
-            "/impl-guide --follow-findings z tym exact set",
-            "nie twórz sidecaru ani syntetycznej guide",
-        )
-    elif routing["source_actionable"]:
-        primary = _action(
-            "impl_guide",
-            "teraz",
-            "jeden actionable source jest dokładnie wskazany",
-            evidence,
-            "/impl-guide z exact source receipt",
-            "nie używaj ścieżki bez receipt",
-        )
-    elif routing["guide_ready"] and not routing["attempt_exists"]:
-        primary = _action(
-            "start_impl",
-            "teraz",
-            "zarejestrowany guide nie ma jeszcze próby",
-            evidence,
-            "/start-impl z exact guide receipt",
-            "najpierw świeży resolver/lint",
-        )
-    elif routing["source_count"] > 1:
-        primary = _action(
-            "coverage_index",
-            "teraz",
-            "kilka source tuples wymaga rozdzielenia",
-            evidence,
-            "przygotować coverage index i osobne handoffy",
-            "nie łącz ich w zwykłą guide",
-        )
-    elif state == "graphless" or routing["partial_root"]:
-        primary = _action(
-            "scoped_review",
-            "teraz",
-            "brak graph authority albo partial-root gap",
-            evidence,
-            "uruchomić wskazany scoped/full review",
-            "nie wymyślaj artifactu ani graph identity",
-        )
-    elif (
+        return _primary_impl_verify(evidence), None
+    if routing["verification_findings"] and routing["full_findings_opt_in"]:
+        return _primary_follow_findings(evidence), None
+    if routing["source_actionable"]:
+        return _primary_impl_guide(evidence), None
+    if routing["guide_ready"] and not routing["attempt_exists"]:
+        return _primary_start_impl(evidence), None
+    if routing["source_count"] > 1:
+        return _primary_coverage_index(evidence), None
+    if state == "graphless" or routing["partial_root"]:
+        return _primary_scoped_review(evidence), None
+    if (
         boundary["work"] == "verified"
         and boundary["integration"] in {"integrated", "not_applicable"}
         and boundary["evidence"] == "verified"
@@ -1148,23 +1311,110 @@ def route_terminal(facts: object) -> dict[str, Any]:
         and not boundary["outstanding_cases"]
         and not boundary["new_cases"]
     ):
-        primary = _action(
-            "next_cycle",
-            "przy następnym uzasadnionym cyklu",
-            "zakres jest verified i nie ma otwartego sygnału",
+        return _primary_next_cycle(evidence), None
+    return _primary_preserve_open_scope(evidence), None
+
+
+def _proactive_deferred_assurance(
+    primary: dict[str, str], evidence: str
+) -> dict[str, str]:
+    return _proactive(
+        "deferred_assurance",
+        "po odblokowaniu",
+        "najpierw musi istnieć prawidłowe wejście",
+        evidence,
+        primary["precondition"],
+    )
+
+
+def _proactive_after_goal(evidence: str) -> dict[str, str]:
+    return _proactive(
+        "deferred_after_goal",
+        "po terminalnym sukcesie albo stopie /goal",
+        "nie wyprzedzaj mechanizmu /goal",
+        evidence,
+        "zakończ /goal i potwierdź jego granicę zakresu",
+    )
+
+
+def _proactive_after_verify(routing: dict[str, Any], evidence: str) -> dict[str, str]:
+    if routing["partial_root"]:
+        return _proactive(
+            "scoped_review",
+            "po niezależnej weryfikacji",
+            "ostrzeżenie o niepełnym korzeniu wskazuje konkretną lukę pokrycia",
             evidence,
-            "zachować condition dla kolejnego review",
-            "nie generuj rytualnego review",
+            "weryfikacja musi być zakończona, a zakres musi pozostać jawny",
         )
-    else:
-        primary = _action(
-            "preserve_open_scope",
-            "teraz",
-            "boundary nadal zawiera pracę, evidence albo cases bez niezależnego potwierdzenia",
+    if routing["comparable_review"] and routing["code_moved_since_review"]:
+        return _proactive(
+            "redo_review",
+            "po niezależnej weryfikacji",
+            "istnieje porównywalny punkt odniesienia i ruch kodu",
             evidence,
-            "uruchomić dokładny preflight dla nazwanej otwartej ścieżki",
-            "nie deklaruj scoped work jako verified ani nie przechodź do next cycle",
+            "weryfikacja musi być zakończona",
         )
+    if routing["review_signal"] != "none":
+        return _proactive(
+            "scoped_review",
+            "po niezależnej weryfikacji",
+            "zakres sygnalizuje konkretną lukę",
+            evidence,
+            "weryfikacja musi być zakończona",
+        )
+    return _proactive(
+        "next_cycle_review",
+        "przy następnym sygnale zakresu",
+        "brak podstaw do rytualnego ponownego przeglądu",
+        evidence,
+        "pojawia się mierzalna luka",
+    )
+
+
+def _proactive_active_backlog(evidence: str) -> dict[str, str]:
+    return _proactive(
+        "active_backlog",
+        "po działaniu podstawowym",
+        "pełny zestaw towarzyszący jest jawnie dostępny",
+        evidence,
+        "zachowaj kompletny spis",
+    )
+
+
+def _proactive_review_signal(evidence: str) -> dict[str, str]:
+    return _proactive(
+        "scoped_review",
+        "po działaniu podstawowym",
+        "fakty wskazują konkretny zakres przeglądu",
+        evidence,
+        "działanie podstawowe musi zachować pochodzenie",
+    )
+
+
+def _proactive_open_threads(evidence: str) -> dict[str, str]:
+    return _proactive(
+        "open_threads",
+        "po działaniu podstawowym",
+        "ponownie wyprowadzony przegląd nie scala źródeł ani nie planuje",
+        evidence,
+        "uruchom jako uzgodnienie, nie jako łączenie",
+    )
+
+
+def _proactive_no_extra_action(evidence: str) -> dict[str, str]:
+    return _proactive(
+        "no_extra_action",
+        "dopiero po nowym mierzalnym sygnale",
+        "brak dowodu, że kolejny przegląd lub spis jest teraz potrzebny",
+        evidence,
+        "pojawi się konkretny zakres, ruch kodu albo potrzeba spisu",
+    )
+
+
+def _select_proactive(
+    primary: dict[str, str], routing: dict[str, Any], evidence: str
+) -> dict[str, str]:
+    """Choose the advisory follow-up without changing the primary decision."""
 
     if primary["branch"] in {
         "unblock",
@@ -1176,94 +1426,41 @@ def route_terminal(facts: object) -> dict[str, Any]:
         "repair_graph_lint",
         "preserve_open_scope",
     }:
-        proactive = _proactive(
-            "deferred_assurance",
-            "po odblokowaniu",
-            "najpierw musi istnieć lawful input",
-            evidence,
-            primary["precondition"],
-        )
-    elif primary["branch"] == "goal_condition":
-        proactive = _proactive(
-            "deferred_after_goal",
-            "po terminalnym sukcesie albo stopie /goal",
-            "nie wyprzedzaj orchestratora",
-            evidence,
-            "zakończ /goal i potwierdź jego boundary",
-        )
-    elif primary["branch"] == "impl_verify":
-        if routing["partial_root"]:
-            proactive = _proactive(
-                "scoped_review",
-                "po independent verify",
-                "partial-root warning wskazuje konkretną lukę pokrycia",
-                evidence,
-                "verify musi być zakończony i scope musi pozostać jawny",
-            )
-        elif routing["comparable_review"] and routing["code_moved_since_review"]:
-            proactive = _proactive(
-                "redo_review",
-                "po independent verify",
-                "jest porównywalny baseline i ruch kodu",
-                evidence,
-                "verify musi być zakończony",
-            )
-        elif routing["review_signal"] != "none":
-            proactive = _proactive(
-                "scoped_review",
-                "po independent verify",
-                "zakres sygnalizuje konkretną lukę",
-                evidence,
-                "verify musi być zakończony",
-            )
-        else:
-            proactive = _proactive(
-                "next_cycle_review",
-                "przy następnym scope signal",
-                "brak podstaw do rytualnego redo",
-                evidence,
-                "pojawia się mierzalna luka",
-            )
-    elif (
+        return _proactive_deferred_assurance(primary, evidence)
+    if primary["branch"] == "goal_condition":
+        return _proactive_after_goal(evidence)
+    if primary["branch"] == "impl_verify":
+        return _proactive_after_verify(routing, evidence)
+    if (
         routing["active_backlog_complete_companion"]
         and routing["active_backlog_opt_in"]
     ):
-        proactive = _proactive(
-            "active_backlog",
-            "po primary action",
-            "pełny companion jest jawnie dostępny",
-            evidence,
-            "zachowaj kompletny census",
-        )
-    elif routing["review_signal"] != "none":
-        proactive = _proactive(
-            "scoped_review",
-            "po primary action",
-            "fakty wskazują konkretny review scope",
-            evidence,
-            "primary action musi zachować provenance",
-        )
-    elif routing["open_threads_census_needed"]:
-        proactive = _proactive(
-            "open_threads",
-            "po primary action",
-            "re-derived sweep nie scala źródeł ani nie planuje",
-            evidence,
-            "uruchom jako reconciliation, nie merger",
-        )
-    else:
-        proactive = _proactive(
-            "no_extra_action",
-            "dopiero po nowym mierzalnym sygnale",
-            "brak dowodu, że kolejny review lub census jest teraz potrzebny",
-            evidence,
-            "pojawi się konkretny scope, ruch kodu albo potrzeba census",
-        )
+        return _proactive_active_backlog(evidence)
+    if routing["review_signal"] != "none":
+        return _proactive_review_signal(evidence)
+    if routing["open_threads_census_needed"]:
+        return _proactive_open_threads(evidence)
+    return _proactive_no_extra_action(evidence)
 
-    result: dict[str, Any] = {"primary": primary, "proactive": proactive}
+
+def _route_validated_terminal(facts: dict[str, Any]) -> dict[str, Any]:
+    """Route already normalized facts without revalidating or writing state."""
+
+    evidence = _reference_evidence(facts)
+    primary, refresh = _select_primary(facts, evidence)
+    result: dict[str, Any] = {
+        "primary": primary,
+        "proactive": _select_proactive(primary, facts["routing"], evidence),
+    }
     if refresh is not None:
         result["refresh"] = refresh
     return result
+
+
+def route_terminal(facts: object) -> dict[str, Any]:
+    """Choose exactly one lawful primary and one advisory proactive branch."""
+
+    return _route_validated_terminal(validate_terminal_facts(facts))
 
 
 def _display_literal(value: str) -> str:
@@ -1307,25 +1504,25 @@ def _render_handoff(facts: dict[str, Any], routing: dict[str, Any]) -> str:
         f"- Wynik: `{terminal['outcome']}`; stan: `{terminal['state']}`",
     ]
     if "vault_context" in facts["context"]:
-        lines.append(f"- Kontekst vaultu: `{facts['context']['vault_context']}`")
+        lines.append(f"- Kontekst pamięci: `{facts['context']['vault_context']}`")
     if "blocker" in terminal:
         lines.append(f"- Bloker: {_display_literal(terminal['blocker'])}")
     lines.extend(_format_refs("Źródło", evidence["source"]))
     lines.extend(_format_refs("Wynik", evidence["output"]))
     if "guide" in evidence:
-        lines.extend(_format_refs("Guide", [evidence["guide"]]))
+        lines.extend(_format_refs("Plan", [evidence["guide"]]))
     if "findings" in evidence:
-        lines.extend(_format_refs("Findings", [evidence["findings"]]))
+        lines.extend(_format_refs("Ustalenia", [evidence["findings"]]))
     graph = evidence.get("graph")
     if graph is None:
-        lines.append("- Graph: brak — nie twórz ani nie zakładaj tożsamości graphu.")
+        lines.append("- Graf: brak — nie twórz ani nie zakładaj tożsamości grafu.")
     else:
         lines.extend(
             [
-                f"- Graph frontier: {', '.join(f'`{item}`' for item in graph['frontier'])}",
-                f"- Graph lint: `{graph['lint']}`",
-                "- Ref set: " + _format_ref_set(graph["ref_set"]),
-                "- Quality: "
+                f"- Czoło grafu: {', '.join(f'`{item}`' for item in graph['frontier'])}",
+                f"- Kontrola grafu: `{graph['lint']}`",
+                "- Zestaw odniesień: " + _format_ref_set(graph["ref_set"]),
+                "- Kontrole jakości: "
                 + (
                     "; ".join(_display_literal(item) for item in graph["quality"])
                     or "brak"
@@ -1334,11 +1531,11 @@ def _render_handoff(facts: dict[str, Any], routing: dict[str, Any]) -> str:
         )
     lines.extend(
         [
-            f"- Boundary: work `{boundary['work']}`, integration `{boundary['integration']}`, evidence `{boundary['evidence']}`, release `{boundary['release']}`",
-            _format_cases("Attempts", boundary["attempt_ids"]),
-            _format_cases("Wybrane cases", boundary["selected_cases"]),
-            _format_cases("Outstanding cases", boundary["outstanding_cases"]),
-            _format_cases("Nowe cases", boundary["new_cases"]),
+            f"- Granica zakresu: praca `{boundary['work']}`, integracja `{boundary['integration']}`, dowody `{boundary['evidence']}`, wydanie `{boundary['release']}`",
+            _format_cases("Próby", boundary["attempt_ids"]),
+            _format_cases("Wybrane przypadki", boundary["selected_cases"]),
+            _format_cases("Pozostałe przypadki", boundary["outstanding_cases"]),
+            _format_cases("Nowe przypadki", boundary["new_cases"]),
             "",
         ]
     )
@@ -1370,18 +1567,18 @@ def _render_handoff(facts: dict[str, Any], routing: dict[str, Any]) -> str:
             )
         proof = refresh["proof"]
         lines.append(
-            "- Refresh proof: heads "
+            "- Dowód odświeżenia: czoła "
             + ", ".join(f"`{head}`" for head in proof["graph_heads"])
-            + "; expected "
+            + "; oczekiwane "
             + _format_ref_set(proof["expected_ref_set"])
-            + "; actual "
+            + "; faktyczne "
             + _format_ref_set(proof["actual_ref_set"])
         )
     lines.extend(
         [
             "",
-            "Najpierw uruchom wymagany świeży resolver/lint albo nazwany preflight. Nie używaj `latest`, `HEAD`, ścieżki jako tożsamości ani `artifact://`.",
-            "Nie zmieniaj sealed artifacts, nie otwieraj ani nie zamykaj cases ręcznie, nie łącz wielu źródeł w jedną zwykłą guide i nie wykonuj tej rekomendacji automatycznie.",
+            "Najpierw uruchom wymaganą aktualną kontrolę faktów albo nazwaną kontrolę wstępną. Nie używaj `latest`, `HEAD`, ścieżki jako tożsamości ani `artifact://`.",
+            "Nie zmieniaj zapieczętowanych artefaktów, nie otwieraj ani nie zamykaj przypadków ręcznie, nie łącz wielu źródeł w jeden zwykły plan i nie wykonuj tej rekomendacji automatycznie.",
         ]
     )
     return "\n".join(lines)
@@ -1391,7 +1588,7 @@ def prepare_terminal_continuation(raw: object) -> dict[str, Any]:
     """Return the canonical, side-effect-free payload consumed by the writer."""
 
     facts = validate_terminal_facts(raw)
-    routing = route_terminal(facts)
+    routing = _route_validated_terminal(facts)
     identity_input = {"contract": CONTRACT_VERSION, "facts": facts}
     identity_digest = hashlib.sha256(
         _canonical(identity_input).encode("utf-8")
