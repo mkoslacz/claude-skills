@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -21,6 +21,7 @@ from .profile_instrumentation import increment, stage
 
 
 SNAPSHOT_SCHEMA = "review-lineage/v4-snapshot"
+SNAPSHOT_REUSE_SCHEMA = "review-lineage/v4-snapshot-reuse"
 # Mandatory for every fresh snapshot: the graph's own append-only ledger, VCS
 # metadata, generated Python bytecode, and host-local Finder metadata must
 # never be admitted as reviewable source. `_normalise_exclusions` unions
@@ -306,6 +307,109 @@ def _core(
     }
 
 
+def _normalise_snapshot_purpose(purpose: str) -> str:
+    """Validate the explicit operation a reusable manifest belongs to.
+
+    A tree identity alone is deliberately not a quality-gate identity.  The
+    caller must say which operation wants to reuse the manifest, so a manifest
+    made for a routine read cannot be silently substituted for a boundary that
+    requires a new authoritative identity.
+    """
+
+    if not isinstance(purpose, str) or not purpose or purpose != purpose.strip():
+        raise SnapshotError("INVALID_SNAPSHOT_REUSE_PURPOSE")
+    return purpose
+
+
+def _manifest_reuse_identity(manifest: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """Return the digest and canonical exclusions a reusable manifest proves.
+
+    This is stricter than :func:`verify_snapshot` on purpose. Verification must
+    keep accepting an old manifest under the exclusions it recorded; reuse is a
+    fresh optimisation and therefore refuses a candidate whose exclusion list
+    is not already the complete, normalised identity it claims to represent.
+    """
+
+    if not isinstance(manifest, Mapping) or manifest.get("schema") != SNAPSHOT_SCHEMA:
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    repository = manifest.get("repository")
+    if not isinstance(repository, Mapping):
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    repo_id = repository.get("repo_id")
+    repo_key = repository.get("repo_key")
+    if not isinstance(repo_id, str) or not repo_id:
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    if not isinstance(repo_key, str) or not repo_key:
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    component = manifest.get("component")
+    if not isinstance(component, str) or component != _normalise_component(component):
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    exclusions = manifest.get("exclusions")
+    if not isinstance(exclusions, list):
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    normalised_exclusions = _normalise_exclusions(exclusions, defaults=())
+    if exclusions != normalised_exclusions:
+        raise SnapshotError("SNAPSHOT_REUSE_EXCLUSIONS_NOT_NORMALIZED")
+    entries = manifest.get("entries")
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, Mapping) for entry in entries
+    ):
+        raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
+    normalized_entries = [dict(entry) for entry in entries]
+    core = _core(
+        {"repo_id": repo_id, "repo_key": repo_key},
+        component,
+        normalised_exclusions,
+        normalized_entries,
+    )
+    core_bytes = _canonical_json(core)
+    snapshot_digest = _sha256_bytes(core_bytes)
+    if manifest.get("snapshot_digest") != snapshot_digest:
+        raise SnapshotError("SNAPSHOT_MANIFEST_DIGEST_MISMATCH")
+    expected_ref_set = [
+        {
+            "repo_id": repo_id,
+            "component": component,
+            "head": snapshot_digest,
+            "tree": _tree_digest(core_bytes),
+            "content_digest": snapshot_digest,
+        }
+    ]
+    if manifest.get("ref_set") != expected_ref_set:
+        raise SnapshotError("SNAPSHOT_REF_SET_MISMATCH")
+    if manifest.get("ref_set_digest") != _sha256_bytes(
+        _canonical_json(expected_ref_set)
+    ):
+        raise SnapshotError("SNAPSHOT_REF_SET_DIGEST_MISMATCH")
+    return snapshot_digest, normalised_exclusions
+
+
+def snapshot_reuse_record(
+    manifest: Mapping[str, Any], *, purpose: str
+) -> dict[str, Any]:
+    """Build the complete identity required to reuse one snapshot manifest.
+
+    The explicit exclusion list is present even though the snapshot digest also
+    covers it.  That makes a policy mismatch inspectable at the cache boundary
+    instead of relying on a reader to reverse-engineer a digest.  The record is
+    data only; it grants no graph or artifact authority.
+    """
+
+    normalised_purpose = _normalise_snapshot_purpose(purpose)
+    snapshot_digest, exclusions = _manifest_reuse_identity(manifest)
+    record_without_key = {
+        "schema": SNAPSHOT_REUSE_SCHEMA,
+        "purpose": normalised_purpose,
+        "snapshot_digest": snapshot_digest,
+        "exclusions": exclusions,
+        "exclusions_digest": _sha256_bytes(_canonical_json(exclusions)),
+    }
+    return {
+        **record_without_key,
+        "reuse_key": _sha256_bytes(_canonical_json(record_without_key)),
+    }
+
+
 def _create_snapshot(
     root: Path | str,
     *,
@@ -388,6 +492,86 @@ def create_snapshot(
         apply_recorded_exclusions=apply_recorded_exclusions,
         default_exclusions=DEFAULT_EXCLUSIONS,
     )
+
+
+def create_or_reuse_snapshot(
+    root: Path | str,
+    *,
+    repo_id: str,
+    repo_key: str,
+    component: str,
+    purpose: str,
+    cached_manifest: Mapping[str, Any] | None = None,
+    cached_reuse_record: Mapping[str, Any] | None = None,
+    authority_requires_fresh_snapshot: bool = False,
+    exclusions: Iterable[str] | None = None,
+    apply_recorded_exclusions: bool = True,
+) -> dict[str, Any]:
+    """Create a current snapshot, reusing only an exactly identical manifest.
+
+    The helper always derives the current manifest before deciding whether a
+    saved candidate may stand in for it.  This keeps reuse conservative: a
+    source mutation, a recorded-policy change, a different purpose, or a
+    malformed cache record becomes a fresh manifest.  An authority boundary
+    can request a fresh identity explicitly and never receives a cached one,
+    even when the bytes happen to be equal.
+
+    ``cached_manifest`` and ``cached_reuse_record`` are deliberately separate.
+    A persisted manifest without the exact purpose-bound record is historical
+    evidence, not a reusable cache entry.  This function does not write either
+    object and does not establish a graph head; callers decide whether a fresh
+    result is authoritative through the normal lifecycle path.
+    """
+
+    if not isinstance(authority_requires_fresh_snapshot, bool):
+        raise SnapshotError("INVALID_SNAPSHOT_REUSE_AUTHORITY")
+    normalised_purpose = _normalise_snapshot_purpose(purpose)
+    fresh_manifest = create_snapshot(
+        root,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        component=component,
+        exclusions=exclusions,
+        apply_recorded_exclusions=apply_recorded_exclusions,
+    )
+    fresh_record = snapshot_reuse_record(fresh_manifest, purpose=normalised_purpose)
+    result: dict[str, Any] = {
+        "status": "complete",
+        "reused": False,
+        "manifest": fresh_manifest,
+        "reuse_record": fresh_record,
+        "reasons": [],
+    }
+    if authority_requires_fresh_snapshot:
+        result["reasons"] = ["SNAPSHOT_REUSE_AUTHORITY_BOUNDARY"]
+        return result
+    if cached_manifest is None and cached_reuse_record is None:
+        result["reasons"] = ["SNAPSHOT_REUSE_CANDIDATE_UNAVAILABLE"]
+        return result
+    if cached_manifest is None or cached_reuse_record is None:
+        result["reasons"] = ["SNAPSHOT_REUSE_CANDIDATE_INCOMPLETE"]
+        return result
+    if not isinstance(cached_manifest, Mapping) or not isinstance(
+        cached_reuse_record, Mapping
+    ):
+        result["reasons"] = ["SNAPSHOT_REUSE_CANDIDATE_INVALID"]
+        return result
+    try:
+        expected_cached_record = snapshot_reuse_record(
+            cached_manifest, purpose=normalised_purpose
+        )
+    except (SnapshotError, TypeError, ValueError):
+        result["reasons"] = ["SNAPSHOT_REUSE_CANDIDATE_INVALID"]
+        return result
+    if dict(cached_reuse_record) != expected_cached_record:
+        result["reasons"] = ["SNAPSHOT_REUSE_RECORD_MISMATCH"]
+        return result
+    if expected_cached_record != fresh_record:
+        result["reasons"] = ["SNAPSHOT_REUSE_IDENTITY_MISMATCH"]
+        return result
+    result["reused"] = True
+    result["reasons"] = ["SNAPSHOT_REUSED"]
+    return result
 
 
 def verify_snapshot(root: Path | str, manifest: dict[str, Any]) -> dict[str, Any]:

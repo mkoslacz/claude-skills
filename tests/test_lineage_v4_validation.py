@@ -55,7 +55,9 @@ from lineage.snapshot import (
     RECORDED_EXCLUSIONS_SCHEMA,
     _normalise_exclusions,
     canonical_exclusions,
+    create_or_reuse_snapshot,
     recorded_exclusions,
+    snapshot_reuse_record,
     verify_snapshot,
 )
 
@@ -3511,6 +3513,191 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, bootstrap)
+
+
+class SnapshotReuseContractTests(unittest.TestCase):
+    """IMPL-2 — `case_41d1ccc81defd136e0d7c59d`.
+
+    Reuse is an optimisation layered on a fresh snapshot, not a second
+    authority path.  The tests keep the cache policy, immutable identity,
+    purpose, and historical verification separate so a future caller cannot
+    accidentally turn a green cache lookup into a code-head assertion.
+    """
+
+    def root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-snapshot-reuse-")
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def record(self, root: Path, entries: list[dict[str, str]]) -> None:
+        path = root / RECORDED_EXCLUSIONS_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": entries}),
+            encoding="utf-8",
+        )
+
+    def snapshot(self, root: Path) -> dict[str, Any]:
+        return create_snapshot(
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+        )
+
+    def reuse(
+        self,
+        root: Path,
+        manifest: dict[str, Any] | None,
+        record: dict[str, Any] | None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return create_or_reuse_snapshot(
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+            purpose="routine-quality-gate",
+            cached_manifest=manifest,
+            cached_reuse_record=record,
+            **kwargs,
+        )
+
+    def test_repository_policy_excludes_runtime_caches_but_not_similar_source_names(
+        self,
+    ) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        for relative in (
+            ".mypy_cache/state.json",
+            "pkg/.ruff_cache/state.json",
+            "src/.mypy_cache_notes.py",
+            "src/ruff_cache_report.py",
+            "fixtures/cache-like/input.txt",
+        ):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("source\n", encoding="utf-8")
+        self.record(
+            root,
+            [
+                {"path": ".mypy_cache", "reason": "generated type cache"},
+                {"path": ".ruff_cache", "reason": "generated lint cache"},
+            ],
+        )
+
+        manifest = self.snapshot(root)
+        paths = {entry["path"] for entry in manifest["entries"]}
+
+        self.assertNotIn(".mypy_cache/state.json", paths)
+        self.assertNotIn("pkg/.ruff_cache/state.json", paths)
+        self.assertTrue(
+            {
+                "app.py",
+                "src/.mypy_cache_notes.py",
+                "src/ruff_cache_report.py",
+                "fixtures/cache-like/input.txt",
+            }.issubset(paths)
+        )
+        self.assertTrue({".mypy_cache", ".ruff_cache"}.issubset(manifest["exclusions"]))
+
+    def test_exact_tree_policy_and_purpose_reuse_the_manifest(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        record = snapshot_reuse_record(manifest, purpose="routine-quality-gate")
+
+        result = self.reuse(root, manifest, record)
+
+        self.assertEqual("complete", result["status"])
+        self.assertTrue(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSED"], result["reasons"])
+        self.assertEqual(manifest, result["manifest"])
+        self.assertEqual(record, result["reuse_record"])
+
+    def test_in_scope_mutation_refuses_reuse_and_returns_a_new_identity(self) -> None:
+        root = self.root()
+        source = root / "app.py"
+        source.write_text("print('before')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        record = snapshot_reuse_record(manifest, purpose="routine-quality-gate")
+        source.write_text("print('after')\n", encoding="utf-8")
+
+        result = self.reuse(root, manifest, record)
+
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_IDENTITY_MISMATCH"], result["reasons"])
+        self.assertNotEqual(
+            manifest["snapshot_digest"], result["manifest"]["snapshot_digest"]
+        )
+
+    def test_policy_change_refuses_reuse_without_rewriting_historical_manifest(
+        self,
+    ) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        cache = root / ".mypy_cache" / "state.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("generated\n", encoding="utf-8")
+        historical = self.snapshot(root)
+        record = snapshot_reuse_record(historical, purpose="routine-quality-gate")
+        self.assertIn(
+            ".mypy_cache/state.json", {entry["path"] for entry in historical["entries"]}
+        )
+
+        self.record(
+            root,
+            [{"path": ".mypy_cache", "reason": "generated type cache"}],
+        )
+        result = self.reuse(root, historical, record)
+
+        self.assertEqual("complete", verify_snapshot(root, historical)["status"])
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_IDENTITY_MISMATCH"], result["reasons"])
+        self.assertNotIn(
+            ".mypy_cache/state.json",
+            {entry["path"] for entry in result["manifest"]["entries"]},
+        )
+
+    def test_authority_boundary_never_substitutes_a_saved_manifest(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        record = snapshot_reuse_record(manifest, purpose="routine-quality-gate")
+
+        result = self.reuse(
+            root,
+            manifest,
+            record,
+            authority_requires_fresh_snapshot=True,
+        )
+
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_AUTHORITY_BOUNDARY"], result["reasons"])
+        self.assertEqual(manifest, result["manifest"])
+
+    def test_a_record_bound_to_another_purpose_is_not_reused(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        wrong_purpose_record = snapshot_reuse_record(manifest, purpose="review-ingress")
+
+        result = self.reuse(root, manifest, wrong_purpose_record)
+
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_RECORD_MISMATCH"], result["reasons"])
+
+    def test_this_repository_records_both_python_cache_reasons(self) -> None:
+        entries = {
+            entry["path"]: entry["reason"]
+            for entry in json.loads(read_repository_file(RECORDED_EXCLUSIONS_PATH))[
+                "exclusions"
+            ]
+        }
+        for cache in (".mypy_cache", ".ruff_cache"):
+            with self.subTest(cache=cache):
+                self.assertTrue(entries[cache].strip())
+                self.assertIn(cache, recorded_exclusions(REPOSITORY_ROOT))
 
 
 class SnapshotMetadataDefaultExclusionsTests(unittest.TestCase):
