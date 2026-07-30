@@ -13,6 +13,10 @@ const { execFileSync } = require('child_process');
 
 class ToolError extends Error {}
 
+const HISTORY_BATCH_SIZE = 100;
+const LOG_FORMAT = '%x1e%H%x00%h%x00%ad%x00%s%x00%b%x00';
+const ROUND_TAG_FORMAT = '%(refname:short)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname)';
+
 const HELP = `Usage: node tools/build-changelog.js [--limit 50] [--out changelog.json]
 
 Writes a static changelog from non-merge Git commits, newest first.
@@ -49,33 +53,41 @@ function parseArgs(argv) {
   return options;
 }
 
-function git(args, cwd, message) {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (error) {
-    const detail = error && error.stderr ? String(error.stderr).trim() : '';
-    throw new ToolError(message + (detail ? ': ' + detail : ''));
+function createGitRunner({ execFileSync: execute = execFileSync } = {}) {
+  function run(args, cwd, message, input) {
+    try {
+      const options = {
+        cwd,
+        encoding: 'utf8',
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      };
+      if (input !== undefined) options.input = input;
+      return String(execute('git', args, options)).trim();
+    } catch (error) {
+      const detail = error && error.stderr ? String(error.stderr).trim() : '';
+      throw new ToolError(message + (detail ? ': ' + detail : ''));
+    }
   }
+
+  function tryRun(args, cwd) {
+    try {
+      return String(
+        execute('git', args, {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      ).trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  return { run, tryRun };
 }
 
-function tryGit(args, cwd) {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch (_) {
-    return null;
-  }
-}
-
-function repositoryRoot(cwd) {
-  const root = tryGit(['rev-parse', '--show-toplevel'], cwd);
+function repositoryRoot(cwd, gitRunner) {
+  const root = gitRunner.tryRun(['rev-parse', '--show-toplevel'], cwd);
   if (!root) throw new ToolError('not inside a Git repository');
   return root;
 }
@@ -143,55 +155,181 @@ function generatedArtifactOnly(files) {
   );
 }
 
-function rTags(root) {
-  const raw = git(['for-each-ref', '--format=%(refname:short)', 'refs/tags'], root, 'could not read Git tags');
-  return raw.split(/\r?\n/).filter(tag => /^r[^\s]*$/i.test(tag));
+function parseRoundTags(output) {
+  return output
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(record => {
+      const [tag, objectType, objectName, peeledType, peeledObjectName] = record.split('\0');
+      const target = peeledType === 'commit' ? peeledObjectName : objectType === 'commit' ? objectName : null;
+      return target && /^r[^\s]*$/i.test(tag) ? { tag, target } : null;
+    })
+    .filter(Boolean);
 }
 
-function closestRound(root, sha, tags) {
-  let best = null;
-  for (const tag of tags) {
-    const target = tag + '^{}';
-    // `merge-base --is-ancestor` uses status 1 for false and no stdout for true.
-    let count = null;
-    try {
-      execFileSync('git', ['merge-base', '--is-ancestor', sha, target], { cwd: root, stdio: 'ignore' });
-      count = Number(git(['rev-list', '--count', sha + '..' + target], root, 'could not measure round distance'));
-    } catch (_) {
-      // This r* tag is older than, or unrelated to, the commit.
-    }
-    if (
-      count !== null &&
-      Number.isFinite(count) &&
-      (!best || count < best.distance || (count === best.distance && tag < best.tag))
-    ) {
-      best = { tag, distance: count };
+function loadRoundTags(root, gitRunner) {
+  const raw = gitRunner.run(
+    ['for-each-ref', '--format=' + ROUND_TAG_FORMAT, 'refs/tags'],
+    root,
+    'could not read Git tags'
+  );
+  return parseRoundTags(raw);
+}
+
+function parseRevisionGraph(output) {
+  const nodes = new Map();
+  for (const line of output.split(/\r?\n/)) {
+    const [sha, ...parents] = line.trim().split(/\s+/);
+    if (!sha) continue;
+    nodes.set(sha, { children: [], parents, selectedMask: 0n, tagMask: 0n });
+  }
+  for (const [sha, node] of nodes) {
+    for (const parent of node.parents) {
+      const parentNode = nodes.get(parent);
+      if (!parentNode) throw new ToolError('could not map changelog rounds');
+      parentNode.children.push(sha);
     }
   }
-  return best ? best.tag : 'unreleased';
+  return nodes;
 }
 
-function loadEntries(root, repository, limit) {
-  // Unit and record separators keep multi-line bodies and punctuation in subjects intact.
-  const raw = git(
-    ['log', '--no-merges', '--date=short', '--format=%x1e%H%x00%h%x00%ad%x00%s%x00%b%x00', '--name-only', '-z'],
+function bitIndexes(mask) {
+  const indexes = [];
+  for (let index = 0; mask; index += 1, mask >>= 1n) {
+    if (mask & 1n) indexes.push(index);
+  }
+  return indexes;
+}
+
+function collectRevisionGraph(root, revisions, gitRunner) {
+  const raw = gitRunner.run(
+    ['rev-list', '--topo-order', '--parents', '--stdin'],
     root,
-    'could not read Git history'
+    'could not map changelog rounds',
+    revisions.join('\n') + '\n'
   );
-  const tags = rTags(root);
-  return parseLog(raw)
-    .filter(entry => !generatedArtifactOnly(entry.files))
-    .slice(0, limit)
-    .map(entry => ({
-      sha: entry.sha,
-      short: entry.short,
-      date: entry.date,
-      subject: entry.subject,
-      body: entry.body,
-      screens: entry.files.filter(file => /\.html$/i.test(file)),
-      round: closestRound(root, entry.sha, tags),
-      url: repository ? repository + '/commit/' + entry.sha : null,
-    }));
+  return parseRevisionGraph(raw);
+}
+
+function mapRounds(entries, tags, graph) {
+  if (!tags.length) return new Map();
+
+  const entryBits = entries.map((entry, index) => ({ entry, bit: 1n << BigInt(index) }));
+  const tagBits = tags.map((tag, index) => ({ tag, bit: 1n << BigInt(index) }));
+  for (const { entry, bit } of entryBits) {
+    const node = graph.get(entry.sha);
+    if (!node) throw new ToolError('could not map changelog rounds');
+    node.selectedMask |= bit;
+  }
+  for (const { tag, bit } of tagBits) {
+    const node = graph.get(tag.target);
+    if (!node) throw new ToolError('could not map changelog rounds');
+    node.tagMask |= bit;
+  }
+
+  const remainingChildren = new Map();
+  const queue = [];
+  for (const [sha, node] of graph) {
+    remainingChildren.set(sha, node.children.length);
+    if (!node.children.length) queue.push(sha);
+  }
+  let processed = 0;
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const node = graph.get(queue[cursor]);
+    processed += 1;
+    for (const parent of node.parents) {
+      const parentNode = graph.get(parent);
+      parentNode.selectedMask |= node.selectedMask;
+      parentNode.tagMask |= node.tagMask;
+      const remaining = remainingChildren.get(parent) - 1;
+      remainingChildren.set(parent, remaining);
+      if (!remaining) queue.push(parent);
+    }
+  }
+  if (processed !== graph.size) throw new ToolError('could not map changelog rounds');
+
+  const tagCounts = Array(tags.length).fill(0);
+  const sharedCounts = tags.map(() => Array(entries.length).fill(0));
+  for (const node of graph.values()) {
+    const selectedIndexes = bitIndexes(node.selectedMask);
+    for (const tagIndex of bitIndexes(node.tagMask)) {
+      tagCounts[tagIndex] += 1;
+      for (const selectedIndex of selectedIndexes) sharedCounts[tagIndex][selectedIndex] += 1;
+    }
+  }
+
+  const rounds = new Map();
+  for (const [entryIndex, { entry }] of entryBits.entries()) {
+    const node = graph.get(entry.sha);
+    let best = null;
+    for (const [tagIndex, { tag, bit }] of tagBits.entries()) {
+      if (!(node.tagMask & bit)) continue;
+      const distance = tagCounts[tagIndex] - sharedCounts[tagIndex][entryIndex];
+      if (!best || distance < best.distance || (distance === best.distance && tag.tag < best.tag)) {
+        best = { distance, tag: tag.tag };
+      }
+    }
+    rounds.set(entry.sha, best ? best.tag : 'unreleased');
+  }
+  return rounds;
+}
+
+function closestRound(sha, rounds) {
+  return rounds.get(sha) || 'unreleased';
+}
+
+function batchSize(value) {
+  if (!Number.isSafeInteger(value) || value < 1) throw new ToolError('history batch size must be a positive integer');
+  return value;
+}
+
+function loadEntries(root, repository, limit, gitRunner, configuredBatchSize = HISTORY_BATCH_SIZE) {
+  const entries = [];
+  const size = batchSize(configuredBatchSize);
+  let skip = 0;
+  while (entries.length < limit) {
+    // Unit and record separators keep multi-line bodies and punctuation in subjects intact.
+    const raw = gitRunner.run(
+      [
+        'log',
+        '--no-merges',
+        '--max-count=' + size,
+        '--skip=' + skip,
+        '--date=short',
+        '--format=' + LOG_FORMAT,
+        '--name-only',
+        '-z',
+      ],
+      root,
+      'could not read Git history'
+    );
+    const batch = parseLog(raw);
+    if (!batch.length) break;
+    skip += batch.length;
+    for (const entry of batch.filter(entry => !generatedArtifactOnly(entry.files))) {
+      entries.push(entry);
+      if (entries.length === limit) break;
+    }
+    if (batch.length < size) break;
+  }
+
+  const tags = entries.length ? loadRoundTags(root, gitRunner) : [];
+  const revisions = tags.length
+    ? [...new Set([...entries.map(entry => entry.sha), ...tags.map(tag => tag.target)])]
+    : [];
+  const rounds = revisions.length
+    ? mapRounds(entries, tags, collectRevisionGraph(root, revisions, gitRunner))
+    : new Map();
+  return entries.map(entry => ({
+    sha: entry.sha,
+    short: entry.short,
+    date: entry.date,
+    subject: entry.subject,
+    body: entry.body,
+    screens: entry.files.filter(file => /\.html$/i.test(file)),
+    round: closestRound(entry.sha, rounds),
+    url: repository ? repository + '/commit/' + entry.sha : null,
+  }));
 }
 
 function writeAtomic(file, contents) {
@@ -209,16 +347,24 @@ function writeAtomic(file, contents) {
   }
 }
 
-function build(options, cwd = process.cwd()) {
-  const root = repositoryRoot(cwd);
-  if (git(['rev-parse', '--is-shallow-repository'], root, 'could not inspect Git history') === 'true') {
+function build(options, cwd = process.cwd(), dependencies = {}) {
+  const gitRunner = dependencies.gitRunner || createGitRunner(dependencies);
+  const now = dependencies.now || (() => new Date());
+  const root = repositoryRoot(cwd, gitRunner);
+  if (gitRunner.run(['rev-parse', '--is-shallow-repository'], root, 'could not inspect Git history') === 'true') {
     throw new ToolError('Git history is shallow; fetch full history before generating the changelog');
   }
-  const repository = normaliseGitHubRemote(tryGit(['remote', 'get-url', 'origin'], root));
+  const repository = normaliseGitHubRemote(gitRunner.tryRun(['remote', 'get-url', 'origin'], root));
   const output = path.resolve(cwd, options.out);
-  const entries = loadEntries(root, repository, options.limit);
+  const entries = loadEntries(
+    root,
+    repository,
+    options.limit,
+    gitRunner,
+    dependencies.historyBatchSize ?? HISTORY_BATCH_SIZE
+  );
   const document = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: now().toISOString(),
     repository,
     limited: true,
     limit: options.limit,
@@ -248,8 +394,13 @@ if (require.main === module) main();
 module.exports = {
   ToolError,
   parseArgs,
+  createGitRunner,
   normaliseGitHubRemote,
   parseLog,
+  parseRoundTags,
+  parseRevisionGraph,
   generatedArtifactOnly,
+  loadEntries,
+  mapRounds,
   build,
 };
