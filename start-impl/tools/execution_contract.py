@@ -946,9 +946,7 @@ def compile_local_ready_launch_request(
         required={"schema", "manifest_digest", "launches"},
     )
     if raw["schema"] != LOCAL_READY_LAUNCH_REQUEST_SCHEMA:
-        raise ContractError(
-            "local ready launch request has an unsupported schema"
-        )
+        raise ContractError("local ready launch request has an unsupported schema")
     manifest_digest = _digest(raw["manifest_digest"], "manifest_digest")
     expected_manifest_digest = sha256_digest(compiled_manifest)
     if manifest_digest != expected_manifest_digest:
@@ -965,9 +963,7 @@ def compile_local_ready_launch_request(
     if not launches_value:
         raise ContractError("launches must not be empty")
     if len(launches_value) > MAX_LOCAL_READY_LAUNCHES:
-        raise ContractError(
-            f"launches exceeds {MAX_LOCAL_READY_LAUNCHES} item(s)"
-        )
+        raise ContractError(f"launches exceeds {MAX_LOCAL_READY_LAUNCHES} item(s)")
     ready_layer = compiled_manifest["ready_layer"]
     assert isinstance(ready_layer, list)
     if not ready_layer:
@@ -1032,7 +1028,9 @@ def compile_local_ready_process_receipt(
             "local ready process receipt outcome must be succeeded, failed, or spawn_failed"
         )
     if not isinstance(processes, list) or not processes:
-        raise ContractError("local ready process receipt processes must be a non-empty array")
+        raise ContractError(
+            "local ready process receipt processes must be a non-empty array"
+        )
     if len(processes) > MAX_LOCAL_READY_LAUNCHES:
         raise ContractError(
             "local ready process receipt processes exceeds launch limit"
@@ -1058,7 +1056,9 @@ def compile_local_ready_process_receipt(
         seen.add(workstream_id)
         argv_digest = _digest(item["argv_digest"], f"processes[{index}].argv_digest")
         worktree = _string(
-            item["worktree"], f"processes[{index}].worktree", limit=MAX_LOCAL_READY_WORKTREE_BYTES
+            item["worktree"],
+            f"processes[{index}].worktree",
+            limit=MAX_LOCAL_READY_WORKTREE_BYTES,
         )
         if not Path(worktree).is_absolute():
             raise ContractError(f"processes[{index}].worktree must be an absolute path")
@@ -1072,7 +1072,9 @@ def compile_local_ready_process_receipt(
         if exit_code is not None and (
             not isinstance(exit_code, int) or isinstance(exit_code, bool)
         ):
-            raise ContractError(f"processes[{index}].exit_code must be an integer or null")
+            raise ContractError(
+                f"processes[{index}].exit_code must be an integer or null"
+            )
         if state == "spawn_failed":
             if started or exit_code is not None:
                 raise ContractError(
@@ -1086,7 +1088,9 @@ def compile_local_ready_process_receipt(
             if state == "exited" and exit_code != 0:
                 raise ContractError(f"processes[{index}] exited must have exit code 0")
             if state == "failed" and exit_code == 0:
-                raise ContractError(f"processes[{index}] failed must have a nonzero exit code")
+                raise ContractError(
+                    f"processes[{index}] failed must have a nonzero exit code"
+                )
         compiled_processes.append(
             {
                 "workstream_id": workstream_id,
@@ -1108,7 +1112,9 @@ def compile_local_ready_process_receipt(
     if outcome == "failed" and not any(
         item["state"] in {"failed", "cancelled"} for item in compiled_processes
     ):
-        raise ContractError("a failed receipt must record a child failure or cancellation")
+        raise ContractError(
+            "a failed receipt must record a child failure or cancellation"
+        )
     return {
         "schema": LOCAL_READY_PROCESS_RECEIPT_SCHEMA,
         "identity": {
@@ -1174,9 +1180,7 @@ def _attempt(value: object) -> dict[str, object]:
         f"attempt.{strategy_name}",
         limit=MAX_ATTEMPT_STATEMENT_BYTES,
     )
-    hypothesis_digest = _digest(
-        raw["hypothesis_digest"], "attempt.hypothesis_digest"
-    )
+    hypothesis_digest = _digest(raw["hypothesis_digest"], "attempt.hypothesis_digest")
     expected_hypothesis_digest = sha256_digest({"hypothesis": hypothesis})
     if hypothesis_digest != expected_hypothesis_digest:
         raise ContractError(

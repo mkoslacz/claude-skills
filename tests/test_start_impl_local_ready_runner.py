@@ -168,7 +168,9 @@ class LocalReadyRunnerExecutionTests(unittest.TestCase):
         )
         self.assertEqual(["exited", "exited", "exited"], [row["state"] for row in rows])
 
-    def test_spawn_failure_cancels_and_reaps_prior_children_without_success(self) -> None:
+    def test_spawn_failure_cancels_and_reaps_prior_children_without_success(
+        self,
+    ) -> None:
         events: list[str] = []
         first = FakeProcess("A", events, -15)
         calls = 0
@@ -212,7 +214,9 @@ class LocalReadyRunnerExecutionTests(unittest.TestCase):
             ["spawn:worktree-0", "spawn:worktree-1", "spawn:worktree-2"],
             events[:3],
         )
-        self.assertEqual(["exited", "failed", "cancelled"], [row["state"] for row in rows])
+        self.assertEqual(
+            ["exited", "failed", "cancelled"], [row["state"] for row in rows]
+        )
         self.assertIn("terminate:C", events)
         self.assertIn("wait:C", events)
         self.assertNotEqual("succeeded", outcome)
@@ -241,7 +245,9 @@ class LocalReadyRunnerContractTests(unittest.TestCase):
             compiled = CONTRACT.compile_local_ready_launch_request(
                 request, manifest, root=root
             )
-            self.assertEqual(["A", "B"], [item["workstream_id"] for item in compiled["launches"]])
+            self.assertEqual(
+                ["A", "B"], [item["workstream_id"] for item in compiled["launches"]]
+            )
 
             for changed in (
                 {**request, "manifest_digest": digest("c")},
@@ -278,11 +284,13 @@ class LocalReadyRunnerContractTests(unittest.TestCase):
                     ],
                 },
             ):
-                with self.subTest(changed=changed):
-                    with self.assertRaises(CONTRACT.ContractError):
-                        CONTRACT.compile_local_ready_launch_request(
-                            changed, manifest, root=root
-                        )
+                with (
+                    self.subTest(changed=changed),
+                    self.assertRaises(CONTRACT.ContractError),
+                ):
+                    CONTRACT.compile_local_ready_launch_request(
+                        changed, manifest, root=root
+                    )
 
     def test_serialised_ready_layer_deviation_is_refused(self) -> None:
         deviating = CONTRACT.compile_round_manifest(
@@ -327,7 +335,9 @@ class LocalReadyRunnerContractTests(unittest.TestCase):
                 ],
             }
             with self.assertRaisesRegex(CONTRACT.ContractError, "distinct"):
-                CONTRACT.compile_local_ready_launch_request(request, manifest, root=root)
+                CONTRACT.compile_local_ready_launch_request(
+                    request, manifest, root=root
+                )
 
 
 class LocalReadyRunnerCliTests(unittest.TestCase):
@@ -354,7 +364,9 @@ class LocalReadyRunnerCliTests(unittest.TestCase):
                 "manifest_digest": CONTRACT.sha256_digest(manifest),
                 "launches": [
                     launch_descriptor(identifier, worktree)
-                    for identifier, worktree in zip(("A", "B", "C"), worktrees, strict=True)
+                    for identifier, worktree in zip(
+                        ("A", "B", "C"), worktrees, strict=True
+                    )
                 ],
             }
             request_path = base / "request.json"
@@ -379,7 +391,9 @@ class LocalReadyRunnerCliTests(unittest.TestCase):
                 text=True,
             )
 
-            self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+            self.assertEqual(
+                0, completed.returncode, completed.stdout + completed.stderr
+            )
             self.assertEqual(before, ledger_file.read_bytes())
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             self.assertEqual(
@@ -391,9 +405,14 @@ class LocalReadyRunnerCliTests(unittest.TestCase):
                 },
                 set(receipt),
             )
-            self.assertEqual(CONTRACT.LOCAL_READY_PROCESS_RECEIPT_SCHEMA, receipt["schema"])
+            self.assertEqual(
+                CONTRACT.LOCAL_READY_PROCESS_RECEIPT_SCHEMA, receipt["schema"]
+            )
             self.assertEqual("succeeded", receipt["outcome"])
-            self.assertEqual(["exited", "exited", "exited"], [item["state"] for item in receipt["processes"]])
+            self.assertEqual(
+                ["exited", "exited", "exited"],
+                [item["state"] for item in receipt["processes"]],
+            )
             rendered = json.dumps(receipt, sort_keys=True)
             for forbidden in ("lineage", "delivery", "verification", "ui", "handoff"):
                 self.assertNotIn(forbidden, rendered.casefold())
@@ -419,20 +438,22 @@ class LocalReadyRunnerCliTests(unittest.TestCase):
                 encoding="utf-8",
             )
             stdout = StringIO()
-            with patch.object(RUNNER.subprocess, "Popen", side_effect=AssertionError):
-                with redirect_stdout(stdout):
-                    status = RUNNER.main(
-                        [
-                            "--root",
-                            str(root),
-                            "--manifest",
-                            str(manifest_path),
-                            "--request",
-                            str(request_path),
-                            "--output",
-                            str(root / "inside.json"),
-                        ]
-                    )
+            with (
+                patch.object(RUNNER.subprocess, "Popen", side_effect=AssertionError),
+                redirect_stdout(stdout),
+            ):
+                status = RUNNER.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--manifest",
+                        str(manifest_path),
+                        "--request",
+                        str(request_path),
+                        "--output",
+                        str(root / "inside.json"),
+                    ]
+                )
             self.assertEqual(2, status)
             self.assertEqual("refused", json.loads(stdout.getvalue())["status"])
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = REPOSITORY_ROOT / "references" / "start-impl-local-ready-runner.md"
 RUNNER = REPOSITORY_ROOT / "start-impl" / "tools" / "local_ready_runner.py"
+CONTRACT = REPOSITORY_ROOT / "start-impl" / "tools" / "execution_contract.py"
 KERNEL = REPOSITORY_ROOT / "start-impl" / "SKILL.md"
 DISPATCH = REPOSITORY_ROOT / "references" / "start-impl-dispatch.md"
 MANIFEST = REPOSITORY_ROOT / "references" / "start-impl-round-manifest.md"
@@ -52,6 +55,19 @@ FORBIDDEN_RECEIPT_CLAIMS = (
 )
 
 
+def load_execution_contract() -> object:
+    """Load the sibling contract without depending on a package install."""
+
+    spec = importlib.util.spec_from_file_location(
+        "local_ready_runner_docs_contract", CONTRACT
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def normalise(text: str) -> str:
     """Make the wrapped Markdown command comparable as one argv line."""
 
@@ -84,11 +100,20 @@ class LocalReadyRunnerDocumentationTests(unittest.TestCase):
                 "--manifest",
                 "--request",
                 "--output",
-                "start-impl/local-ready-launch-request/v1",
-                "start-impl/local-ready-process-receipt/v1",
+                "compile_local_ready_launch_request",
+                "compile_local_ready_process_receipt",
             ):
                 with self.subTest(runner_literal=literal):
                     self.assertIn(literal, source)
+            contract = load_execution_contract()
+            self.assertEqual(
+                "start-impl/local-ready-launch-request/v1",
+                contract.LOCAL_READY_LAUNCH_REQUEST_SCHEMA,
+            )
+            self.assertEqual(
+                "start-impl/local-ready-process-receipt/v1",
+                contract.LOCAL_READY_PROCESS_RECEIPT_SCHEMA,
+            )
 
     def test_kernel_and_command_registry_link_to_the_single_procedure(self) -> None:
         self.assertIn(
