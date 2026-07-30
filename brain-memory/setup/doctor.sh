@@ -456,12 +456,12 @@ check_session_quality() {
 }
 
 check_continuation_quality() {
-  local continuation_dir manifest note base stamp skill continuation_id portable size validation
+  local continuation_dir manifest manifest_contract note base stamp skill continuation_id continuation_contract portable size validation
   local total=0 validated=0
   continuation_dir="$VAULT/AI/Continuations"
   if [ ! -e "$continuation_dir" ]; then
     warn "kontynuacje: brak katalogu — writer nie zapisał jeszcze żadnego wskaźnika"
-    pass "kontynuacje: sprawdzono 0 wpisów; zwalidowano: 0; kontrakt: v1"
+    pass "kontynuacje: sprawdzono 0 wpisów; zwalidowano: 0; kontrakty: v1/v2"
     return
   fi
   if [ -L "$continuation_dir" ] || [ ! -d "$continuation_dir" ]; then
@@ -473,13 +473,14 @@ check_continuation_quality() {
     fail "kontynuacje: brak bezpiecznego __manifest.md"
     return
   fi
-  if [ "$(field_value "$manifest" continuation_contract)" != 1 ] ||
+  manifest_contract="$(field_value "$manifest" continuation_contract)"
+  if { [ "$manifest_contract" != 1 ] && [ "$manifest_contract" != 2 ]; } ||
     [ "$(field_value "$manifest" channel)" != AI/Continuations ] ||
     [ "$(field_value "$manifest" writer)" != record-terminal-continuation.py ]; then
-    fail "kontynuacje: niepoprawny manifest continuation v1"
+    fail "kontynuacje: niepoprawny manifest continuation v1/v2"
     return
   fi
-  pass "kontynuacje: manifest continuation v1"
+  pass "kontynuacje: manifest continuation v$manifest_contract"
   if ! command -v python3 >/dev/null 2>&1 || [ ! -f "$CONTINUATION_VALIDATOR" ]; then
     fail "kontynuacje: brak lokalnego walidatora kontraktu Python"
     return
@@ -503,7 +504,8 @@ check_continuation_quality() {
       fail "kontynuacja $base: przekracza limit 65536 B"
       continue
     fi
-    if [ "$(field_value "$note" continuation_contract)" != 1 ] ||
+    continuation_contract="$(field_value "$note" continuation_contract)"
+    if { [ "$continuation_contract" != 1 ] && [ "$continuation_contract" != 2 ]; } ||
       [ "$(field_value "$note" type)" != terminal-continuation ] ||
       [ "$(field_value "$note" writer)" != record-terminal-continuation.py ] ||
       [ "$(field_value "$note" continuation_id)" != "$continuation_id" ] ||
@@ -511,6 +513,14 @@ check_continuation_quality() {
       [ "$(field_value "$note" memory_write)" != available ]; then
       fail "kontynuacja $base: niepoprawne pola kontraktu"
       continue
+    fi
+    if [ "$continuation_contract" = 2 ]; then
+      [[ "$(field_value "$note" handoff_digest)" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+        fail "kontynuacja $base: v2 nie ma poprawnego handoff_digest"; continue;
+      }
+      [ "$(field_value "$note" handoff_delivery)" = host_required ] || {
+        fail "kontynuacja $base: v2 musi mieć handoff_delivery host_required"; continue;
+      }
     fi
     portable="$(field_value "$note" portable_reference)"
     if [ "$portable" != "vault:AI/Continuations/$base" ]; then
@@ -538,7 +548,7 @@ check_continuation_quality() {
     fi
     validated=$((validated + 1))
   done < <(find "$continuation_dir" -maxdepth 1 -type f -name '*.md' ! -name '__manifest.md' -print)
-  pass "kontynuacje: sprawdzono $total wpisów; zwalidowano: $validated; kontrakt: v1"
+  pass "kontynuacje: sprawdzono $total wpisów; zwalidowano: $validated; kontrakty: v1/v2"
 }
 
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality

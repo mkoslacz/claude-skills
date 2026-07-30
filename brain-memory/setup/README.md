@@ -35,13 +35,20 @@ python3 ../tools/record-terminal-continuation.py \
 ```
 
 Nie przekazuj samego pola `record`: pełny prepared payload pozwala writerowi
-ponownie wyprowadzić i sprawdzić `continuation_id`, terminal boundary oraz
-rendered handoff przed utworzeniem katalogu albo pliku. Sukces zwraca
-`memory_write: available`, `created`, przenośną referencję
-`vault:AI/Continuations/...` i dokładnie ten sam `handoff`; błąd zwraca
-`memory_write: unavailable | blocked | write_failed`, kod, przyczynę, sposób
-odblokowania i handoff. Retry identycznego payloadu nie zmienia pierwszego
+ponownie wyprowadzić i sprawdzić `continuation_id`, terminal boundary,
+dokładny `handoff` oraz niezmienny `handoff_digest` przed utworzeniem katalogu
+albo pliku. Sukces zwraca niezależnie `memory_write: available` i
+`handoff_delivery: host_required`, a także `created`, przenośną referencję
+`vault:AI/Continuations/...` i dokładnie ten sam handoff wraz z jego digestem.
+Błąd zwraca `memory_write: unavailable | blocked | write_failed`,
+`handoff_delivery: host_required`, kod, przyczynę, sposób odblokowania,
+handoff i jego digest. Retry identycznego payloadu nie zmienia pierwszego
 pliku; zmieniony boundary tworzy kolejny rekord append-only.
+
+Wyświetlenie handoffu na stdout, hook ani udany lokalny zapis nie ustanawiają
+`shown`. Repozytorium może raportować wyłącznie `unobserved` przed zapisem albo
+`host_required` po próbie lokalnego zapisu; tylko renderer należący do hosta,
+po obserwacji własnego UI, może poświadczyć `handoff_delivery: shown`.
 
 Writer tworzy `AI/Continuations/` oraz jego manifest tylko pod już
 zweryfikowanym, zapisywalnym `AI/`. Nie modyfikuje `AI/Sessions/`, plików

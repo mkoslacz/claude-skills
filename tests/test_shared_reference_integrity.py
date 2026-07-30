@@ -43,7 +43,7 @@ TERMINAL_CONTINUATION_REFERENCE = (
     REPOSITORY_ROOT / "references" / "terminal-continuation.md"
 )
 AGENTS_DOCUMENT = REPOSITORY_ROOT / "AGENTS.md"
-TERMINAL_CONTINUATION_MARKER_START = "<!-- terminal-continuation:v1 -->"
+TERMINAL_CONTINUATION_MARKER_START = "<!-- terminal-continuation:v2 -->"
 TERMINAL_CONTINUATION_MARKER_END = "\n\nThe marker is repository instruction."
 LINEAGE_REFERENCE = REPOSITORY_ROOT / "references" / "lineage-v4.md"
 TERMINAL_GRAPH_FRESHNESS_HEADING = "## TERMINAL GRAPH FRESHNESS"
@@ -273,6 +273,17 @@ class TerminalContinuationMarkerTests(unittest.TestCase):
         marker = terminal_continuation_marker()
         self.assertIn(TERMINAL_FULL_PAYLOAD_PHRASE, marker)
         self.assertIn(TERMINAL_REQUEST_ARGUMENT, marker)
+        for field in (
+            "`handoff`",
+            "`continuation_id`",
+            "`handoff_digest`",
+            "`memory_write`",
+            "`handoff_delivery`",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, marker)
+        self.assertIn("never `shown`", marker)
+        self.assertIn("only a host-owned renderer may attest `shown`", marker)
 
     def test_missing_and_duplicate_fixture_skills_are_both_rejected(self) -> None:
         """A future skill cannot evade the check by being absent from a fixed list."""
