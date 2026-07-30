@@ -545,6 +545,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         self.assertEqual("unavailable", result["status"])
         self.assertIn("REVIEW_INGRESS_POSTFLIGHT_FAILED", result["reasons"])
         self.assertFalse(result["appended"])
+        self.assertNotIn("event_id", result)
+        self.assertNotIn("event_digest", result)
+        self.assertNotIn("postflight", result)
         self.assertEqual([], self.event_files(root))
         self.assertFalse(initialization_transaction_path(root).exists())
 

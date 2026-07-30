@@ -20,6 +20,7 @@ from __future__ import annotations
 import ast
 import inspect
 import unittest
+from unittest.mock import patch
 
 from lineage import (
     GraphError,
@@ -29,6 +30,7 @@ from lineage import (
     resolve,
     review_case_fingerprint,
 )
+from lineage import ingress as ingress_module
 from lineage.linter import lint
 from lineage.model import (
     CASE_OPENING_ARTIFACT_TYPES,
@@ -203,6 +205,9 @@ class FindingsIngressTests(unittest.TestCase):
         graph = load_graph(h.root)
         opened = sorted(graph.cases)
         self.assertEqual(2, len(opened))
+        self.assertEqual(
+            graph.events[result["event_id"]]["event_digest"], result["event_digest"]
+        )
         # The whole point: the cases exist, so planning is a normal continuation
         # rather than a refusal the caller cannot act on.
         planning = resolve(
@@ -232,6 +237,50 @@ class FindingsIngressTests(unittest.TestCase):
         # (artifact, producer_key), so there is nothing left to record.
         self.assertFalse(second["appended"])
         self.assertIn("FINDINGS_ALREADY_ADMITTED", second["warnings"])
+        self.assertEqual(1, len(load_graph(h.root).cases))
+
+    def test_postflight_degradation_keeps_findings_append_truthful_and_idempotent(
+        self,
+    ) -> None:
+        h = self.harness()
+        run_id, artifact_id, digest = self.verify_artifact(h)
+        rows = [finding(f"{artifact_id}:finding-1", {"n": 8}, "postflight fault")]
+        events_before = len(load_graph(h.root).events)
+        degraded_lint = {
+            "status": "ambiguous",
+            "errors": [],
+            "warnings": ["INJECTED_FINDINGS_POSTFLIGHT_FAILURE"],
+        }
+
+        with patch.object(ingress_module, "lint", return_value=degraded_lint):
+            result = self.request(h, artifact_id, digest, run_id, rows)
+
+        self.assertEqual("unavailable", result["status"])
+        self.assertTrue(result["appended"])
+        self.assertEqual(["FINDINGS_INGRESS_POSTFLIGHT_FAILED"], result["reasons"])
+        self.assertEqual(
+            {
+                "status": "degraded",
+                "reason": "FINDINGS_INGRESS_POSTFLIGHT_FAILED",
+                "lint": degraded_lint,
+            },
+            result["postflight"],
+        )
+        graph = load_graph(h.root)
+        self.assertEqual(events_before + 1, len(graph.events))
+        self.assertEqual(result["event_id"], graph.heads[0])
+        self.assertEqual(
+            graph.events[result["event_id"]]["event_digest"], result["event_digest"]
+        )
+        self.assertEqual(1, len(graph.cases))
+
+        events_after = len(graph.events)
+        retry = self.request(h, artifact_id, digest, run_id, rows)
+
+        self.assertEqual("complete", retry["status"], retry)
+        self.assertFalse(retry["appended"])
+        self.assertIn("FINDINGS_ALREADY_ADMITTED", retry["warnings"])
+        self.assertEqual(events_after, len(load_graph(h.root).events))
         self.assertEqual(1, len(load_graph(h.root).cases))
 
     def test_a_report_that_gained_rows_admits_only_the_new_ones(self) -> None:

@@ -27,6 +27,7 @@ from lineage import (
 )
 from lineage.cli import main as cli_main
 from lineage.findings_table import (
+    COLUMNS_UNREADABLE,
     FINGERPRINTED_COLUMNS,
     NO_FINDINGS_TABLE,
     PARSED,
@@ -3238,6 +3239,58 @@ class FindingsTableParserTests(unittest.TestCase):
         # The row number and the recommendation stay out of the fingerprint, so
         # a re-measurement that changes a number does not open a second case.
         self.assertNotIn("recommendation", table.rows[0].normalized)
+
+    def test_duplicate_normalized_required_headers_are_unreadable(self) -> None:
+        """A duplicate must fail before one consumer can choose another cell."""
+
+        displayed = {
+            "type": "Type",
+            "severity": "Severity",
+            "location": "Location",
+            "problem": "Problem",
+        }
+        for duplicate in FINGERPRINTED_COLUMNS:
+            with self.subTest(duplicate=duplicate):
+                header = list(displayed.values())
+                position = header.index(displayed[duplicate])
+                # This is the same heading after the parser's case/whitespace
+                # normalization, rather than merely a byte-identical duplicate.
+                header.insert(position + 1, f" {displayed[duplicate].upper()} ")
+                row = ["Contract gap", "medium", "`lineage/x.py`", "real"]
+                row.insert(position + 1, "conflicting value")
+                table = parse_findings_table(
+                    "\n".join(
+                        [
+                            "## Findings",
+                            "",
+                            "| " + " | ".join(header) + " |",
+                            "| " + " | ".join("---" for _ in header) + " |",
+                            "| " + " | ".join(row) + " |",
+                        ]
+                    )
+                )
+
+                self.assertEqual(COLUMNS_UNREADABLE, table.state)
+                self.assertEqual((), table.rows)
+
+    def test_unique_normalized_required_headers_still_parse(self) -> None:
+        table = parse_findings_table(
+            "## Findings\n\n"
+            "| TYPE | severity | Location | problem | Recommendation |\n"
+            "|---|---|---|---|---|\n"
+            "| Contract gap | medium | `lineage/x.py` | real | fix it |\n"
+        )
+
+        self.assertEqual(PARSED, table.state)
+        self.assertEqual(
+            {
+                "type": "contract gap",
+                "severity": "medium",
+                "location": "`lineage/x.py`",
+                "problem": "real",
+            },
+            table.rows[0].normalized,
+        )
 
     def test_a_prose_only_findings_section_yields_no_table(self) -> None:
         for name in (

@@ -2445,6 +2445,52 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         self.assertFalse(result["appended"])
         self.assertEqual(0, len(load_graph(root).cases))
 
+    def test_duplicate_required_headers_are_refused_without_an_append(self) -> None:
+        """The CLI receives one unreadable-columns answer for every collision."""
+
+        displayed = {
+            "type": "Type",
+            "severity": "Severity",
+            "location": "Location",
+            "problem": "Problem",
+        }
+        for duplicate, name in displayed.items():
+            with self.subTest(duplicate=duplicate):
+                header = list(displayed.values())
+                position = header.index(name)
+                header.insert(position + 1, f" {name.upper()} ")
+                row = ["Contract gap", "medium", "`lineage/x.py`", "real"]
+                row.insert(position + 1, "conflicting value")
+                root = self.workspace(
+                    "# Report\n\n## Findings\n\n"
+                    + "| "
+                    + " | ".join(header)
+                    + " |\n| "
+                    + " | ".join("---" for _ in header)
+                    + " |\n| "
+                    + " | ".join(row)
+                    + " |\n"
+                )
+                events_before = len(load_graph(root).events)
+
+                exit_code, result = self.run_cli(
+                    root, self.request(root), artifact_file=self.report
+                )
+
+                self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+                self.assertEqual(
+                    ["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], result["reasons"]
+                )
+                self.assertFalse(result["appended"])
+                self.assertNotIn("case_mapping", result)
+                self.assertEqual(events_before, len(load_graph(root).events))
+                self.assertEqual(0, len(load_graph(root).cases))
+                census = lint(root)
+                self.assertEqual(1, census["unadmitted_findings"]["columns_unreadable"])
+                self.assertEqual(
+                    [self.artifact_id], census["unreadable_findings_artifacts"]
+                )
+
     def test_a_file_that_is_not_the_registered_bytes_is_refused(self) -> None:
         """The check the graph cannot run, and the reason this event keeps a
         dedicated writer: the request may name the right digest while the rows

@@ -57,23 +57,55 @@ def _stable_id(prefix: str, value: str) -> str:
     return prefix + hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
 
 
-def _require_complete_postflight(root: Path | str) -> None:
-    """Refuse an ingress whose resulting ledger does not lint clean.
+def _postflight_lint(root: Path | str) -> dict[str, Any]:
+    """Run the shared post-write health check under its measured stage."""
 
-    On the bootstrap path this runs inside the initialization transaction's own
-    locks, so the refusal removes the batch instead of leaving a half-usable
-    genesis behind.
+    with stage("ingress.postflight"):
+        return lint(root)
+
+
+def _require_complete_postflight(root: Path | str) -> None:
+    """Abort bootstrap when its uncommitted ledger does not lint clean.
+
+    Bootstrap calls this while the initialization transaction still owns its
+    locks, so this exception rolls the entire batch back.  Non-bootstrap
+    writers have already persisted their one event and must report that fact
+    through :func:`_degraded_postflight_result` instead.
     """
 
-    if lint(root)["status"] != "complete":
+    if _postflight_lint(root)["status"] != "complete":
         raise LedgerError("REVIEW_INGRESS_POSTFLIGHT_FAILED")
 
 
-def _run_profiled_postflight(root: Path | str) -> None:
-    """Keep the post-write integrity boundary visible to an opt-in collector."""
+def _degraded_postflight_result(
+    appended: dict[str, Any],
+    *,
+    reason: str,
+    postflight: dict[str, Any],
+    warnings: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Describe a durable write whose postflight health did not complete.
 
-    with stage("ingress.postflight"):
-        _require_complete_postflight(root)
+    The top-level status remains non-successful so callers do not continue as
+    though the graph were healthy.  ``appended`` and the sealed identity are
+    nevertheless facts already committed to the append-only ledger, and the
+    nested result preserves the linter's actionable diagnosis without making a
+    consumer infer persistence from a prose reason.
+    """
+
+    return {
+        "status": "unavailable",
+        "reasons": [reason],
+        "warnings": [*warnings, *postflight.get("warnings", [])],
+        "appended": True,
+        "event_id": appended["event_id"],
+        "event_digest": appended["event_digest"],
+        "postflight": {
+            "status": "degraded",
+            "reason": reason,
+            "lint": postflight,
+        },
+    }
 
 
 def _scope(ref_set: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -525,7 +557,12 @@ def ingest_findings(
     expected_graph_heads: Iterable[str] | str | None,
     recorded_at: str | None = None,
 ) -> dict[str, Any]:
-    """Open cases from the findings table of an artifact already on the graph.
+    """Deliberately left whole: one admission owns one atomic findings receipt.
+
+    The preflight, idempotent observation filtering, receipt construction,
+    append boundary and persistence/health result all describe the one write.
+    Splitting their orchestration would make it easier to misreport an
+    unpersisted refusal as a postflight degradation, or the reverse.
 
     ``recorded_at`` is the ingress escape hatch for a ledger whose head is
     stamped ahead of true UTC, and every ingress in this module takes it for the
@@ -623,10 +660,6 @@ def ingest_findings(
         if recorded_at is not None:
             event["recorded_at"] = recorded_at
         appended = append_event(root, event, tuple(normalized_heads))
-        with stage("ingress.postflight"):
-            postflight = lint(root)
-        if postflight["status"] != "complete":
-            raise LedgerError("FINDINGS_INGRESS_POSTFLIGHT_FAILED")
     except StaleGraphHead as exc:
         return {
             "status": "stale",
@@ -648,6 +681,17 @@ def ingest_findings(
             "warnings": [],
             "appended": False,
         }
+    postflight = _postflight_lint(root)
+    if postflight["status"] != "complete":
+        return {
+            **_degraded_postflight_result(
+                appended,
+                reason="FINDINGS_INGRESS_POSTFLIGHT_FAILED",
+                postflight=postflight,
+            ),
+            "case_mapping": mapping,
+            "graph_heads": [appended["event_id"]],
+        }
     with stage("ingress.result_projection"):
         return {
             "status": "complete",
@@ -657,6 +701,7 @@ def ingest_findings(
             "event_id": appended["event_id"],
             "case_mapping": mapping,
             "graph_heads": [appended["event_id"]],
+            "event_digest": appended["event_digest"],
         }
 
 
@@ -1041,11 +1086,10 @@ def ingest_review(
                 repo_key=repo_key,
                 initial_ref_set=ref_set,
                 receipt_event=event,
-                postflight=lambda: _run_profiled_postflight(root),
+                postflight=lambda: _require_complete_postflight(root),
             )[-1]
         else:
             appended = append_event(root, event, admission_heads)
-            _run_profiled_postflight(root)
     except StaleGraphHead as exc:
         return {
             "status": "stale",
@@ -1070,6 +1114,23 @@ def ingest_review(
             "warnings": [],
             "appended": False,
         }
+    if not bootstrapping:
+        postflight = _postflight_lint(root)
+        if postflight["status"] != "complete":
+            return {
+                **_degraded_postflight_result(
+                    appended,
+                    reason="REVIEW_INGRESS_POSTFLIGHT_FAILED",
+                    postflight=postflight,
+                    warnings=admission["warnings"],
+                ),
+                "review_run_id": review_run_id,
+                "artifact_id": artifact_id,
+                "artifact_digest": artifact_digest,
+                "source_ref_set": ref_set,
+                "case_mapping": mapping,
+                "graph_heads": [appended["event_id"]],
+            }
     with stage("ingress.result_projection"):
         graph_heads_after = list(load_graph(root).heads)
         return {
@@ -1496,7 +1557,13 @@ def ingest_merged_review(
     source_available: bool = True,
     recorded_at: str | None = None,
 ) -> dict[str, Any]:
-    """Append one atomic, presentation-only merge receipt after finalization."""
+    """Deliberately left whole: one merge owns its source proof and receipt.
+
+    Request normalization, preflight, the sealed append and the resulting
+    presentation projection all settle one presentation-only operation.
+    Separating their orchestration would obscure the frontier that authorizes
+    the append and the persistence truth the postflight must report.
+    """
 
     try:
         normalized_sources = list(source_artifacts)
@@ -1566,10 +1633,6 @@ def ingest_merged_review(
         if recorded_at is not None:
             event["recorded_at"] = recorded_at
         appended = append_event(root, event, admission_heads)
-        with stage("ingress.postflight"):
-            postflight = lint(root)
-        if postflight["status"] != "complete":
-            raise LedgerError("MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED")
     except SnapshotError as exc:
         return {
             "status": "unavailable",
@@ -1597,6 +1660,21 @@ def ingest_merged_review(
             "reasons": [str(exc)],
             "warnings": [],
             "appended": False,
+        }
+    postflight = _postflight_lint(root)
+    if postflight["status"] != "complete":
+        return {
+            **_degraded_postflight_result(
+                appended,
+                reason="MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED",
+                postflight=postflight,
+            ),
+            "merge_run_id": merge_run_id,
+            "artifact_id": artifact_id,
+            "artifact_digest": artifact_digest,
+            "source_ref_set": preflight["source_ref_set"],
+            "source_artifact_ids": preflight["source_artifact_ids"],
+            "graph_heads": [appended["event_id"]],
         }
     with stage("ingress.result_projection"):
         graph = load_graph(root)
