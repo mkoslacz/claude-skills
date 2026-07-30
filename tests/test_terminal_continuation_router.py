@@ -189,6 +189,107 @@ class TerminalContinuationRouterTests(unittest.TestCase):
     def route(self, raw: dict[str, object]) -> dict[str, object]:
         return ROUTER.route_terminal(raw)
 
+    def test_focused_validators_keep_section_diagnostics_and_composed_contract(
+        self,
+    ) -> None:
+        raw = facts()
+        evidence = ROUTER._validate_evidence(raw["evidence"], "current")
+        boundary = ROUTER._validate_boundary(raw["boundary"])
+
+        checks = (
+            (
+                "root",
+                lambda: ROUTER._validate_root(raw),
+                lambda: ROUTER._validate_root({**raw, "unexpected": True}),
+                "UNKNOWN_FIELD",
+            ),
+            (
+                "invocation",
+                lambda: ROUTER._validate_invocation(raw["invocation"]),
+                lambda: ROUTER._validate_invocation(
+                    {**raw["invocation"], "mode": "unknown"}
+                ),
+                "INVALID_STATE",
+            ),
+            (
+                "terminal",
+                lambda: ROUTER._validate_terminal(raw["terminal"]),
+                lambda: ROUTER._validate_terminal(
+                    {"outcome": "blocked", "state": "current"}
+                ),
+                "BLOCKER_REQUIRED",
+            ),
+            (
+                "context",
+                lambda: ROUTER._validate_context(raw["context"]),
+                lambda: ROUTER._validate_context(
+                    {**raw["context"], "repository": "not-a-repository"}
+                ),
+                "INVALID_REPOSITORY_KEY",
+            ),
+            (
+                "evidence",
+                lambda: ROUTER._validate_evidence(raw["evidence"], "current"),
+                lambda: ROUTER._validate_evidence(
+                    {**raw["evidence"], "source": "not-a-list"}, "current"
+                ),
+                "INVALID_LIST",
+            ),
+            (
+                "refresh",
+                lambda: ROUTER._validate_refresh(None, "current", evidence),
+                lambda: ROUTER._validate_refresh(None, "code_moved", evidence),
+                "REFRESH_PROOF_REQUIRED",
+            ),
+            (
+                "boundary",
+                lambda: ROUTER._validate_boundary(raw["boundary"]),
+                lambda: ROUTER._validate_boundary(
+                    {**raw["boundary"], "work": "in_progress"}
+                ),
+                "ATTEMPT_IDS_REQUIRED",
+            ),
+            (
+                "routing",
+                lambda: ROUTER._validate_routing(
+                    raw["routing"],
+                    source=evidence["source"],
+                    guide=evidence.get("guide"),
+                    findings=evidence.get("findings"),
+                    boundary=boundary,
+                ),
+                lambda: ROUTER._validate_routing(
+                    {**raw["routing"], "source_count": 0},
+                    source=evidence["source"],
+                    guide=evidence.get("guide"),
+                    findings=evidence.get("findings"),
+                    boundary=boundary,
+                ),
+                "SOURCE_COUNT_MISMATCH",
+            ),
+        )
+
+        for section, valid, invalid, expected_code in checks:
+            with self.subTest(section=section):
+                valid_result = valid()
+                self.assertIn(type(valid_result), {dict, type(None)})
+                with self.assertRaises(ROUTER.TerminalContinuationError) as raised:
+                    invalid()
+                self.assertEqual(expected_code, raised.exception.code)
+
+        self.assertEqual(raw, ROUTER.validate_terminal_facts(copy.deepcopy(raw)))
+
+    def test_validated_router_keeps_the_public_route_and_no_write_boundary(
+        self,
+    ) -> None:
+        raw = facts()
+        validated = ROUTER.validate_terminal_facts(copy.deepcopy(raw))
+        self.assertEqual(self.route(raw), ROUTER._route_validated_terminal(validated))
+
+        with mock.patch("builtins.open", side_effect=AssertionError("no file access")):
+            prepared = ROUTER._route_validated_terminal(validated)
+        self.assertEqual("impl_guide", prepared["primary"]["branch"])
+
     def test_priority_matrix_selects_one_primary_and_proactive_branch(self) -> None:
         matrix: list[tuple[str, dict[str, object], str]] = []
 
@@ -368,6 +469,162 @@ class TerminalContinuationRouterTests(unittest.TestCase):
                 self.assertEqual("fresh_source_or_unblock", result["primary"]["branch"])
                 self.assertNotIn("refresh", result)
 
+    def test_all_primary_route_outcomes_keep_their_ordered_handler(self) -> None:
+        matrix: list[tuple[str, dict[str, object], str]] = []
+
+        blocked = facts()
+        blocked["terminal"] = {
+            "outcome": "blocked",
+            "state": "current",
+            "blocker": "named blocker",
+        }
+        matrix.append(("blocked", blocked, "unblock"))
+        for state, expected in (
+            ("request_stale", "refresh_request"),
+            ("code_moved", "confirm_manual_hotfix"),
+            ("carried_forward", "rebuild_carried_forward"),
+            ("parallel", "reconcile"),
+            ("changed_source", "fresh_source_or_unblock"),
+            ("missing_prerequisite", "fresh_source_or_unblock"),
+        ):
+            matrix.append((state, with_refresh_proof(facts(), state), expected))
+        for state in ("invalid", "unavailable"):
+            raw = facts()
+            raw["terminal"] = {
+                "outcome": "partial",
+                "state": state,
+                "blocker": "named blocker",
+            }
+            matrix.append((state, raw, "fresh_source_or_unblock"))
+
+        graph_lint = facts()
+        graph_lint["evidence"] = {
+            **graph_lint["evidence"],
+            "graph": {**graph_lint["evidence"]["graph"], "lint": "partial"},
+        }
+        matrix.append(("graph lint", graph_lint, "repair_graph_lint"))
+
+        goal = facts()
+        goal["invocation"] = {
+            **goal["invocation"],
+            "mode": "goal",
+            "goal_condition": "/goal Sprawdź warunek.",
+        }
+        matrix.append(("goal", goal, "goal_condition"))
+
+        verify = facts()
+        verify["boundary"] = {
+            "work": "implemented",
+            "integration": "integrated",
+            "evidence": "unverified",
+            "release": "not_merged",
+            "attempt_ids": ["attempt_terminal_routes"],
+            "selected_cases": [],
+            "outstanding_cases": [],
+            "new_cases": [],
+        }
+        verify["routing"] = {**verify["routing"], "attempt_exists": True}
+        matrix.append(("verify", verify, "impl_verify"))
+
+        followed = facts()
+        followed["evidence"] = {
+            **followed["evidence"],
+            "findings": reference(
+                "art_terminal_findings",
+                CONTENT_B,
+                "run_terminal_findings",
+                "terminal-findings",
+            ),
+        }
+        followed["routing"] = {
+            **followed["routing"],
+            "verification_findings": True,
+            "full_findings_opt_in": True,
+        }
+        matrix.append(("follow findings", followed, "follow_findings"))
+        matrix.append(("actionable source", facts(), "impl_guide"))
+
+        guide = facts()
+        guide["evidence"] = {
+            **guide["evidence"],
+            "source": [],
+            "guide": reference(
+                "art_terminal_guide",
+                CONTENT_A,
+                "run_terminal_guide",
+                "terminal-guide",
+            ),
+        }
+        guide["routing"] = {
+            **guide["routing"],
+            "source_count": 0,
+            "source_actionable": False,
+            "guide_ready": True,
+        }
+        matrix.append(("guide", guide, "start_impl"))
+
+        multiple_sources = facts()
+        multiple_sources["evidence"] = {
+            **multiple_sources["evidence"],
+            "source": [
+                multiple_sources["evidence"]["source"][0],
+                reference(
+                    "art_terminal_second",
+                    CONTENT_B,
+                    "run_terminal_second",
+                    "terminal-second",
+                ),
+            ],
+        }
+        multiple_sources["routing"] = {
+            **multiple_sources["routing"],
+            "source_count": 2,
+            "source_actionable": False,
+        }
+        matrix.append(("multiple sources", multiple_sources, "coverage_index"))
+
+        graphless = facts()
+        graphless["terminal"] = {"outcome": "partial", "state": "graphless"}
+        graphless["evidence"] = {"source": [], "output": []}
+        graphless["routing"] = {
+            **graphless["routing"],
+            "source_count": 0,
+            "source_actionable": False,
+        }
+        matrix.append(("graphless", graphless, "scoped_review"))
+
+        next_cycle = facts()
+        next_cycle["evidence"] = {**next_cycle["evidence"], "source": []}
+        next_cycle["boundary"] = {
+            "work": "verified",
+            "integration": "integrated",
+            "evidence": "verified",
+            "release": "not_merged",
+            "attempt_ids": ["attempt_terminal_routes"],
+            "selected_cases": [],
+            "outstanding_cases": [],
+            "new_cases": [],
+        }
+        next_cycle["routing"] = {
+            **next_cycle["routing"],
+            "source_count": 0,
+            "source_actionable": False,
+        }
+        matrix.append(("next cycle", next_cycle, "next_cycle"))
+
+        open_scope = facts()
+        open_scope["evidence"] = {**open_scope["evidence"], "source": []}
+        open_scope["routing"] = {
+            **open_scope["routing"],
+            "source_count": 0,
+            "source_actionable": False,
+        }
+        matrix.append(("open scope", open_scope, "preserve_open_scope"))
+
+        for label, raw, expected in matrix:
+            with self.subTest(route=label):
+                self.assertEqual(expected, self.route(raw)["primary"]["branch"])
+
     def test_goal_mode_preserves_a_real_generated_condition_byte_for_byte(self) -> None:
         raw = facts()
         condition = (
@@ -487,8 +744,104 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         self.assertIn("`case_" + "1" * 24 + "`", handoff)
         self.assertIn("tree=tree:sha256:", handoff)
         self.assertIn("Nie używaj `latest`, `HEAD`", handoff)
-        self.assertIn("nie otwieraj ani nie zamykaj cases ręcznie", handoff)
+        self.assertIn("nie otwieraj ani nie zamykaj przypadków ręcznie", handoff)
         self.assertIn("ani `artifact://`", handoff)
+        for hybrid in ("graphu", "sealed artifacts", "bounded payload", "attempcie"):
+            with self.subTest(hybrid=hybrid):
+                self.assertNotIn(hybrid, handoff)
+
+    def test_guide_handoff_has_an_exact_natural_polish_snapshot(self) -> None:
+        raw = facts()
+        raw["evidence"] = {
+            **raw["evidence"],
+            "source": [],
+            "guide": reference(
+                "art_terminal_guide",
+                CONTENT_A,
+                "run_terminal_guide",
+                "terminal-guide",
+            ),
+        }
+        raw["routing"] = {
+            **raw["routing"],
+            "source_count": 0,
+            "source_actionable": False,
+            "guide_ready": True,
+        }
+        ref_set_snapshot = (
+            "`repo_claude_skills/toolkit: "
+            f"head={HEAD_A}; tree=tree:{HEAD_A}; content={CONTENT_A}`"
+        )
+        output_snapshot = (
+            "- Wynik: `art_terminal_output` "
+            f"`{CONTENT_B}` `run_terminal_output` "
+            f"`repo:github.com/mkoslacz/claude-skills@{HEAD_A}:"
+            "docs/impl-guides/terminal-output.md`; ref set: "
+            f"{ref_set_snapshot}"
+        )
+        guide_snapshot = (
+            "- Plan: `art_terminal_guide` "
+            f"`{CONTENT_A}` `run_terminal_guide` "
+            f"`repo:github.com/mkoslacz/claude-skills@{HEAD_A}:"
+            "docs/impl-guides/terminal-guide.md`; ref set: "
+            f"{ref_set_snapshot}"
+        )
+        expected = "\n".join(
+            (
+                "Kontynuuj wyłącznie na podstawie poniższych faktów terminalnych.",
+                '- Projekt: "claude skills"; repozytorium: `github.com/mkoslacz/claude-skills`',
+                "- Wynik: `done`; stan: `current`",
+                "- Źródło: brak",
+                output_snapshot,
+                guide_snapshot,
+                "- Czoło grafu: `evt_terminal_frontier`",
+                "- Kontrola grafu: `complete`",
+                "- Zestaw odniesień: " + ref_set_snapshot,
+                '- Kontrole jakości: "tests: 1 passed"; "lint: complete"',
+                "- Granica zakresu: praca `not_started`, integracja `not_integrated`, dowody `not_observed`, wydanie `not_merged`",
+                "- Próby: brak",
+                "- Wybrane przypadki: `case_111111111111111111111111`",
+                "- Pozostałe przypadki: `case_222222222222222222222222`",
+                "- Nowe przypadki: brak",
+                "",
+                "Działanie podstawowe — `start_impl`: /start-impl z dokładnym potwierdzeniem planu",
+                "Dlaczego: zarejestrowany plan nie ma jeszcze próby. Warunek: najpierw aktualne rozstrzygnięcie i kontrola.",
+                "Rekomendacja proaktywna — `no_extra_action`: brak dowodu, że kolejny przegląd lub spis jest teraz potrzebny. Nie wcześniej niż: pojawi się konkretny zakres, ruch kodu albo potrzeba spisu.",
+                "",
+                "Najpierw uruchom wymaganą aktualną kontrolę faktów albo nazwaną kontrolę wstępną. Nie używaj `latest`, `HEAD`, ścieżki jako tożsamości ani `artifact://`.",
+                "Nie zmieniaj zapieczętowanych artefaktów, nie otwieraj ani nie zamykaj przypadków ręcznie, nie łącz wielu źródeł w jeden zwykły plan i nie wykonuj tej rekomendacji automatycznie.",
+            )
+        )
+        handoff = ROUTER.prepare_terminal_continuation(raw)["handoff"]
+        self.assertEqual(expected, handoff)
+
+    def test_goal_condition_handoff_has_an_exact_literal_snapshot(self) -> None:
+        raw = facts()
+        condition = (
+            "/goal Kontynuuj wyłącznie po świeżym resolverze.\n"
+            "Nie używaj latest ani HEAD; literal $(nie-wykonuj) pozostaje tekstem."
+        )
+        raw["invocation"] = {
+            **raw["invocation"],
+            "mode": "goal",
+            "goal_condition": condition,
+        }
+        handoff = ROUTER.prepare_terminal_continuation(raw)["handoff"]
+        rendered_goal = handoff[handoff.index("Działanie podstawowe") :]
+        expected = "\n".join(
+            (
+                "Działanie podstawowe — `goal_condition`: skopiuj warunek dosłownie.",
+                "Warunek /goal jako literalny blok:",
+                "    /goal Kontynuuj wyłącznie po świeżym resolverze.",
+                "    Nie używaj latest ani HEAD; literal $(nie-wykonuj) pozostaje tekstem.",
+                "Dlaczego: tryb celu ma już wygenerowany warunek. Warunek: nie uruchamiaj automatycznie.",
+                "Rekomendacja proaktywna — `deferred_after_goal`: nie wyprzedzaj mechanizmu /goal. Nie wcześniej niż: zakończ /goal i potwierdź jego granicę zakresu.",
+                "",
+                "Najpierw uruchom wymaganą aktualną kontrolę faktów albo nazwaną kontrolę wstępną. Nie używaj `latest`, `HEAD`, ścieżki jako tożsamości ani `artifact://`.",
+                "Nie zmieniaj zapieczętowanych artefaktów, nie otwieraj ani nie zamykaj przypadków ręcznie, nie łącz wielu źródeł w jeden zwykły plan i nie wykonuj tej rekomendacji automatycznie.",
+            )
+        )
+        self.assertEqual(expected, rendered_goal)
 
     def test_rejects_untrusted_bodies_nonportable_identity_and_incomplete_evidence(
         self,

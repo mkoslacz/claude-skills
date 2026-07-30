@@ -135,7 +135,7 @@ class TerminalContinuationWriterTests(unittest.TestCase):
             self.assertIn(b"## Routing pami\xc4\x99ci", first_bytes)
             self.assertIn(prepared["handoff"].encode("utf-8"), first_bytes)
             self.assertIn(
-                f"handoff_digest: {prepared['handoff_digest']}".encode("utf-8"),
+                f"handoff_digest: {prepared['handoff_digest']}".encode(),
                 first_bytes,
             )
             self.assertIn(b"handoff_delivery: host_required", first_bytes)
@@ -346,6 +346,28 @@ class TerminalContinuationWriterTests(unittest.TestCase):
             self.assertNotEqual(0, conflicted.returncode)
             self.assertEqual("COLLISION_CONFLICT", conflict_body["code"])
             self.assertTrue(record.read_bytes().endswith(b"tamper\n"))
+
+    def test_generic_failure_handoff_has_an_exact_natural_polish_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            home = root / "home"
+            request = self.write_request(root, {})
+            result, body = self.run_writer(request, home)
+
+        expected = (
+            "Kontynuuj wyłącznie na podstawie zweryfikowanych faktów terminalnych. "
+            "Lokalny zapis kontynuacji nie został wykonany; napraw wskazany warunek, "
+            "ponownie przygotuj ten sam ograniczony zestaw danych i nie zmieniaj grafu "
+            "ani zapieczętowanych artefaktów podczas odzyskiwania pamięci."
+        )
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("CONFIG_MISSING", body["code"])
+        self.assertEqual(expected, body["handoff"])
+        self.assertEqual("host_required", body["handoff_delivery"])
+        self.assertNotIn("shown", body["handoff"])
+        for hybrid in ("bounded payload", "graphu", "sealed artifacts"):
+            with self.subTest(hybrid=hybrid):
+                self.assertNotIn(hybrid, body["handoff"])
 
     def test_rejects_forged_delivery_or_handoff_digest_before_writing(self) -> None:
         Mutation = Callable[[dict[str, object]], None]
