@@ -686,6 +686,91 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
         self.assertEqual(2, completed.returncode)
         self.assertIn("protected_ref: unavailable", completed.stdout)
 
+    def test_cli_refuses_an_attacker_gitfile_pointer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            attacker, base, commit = create_repository(
+                temporary_path,
+                repository_name="attacker",
+            )
+            target = temporary_path / "target"
+            target.mkdir()
+            (target / ".git").write_text(
+                f"gitdir: {attacker / '.git'}\n", encoding="utf-8"
+            )
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                target,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("gitfile_unsupported", completed.stdout)
+
+    def test_cli_refuses_a_symlinked_git_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            attacker, base, commit = create_repository(
+                temporary_path,
+                repository_name="attacker",
+            )
+            target = temporary_path / "target"
+            target.mkdir()
+            (target / ".git").symlink_to(attacker / ".git", target_is_directory=True)
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                target,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("must not be a symlink", completed.stdout)
+
+    def test_cli_refuses_a_git_directory_with_commondir(self) -> None:
+        for marker_kind in ("file", "symlink"):
+            with (
+                self.subTest(marker_kind=marker_kind),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                temporary_path = Path(temporary)
+                attacker, base, commit = create_repository(
+                    temporary_path,
+                    repository_name="attacker",
+                )
+                target, _, _ = create_repository(
+                    temporary_path,
+                    repository_name="target",
+                    content_marker="target",
+                )
+                common_dir = target / ".git" / "commondir"
+                if marker_kind == "file":
+                    common_dir.write_text(f"{attacker / '.git'}\n", encoding="utf-8")
+                else:
+                    common_dir.symlink_to(attacker / ".git", target_is_directory=True)
+                brief = worker_brief(base_commit=base)
+                candidate = handoff(brief)
+                brief_path, handoff_path = write_cli_inputs(
+                    temporary_path, brief, candidate
+                )
+                completed = run_gate(
+                    target,
+                    brief_path,
+                    handoff_path,
+                    f"refs/tags/impl-save/F-{commit}",
+                )
+                self.assertEqual(2, completed.returncode)
+                self.assertIn("common_git_dir_unsupported", completed.stdout)
+
     def test_cli_uses_a_controlled_git_executable_path(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             temporary_path = Path(temporary)
@@ -712,7 +797,7 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         self.assertEqual("accepted", json.loads(completed.stdout)["status"])
 
-    def test_cli_accepts_standard_linked_worktree_gitdir_file(self) -> None:
+    def test_cli_refuses_linked_worktree_gitfile(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             temporary_path = Path(temporary)
             repository, base, commit = create_repository(temporary_path)
@@ -739,10 +824,10 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
                 handoff_path,
                 f"refs/tags/impl-save/F-{commit}",
             )
-        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
-        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("gitfile_unsupported", completed.stdout)
 
-    def test_cli_accepts_standard_separate_git_dir_file(self) -> None:
+    def test_cli_refuses_standard_separate_git_dir_gitfile(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             temporary_path = Path(temporary)
             repository, base, commit = create_separate_git_dir_repository(
@@ -760,8 +845,8 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
                 handoff_path,
                 f"refs/tags/impl-save/F-{commit}",
             )
-        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
-        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("gitfile_unsupported", completed.stdout)
 
     def test_gate_documentation_has_no_caller_policy_or_changed_file_acceptance_path(
         self,
@@ -776,6 +861,7 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
         self.assertIn("--repository", gate_text)
         self.assertIn("--worker-brief", gate_text)
         self.assertIn("--protected-ref", gate_text)
+        self.assertIn("non-symlink `.git` directory", gate_text)
         self.assertNotIn("--policy", gate_text)
         self.assertNotIn("--changed-files", gate_text)
 
