@@ -107,33 +107,45 @@ was verified: take the set difference of area headings between the pre-change
 file and the union of `SKILL.md` plus its new reference files, and require zero.
 Rewriting a checklist while relocating it is how a review silently loses a check.
 
-## Named exception: `start-impl`
+## Transitional exception: `start-impl`
 
-`start-impl/SKILL.md` is **deliberately not split**, and the exemption rests on
-its body's shape, not a byte count: it has no area list. Its body is one
-continuous procedure: worktree isolation, base-commit verification, per-card
-agent dispatch, model routing, the merge and the lineage record, each step
-depending on the one before it. The per-area overflow target has nothing to
-bite on, and cutting a linear procedure into reference files would put a
-mid-procedure step behind a second file read. The criterion holds regardless of
-size — it stays true as long as the body remains one procedure rather than
-growing an area list — so it needs no edit when the file grows again. A second
-named exception, should one ever be needed, extends the same test rather than
-inventing a different one: procedure-only body, no area list.
+`start-impl/SKILL.md` is currently over the hard cap. Its former exemption is
+withdrawn: a long linear procedure still needs a different kind of split, by
+execution phase (dispatch / merge / record), and that work is explicitly owned
+by Flow IMPL-7. Until then, the breach must remain visible rather than being
+waived in prose or by raising the cap.
 
-**Every byte count below is history, and this paragraph is the reason the
-criterion above is what carries the exemption.** The first version of this
-section quoted 69,474 bytes and was 7,214 stale by the time anyone corrected it.
-The correction quoted 76,688 and was 8,318 stale **within the same
-implementation round**, because a sibling workstream grew the file between the
-measurement and the merge. That correction's own replacement was stale again
-before the round committed. Three successive attempts to state a live size
-failed; `wc -c start-impl/SKILL.md` is the only answer that stays true.
+[`tools/skill_payload_budget.py`](../tools/skill_payload_budget.py) is the
+single CI-callable measurement. It discovers every `*/SKILL.md` dynamically and
+reports both raw bytes and a deterministic static compiled profile: the skill
+body plus each distinct directly cited `references/*.md` payload. The profile
+is deliberately conservative until IMPL-7 ships a real minimal-brief compiler;
+lazy runtime reads are not evidence of a smaller dispatch payload.
 
-It is named here rather than left as an unexplained large file. If it approaches
-the cap, the remedy is a different one — split by execution phase (dispatch /
-merge / record), not by area — and that split should be argued on its own
-measurements when it is needed, not pre-emptively. **That condition is now met**:
-measure the file and the cap, and if the head room is under about 5% the next
-round which adds a procedure step should expect to argue the split rather than
-absorb it. It crossed that line during the 2026-07-28 process-debt round.
+Machine-readable transition records live in
+[`skill-byte-budget-exceptions.json`](skill-byte-budget-exceptions.json). Each
+record must contain exactly these fields:
+
+```json
+{
+  "skill": "start-impl",
+  "owner": "named accountable owner",
+  "maximum_bytes": 96000,
+  "expires_on": "YYYY-MM-DD",
+  "remediation": "docs/impl-guides/...#named-card"
+}
+```
+
+The checker rejects a missing owner, a non-exact numeric maximum, an expired or
+more-than-90-day transition, a missing remediation file, an exception for an
+under-cap skill, and a maximum below current bytes. It also rejects two
+byte-identical direct reference payloads inside one compiled skill profile;
+ordinary reuse of one named reference across skills is reported as inventory,
+not treated as duplication.
+
+**A valid record does not change the exit result of a hard-cap breach.** It
+documents who will remove it and when; `python3 tools/skill_payload_budget.py`
+still exits non-zero while the raw body is over 88,000 bytes. This is intentional
+so a review cannot turn the present `start-impl` overage into a green result
+before IMPL-7 actually reduces it. Use `wc -c` or the checker's live output for
+measurements; no prose byte count is authoritative.
