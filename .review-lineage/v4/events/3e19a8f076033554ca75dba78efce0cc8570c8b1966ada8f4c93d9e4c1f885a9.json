@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:3e19a8f076033554ca75dba78efce0cc8570c8b1966ada8f4c93d9e4c1f885a9",
+  "event_id": "evt_snapshot_metadata_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_snapshot_metadata_integration_run_20260730"
+  ],
+  "parents": [
+    "evt_snapshot_metadata_integration_run_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_snapshot_metadata_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_snapshot_metadata_plan_20260730"
+    ],
+    "content_digest": "sha256:5bbbdf7c15f38ebb1542c66e7352ee284c0a10454339c7281dcd29542b35c5f1",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b:docs/impl-guides/snapshot-metadata-integration-art_snapshot_metadata_integration_20260730.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b",
+        "head": "sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b"
+      }
+    ],
+    "run_id": "run_snapshot_metadata_integration_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T16:34:34Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
