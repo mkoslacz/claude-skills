@@ -54,10 +54,12 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
 
         self.assert_common_ingress_contract(text)
         self.assertIn('"extended-code-review"', text)
+        self.assertIn("finding_producer_key(artifact_id, row.row_number)", text)
         self.assertIn(
-            'producer_key = "CR-A{area:02d}-{first-12-hex-of-fingerprint}"', text
+            'review_case_fingerprint("extended-code-review", row.normalized)', text
         )
-        self.assertIn("The rendered\n   `#` column", text)
+        self.assertNotIn('"kind": "code-finding"', text)
+        self.assertIn("The rendered `#`", text)
         self.assertIn("not observed at this precise source\n   ref", text)
         self.assertNotIn("RESOLVED → remove", text)
 

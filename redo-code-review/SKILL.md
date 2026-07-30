@@ -80,7 +80,7 @@ Run a full audit across all 24 areas from the checklist. This must be a full-fle
 
 If the project exposes any `*/SKILL.md`, run `python3 tools/skill_payload_budget.py --root . --format markdown` without suppressing its exit status. Preserve the complete output and pass/fail fact in the delta report for areas 16, 18, 19, and 22, including raw bytes, compiled payload contribution, shared payload inventory, and duplicate-payload result. A non-zero result is a review finding, not a reason to stop rendering the report or claim a green run. A transition record documents ownership but never waives a breach; retain the checker-provided active source-bound case `case_b3950697f0ba9e5ae9611c8f` without claiming to close it. If skills exist but no checker does, report the missing gate.
 
-**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
+**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in the canonical `| # | Type | Area | Severity | Location | Problem | Recommendation |` format. `Type` names the problem class (for example, `defect`); it is not an area label. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
 
@@ -143,9 +143,16 @@ readout, not a delta copied from the previous audit.
 Before treating this delta as a planning source, run the same finalized-review
 receipt as `### Root-review ingress` in `references/lineage-v4.md`: capture and
 verify the exact source snapshot, then use `ingest-review` with the final delta
-bytes, stable producer keys/fingerprints and expected graph heads. Run `lint`
-afterwards. This produces the detached ingress receipt required below; without
-a complete receipt, the report stays useful but non-plannable.
+bytes, table-derived producer keys/fingerprints and expected graph heads. After
+the final bytes are written, parse the exact `## Findings` table through
+`lineage.findings_table.parse_findings_table`; derive every
+`producer_key` with `finding_producer_key(artifact_id, row.row_number)`, every
+fingerprint with `review_case_fingerprint("redo-code-review", row.normalized)`,
+and every title from `row.cells["Problem"]`. The canonical normalized object is
+only `Type`, `Severity`, `Location`, and `Problem`; `Area` remains display
+context and must never be mapped to `Type`. Run `lint` afterwards. This
+produces the detached ingress receipt required below; without a complete
+receipt, the report stays useful but non-plannable.
 
 ### Optional `--active-backlog` — detached total routing companion
 
@@ -256,9 +263,9 @@ ordinary source-only planning.
 
 ## Findings (sorted by severity)
 
-| # | Area | Severity | Status | First observed | Location | Problem | Recommendation |
-|---|------|----------|--------|----------------|----------|---------|----------------|
-| 1 | ...  | Critical | {status from taxonomy} | {review artifact/run that first recorded the case} | file:line | ... | ... |
+| # | Type | Area | Severity | Status | First observed | Location | Problem | Recommendation |
+|---|------|------|----------|--------|----------------|----------|---------|----------------|
+| 1 | defect | ... | Critical | {status from taxonomy} | {review artifact/run that first recorded the case} | file:line | ... | ... |
 
 Status values: Verified resolved, Not observed, Improved, Persists, Worsened,
 Regression, New (new code), New (old code), Removed w/code, Adopted
