@@ -617,16 +617,20 @@ Close every run with this, in chat:
 ### Open
 - {what is not built, and what it would take}
 
-### Next
-{review skill or next workshop round}
+### Open boundaries
+{what is not built, required evidence, or unresolved workshop question}
 ```
 
 ---
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-- **To audit what you built** — `/ux-review`, `/conversion-review` or `/legal-review` against the published URL, in a **new session** (they need a clean read of the artifact, not the memory of building it).
-- **To hand documented states to engineering** — give them `docs/usecases.md`; it explains declared product situations, while `specs.html` remains the measurement handoff.
-- **To turn feedback into work** — `/impl-guide` on the review report, once one exists.
-- **To iterate live with stakeholders** — re-run this skill in workshop mode, same session. When comments are configured, use `dump` → improve the prototype → `apply` so the answer and resolution return to the original pin.
-- **To preserve the round** — `/session-wrap-up`: the frame ids, the rejected variants and the reasons are exactly what the next session cannot reconstruct.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Terminal facts are the published URL, `docs/usecases.md`, `specs.html`, declared
+states, stakeholder-comment pins, frame IDs, and rejected variants. They are
+handoff inputs only; this section does not select an audit, implementation,
+workshop, or memory action.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

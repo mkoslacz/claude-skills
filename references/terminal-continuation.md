@@ -10,7 +10,7 @@ Every discovered skill contains this literal marker exactly once, after its own
 report, graph, and quality gates have finished:
 
 <!-- terminal-continuation:v1 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, and invoke `brain-memory/tools/record-terminal-continuation.py` once with the returned record. Display the writer's `memory_write` result. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.
 
 The marker is repository instruction. The rendered handoff and persisted
 continuation are intentional Polish operator-facing output under
@@ -21,8 +21,8 @@ continuation are intentional Polish operator-facing output under
 `brain-memory/tools/terminal_continuation.py` is pure standard-library code.
 It reads no files, starts no process, contacts no network service, writes no
 vault or graph event, and never selects a source by a dynamic name. The separate
-local writer may persist its already-rendered record only after the router has
-accepted the facts.
+local writer validates the complete returned prepared payload before it persists
+the canonical record.
 
 One continuation is identified by the canonical terminal facts, including the
 stable invocation key, occurred-at timestamp, terminal boundary, and exact

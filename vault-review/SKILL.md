@@ -454,6 +454,13 @@ If the bot workspace has no CLAUDE.md, skip the apply step — leave the suggest
 - **Appreciate what works.** A review is not a complaint list — note which pipelines produce genuinely good artifacts, so fixes don't break them.
 - **Protect the owner.** Sensitive data findings are described by class and path only. The report travels further than the vault does.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest to the user: `/impl-guide {bot-workspace}/docs/audits/vault-review-report-v{N}.md` in a **new session with the bot workspace as the working directory** to turn findings into actionable implementation cards — config fixes implement directly; cleanup operations become cards with explicit backup steps and human approval. The user should review the report first and decide which findings to act on.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+The exact vault-review receipt, bot-workspace boundary, config-fix category,
+and cleanup backup/human-approval requirements are terminal facts. They do not
+select a planning or cleanup action here.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

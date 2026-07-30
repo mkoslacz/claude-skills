@@ -76,22 +76,10 @@ def skill_md_paths(root: Path = REPOSITORY_ROOT) -> list[Path]:
     return sorted(root.glob("*/SKILL.md"))
 
 
-def current_state_skill_count() -> int:
-    """The one remaining count, scoped to its Current State bullet."""
+def current_state_section() -> str:
+    """The Current State slice, where live skill coverage must stay derived."""
 
-    current_state = (
-        claude_md_text().split("## Current State\n", 1)[1].split("\n## ", 1)[0]
-    )
-    match = re.search(
-        r"^- (\d+) skills with bidirectional context management$",
-        current_state,
-        flags=re.MULTILINE,
-    )
-    if match is None:
-        raise AssertionError(
-            "CLAUDE.md's Current State has no scoped skill-count bullet"
-        )
-    return int(match.group(1))
+    return claude_md_text().split("## Current State\n", 1)[1].split("\n## ", 1)[0]
 
 
 def readme_skill_index() -> set[str]:
@@ -260,7 +248,7 @@ class LineageModuleEnumerationTests(unittest.TestCase):
 
 
 class SkillDirectoryEnumerationTests(unittest.TestCase):
-    """The Current State count and README index, both derived from `*/SKILL.md`."""
+    """The Current State inventory and README index, both derived from `*/SKILL.md`."""
 
     def test_the_skill_matcher_is_not_vacuously_empty(self) -> None:
         self.assertGreater(
@@ -269,11 +257,17 @@ class SkillDirectoryEnumerationTests(unittest.TestCase):
             "the */SKILL.md matcher found no skills, so every derived-count check would pass vacuously",
         )
 
-    def test_the_current_state_count_matches_skill_declarations_on_disk(self) -> None:
-        self.assertEqual(
-            len(skill_md_paths()),
-            current_state_skill_count(),
-            "CLAUDE.md's Current State skill count contradicts */SKILL.md; derive it before changing prose",
+    def test_the_current_state_declares_a_derived_inventory_not_a_live_count(
+        self,
+    ) -> None:
+        current_state = current_state_section()
+        self.assertIn(
+            "Skills are discovered from `*/SKILL.md`; the README inventory is checked against that filesystem source",
+            current_state,
+        )
+        self.assertIsNone(
+            re.search(r"^- \d+ skills\b", current_state, flags=re.MULTILINE),
+            "CLAUDE.md must not make a hand-maintained live skill-count claim",
         )
 
     def test_adding_a_temporary_skill_declaration_moves_the_derived_count(self) -> None:

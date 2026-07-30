@@ -1342,16 +1342,14 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
             "no longer names the contract section that owns the rule",
         )
 
-    def test_impl_verifys_next_step_disclaims_carrying(self) -> None:
-        # `## Next step` is the exact section that swallowed `PROC-1…15`, so the
-        # guard names it rather than leaving the rule abstract.
+    def test_impl_verifys_continuation_facts_disclaim_carrying(self) -> None:
+        # The report's continuation-facts section is intentionally facts-only:
+        # selection belongs to the shared terminal router.
         self.assert_states(
             "impl-verify/SKILL.md",
             normalized(read_repository_file(skill_path("impl-verify"))),
-            "`## Next step` is the section that has already swallowed findings "
-            "this way — it points at the next skill and states no finding of "
-            "its own.",
-            "no longer disclaims the section that lost PROC-1…15",
+            "`## Continuation facts` contains no finding or action selection.",
+            "no longer keeps continuation facts separate from findings and routing",
         )
 
     def test_the_rule_stays_out_of_the_report_template(self) -> None:
@@ -1407,8 +1405,8 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             skill,
-            "`## Warnings`, `## Deviations from plan` and `## Follow-up` state no "
-            "finding of their own.",
+            "`## Warnings`, `## Deviations from plan` and `## Continuation facts` "
+            "state no finding of their own.",
             "no longer disclaims the sections of this report that look like carrying",
         )
 

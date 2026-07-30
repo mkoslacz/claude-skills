@@ -923,22 +923,32 @@ Each card gets a `Model` field — `opus` or `sonnet`. This controls which model
   candidate only for a new root; every continuation names an immutable graph
   artifact and exact ref set.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-**Normal mode:** Suggest `/start-impl` in a **new session** with this exact guide
-artifact ID, its content digest **as printed in step 7.7 — read from the
-`artifact_registered` event, never from the guide, which cannot contain the
-digest of its own bytes** — selected case IDs, and the resolver's expected
-graph/code heads. Fresh context = agent reads the code without assumptions from
-the planning phase. The user should review the guide and execution plan first —
-remove or reprioritize cards only through a new immutable guide revision.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
 
-**Active-backlog mode:** Display the coverage-index path and canonical census
-count, then list every generated guide's full receipt and exact
-`/start-impl <guide-path>` input separately. List every verification,
-target-review, and owner-carry handoff separately with the evidence or
-prerequisite it still needs. Never collapse this plan set into one mega-guide or
-one mega `/start-impl`; `partial` means resume the indexed partitions, while
-`complete` means every census row has a guide receipt or executable handoff.
+**Normal-mode facts:** the exact guide artifact ID, its content digest **as
+printed in step 7.7 — read from the `artifact_registered` event, never from the
+guide, which cannot contain the digest of its own bytes**, selected case IDs,
+and resolver graph/code heads. Card changes require a new immutable guide
+revision.
 
-**Goal mode (`--goal`):** Tell the user to review the goal-doc and acceptance criteria, then **paste the emitted condition string after `/goal`** to start the autonomous loop. `/goal` becomes the orchestrator — it re-runs start-impl → impl-verify → business-verify → impl-guide each turn until the condition (success or a guardrail stop) is met. No `/start-impl` step needed first; the loop's iteration 1 runs it.
+**Active-backlog facts:** the coverage-index path, canonical census count, each
+generated guide's full receipt, and each verification, target-review, or
+owner-carry prerequisite remain separate. A mega-guide or collapsed handoff is
+excluded; `partial` and `complete` retain their recorded census meanings.
+
+**Goal-mode facts (`--goal`):** the goal-doc, acceptance criteria, and emitted
+condition string are literal inputs to the goal contract. Its orchestration and
+guardrail stop remain owned by that contract, not selected here.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

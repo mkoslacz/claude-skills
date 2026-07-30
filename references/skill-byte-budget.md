@@ -11,10 +11,26 @@ the same unit and checked the same way, with `wc -c`.
 - **Hard cap: 88,000 bytes** (~22,000 tokens). Past it, move per-area material to
   `references/` — see the overflow target below.
 
-At the ref where this budget was written, 13 of the 17 skills measured inside the
+At the historical ref where this budget was written, 13 of the then-17 skills measured inside the
 first band, `ux-review` 39,854 and `legal-review` 46,337 inside the second, and
 `conversion-review` 82,473 — the only file the cap actually binds, which is the
 point: it is the one that was 166,391 before the split.
+
+## Cross-cutting terminal marker
+
+Every discovered `SKILL.md` carries the one literal terminal-continuation
+marker owned by [`terminal-continuation.md`](terminal-continuation.md). It is a
+small, intentional shared footprint: do not paraphrase or duplicate its router,
+writer, handoff, or action-selection procedure in a skill body. The dynamic
+contract test extracts that marker from the reference and requires it exactly
+once in every present and future skill.
+
+When a skill needs a terminal-specific fact, keep it short and local in its
+terminal facts/constraints section. Graph-touching skills cite the shared
+refresh proof and confirmation boundary; graphless skills do not invent graph
+facts. Move any longer explanation to the shared reference or
+`docs/pipeline-notes.md`, never by growing a second terminal algorithm in all
+skills.
 
 ## Why bytes, and why this number
 

@@ -163,10 +163,13 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 - **Don't nitpick.** Style preferences that aren't in the project's linter config are not findings.
 - **No file output.** Print to chat only — this is ephemeral feedback, not an audit record.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest based on findings:
-- **Looks good:** commit and carry on — **this session**.
-- **Minor issues:** fix them now and re-run `/latest-changes-review` — **this session**.
-- **Systemic problems found:** consider `/extended-code-review` in a **new session** for a full audit.
-- If this review revealed a recurring pattern or user preference worth remembering, save it via `/session-wrap-up` at end of session.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Terminal facts distinguish an unchanged diff, an explicit unresolved issue set,
+systemic scope, and any candidate that requires conscious memory routing. They
+do not execute a remediation, re-review, audit, or memory write.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

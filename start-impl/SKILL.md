@@ -1,17 +1,12 @@
 ---
 name: start-impl
 description: >
-  Execute an implementation guide — pick up the plan and start coding.
-  Reads the impl-guide, launches parallel agents per execution plan,
-  implements cards, runs tests, tracks progress.
-  Trigger when the user says: "start impl", "start implementation", "implement",
-  "execute the plan", "run the guide", "implement the guide", "zacznij implementację",
-  "implementuj", "zaimplementuj plan".
-  Optional argument: path to impl-guide file. For a graphless root it may be
-  selected explicitly; a continued flow on the lineage graph never defaults
-  to `latest`.
-  Optional second argument: comma-separated card IDs to implement (e.g., "/start-impl docs/impl-guides/guide.md IMPL-1,IMPL-3,IMPL-5").
-  Defaults to all cards.
+  Execute an implementation guide: coordinate cards, tests, and progress.
+  Triggers: "start impl", "start implementation", "implement", "execute the plan",
+  "run the guide", "implement the guide", "zacznij implementację", "implementuj",
+  "zaimplementuj plan".
+  Arguments: explicit guide; optional comma-separated card IDs. Continued lineage
+  never defaults to `latest`; all cards are the default.
 ---
 
 # Start Implementation
@@ -1494,9 +1489,8 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 
 [Omit this section if nothing personal was discovered.]
 
-## Follow-up
-- Run `/impl-verify` to check DoD compliance
-- Run `/redo-code-review` if this was a major implementation round
+## Continuation facts
+{guide/attempt/case/ref/frontier; quality evidence, blockers, and delivery state}
 ```
 
 The `## Semantic retrieval` block is not a second report: it is the compact
@@ -1508,7 +1502,8 @@ nowhere else. Carrying a finding forward means writing it as a row there, under
 the columns `**Producer keys and fingerprints**` pins in
 `### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
 nothing and a paraphrase opens a different case. `## Warnings`,
-`## Deviations from plan` and `## Follow-up` state no finding of their own.
+`## Deviations from plan` and `## Continuation facts` state no finding of their
+own.
 
 Every workstream report's `Ownership collision:` line — the file it does not
 own, the minimal edit it applied, and the failure that made reporting without
@@ -1521,22 +1516,20 @@ all.
 
 ### Summary to user
 
-```
-Implementation complete: X/Y cards done
-  ✅ X implemented | ❌ N failed | ⏸️ N skipped
-  Merged: N card groups (shared root causes)
-  Architectural changes: N shared mechanisms introduced
-  Warnings: N patterns to watch
-  Tests: N passing (+M new)
-  Report: docs/impl-guides/{subject-slug}-{artifact_id}.md
-  Next: /impl-verify with the exact guide, every attempt, cases, and verified ref to check compliance
-```
+`Cards: X/Y (✅ X, ❌ N, ⏸️ N); tests: N (+M); report:
+docs/impl-guides/{subject-slug}-{artifact_id}.md; delivery:
+{implemented | partial | blocked}.`
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest `/impl-verify` in a **new session** with the exact guide artifact,
-attempt IDs, case IDs, verified candidate ref set, and graph frontier. It is the
-only skill that may turn an exact passing verification into
-`verified_resolved`. If the implementation was large, also suggest
-`/redo-code-review` after verification to measure progress against the original
-audit.
+**Terminal facts:** guide, attempts, cases, refs, heads; verification alone sets
+`verified_resolved`. Do not choose action.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Graphless work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

@@ -217,6 +217,18 @@ retrieval handle, not a global ID in the lineage graph. Do not alter MCP,
    An item that genuinely belongs nowhere is `session-only` **with the reason written down**.
 3. **Record one session note** under `AI/Sessions/`, per the manifest. It is append-only: never edit an existing session file, and correct an earlier conclusion by writing a new note that names the old one in `supersedes:`.
 
+### Terminal continuation does not multiply session records
+
+After all wrap-up phases and final graph checks finish, the terminal marker
+creates exactly one separate `AI/Continuations/` pointer through the shared
+contract in [`references/terminal-continuation.md`](references/terminal-continuation.md).
+It carries the finalized handoff and visible `memory_write` result only. It is
+not a second V3 receipt: this skill writes at most one qualifying
+`AI/Sessions/` record for the real session, then one terminal continuation for
+the completed invocation. The pointer is append-only, local-only, advisory,
+and non-recursive; it does not create a Bot dispatch, network/MCP/SSH activity,
+or another skill invocation.
+
 **Hard rules.**
 
 - **Never auto-summarize the raw transcript into the vault.** Conscious distillation only — that is the whole point of the contract.
@@ -352,10 +364,21 @@ admitting — and say so in one line rather than silently.
 - **Very short session (<15 min)**: Just update Session Handoff (if WIP), Known Issues, and Project Intelligence.
 - **Merge conflicts on push**: Help resolve. Never force-push.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-This is the end of a session — no next skill. Remind the user what to start with in the **next session** based on project state:
-- Active task handoff exists → pick up where you left off
-- Implementation in progress → `/start-impl` or `/impl-verify`
-- Iteration complete → `/redo-code-review` to measure progress
-- No active work → `/extended-code-review` or `/product-review` for the next improvement cycle
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Terminal facts include any active task handoff, implementation or verification
+boundary, iteration boundary, and absence of active work. This end-of-session
+record does not select a next action.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

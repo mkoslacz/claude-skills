@@ -3,14 +3,19 @@
 ## Scope and boundary
 
 This profile governs intentional Polish operator-facing output: shared-memory
-session records and paste-ready `/goal` conditions. Repository-facing artifacts
-remain English under [`references/repo-language-policy.md`](repo-language-policy.md):
+V3 session records, terminal continuations and their rendered handoffs, and
+paste-ready `/goal` conditions. Repository-facing artifacts remain English under [`references/repo-language-policy.md`](repo-language-policy.md):
 source code, identifiers, comments, documentation, reports, guides, test names,
 and commit messages do not become Polish because an operator also reads them.
 
 Product-language strings remain governed by that policy's product-language
 exemption. They are not Polish operational output. This profile never authorizes
 bulk translation of existing engineering material.
+
+A continuation keeps the rendered handoff, its primary/proactive recommendation,
+and visible `memory_write` outcome in Polish. It remains a compact advisory
+pointer, not a report, graph event, V3 session note, or authorisation to run an
+action automatically.
 
 ## Verbatim machine tokens
 

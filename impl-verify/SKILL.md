@@ -472,11 +472,12 @@ input for the next iteration.
 | 4 | New problem | ⚠️ med. | holistic | src/api/orders.ts | N+1 query in new endpoint | Eager load relations |
 | 5 | Skipped finding | 💡 low | CR#12 | src/utils.ts | Dead code from code review | Remove unused functions |
 
-## Recommendation
+## Continuation facts
 
-**Normal graph flow only.** [One of:]
+**Normal graph flow only.** Preserve the exact verification receipt, finding and
+case scope, ref set, graph frontier, and outcome:
 - ✅ **Implementation complete** — all cards implemented, no critical findings. Iteration can be closed.
-- ⚠️ **Requires fixes** — {N} findings to address. Run `/impl-guide docs/impl-guides/{this-verify-report}.md` to generate fix cards.
+- ⚠️ **Requires fixes** — {N} findings to address.
 - ❌ **Requires significant work** — {N} cards not implemented, {M} critical findings. Another implementation iteration required.
 
 ## Case outcomes
@@ -538,11 +539,11 @@ evidence.
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
 
-## Next step
+## Continuation facts
 
-To generate a fix plan from these findings, run:
-`/impl-guide docs/impl-guides/{name}-verify-report-{artifact_id}.md` with this
-exact verification artifact, active case IDs, and graph frontier.
+- **Exact verification receipt:** `{verification artifact/run/ref/case scope}`
+- **Finding state:** {no findings / fixes required / significant work / blocked}
+- **Boundary:** {freshness, delivery, and closure facts without selecting a follow-up}
 ```
 
 The `## Semantic retrieval` block makes the verification artifact directly
@@ -553,17 +554,18 @@ Every finding this run wants to reach the graph belongs in `## Findings` and
 nowhere else. Carrying a finding forward means writing it as a row there, under
 the columns `**Producer keys and fingerprints**` pins in
 `### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
-nothing and a paraphrase opens a different case. `## Next step` is the section
-that has already swallowed findings this way — it points at the next skill and
-states no finding of its own. Step 10 then admits that table without reading it
-again, so a row written correctly is a case before this run ends; a row that
-names an existing case as `related_case_ids` is the one shape derivation cannot
-express, and it is admitted with an explicit `findings` list instead.
+ nothing and a paraphrase opens a different case. `## Continuation facts`
+ contains no finding or action selection. Step 10 then admits that table without
+ reading it again, so a row written correctly is a case before this run ends; a
+ row that names an existing case as `related_case_ids` is the one shape
+ derivation cannot express, and it is admitted with an explicit `findings` list
+ instead.
 
-For a detached legacy assessment, do not use the lineage, case-outcome,
+For a detached legacy report, stop after delivery and state: `fresh root review
+required before graph planning`. Do not use the lineage, case-outcome,
 closure, or `/impl-guide` portions of this template. Use the alternative
-boundary and delivery-state rules above, keep the report deliberately
-unregistered, and end with `fresh root review required before graph planning`.
+boundary and delivery-state rules above and keep the report deliberately
+unregistered.
 
 ---
 
@@ -591,17 +593,23 @@ and may not mutate Known Issues lifecycle state by implication.
   wording, version number, directory order, semantic search, or a missing line
   in a report; use case IDs and immutable observations.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-For a detached legacy report, stop after delivery and state: `fresh root review
-required before graph planning`. It must never trigger `/impl-guide`,
-`/start-impl`, or case closure on the lineage graph.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
 
-For a normal graph-flow report, suggest based on the completion score:
-- **100% complete, no findings:** `/redo-code-review` in a **new session** with
-  this exact verification artifact / case scope to independently measure overall
-  improvement, then `/session-wrap-up` to record a compact receipt.
-- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report-{artifact_id}.md`
-  in a **new session** with its exact artifact/run/ref/case references to
-  generate a new immutable fix plan, then `/start-impl` on that exact guide.
-- **Requires significant work:** same as above, but flag to the user that another full iteration is needed.
+A detached legacy report carries `fresh root review required before graph
+planning` and never changes case closure. A normal graph-flow report retains
+its completion score, exact verification artifact/run/ref/case scope, and
+whether it has no findings, requires fixes, or requires significant work. Those
+facts are inputs for the shared terminal contract, not a selected action.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

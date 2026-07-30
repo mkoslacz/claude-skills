@@ -12,8 +12,10 @@ POLISH_PROFILE_PATH = REPOSITORY_ROOT / "references" / "polish-output-profile.md
 REVIEW_AREAS_PATH = REPOSITORY_ROOT / "references" / "review-areas.md"
 POLICY_CITATION = "references/repo-language-policy.md"
 POLISH_PROFILE_CITATION = "references/polish-output-profile.md"
+TERMINAL_PROFILE_CITATION = "](polish-output-profile.md)"
 BRAIN_MEMORY_PATH = REPOSITORY_ROOT / "brain-memory" / "SKILL.md"
 GOAL_LOOP_PATH = REPOSITORY_ROOT / "references" / "goal-loop.md"
+TERMINAL_CONTRACT_PATH = REPOSITORY_ROOT / "references" / "terminal-continuation.md"
 VAULT_ONLY_EXCLUSIONS = frozenset({"brain-memory"})
 POLICY_START = "## Repository-facing default\n"
 POLICY_END = "## Polish operational-output exception\n"
@@ -96,6 +98,7 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
         self.assertIn(POLISH_PROFILE_CITATION, exception)
         for phrase in (
             "intentional Polish operator-facing output",
+            "terminal continuations and their rendered handoffs",
             "does not cover source code, identifiers, comments, documentation, reports, guides, test names, or commit messages",
             "The repository-facing English default remains intact.",
         ):
@@ -114,6 +117,7 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
 
         for phrase in (
             "intentional Polish operator-facing output",
+            "terminal continuations and their rendered handoffs",
             "Repository-facing artifacts remain English",
             "never authorizes bulk translation",
         ):
@@ -151,6 +155,8 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
             between(goal_loop, GOAL_CONDITION_START, GOAL_CONDITION_END)
         )
 
+        terminal_contract = TERMINAL_CONTRACT_PATH.read_text(encoding="utf-8")
+        policy = POLICY_PATH.read_text(encoding="utf-8")
         for consumer, content in (("brain-memory", save), ("goal-loop", condition)):
             with self.subTest(consumer=consumer):
                 self.assertIn(POLISH_PROFILE_CITATION, content)
@@ -162,6 +168,14 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
         self.assertIn("Write session records in Polish under", save)
         self.assertIn("Tekst operacyjny pisz po polsku", condition)
         self.assertIn("bez tłumaczenia i odmiany", condition)
+        self.assertIn(TERMINAL_PROFILE_CITATION, terminal_contract)
+        self.assertIn(
+            "rendered handoff and persisted continuation are intentional Polish operator-facing output",
+            normalized(terminal_contract),
+        )
+        self.assertIn(
+            "A terminal handoff or `memory_write` result for an operator", policy
+        )
 
     def test_every_repository_skill_cites_the_policy(self) -> None:
         skills = skill_directories()

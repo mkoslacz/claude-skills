@@ -168,7 +168,7 @@ Show the user what was done:
 - What was discovered about the project (key stats: file count, LOC, tests, patterns)
 - What was saved in CLAUDE.md
 - What was configured
-- Recommendation: `/extended-code-review` as the next step
+- Review readiness: exact project boundary, named unknowns, and fresh-evidence requirement
 
 ---
 
@@ -181,6 +181,13 @@ Show the user what was done:
 - **Preserve existing CLAUDE.md.** If someone already wrote notes — integrate, don't overwrite.
 - **Respect size targets.** CLAUDE.md is a reference card, not a book. See `references/claude-md-template.md` (relative to this skill) for size guidance per project complexity. If you need more — link to docs/.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest to the user: `/extended-code-review` or `/product-review` in a **new session** — the review will benefit from a fresh context window reading the code with zero assumptions.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Terminal facts are the discovered project boundary, current context state, and
+named unknowns. Any later review must use fresh evidence rather than the
+learning session's assumptions.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

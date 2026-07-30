@@ -375,8 +375,21 @@ What does not hurt now but will in 3-6 months.
   came back signals a broken fix process. Highlight regressions prominently even
   if they're low severity.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest based on the overall trend:
-- **Improving / few findings left:** `/impl-guide` in a **new session** to mop up remaining issues, or `/session-wrap-up` in **this session** if the iteration is done.
-- **Degrading / many new findings:** `/impl-guide` in a **new session** for the next implementation round.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Terminal facts retain the comparison baseline, trend, and exact unresolved
+findings. Improving, degrading, and inconclusive trends do not select a
+follow-up in this section.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

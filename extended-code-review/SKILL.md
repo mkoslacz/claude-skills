@@ -395,6 +395,23 @@ Things that are not urgent now but will hurt in 3-6 months.
 - **Don't repeat** — same problem in 10 places? Mention once with a list of locations.
 - **Acknowledge good things** — a review is not a list of complaints.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-If detached ingress and postflight lint are `complete`, suggest `/impl-guide` in a **new session** with the exact source artifact ID, digest, producing review run, source ref set, case IDs, and graph frontier from the receipt — never only this path. Otherwise the report is useful but non-plannable; resolve the blocking lineage condition it names, or run a fresh review, before planning. If CLAUDE.md updates are suggested above, apply them via `/session-wrap-up` at the end of this session, or manually before the next session.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+When detached ingress and postflight lint are `complete`, the exact source
+artifact ID, digest, producing review run, source ref set, case IDs, and graph
+frontier are the eligible planning facts — never the path alone. Otherwise the
+report is non-plannable; its named lineage condition and any proposed context
+update remain facts for the shared contract.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.

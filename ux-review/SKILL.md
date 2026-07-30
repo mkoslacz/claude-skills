@@ -503,10 +503,24 @@ When it applies, **follow the procedure in `references/post-report-apply.md` (re
 - **Acknowledge what works.** A review is not a complaint list; note the patterns worth keeping so they survive the refactor.
 - **Prioritise impact over perfection.** A 2px misalignment matters less than an error message with nothing the user can do about it.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest to the user, in a **new session**:
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
 
-- Only after a **complete detached ingress receipt**, invoke `/impl-guide` with its exact source artifact ID/digest, source run ID, case IDs, ref set and graph heads — never the report path alone. It filters on the **Severity** column: add `critical` for a first pass.
-- A `source-unavailable / non-plannable` report may be read, discussed, or re-audited, but is not an `/impl-guide` or `/merge-reviews` source. Do not substitute a similar report, a current branch, or a live URL for its missing receipt.
-- After implementation: `/impl-verify`, then re-run `/ux-review` in a fresh session for the delta report.
+A complete detached ingress receipt supplies the exact source artifact
+ID/digest, source run ID, case IDs, ref set, graph heads, and `Severity` facts;
+the report path alone is never sufficient. A `source-unavailable /
+non-plannable` report remains unavailable for planning or merging, and no
+similar report, current branch, or live URL substitutes for its receipt. Delta
+evidence remains a separate terminal fact.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v1 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.
