@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:3564ad18f2d6e648d5d3c41afc88c4663f7cd9e1942eae25692e4e5ed29624a9",
+  "event_id": "evt_flow_throughput_plan_r2_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_snapshot_metadata_defaults_attempt_started_20260730"
+  ],
+  "parents": [
+    "evt_snapshot_metadata_defaults_attempt_started_20260730"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_flow_throughput_proposal_20260730"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+        "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+      }
+    ],
+    "run_id": "run_flow_throughput_plan_20260730_r2",
+    "run_type": "planning",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T16:26:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
