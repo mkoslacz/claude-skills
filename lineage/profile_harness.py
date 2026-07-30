@@ -53,17 +53,37 @@ from .model import (
     verify_finalized_artifact,
     write_unchecked_event,
 )
-from .profile_instrumentation import StageCollector, collecting
+from .profile_instrumentation import StageCollector, collecting, increment
 from .projection import project_cases
 from .active_planning import ACTIVE_PLANNING_SCHEMA, project_active_planning_set
 from .resolver import VALID_FLOWS, resolve
-from .schema import INACTIVE_OUTCOMES
+from .schema import (
+    INACTIVE_OUTCOMES,
+    heads_carried_into,
+    revision_signature,
+    validate_ref_set,
+)
 from .snapshot import create_snapshot, file_digest, verify_snapshot
 
 
 PROFILE_SCHEMA = "lineage-profile/v1"
+PROFILE_OBSERVATION_SCHEMA = "lineage-profile-observation/v1"
 DEFAULT_LINEAR_EVENT_COUNT = 512
 MIN_LINEAR_EVENT_COUNT = 6
+# The real-shape fixture is deliberately independent from the scalable linear
+# fixture.  The latter remains useful for a cheap growth curve, while this one
+# preserves the topology observed during the throughput investigation.
+REAL_SHAPE_EVENT_COUNT = 664
+REAL_SHAPE_HEAD_MOVEMENT_COUNT = 61
+# Three observations of the original ref are enough to prove repeat carry
+# semantics.  Making one observation per movement turns fixture replay into an
+# artificial quadratic workload before the graph engine is optimized.
+REAL_SHAPE_CARRIED_OBSERVATION_COUNT = 3
+MAX_OBSERVATION_BYTES = 256 * 1024
+MAX_OBSERVATION_COMMAND_PARTS = 64
+MAX_OBSERVATION_COMMAND_PART_BYTES = 512
+MAX_OBSERVATION_OPERATIONS = 64
+MAX_OBSERVATION_STAGES_PER_OPERATION = 64
 
 OperationKind = Literal["read", "write"]
 OperationGroup = Literal["routine", "recovery"]
@@ -205,7 +225,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "load-graph",
         None,
         "read",
-        "linear",
+        "real-shape",
         "complete",
         0,
         READ_STAGES,
@@ -235,7 +255,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "graph-heads",
         None,
         "read",
-        "linear",
+        "real-shape",
         "complete",
         0,
         READ_STAGES,
@@ -245,7 +265,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "snapshot-create",
         "snapshot",
         "read",
-        "linear",
+        "real-shape",
         "complete",
         0,
         SNAPSHOT_STAGES,
@@ -255,7 +275,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "snapshot-verify",
         "verify-snapshot",
         "read",
-        "linear",
+        "real-shape",
         "complete",
         0,
         SNAPSHOT_STAGES,
@@ -265,7 +285,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "lint-document-heavy",
         "lint",
         "read",
-        "document-heavy",
+        "real-shape",
         "complete",
         0,
         (*READ_STAGES, *DOCUMENT_STAGES),
@@ -275,7 +295,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "project-cases-all",
         "project-cases",
         "read",
-        "wide",
+        "real-shape",
         "complete",
         0,
         READ_STAGES,
@@ -285,7 +305,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "project-cases-one",
         "project-cases",
         "read",
-        "wide",
+        "real-shape",
         "complete",
         0,
         READ_STAGES,
@@ -325,7 +345,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "resolve-impl-guide",
         "resolve",
         "read",
-        "document-heavy",
+        "real-shape",
         "complete",
         0,
         ("request.checks", *READ_STAGES),
@@ -335,7 +355,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "resolve-start-impl",
         "resolve",
         "read",
-        "wide",
+        "real-shape",
         "complete",
         0,
         ("request.checks", *READ_STAGES),
@@ -345,7 +365,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "resolve-impl-verify",
         "resolve",
         "read",
-        "retry-regression",
+        "real-shape",
         "complete",
         0,
         ("request.checks", *READ_STAGES),
@@ -375,7 +395,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "append",
         "append",
         "write",
-        "linear",
+        "real-shape",
         "complete",
         1,
         WRITER_STAGES,
@@ -415,7 +435,7 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         "impl-verify-record",
         "impl-verify-record",
         "write",
-        "retry-regression",
+        "real-shape",
         "complete",
         1,
         WRITER_STAGES,
@@ -850,6 +870,37 @@ class _FixtureBuilder:
         self.event_number += 1
         return appended
 
+    def append_fixture(
+        self,
+        label: str,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        scope: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Append one deterministic fixture event without replaying every prefix.
+
+        This is intentionally narrower than the production writer: the profile
+        builder owns a disposable root, fixes every event timestamp, and seals a
+        single causal chain before asking :func:`load_graph` to validate the
+        complete ledger.  Constructing a 664-event test fixture through the
+        production CAS writer would replay every prefix and turn fixture setup
+        itself into the measurement.  No checked-in ledger is read or copied.
+        """
+
+        previous = getattr(self, "_fixture_head", None)
+        if previous is None:
+            heads = graph_heads(self.root)
+            if len(heads) != 1:
+                raise AssertionError("PROFILE_FIXTURE_REQUIRES_ONE_HEAD")
+            previous = heads[0]
+        event = self.event(label, event_type, payload, scope=scope)
+        event["parents"] = [previous]
+        appended = write_unchecked_event(self.root, event)
+        self._fixture_head = appended["event_id"]
+        self.event_number += 1
+        return appended
+
     def add_review(self, label: str, filename: str) -> tuple[str, str, str, str]:
         run_id = f"run-profile-{self.name}-{label}"
         artifact_id = f"artifact-profile-{self.name}-{label}"
@@ -1024,7 +1075,12 @@ class _FixtureBuilder:
 class ProfileTemplates:
     """Own deterministic templates and issue isolated copies for writer rows."""
 
-    def __init__(self, *, linear_event_count: int = DEFAULT_LINEAR_EVENT_COUNT) -> None:
+    def __init__(
+        self,
+        *,
+        linear_event_count: int = DEFAULT_LINEAR_EVENT_COUNT,
+        required_shapes: Iterable[str] | None = None,
+    ) -> None:
         if (
             not isinstance(linear_event_count, int)
             or isinstance(linear_event_count, bool)
@@ -1037,6 +1093,9 @@ class ProfileTemplates:
         self.root = Path(self._temporary.name)
         self._templates: dict[str, ShapeTemplate] = {}
         self.linear_event_count = linear_event_count
+        self.required_shapes = (
+            frozenset(required_shapes) if required_shapes is not None else None
+        )
 
     def __enter__(self) -> ProfileTemplates:
         self.materialize()
@@ -1058,13 +1117,22 @@ class ProfileTemplates:
         builders = {
             "fresh-root": self._build_fresh_root,
             "linear": self._build_linear,
+            "real-shape": self._build_real_shape,
             "document-heavy": self._build_document_heavy,
             "wide": self._build_wide,
             "branch-reconcile": self._build_branch_reconcile,
             "multirepo": self._build_multirepo,
             "retry-regression": self._build_retry_regression,
         }
+        selected = (
+            set(builders) if self.required_shapes is None else self.required_shapes
+        )
+        unknown = sorted(selected - set(builders))
+        if unknown:
+            raise ValueError("UNKNOWN_PROFILE_TEMPLATE:" + ",".join(unknown))
         for name, build in builders.items():
+            if name not in selected:
+                continue
             root = self.root / "templates" / name
             metadata = build(root)
             manifest = _normalised_template_manifest(root)
@@ -1120,6 +1188,441 @@ class ProfileTemplates:
             "refs": builder.refs,
             "review": builder.artifacts["one"],
             "linear_event_count": self.linear_event_count,
+        }
+
+    def _build_real_shape(self, root: Path) -> dict[str, Any]:
+        """Materialise the sanitized 664-event / 61-move throughput fixture.
+
+        This is not a copy of the repository's ledger.  It is generated from
+        stable IDs and hashes, then replayed through the normal reader.  Its
+        shape deliberately contains two attempts, one completed verification,
+        an unverified verification batch, a chain of carry-forward integrations,
+        and repeated observations on the carried source ref.  Those are the
+        relationships that a simple long run-only ledger cannot exercise.
+        """
+
+        builder = self._base(root, "real-shape")
+        initial_refs = builder.refs
+        primary = builder.primary_ref
+
+        def generated_ref(sequence: int) -> list[dict[str, str]]:
+            def digest(kind: str) -> str:
+                return _raw_digest(
+                    f"lineage-profile-real-shape:{sequence}:{kind}".encode()
+                )
+
+            return [
+                {
+                    "repo_id": primary["repo_id"],
+                    "component": primary["component"],
+                    "head": digest("head"),
+                    "tree": "tree:" + digest("tree"),
+                    "content_digest": digest("content"),
+                }
+            ]
+
+        def document_ref(refs: list[dict[str, str]], filename: str) -> str:
+            return (
+                f"repo:{_PRIMARY_REPO_KEY}@{refs[0]['content_digest']}:docs/{filename}"
+            )
+
+        def run_and_artifact(
+            label: str,
+            *,
+            run_type: str,
+            artifact_type: str,
+            refs: list[dict[str, str]],
+            filename: str,
+            based_on: list[str] | None = None,
+        ) -> tuple[str, str]:
+            run_id = f"run-profile-real-shape-{label}"
+            artifact_id = f"artifact-profile-real-shape-{label}"
+            builder.append_fixture(
+                f"{label}-run",
+                "run_recorded",
+                {
+                    "run_id": run_id,
+                    "run_type": run_type,
+                    "ref_set": refs,
+                    "input_artifact_ids": based_on or [],
+                    "status": "completed",
+                },
+            )
+            builder.append_fixture(
+                f"{label}-artifact",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": artifact_type,
+                    "document_ref": document_ref(refs, filename),
+                    "content_digest": file_digest(builder.document_path(filename)),
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": based_on or [],
+                },
+            )
+            return run_id, artifact_id
+
+        review_run, review_artifact = run_and_artifact(
+            "review",
+            run_type="review",
+            artifact_type="review",
+            refs=initial_refs,
+            filename="review-one.md",
+        )
+        verified_case = "case-profile-real-shape-verified"
+        pending_case = "case-profile-real-shape-pending"
+        for label, case_id in (("verified", verified_case), ("pending", pending_case)):
+            builder.append_fixture(
+                f"{label}-case",
+                "case_opened",
+                {
+                    "case_id": case_id,
+                    "fingerprint": sha256({"fixture": "real-shape", "case": label}),
+                    "title": f"Profile real-shape {label} case",
+                    "kind": "defect",
+                    "history_incomplete": False,
+                },
+            )
+            builder.append_fixture(
+                f"{label}-initial-observation",
+                "observation_recorded",
+                {
+                    "observation_id": f"observation-profile-real-shape-{label}-initial",
+                    "artifact_id": review_artifact,
+                    "run_id": review_run,
+                    "case_id": case_id,
+                    "status": "open",
+                    "ref_set": initial_refs,
+                },
+            )
+
+        guide_run = "run-profile-real-shape-guide"
+        guide_artifact = "artifact-profile-real-shape-guide"
+        builder.append_fixture(
+            "guide-run",
+            "run_recorded",
+            {
+                "run_id": guide_run,
+                "run_type": "planning",
+                "ref_set": initial_refs,
+                "input_artifact_ids": [review_artifact],
+                "status": "completed",
+            },
+        )
+        builder.append_fixture(
+            "guide-artifact",
+            "artifact_registered",
+            {
+                "artifact_id": guide_artifact,
+                "artifact_type": "guide",
+                "document_ref": document_ref(initial_refs, "guide.md"),
+                "content_digest": file_digest(builder.document_path("guide.md")),
+                "ref_set": initial_refs,
+                "run_id": guide_run,
+                "based_on": [review_artifact],
+                "case_ids": [verified_case, pending_case],
+                "source_artifact_ids": [review_artifact],
+            },
+        )
+
+        first_attempt = "attempt-profile-real-shape-verified"
+        first_evidence = sha256({"fixture": "real-shape", "progress": "verified"})
+        first_result = generated_ref(1)
+        builder.append_fixture(
+            "verified-attempt-started",
+            "attempt_started",
+            {
+                "attempt_id": first_attempt,
+                "guide_artifact_id": guide_artifact,
+                "case_ids": [verified_case],
+                "hypothesis_id": "hypothesis-profile-real-shape-verified",
+                "hypothesis_digest": sha256(
+                    {"fixture": "real-shape", "hypothesis": "verified"}
+                ),
+                "root_cause_digest": sha256(
+                    {"fixture": "real-shape", "root-cause": "verified"}
+                ),
+                "base_ref_set": initial_refs,
+                "head_ref_set": initial_refs,
+                "expected_head_set": initial_refs,
+            },
+        )
+        builder.append_fixture(
+            "verified-attempt-progressed",
+            "attempt_progressed",
+            {
+                "attempt_id": first_attempt,
+                "case_ids": [verified_case],
+                "work_state": "implemented",
+                "result_ref_set": first_result,
+                "evidence_state": "unverified",
+                "evidence_digest": first_evidence,
+            },
+        )
+
+        previous_refs = initial_refs
+        for movement in range(1, REAL_SHAPE_HEAD_MOVEMENT_COUNT):
+            result_refs = generated_ref(movement)
+            proof_run, proof_artifact = run_and_artifact(
+                f"integration-{movement:02d}",
+                run_type="integration",
+                artifact_type="integration_receipt",
+                refs=result_refs,
+                filename="integration-receipt.md",
+            )
+            attempts = [first_attempt] if movement == 1 else []
+            sources = (
+                [
+                    {
+                        "attempt_id": first_attempt,
+                        "result_ref_set": first_result,
+                        "progress_evidence_digest": first_evidence,
+                    }
+                ]
+                if movement == 1
+                else []
+            )
+            builder.append_fixture(
+                f"integration-{movement:02d}-recorded",
+                "integration_recorded",
+                {
+                    "operation": "merge",
+                    "expected_head_set": previous_refs,
+                    "result_ref_set": result_refs,
+                    "attempt_ids": attempts,
+                    "attempt_source_ref_sets": sources,
+                    "case_ids": [verified_case] if attempts else [],
+                    "integration_proof_run_id": proof_run,
+                    "integration_proof_artifact_id": proof_artifact,
+                    "integration_proof_digest": file_digest(
+                        builder.document_path("integration-receipt.md")
+                    ),
+                },
+            )
+            previous_refs = result_refs
+
+        # Verify the first attempt after sixty carry-forward moves.  This is a
+        # real carried-head lookup rather than a direct result-ref equality.
+        verification_run, verification_artifact = run_and_artifact(
+            "verified-verification",
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=previous_refs,
+            filename="verification-report.md",
+        )
+        builder.append_fixture(
+            "verified-verification-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-verified-verification",
+                "artifact_id": verification_artifact,
+                "run_id": verification_run,
+                "case_id": verified_case,
+                "status": "not_observed",
+                "ref_set": previous_refs,
+            },
+        )
+        builder.append_fixture(
+            "verified-verification-recorded",
+            "verification_recorded",
+            {
+                "verify_artifact_id": verification_artifact,
+                "verification_run_id": verification_run,
+                "guide_artifact_id": guide_artifact,
+                "attempt_ids": [first_attempt],
+                "verified_ref_set": previous_refs,
+                "outcome": "passed",
+                "emitted_by": "impl-verify",
+                "case_results": [{"case_id": verified_case, "result": "resolved"}],
+            },
+        )
+
+        second_attempt = "attempt-profile-real-shape-pending"
+        second_evidence = sha256({"fixture": "real-shape", "progress": "pending"})
+        final_refs = generated_ref(REAL_SHAPE_HEAD_MOVEMENT_COUNT)
+        builder.append_fixture(
+            "pending-attempt-started",
+            "attempt_started",
+            {
+                "attempt_id": second_attempt,
+                "guide_artifact_id": guide_artifact,
+                "case_ids": [pending_case],
+                "hypothesis_id": "hypothesis-profile-real-shape-pending",
+                "hypothesis_digest": sha256(
+                    {"fixture": "real-shape", "hypothesis": "pending"}
+                ),
+                "root_cause_digest": sha256(
+                    {"fixture": "real-shape", "root-cause": "pending"}
+                ),
+                "base_ref_set": previous_refs,
+                "head_ref_set": previous_refs,
+                "expected_head_set": previous_refs,
+            },
+        )
+        builder.append_fixture(
+            "pending-attempt-progressed",
+            "attempt_progressed",
+            {
+                "attempt_id": second_attempt,
+                "case_ids": [pending_case],
+                "work_state": "implemented",
+                "result_ref_set": final_refs,
+                "evidence_state": "unverified",
+                "evidence_digest": second_evidence,
+            },
+        )
+        proof_run, proof_artifact = run_and_artifact(
+            "integration-61",
+            run_type="integration",
+            artifact_type="integration_receipt",
+            refs=final_refs,
+            filename="integration-receipt.md",
+        )
+        builder.append_fixture(
+            "integration-61-recorded",
+            "integration_recorded",
+            {
+                "operation": "merge",
+                "expected_head_set": previous_refs,
+                "result_ref_set": final_refs,
+                "attempt_ids": [second_attempt],
+                "attempt_source_ref_sets": [
+                    {
+                        "attempt_id": second_attempt,
+                        "result_ref_set": final_refs,
+                        "progress_evidence_digest": second_evidence,
+                    }
+                ],
+                "case_ids": [pending_case],
+                "integration_proof_run_id": proof_run,
+                "integration_proof_artifact_id": proof_artifact,
+                "integration_proof_digest": file_digest(
+                    builder.document_path("integration-receipt.md")
+                ),
+            },
+        )
+
+        # This verification receipt is intentionally prepared but not recorded.
+        # Writer profiling consumes it on a disposable copy and proves the
+        # narrow verification-batch path without mutating the template.
+        pending_verification_run, pending_verification_artifact = run_and_artifact(
+            "pending-verification",
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=final_refs,
+            filename="verification-report.md",
+        )
+        builder.append_fixture(
+            "pending-verification-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-pending-verification",
+                "artifact_id": pending_verification_artifact,
+                "run_id": pending_verification_run,
+                "case_id": pending_case,
+                "status": "persists",
+                "ref_set": final_refs,
+            },
+        )
+
+        for number in range(REAL_SHAPE_CARRIED_OBSERVATION_COUNT):
+            builder.append_fixture(
+                f"pending-carried-observation-{number:02d}",
+                "observation_recorded",
+                {
+                    "observation_id": f"observation-profile-real-shape-pending-carried-{number:02d}",
+                    "artifact_id": review_artifact,
+                    "run_id": review_run,
+                    "case_id": pending_case,
+                    "status": "persists",
+                    "ref_set": initial_refs,
+                },
+            )
+
+        filler = 0
+        while _event_file_count(root) < REAL_SHAPE_EVENT_COUNT:
+            filler += 1
+            builder.append_fixture(
+                f"filler-run-{filler:03d}",
+                "run_recorded",
+                {
+                    "run_id": f"run-profile-real-shape-filler-{filler:03d}",
+                    "run_type": "implementation",
+                    "ref_set": final_refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+            )
+        actual_event_count = _event_file_count(root)
+        if actual_event_count != REAL_SHAPE_EVENT_COUNT:
+            raise AssertionError(
+                "PROFILE_REAL_SHAPE_EVENT_COUNT_MISMATCH:"
+                f"expected={REAL_SHAPE_EVENT_COUNT};actual={actual_event_count}"
+            )
+
+        graph = load_graph(root)
+        if graph.heads != (builder._fixture_head,):
+            raise AssertionError("PROFILE_REAL_SHAPE_HEALTHY_HEAD_REQUIRED")
+        if len(graph.head_moves) != REAL_SHAPE_HEAD_MOVEMENT_COUNT:
+            raise AssertionError(
+                "PROFILE_REAL_SHAPE_HEAD_MOVEMENT_MISMATCH:"
+                f"expected={REAL_SHAPE_HEAD_MOVEMENT_COUNT};actual={len(graph.head_moves)}"
+            )
+        carried = heads_carried_into(graph.head_moves, final_refs)
+        if len(carried) != REAL_SHAPE_HEAD_MOVEMENT_COUNT + 1:
+            raise AssertionError("PROFILE_REAL_SHAPE_CARRY_CLOSURE_MISMATCH")
+        if graph.cases[verified_case]["outcome"] != "verified_resolved":
+            raise AssertionError("PROFILE_REAL_SHAPE_VERIFICATION_MISSING")
+        if graph.attempts[second_attempt]["integration_state"] != "merged":
+            raise AssertionError("PROFILE_REAL_SHAPE_PENDING_INTEGRATION_MISSING")
+
+        snapshots = list(graph.event_ref_snapshots.values())
+        distinct_signatures = {
+            revision_signature(list(snapshot.values())) for snapshot in snapshots
+        }
+        return {
+            "snapshot": builder.snapshot,
+            "refs": final_refs,
+            "initial_refs": initial_refs,
+            "source_refs": initial_refs,
+            "review_artifacts": [review_artifact],
+            # Resolver/planning samples need an active source case; keep the
+            # pending one first while retaining the verified one in the shape.
+            "review_cases": [pending_case, verified_case],
+            "primary_artifact": review_artifact,
+            "primary_run": review_run,
+            "case_ids": [pending_case],
+            "case_id": pending_case,
+            "guide_artifact": guide_artifact,
+            "guide_run": guide_run,
+            "attempt_id": second_attempt,
+            "proof_run": pending_verification_run,
+            "proof_artifact": pending_verification_artifact,
+            "verification_run": pending_verification_run,
+            "verification_artifact": pending_verification_artifact,
+            "topology": {
+                "event_count": actual_event_count,
+                "head_movements": len(graph.head_moves),
+                "carried_ref_observations": REAL_SHAPE_CARRIED_OBSERVATION_COUNT,
+                "attempts": len(graph.attempts),
+                "integrations": REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+                "verification_records": 1,
+                "healthy_heads": len(graph.heads),
+            },
+            # These are baseline structural counters.  The memoized-closure
+            # counters are deliberately zero until IMPL-4 supplies such a
+            # cache; a zero is more honest than calling a repeated scan a hit.
+            "profile_counters": {
+                "fixture.events": actual_event_count,
+                "fixture.causal_edges": actual_event_count - 1,
+                "fixture.head_moves": len(graph.head_moves),
+                "fixture.carried_ref_observations": REAL_SHAPE_CARRIED_OBSERVATION_COUNT,
+                "signature.ref_sets_distinct": len(distinct_signatures),
+                "signature.ref_set_reuses": len(snapshots) - len(distinct_signatures),
+                "cache.memoized_closure_candidates": len(graph.head_moves),
+                "cache.memoized_closure_hits": 0,
+            },
         }
 
     def _build_document_heavy(self, root: Path) -> dict[str, Any]:
@@ -1359,6 +1862,7 @@ class PreparedOperation:
     template_name: str
     before_manifest: dict[str, Any]
     before_events: int
+    fixture_counters: dict[str, int]
 
 
 def _event_file_count(root: Path) -> int:
@@ -1444,6 +1948,10 @@ class ProfileHarness:
             template_name=spec.scenario,
             before_manifest=_normalised_template_manifest(root),
             before_events=_event_file_count(root),
+            fixture_counters={
+                str(name): int(value)
+                for name, value in template.metadata.get("profile_counters", {}).items()
+            },
         )
 
     def _action(
@@ -1689,6 +2197,7 @@ class ProfileHarness:
                 "attempt_ids": [metadata["attempt_id"]],
                 "verified_ref_set": refs,
                 "outcome": "failed",
+                "emitted_by": "impl-verify",
                 "case_results": [
                     {"case_id": metadata["case_id"], "result": "unresolved"}
                 ],
@@ -1781,7 +2290,7 @@ class ProfileHarness:
                 "source_artifact_id": metadata["primary_artifact"],
                 "source_artifact_digest": artifact["content_digest"],
                 "source_run_id": metadata["primary_run"],
-                "source_ref_set": metadata["refs"],
+                "source_ref_set": metadata.get("source_refs", metadata["refs"]),
             }
         if operation == "resolve-start-impl":
             return {
@@ -2092,6 +2601,12 @@ class ProfileHarness:
             result = prepared.action()
             cpu_ns = time.process_time_ns() - cpu_start
             wall_ns = time.perf_counter_ns() - wall_start
+            # Fixture counters are calculated during deterministic setup and
+            # emitted after the public interval ends.  They describe the exact
+            # topology that invocation consumed, without adding a second graph
+            # replay to the measured call.
+            for name, amount in prepared.fixture_counters.items():
+                increment(name, amount)
         if not isinstance(result, dict):
             raise AssertionError("PROFILE_OPERATION_DID_NOT_RETURN_OBJECT")
         isolation = self._validate_sample(templates, spec, prepared, result)
@@ -2180,7 +2695,10 @@ class ProfileHarness:
             raise ValueError("INVALID_PROFILE_OPERATION_SELECTION")
         census = profile_census(self.source_root)
         operation_reports: list[dict[str, Any]] = []
-        with ProfileTemplates(linear_event_count=self.linear_event_count) as templates:
+        with ProfileTemplates(
+            linear_event_count=self.linear_event_count,
+            required_shapes={spec.scenario for spec in selected},
+        ) as templates:
             shape_reports = [
                 {
                     "name": template.name,
@@ -2277,6 +2795,181 @@ def profile_digest(report: Mapping[str, Any]) -> str:
     )
 
 
+def _observation_command(value: Any) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or not value
+        or len(value) > MAX_OBSERVATION_COMMAND_PARTS
+    ):
+        raise ValueError("PROFILE_OBSERVATION_COMMAND_REQUIRED")
+    command: list[str] = []
+    for item in value:
+        if (
+            not isinstance(item, str)
+            or not item
+            or len(item.encode("utf-8")) > MAX_OBSERVATION_COMMAND_PART_BYTES
+        ):
+            raise ValueError("PROFILE_OBSERVATION_COMMAND_INVALID")
+        command.append(item)
+    return command
+
+
+def _host_wait_facts(value: Any) -> dict[str, Any]:
+    """Normalize host-supplied wait data without inventing local values."""
+
+    fields = ("queue_wait_ns", "dispatch_wait_ns", "queue_depth")
+    if value is None:
+        return {
+            "provided": False,
+            "source": "not-supplied",
+            **dict.fromkeys(fields),
+        }
+    if not isinstance(value, Mapping):
+        raise ValueError("PROFILE_OBSERVATION_HOST_FACTS_INVALID")
+    allowed = {"source", *fields}
+    if set(value) - allowed:
+        raise ValueError("PROFILE_OBSERVATION_HOST_FACTS_UNKNOWN_FIELD")
+    source = value.get("source")
+    if not isinstance(source, str) or not source or len(source.encode("utf-8")) > 256:
+        raise ValueError("PROFILE_OBSERVATION_HOST_FACTS_SOURCE_REQUIRED")
+    normalized: dict[str, Any] = {"provided": True, "source": source}
+    for field in fields:
+        item = value.get(field)
+        if item is not None and (
+            not isinstance(item, int) or isinstance(item, bool) or item < 0
+        ):
+            raise ValueError(f"PROFILE_OBSERVATION_HOST_FACTS_INVALID:{field}")
+        normalized[field] = item
+    return normalized
+
+
+def _observation_stage_durations(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    operations = report["operations"]
+    if len(operations) > MAX_OBSERVATION_OPERATIONS:
+        raise ValueError("PROFILE_OBSERVATION_OPERATION_LIMIT")
+    result: list[dict[str, Any]] = []
+    for operation in operations:
+        operation_id = operation["operation_id"]
+        totals: dict[str, dict[str, int]] = {}
+        for sample in operation["samples"]:
+            for row in sample["stages"]:
+                stage = row["stage"]
+                if not isinstance(stage, str):
+                    raise ValueError("PROFILE_OBSERVATION_STAGE_INVALID")
+                total = totals.setdefault(
+                    stage, {"calls": 0, "wall_ns": 0, "cpu_ns": 0}
+                )
+                for key in ("calls", "wall_ns", "cpu_ns"):
+                    item = row[key]
+                    if not isinstance(item, int) or isinstance(item, bool) or item < 0:
+                        raise ValueError("PROFILE_OBSERVATION_STAGE_INVALID")
+                    total[key] += item
+        if len(totals) > MAX_OBSERVATION_STAGES_PER_OPERATION:
+            raise ValueError("PROFILE_OBSERVATION_STAGE_LIMIT")
+        result.append(
+            {
+                "operation_id": operation_id,
+                "stages": [
+                    {"stage": stage, **totals[stage]} for stage in sorted(totals)
+                ],
+            }
+        )
+    return result
+
+
+def build_profile_observation_receipt(
+    report: Mapping[str, Any],
+    *,
+    command: list[str],
+    ref_identity: list[dict[str, Any]],
+    host_wait_facts: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a bounded, host-honest receipt from one validated profile report.
+
+    The receipt intentionally carries summaries and stage totals rather than the
+    full raw samples or cProfile rows.  It is useful for a before/after
+    comparison and small enough to hand to a host without becoming a second
+    unbounded profiler artifact.  Queue facts are host-owned: absent data stays
+    explicit ``null`` rather than becoming a fabricated zero-duration wait.
+    """
+
+    validate_profile_report(report)
+    try:
+        normalized_refs = validate_ref_set(
+            ref_identity, "profile_observation.ref_identity"
+        )
+    except Exception as exc:  # GraphError is deliberately kept private here.
+        raise ValueError("PROFILE_OBSERVATION_REF_IDENTITY_REQUIRED") from exc
+    normalized_command = _observation_command(command)
+    waits = _host_wait_facts(host_wait_facts)
+    environment = report["environment"]
+    measurement = report["measurement"]
+    core: dict[str, Any] = {
+        "schema": PROFILE_OBSERVATION_SCHEMA,
+        "command": normalized_command,
+        "ref_identity": normalized_refs,
+        "toolchain": {
+            "launcher": report["tool"]["launcher"],
+            "python": environment["python"],
+            "implementation": environment["implementation"],
+            "platform": environment["platform"],
+            "architecture": environment["architecture"],
+        },
+        "measurement": {
+            "samples_per_operation": measurement["samples_per_operation"],
+            "warmups_per_operation": measurement["warmups_per_operation"],
+            "timers": measurement["timers"],
+            "real_shape": next(
+                (
+                    shape["metadata"].get("topology")
+                    for shape in report["shapes"]
+                    if shape["name"] == "real-shape"
+                ),
+                None,
+            ),
+        },
+        "host_wait_facts": waits,
+        "stage_durations": _observation_stage_durations(report),
+        "profile_digest": report["profile_digest"],
+    }
+    receipt = {
+        **core,
+        "observation_digest": _raw_digest(
+            json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ),
+    }
+    encoded = json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True).encode(
+        "utf-8"
+    )
+    if len(encoded) > MAX_OBSERVATION_BYTES:
+        raise ValueError("PROFILE_OBSERVATION_TOO_LARGE")
+    return receipt
+
+
+def write_profile_observation(
+    path: Path | str,
+    receipt: Mapping[str, Any],
+    *,
+    observed_root: Path | str,
+) -> Path:
+    """Write a validated observation only outside the checkout it describes."""
+
+    destination = Path(path).expanduser().resolve()
+    root = Path(observed_root).resolve()
+    try:
+        destination.relative_to(root)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("PROFILE_OUTPUT_MUST_BE_OUTSIDE_SOURCE_ROOT")
+    body = json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    if len(body.encode("utf-8")) > MAX_OBSERVATION_BYTES:
+        raise ValueError("PROFILE_OBSERVATION_TOO_LARGE")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(body, encoding="utf-8")
+    return destination
+
+
 def validate_profile_report(report: Mapping[str, Any]) -> None:
     """Check report shape and evidence, never assert a performance threshold."""
 
@@ -2299,9 +2992,17 @@ def validate_profile_report(report: Mapping[str, Any]) -> None:
     operations = report.get("operations")
     if not isinstance(operations, list) or not operations:
         raise ValueError("PROFILE_REPORT_OPERATIONS_REQUIRED")
+    known_operations = {item.operation_id for item in ROUTINE_OPERATIONS}
+    observed_operation_ids: set[str] = set()
     for operation in operations:
         if not isinstance(operation, Mapping):
             raise ValueError("INVALID_PROFILE_OPERATION")
+        operation_id = operation.get("operation_id")
+        if not isinstance(operation_id, str) or operation_id not in known_operations:
+            raise ValueError("PROFILE_UNKNOWN_OPERATION")
+        if operation_id in observed_operation_ids:
+            raise ValueError("PROFILE_DUPLICATE_OPERATION")
+        observed_operation_ids.add(operation_id)
         samples = operation.get("samples")
         if not isinstance(samples, list) or len(samples) < 5:
             raise ValueError("PROFILE_OPERATION_REQUIRES_FIVE_SAMPLES")
@@ -2342,17 +3043,24 @@ __all__ = [
     "DEFAULT_LINEAR_EVENT_COUNT",
     "DOCUMENT_STAGES",
     "INGRESS_STAGES",
+    "MAX_OBSERVATION_BYTES",
     "OperationSpec",
+    "PROFILE_OBSERVATION_SCHEMA",
     "PROFILE_SCHEMA",
     "READ_STAGES",
+    "REAL_SHAPE_EVENT_COUNT",
+    "REAL_SHAPE_CARRIED_OBSERVATION_COUNT",
+    "REAL_SHAPE_HEAD_MOVEMENT_COUNT",
     "ROUTINE_OPERATIONS",
     "SNAPSHOT_STAGES",
     "WRITER_STAGES",
     "CommandClassification",
+    "build_profile_observation_receipt",
     "dispatcher_partition",
     "profile_digest",
     "profile_census",
     "scan_skill_command_sites",
     "validate_profile_report",
     "validate_registry",
+    "write_profile_observation",
 ]

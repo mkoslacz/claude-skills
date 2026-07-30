@@ -25,7 +25,10 @@ if str(ROOT) not in sys.path:
 from lineage.profile_harness import (
     DEFAULT_LINEAR_EVENT_COUNT,
     ProfileHarness,
+    ROUTINE_OPERATIONS,
+    build_profile_observation_receipt,
     profile_census,
+    write_profile_observation,
 )
 
 
@@ -86,7 +89,52 @@ def parser() -> argparse.ArgumentParser:
         "--profile-output",
         help="optional cProfile-only JSON path; must be outside --root",
     )
+    command.add_argument(
+        "--operations",
+        help="comma-separated profile operation IDs; unknown IDs fail closed",
+    )
+    command.add_argument(
+        "--observation-output",
+        help="optional bounded observation receipt path; must be outside --root",
+    )
+    command.add_argument(
+        "--observed-ref-set",
+        help="JSON ref-set identity required with --observation-output",
+    )
+    command.add_argument(
+        "--host-wait-facts",
+        help="optional JSON host queue/wait facts for --observation-output",
+    )
     return command
+
+
+def _selected_operations(
+    raw: str | None, command: argparse.ArgumentParser
+) -> tuple[Any, ...]:
+    if raw is None:
+        return ROUTINE_OPERATIONS
+    requested = [item.strip() for item in raw.split(",") if item.strip()]
+    if not requested:
+        command.error("PROFILE_OPERATIONS_REQUIRED")
+    if len(requested) != len(set(requested)):
+        command.error("PROFILE_DUPLICATE_OPERATION")
+    known = {operation.operation_id: operation for operation in ROUTINE_OPERATIONS}
+    unknown = sorted(set(requested) - set(known))
+    if unknown:
+        command.error("PROFILE_UNKNOWN_OPERATION:" + ",".join(unknown))
+    return tuple(known[operation_id] for operation_id in requested)
+
+
+def _json_argument(
+    raw: str | None, *, label: str, command: argparse.ArgumentParser
+) -> Any:
+    if raw is None:
+        command.error(label)
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        command.error(label)
+    raise AssertionError("argparse.error exits")  # pragma: no cover
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -112,6 +160,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.profile_output
         else None
     )
+    observation_output_path = (
+        _external_path(args.observation_output, source_root, command)
+        if args.observation_output
+        else None
+    )
+    if args.census_only and observation_output_path is not None:
+        command.error("PROFILE_OBSERVATION_REQUIRES_BENCHMARK")
+    observation_ref_identity: Any | None = None
+    observation_host_wait_facts: Any | None = None
+    if observation_output_path is not None:
+        observation_ref_identity = _json_argument(
+            args.observed_ref_set,
+            label="PROFILE_OBSERVATION_REF_IDENTITY_REQUIRED",
+            command=command,
+        )
+        if args.host_wait_facts is not None:
+            observation_host_wait_facts = _json_argument(
+                args.host_wait_facts,
+                label="PROFILE_OBSERVATION_HOST_FACTS_INVALID",
+                command=command,
+            )
+    selected = _selected_operations(args.operations, command)
     if args.census_only:
         value: dict[str, Any] = {
             "schema": "lineage-profile-census/v1",
@@ -123,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
             samples=args.samples,
             warmups=args.warmups,
             linear_event_count=args.linear_events,
-        ).run()
+        ).run(selected)
     if output_path is not None:
         _write_json(output_path, value)
     if profile_output_path is not None:
@@ -144,7 +214,24 @@ def main(argv: list[str] | None = None) -> int:
                 ],
             },
         )
-    if output_path is None:
+    if observation_output_path is not None:
+        if observation_ref_identity is None:  # Defensive: validated above.
+            raise AssertionError("PROFILE_OBSERVATION_REF_IDENTITY_REQUIRED")
+        try:
+            receipt = build_profile_observation_receipt(
+                value,
+                command=list(
+                    sys.argv if argv is None else ["lineage-profile.py", *argv]
+                ),
+                ref_identity=observation_ref_identity,
+                host_wait_facts=observation_host_wait_facts,
+            )
+            write_profile_observation(
+                observation_output_path, receipt, observed_root=source_root
+            )
+        except ValueError as exc:
+            command.error(str(exc))
+    if output_path is None and observation_output_path is None:
         print(json.dumps(value, ensure_ascii=False, sort_keys=True))
     return 0
 

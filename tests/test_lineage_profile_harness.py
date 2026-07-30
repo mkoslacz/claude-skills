@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from lineage.cli import SUBCOMMAND_HANDLERS
 from lineage.model import load_graph
+from lineage.snapshot import create_snapshot
 from lineage.profile_instrumentation import StageCollector, collecting
 from lineage.profile_harness import (
     COMMAND_CLASSIFICATIONS,
@@ -17,6 +19,8 @@ from lineage.profile_harness import (
     ProfileHarness,
     ProfileTemplates,
     READ_STAGES,
+    REAL_SHAPE_EVENT_COUNT,
+    REAL_SHAPE_HEAD_MOVEMENT_COUNT,
     ROUTINE_OPERATIONS,
     dispatcher_partition,
     profile_census,
@@ -193,6 +197,53 @@ class ProfileTemplateTests(unittest.TestCase):
             )
             self.assertEqual(TEST_LINEAR_EVENT_COUNT, linear.counts["events"])
 
+    def test_real_shape_is_exact_and_keeps_carry_and_verification_semantics(
+        self,
+    ) -> None:
+        with ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as templates:
+            real_shape = templates.templates["real-shape"]
+            graph = load_graph(real_shape.root)
+
+        topology = real_shape.metadata["topology"]
+        self.assertEqual(REAL_SHAPE_EVENT_COUNT, real_shape.counts["events"])
+        self.assertEqual(REAL_SHAPE_EVENT_COUNT, topology["event_count"])
+        self.assertEqual(REAL_SHAPE_HEAD_MOVEMENT_COUNT, topology["head_movements"])
+        self.assertEqual(1, topology["healthy_heads"])
+        self.assertEqual(2, topology["attempts"])
+        self.assertEqual(1, topology["verification_records"])
+        self.assertEqual(REAL_SHAPE_HEAD_MOVEMENT_COUNT, len(graph.head_moves))
+        self.assertEqual(
+            "verified_resolved",
+            graph.cases["case-profile-real-shape-verified"]["outcome"],
+        )
+        self.assertEqual(
+            "merged",
+            graph.attempts["attempt-profile-real-shape-pending"]["integration_state"],
+        )
+
+    def test_real_shape_exposes_structural_baseline_counters_without_time_gate(
+        self,
+    ) -> None:
+        operation = next(
+            item for item in ROUTINE_OPERATIONS if item.operation_id == "load-graph"
+        )
+        report = ProfileHarness(
+            REPOSITORY_ROOT,
+            samples=5,
+            warmups=0,
+            linear_event_count=TEST_LINEAR_EVENT_COUNT,
+        ).run((operation,))
+
+        counters = {
+            row["stage"]: row["calls"]
+            for row in report["operations"][0]["samples"][0]["counters"]
+        }
+        self.assertEqual(REAL_SHAPE_EVENT_COUNT, counters["fixture.events"])
+        self.assertEqual(REAL_SHAPE_EVENT_COUNT - 1, counters["fixture.causal_edges"])
+        self.assertEqual(REAL_SHAPE_HEAD_MOVEMENT_COUNT, counters["fixture.head_moves"])
+        self.assertEqual(0, counters["cache.memoized_closure_hits"])
+        self.assertGreater(counters["signature.ref_set_reuses"], 0)
+
     def test_branch_fixture_proves_ambiguity_reconciliation_and_clone_boundary(
         self,
     ) -> None:
@@ -336,6 +387,120 @@ class ProfileLauncherTests(unittest.TestCase):
         self.assertEqual(2, completed.returncode)
         self.assertIn("PROFILE_OUTPUT_MUST_BE_OUTSIDE_SOURCE_ROOT", completed.stderr)
         self.assertFalse(forbidden.exists())
+
+    def test_launcher_writes_bounded_external_observation_without_graph_mutation(
+        self,
+    ) -> None:
+        launcher = REPOSITORY_ROOT / "references" / "lineage-profile.py"
+        events = REPOSITORY_ROOT / ".review-lineage" / "v4" / "events"
+        before = {
+            path.name: path.read_bytes()
+            for path in events.glob("*.json")
+            if path.is_file()
+        }
+        identity = create_snapshot(
+            REPOSITORY_ROOT,
+            repo_id="repo-claude-skills-profile-test",
+            repo_key="github.com/example/claude-skills-profile-test",
+            component="toolkit",
+        )["ref_set"]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "observation.json"
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(launcher),
+                    "--root",
+                    str(REPOSITORY_ROOT),
+                    "--operations",
+                    "load-graph",
+                    "--samples",
+                    "5",
+                    "--warmups",
+                    "0",
+                    "--observation-output",
+                    str(output),
+                    "--observed-ref-set",
+                    json.dumps(identity),
+                    "--host-wait-facts",
+                    json.dumps(
+                        {
+                            "source": "profile-launcher-test",
+                            "queue_wait_ns": 17,
+                            "dispatch_wait_ns": 23,
+                            "queue_depth": 2,
+                        }
+                    ),
+                ],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(0, completed.returncode, completed.stderr)
+            self.assertEqual("", completed.stdout)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+
+        after = {
+            path.name: path.read_bytes()
+            for path in events.glob("*.json")
+            if path.is_file()
+        }
+        self.assertEqual(before, after)
+        self.assertEqual("lineage-profile-observation/v1", receipt["schema"])
+        self.assertEqual(identity, receipt["ref_identity"])
+        self.assertEqual(17, receipt["host_wait_facts"]["queue_wait_ns"])
+        self.assertEqual(
+            ["load-graph"],
+            [row["operation_id"] for row in receipt["stage_durations"]],
+        )
+
+    def test_launcher_refuses_unknown_profile_operation_before_running(self) -> None:
+        launcher = REPOSITORY_ROOT / "references" / "lineage-profile.py"
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(launcher),
+                    "--operations",
+                    "unknown-profile-operation",
+                ],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("PROFILE_UNKNOWN_OPERATION", completed.stderr)
+
+    def test_launcher_requires_ref_identity_before_observing(self) -> None:
+        launcher = REPOSITORY_ROOT / "references" / "lineage-profile.py"
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "observation.json"
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(launcher),
+                    "--operations",
+                    "load-graph",
+                    "--observation-output",
+                    str(output),
+                ],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertFalse(output.exists())
+
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("PROFILE_OBSERVATION_REF_IDENTITY_REQUIRED", completed.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover
