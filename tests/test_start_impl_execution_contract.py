@@ -9,8 +9,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from lineage.snapshot import file_digest
 from tools.skill_payload_budget import analyse
@@ -1319,6 +1322,214 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                     header["strategy_digest"], attempt[event_digest_field]
                 )
                 self.assertEqual(header["strategy"], attempt[strategy_kind])
+
+    def test_registered_audit_and_flow_headers_bind_their_exact_bytes(self) -> None:
+        fixtures = (
+            {
+                "path": REPOSITORY_ROOT
+                / "docs/impl-guides/audit-remediation-art_audit_v7_remediation_plan_20260730.md",
+                "digest": "sha256:a490d2dcae713634ab72548686e2c4e8b150b38404799850e5bf81654ea2d992",
+                "attempt_id": "attempt_audit_v7_terminal_contract_20260730",
+                "hypothesis_id": "hyp_e19b0374f1fb83f7",
+                "strategy_kind": "root_cause",
+                "strategy_digest": "sha256:5733cadb97c15faaeb364c83a7585243093c27a487e5f79043a6abcfb429064c",
+            },
+            {
+                "path": REPOSITORY_ROOT
+                / "docs/impl-guides/flow-throughput-art_flow_throughput_plan_20260730_r2.md",
+                "digest": "sha256:92478cbff3a44bf7b1e39137204d386339f0584ef00510c14383796f7ce9e91f",
+                "attempt_id": "attempt_flow_throughput_g_host_delivery",
+                "hypothesis_id": "hyp_57b1588a21672fd1",
+                "strategy_kind": "approach",
+                "strategy_digest": "sha256:e2312eb36b697aaf3f0e50f9072eb3510b19563c3910f6d44584de53a6dbe7dc",
+            },
+        )
+        for fixture in fixtures:
+            with self.subTest(path=fixture["path"]):
+                guide = fixture["path"]
+                digest = fixture["digest"]
+                assert isinstance(guide, Path)
+                assert isinstance(digest, str)
+                self.assertEqual(digest, file_digest(guide))
+                prepared = ATTEMPT_DISPATCH.prepare_attempt_dispatch(
+                    guide, "G", self.dispatch_request(digest)
+                )
+                header = prepared["header"]
+                assert isinstance(header, dict)
+                for field in (
+                    "attempt_id",
+                    "hypothesis_id",
+                    "strategy_kind",
+                    "strategy_digest",
+                ):
+                    self.assertEqual(fixture[field], header[field])
+
+    def test_header_parser_rejects_noncanonical_token_presentations(self) -> None:
+        valid = self.guide(strategy_kind="approach")
+        hypothesis = "The fixture validates one bounded delivery approach."
+        hypothesis_digest = CONTRACT.sha256_digest({"hypothesis": hypothesis})
+        hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
+        strategy = (
+            "Compile the fixture worker brief from the declared capability approach."
+        )
+        strategy_digest = CONTRACT.sha256_digest({"approach": strategy})
+        hypothesis_line = f"**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}"
+        cases = (
+            (
+                "malformed code span",
+                valid.replace(
+                    "**Attempt:** attempt_payload_fixture",
+                    "**Attempt:** `attempt_payload_fixture",
+                ),
+                "INVALID:Attempt",
+            ),
+            (
+                "whitespace around token",
+                valid.replace(
+                    "**Attempt:** attempt_payload_fixture",
+                    "**Attempt:**  attempt_payload_fixture",
+                ),
+                "INVALID:Attempt",
+            ),
+            (
+                "multiple code spans",
+                valid.replace(
+                    "**Attempt:** attempt_payload_fixture",
+                    "**Attempt:** `attempt_payload_fixture` `extra`",
+                ),
+                "INVALID:Attempt",
+            ),
+            (
+                "nonadjacent identity continuation",
+                valid.replace(
+                    hypothesis_line,
+                    "\n".join(
+                        (
+                            f"**Hypothesis ID:** `{hypothesis_id}` —",
+                            "",
+                            f"`{hypothesis_digest}`",
+                        )
+                    ),
+                ),
+                "INVALID:Hypothesis ID",
+            ),
+            (
+                "bare identity continuation",
+                valid.replace(
+                    hypothesis_line,
+                    "\n".join(
+                        (
+                            f"**Hypothesis ID:** {hypothesis_id} —",
+                            f"`{hypothesis_digest}`",
+                        )
+                    ),
+                ),
+                "INVALID:Hypothesis ID",
+            ),
+            (
+                "bare strategy continuation",
+                valid.replace(
+                    f"**Approach digest:** {strategy_digest}",
+                    "\n".join(
+                        (
+                            "**Approach digest:**",
+                            strategy_digest,
+                        )
+                    ),
+                ),
+                "INVALID:Approach digest",
+            ),
+            (
+                "duplicate field",
+                valid.replace(
+                    f"**Approach:** {strategy}",
+                    "\n".join(
+                        (
+                            f"**Approach:** {strategy}",
+                            f"**Approach:** {strategy}",
+                        )
+                    ),
+                ),
+                "DUPLICATE:Approach",
+            ),
+            (
+                "mixed strategy",
+                valid.replace(
+                    "### IMPL-1: Fixture card",
+                    "\n".join(
+                        (
+                            "**Root cause digest:** sha256:" + "0" * 64,
+                            "",
+                            "**Root cause:** This competing strategy is forbidden.",
+                            "",
+                            "### IMPL-1: Fixture card",
+                        )
+                    ),
+                ),
+                "MIXED_STRATEGY",
+            ),
+        )
+        for name, content, reason in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                guide = Path(temporary) / "guide.md"
+                guide.write_text(content, encoding="utf-8")
+                with self.assertRaisesRegex(ATTEMPT_DISPATCH.ContractError, reason):
+                    ATTEMPT_DISPATCH.prepare_attempt_dispatch(
+                        guide, "A", self.dispatch_request(file_digest(guide))
+                    )
+
+    def test_cli_writes_external_brief_only_after_the_attempt_succeeds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            guide = directory / "guide.md"
+            request_path = directory / "request.json"
+            output = directory / "worker-brief.json"
+            guide.write_text(self.guide(strategy_kind="approach"), encoding="utf-8")
+            request_path.write_text(
+                json.dumps(self.dispatch_request(file_digest(guide))), encoding="utf-8"
+            )
+            arguments = [
+                "--root",
+                str(REPOSITORY_ROOT),
+                "--guide-file",
+                str(guide),
+                "--workstream",
+                "A",
+                "--request",
+                str(request_path),
+                "--output",
+                str(output),
+            ]
+
+            with patch.object(
+                ATTEMPT_DISPATCH,
+                "append_guide_bound_attempt",
+                side_effect=ATTEMPT_DISPATCH.GraphError("TEST_WRITE_REFUSAL"),
+            ), redirect_stdout(StringIO()) as refused_stdout:
+                self.assertEqual(2, ATTEMPT_DISPATCH.main(arguments))
+            self.assertFalse(output.exists())
+            self.assertEqual(
+                {"reason": "TEST_WRITE_REFUSAL", "status": "refused"},
+                json.loads(refused_stdout.getvalue()),
+            )
+
+            calls: list[tuple[object, ...]] = []
+
+            def writer(*args: object) -> dict[str, object]:
+                self.assertFalse(output.exists())
+                calls.append(args)
+                return {"event_id": "evt_fixture_attempt"}
+
+            with patch.object(
+                ATTEMPT_DISPATCH, "append_guide_bound_attempt", side_effect=writer
+            ), redirect_stdout(StringIO()) as success_stdout:
+                self.assertEqual(0, ATTEMPT_DISPATCH.main(arguments))
+            self.assertEqual(1, len(calls))
+            self.assertTrue(output.is_file())
+            self.assertEqual(
+                json.loads(success_stdout.getvalue()),
+                json.loads(output.read_text(encoding="utf-8")),
+            )
 
     def test_malformed_or_mutated_header_never_calls_attempt_started_writer(self) -> None:
         calls: list[tuple[object, ...]] = []

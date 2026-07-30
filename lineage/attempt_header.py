@@ -19,11 +19,14 @@ _WORKSTREAM_PATTERN = re.compile(
 )
 _FIELD_PATTERN = re.compile(
     r"^\*\*(?P<label>Attempt|Hypothesis ID|Root cause digest|Approach digest|"
-    r"Hypothesis|Root cause|Approach):\*\* (?P<value>.*)$"
+    r"Hypothesis|Root cause|Approach):\*\*(?P<space> ?)(?P<value>.*)$"
 )
+_BARE_TOKEN_PATTERN = re.compile(r"[^\s`]+\Z")
+_CODE_SPAN_PATTERN = re.compile(r"`(?P<token>[^`\s]+)`\Z")
 _COMMON_LABELS = {"Attempt", "Hypothesis ID", "Hypothesis"}
 _ROOT_CAUSE_LABELS = {"Root cause digest", "Root cause"}
 _APPROACH_LABELS = {"Approach digest", "Approach"}
+_CONTINUED_DIGEST_LABELS = {"Root cause digest", "Approach digest"}
 
 
 class GuideAttemptHeaderError(ValueError):
@@ -89,9 +92,43 @@ def _header_region(text: str, workstream_id: str) -> list[str]:
     return lines[start:end]
 
 
-def _fields(region: list[str]) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in region:
+def _token(value: str, label: str) -> str:
+    """Return one source token written bare or as exactly one code span."""
+
+    _source_string(value, label)
+    match = _CODE_SPAN_PATTERN.fullmatch(value)
+    if match is not None:
+        return match["token"]
+    if _BARE_TOKEN_PATTERN.fullmatch(value) is not None:
+        return value
+    raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_INVALID:{label}")
+
+
+def _code_span_token(value: str, label: str) -> str:
+    """Return one source token that is written as exactly one code span."""
+
+    _source_string(value, label)
+    match = _CODE_SPAN_PATTERN.fullmatch(value)
+    if match is None:
+        raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_INVALID:{label}")
+    return match["token"]
+
+
+def _continued_token(region: list[str], index: int, label: str) -> str:
+    """Accept the one historical continuation grammar without skipping lines."""
+
+    try:
+        value = region[index + 1]
+    except IndexError as error:
+        raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_INVALID:{label}") from error
+    return _code_span_token(value, label)
+
+
+def _fields(region: list[str]) -> dict[str, tuple[str, str | None]]:
+    """Read literal field values and only the two registered continuation forms."""
+
+    values: dict[str, tuple[str, str | None]] = {}
+    for index, line in enumerate(region):
         match = _FIELD_PATTERN.fullmatch(line)
         if match is None:
             continue
@@ -100,11 +137,27 @@ def _fields(region: list[str]) -> dict[str, str]:
             raise GuideAttemptHeaderError(
                 f"GUIDE_ATTEMPT_HEADER_DUPLICATE:{label}"
             )
-        values[label] = _source_string(match["value"], label)
+        value = match["value"]
+        if match["space"]:
+            source_value = _source_string(value, label)
+            if label == "Hypothesis ID" and source_value.endswith(" —"):
+                values[label] = (
+                    source_value,
+                    _continued_token(region, index, label),
+                )
+                continue
+            values[label] = (source_value, None)
+            continue
+        if value:
+            raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_INVALID:{label}")
+        if label == "Hypothesis ID" or label in _CONTINUED_DIGEST_LABELS:
+            values[label] = (value, _continued_token(region, index, label))
+            continue
+        raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_INVALID:{label}")
     return values
 
 
-def _require_labels(values: dict[str, str], labels: set[str]) -> None:
+def _require_labels(values: dict[str, tuple[str, str | None]], labels: set[str]) -> None:
     for label in sorted(labels):
         if label not in values:
             raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_MISSING:{label}")
@@ -118,6 +171,28 @@ def _canonical_digest(value: object) -> str:
     from .model import sha256
 
     return sha256(value)
+
+
+def _hypothesis_identity(value: str, continuation: str | None) -> tuple[str, str]:
+    """Parse either canonical inline identity or the registered legacy split."""
+
+    if continuation is None:
+        if value.count(" — ") != 1:
+            raise GuideAttemptHeaderError("GUIDE_ATTEMPT_HEADER_INVALID:Hypothesis ID")
+        hypothesis_id, hypothesis_digest = value.split(" — ")
+        return (
+            _token(hypothesis_id, "Hypothesis ID"),
+            _token(hypothesis_digest, "Hypothesis ID"),
+        )
+    if not value.endswith(" —"):
+        raise GuideAttemptHeaderError("GUIDE_ATTEMPT_HEADER_INVALID:Hypothesis ID")
+    return _code_span_token(value[: -len(" —")], "Hypothesis ID"), continuation
+
+
+def _digest_value(value: str, continuation: str | None, label: str) -> str:
+    if continuation is not None:
+        return continuation
+    return _token(value, label)
 
 
 def parse_bound_attempt_header(
@@ -146,12 +221,11 @@ def parse_bound_attempt_header(
     strategy_labels = _ROOT_CAUSE_LABELS if has_root_cause else _APPROACH_LABELS
     _require_labels(values, strategy_labels)
 
-    hypothesis = values["Hypothesis"]
+    hypothesis = values["Hypothesis"][0]
     expected_hypothesis_digest = _canonical_digest({"hypothesis": hypothesis})
-    if values["Hypothesis ID"].count(" — ") != 1:
-        raise GuideAttemptHeaderError("GUIDE_ATTEMPT_HEADER_INVALID:Hypothesis ID")
-    hypothesis_id, hypothesis_digest = values["Hypothesis ID"].split(" — ")
-    _source_string(hypothesis_id, "Hypothesis ID")
+    hypothesis_id, hypothesis_digest = _hypothesis_identity(
+        *values["Hypothesis ID"]
+    )
     if hypothesis_digest != expected_hypothesis_digest:
         raise GuideAttemptHeaderError(
             "GUIDE_ATTEMPT_HEADER_DIGEST_MISMATCH:hypothesis"
@@ -164,8 +238,10 @@ def parse_bound_attempt_header(
     strategy_digest_label = (
         "Root cause digest" if strategy_kind == "root_cause" else "Approach digest"
     )
-    strategy = values[strategy_label]
-    strategy_digest = values[strategy_digest_label]
+    strategy = values[strategy_label][0]
+    strategy_digest = _digest_value(
+        *values[strategy_digest_label], strategy_digest_label
+    )
     if strategy_digest != _canonical_digest({strategy_kind: strategy}):
         raise GuideAttemptHeaderError(
             f"GUIDE_ATTEMPT_HEADER_DIGEST_MISMATCH:{strategy_kind}"
@@ -173,7 +249,7 @@ def parse_bound_attempt_header(
     return {
         "guide_digest": actual_digest,
         "workstream_id": workstream_id,
-        "attempt_id": values["Attempt"],
+        "attempt_id": _token(values["Attempt"][0], "Attempt"),
         "hypothesis_id": hypothesis_id,
         "hypothesis_digest": hypothesis_digest,
         "hypothesis": hypothesis,

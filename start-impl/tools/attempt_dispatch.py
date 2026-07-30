@@ -185,8 +185,6 @@ def main(argv: list[str] | None = None) -> int:
             if args.output is not None
             else None
         )
-        if output is not None:
-            write_prepared_json(output, brief)
         event = prepared["event"]
         assert isinstance(event, dict)
         append_guide_bound_attempt(
@@ -196,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
             args.guide_file,
             args.workstream,
         )
+        if output is not None:
+            write_prepared_json(output, brief)
         print(canonical_json(brief))
         return 0
     except (ContractError, GraphError, LedgerError, StaleGraphHead) as error:
