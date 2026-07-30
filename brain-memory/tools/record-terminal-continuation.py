@@ -979,8 +979,8 @@ def _validate_record_sections(body_lines: list[str]) -> None:
 def _record_handoff_bytes(content: bytes) -> bytes:
     """Extract the exact persisted handoff bytes without treating it as markup."""
 
-    prefix = "## Handoff następnej sesji\n\n".encode("utf-8")
-    suffix = "\n\n## Routing pamięci\n".encode("utf-8")
+    prefix = "## Handoff następnej sesji\n\n".encode()
+    suffix = "\n\n## Routing pamięci\n".encode()
     start = content.find(prefix)
     if start < 0:
         raise _record_error("brakuje sekcji handoffu")

@@ -135,7 +135,7 @@ class TerminalContinuationWriterTests(unittest.TestCase):
             self.assertIn(b"## Routing pami\xc4\x99ci", first_bytes)
             self.assertIn(prepared["handoff"].encode("utf-8"), first_bytes)
             self.assertIn(
-                f"handoff_digest: {prepared['handoff_digest']}".encode("utf-8"),
+                f"handoff_digest: {prepared['handoff_digest']}".encode(),
                 first_bytes,
             )
             self.assertIn(b"handoff_delivery: host_required", first_bytes)
