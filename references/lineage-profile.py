@@ -20,11 +20,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# The launcher intentionally extends sys.path before importing the harness.
+# ruff: noqa: E402
 from lineage.profile_harness import (
     DEFAULT_LINEAR_EVENT_COUNT,
     ProfileHarness,
     profile_census,
-)  # noqa: E402
+)
 
 
 def _external_path(

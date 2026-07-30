@@ -20,7 +20,8 @@ const vm = require('vm');
 const PROTOTYPE_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_DUMP_PATH = path.join(PROTOTYPE_ROOT, 'comments', 'dump.md');
 const DEFAULT_DUMP_IGNORE = '/comments/';
-const CREDENTIAL_HELP = 'FIREBASE_SERVICE_ACCOUNT must point to a readable Firebase service-account JSON file; create one in Firebase Console → Project settings → Service accounts.';
+const CREDENTIAL_HELP =
+  'FIREBASE_SERVICE_ACCOUNT must point to a readable Firebase service-account JSON file; create one in Firebase Console → Project settings → Service accounts.';
 
 function usage() {
   return [
@@ -88,7 +89,9 @@ function nonEmptyObject(value) {
 function loadPrototypeConfig(projectRoot = PROTOTYPE_ROOT) {
   const configPath = path.join(projectRoot, 'comments.config.js');
   if (!fs.existsSync(configPath)) {
-    fail(`comments.config.js was not found at ${configPath}; copy and configure the comment config before using this tool.`);
+    fail(
+      `comments.config.js was not found at ${configPath}; copy and configure the comment config before using this tool.`
+    );
   }
 
   const source = fs.readFileSync(configPath, 'utf8');
@@ -168,17 +171,20 @@ function compareByTimestampThenId(left, right) {
   return leftTime.localeCompare(rightTime) || String(left.id || '').localeCompare(String(right.id || ''));
 }
 
-function createCommentsStore(config, credentialPath) {
-  let admin;
-  try {
-    admin = require('firebase-admin');
-  } catch (_error) {
-    fail('firebase-admin is not installed. Run npm ci in the target prototype before using comments.js.');
+function createCommentsStore(config, credentialPath, dependencies = {}) {
+  const readFileSync = dependencies.readFileSync || fs.readFileSync;
+  let admin = dependencies.firebaseAdmin;
+  if (!admin) {
+    try {
+      admin = require('firebase-admin');
+    } catch (_error) {
+      fail('firebase-admin is not installed. Run npm ci in the target prototype before using comments.js.');
+    }
   }
 
   let serviceAccount;
   try {
-    serviceAccount = JSON.parse(fs.readFileSync(credentialPath, 'utf8'));
+    serviceAccount = JSON.parse(readFileSync(credentialPath, 'utf8'));
   } catch (_error) {
     fail(CREDENTIAL_HELP);
   }
@@ -200,13 +206,15 @@ function createCommentsStore(config, credentialPath) {
 
   async function list() {
     const snapshot = await threads.get();
-    const rows = await Promise.all(snapshot.docs.map(async threadDoc => {
-      const messageSnapshot = await threadDoc.ref.collection('messages').get();
-      const messages = messageSnapshot.docs
-        .map(messageDoc => ({ id: messageDoc.id, ...serialiseFirestore(messageDoc.data()) }))
-        .sort(compareByTimestampThenId);
-      return { id: threadDoc.id, ...serialiseFirestore(threadDoc.data()), messages };
-    }));
+    const rows = await Promise.all(
+      snapshot.docs.map(async threadDoc => {
+        const messageSnapshot = await threadDoc.ref.collection('messages').get();
+        const messages = messageSnapshot.docs
+          .map(messageDoc => ({ id: messageDoc.id, ...serialiseFirestore(messageDoc.data()) }))
+          .sort(compareByTimestampThenId);
+        return { id: threadDoc.id, ...serialiseFirestore(threadDoc.data()), messages };
+      })
+    );
     return rows.sort(compareByTimestampThenId);
   }
 
@@ -282,7 +290,11 @@ function createCommentsStore(config, credentialPath) {
 function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, stableValue(value[key])])
+    );
   }
   return value;
 }
@@ -305,10 +317,13 @@ function safePerson(person) {
   return `${name} <${email}>`;
 }
 
-function currentCommit(projectRoot = PROTOTYPE_ROOT) {
+function currentCommit(projectRoot = PROTOTYPE_ROOT, dependencies = {}) {
   try {
-    const childProcess = require('child_process');
-    return childProcess.execFileSync('git', ['-C', projectRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const execFileSync = dependencies.execFileSync || require('child_process').execFileSync;
+    return execFileSync('git', ['-C', projectRoot, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
   } catch (_error) {
     return 'unavailable (not a git checkout)';
   }
@@ -375,7 +390,7 @@ function threadSection(thread, config) {
       `###### Message ${index + 1} — ${safePerson(message.author)} — ${inline(toIso(message.createdAt) || 'unknown')}${message.agent ? ' (agent)' : ''}`,
       '',
       codeFence(message.body || ''),
-      '',
+      ''
     );
   });
   return lines.join('\n');
@@ -394,7 +409,9 @@ function renderGroupedThreads(threads, config) {
     groups.get(key).threads.push(thread);
   }
   const sections = [];
-  for (const group of [...groups.values()].sort((left, right) => left.values.join('\u0000').localeCompare(right.values.join('\u0000')))) {
+  for (const group of [...groups.values()].sort((left, right) =>
+    left.values.join('\u0000').localeCompare(right.values.join('\u0000'))
+  )) {
     const [page, viewport, lang] = group.values;
     sections.push(`### ${inline(page)} · ${inline(viewport)} · ${inline(lang)}`, '');
     for (const thread of group.threads.sort(compareByTimestampThenId)) sections.push(threadSection(thread, config));
@@ -445,7 +462,10 @@ function formatDump(threads, options = {}) {
 }
 
 function pathUsesResearchDirectory(filePath) {
-  return path.resolve(filePath).split(path.sep).some(segment => segment.toLowerCase() === 'research');
+  return path
+    .resolve(filePath)
+    .split(path.sep)
+    .some(segment => segment.toLowerCase() === 'research');
 }
 
 function ensureDefaultDumpIgnored(projectRoot = PROTOTYPE_ROOT) {
@@ -454,7 +474,10 @@ function ensureDefaultDumpIgnored(projectRoot = PROTOTYPE_ROOT) {
   const existing = current.split(/\r?\n/).map(line => line.trim());
   if (existing.includes(DEFAULT_DUMP_IGNORE) || existing.includes('comments/')) return;
   const suffix = current && !current.endsWith('\n') ? '\n' : '';
-  fs.writeFileSync(ignorePath, `${current}${suffix}\n# Private stakeholder comment dumps (names and email addresses).\n${DEFAULT_DUMP_IGNORE}\n`);
+  fs.writeFileSync(
+    ignorePath,
+    `${current}${suffix}\n# Private stakeholder comment dumps (names and email addresses).\n${DEFAULT_DUMP_IGNORE}\n`
+  );
 }
 
 function writeAtomically(filePath, content) {
@@ -495,7 +518,8 @@ function validGeneratedAt(value) {
 }
 
 function validateReplyEntry(value, index) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: `entry ${index + 1} is not an object.` };
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return { error: `entry ${index + 1} is not an object.` };
   if (typeof value.threadId !== 'string' || !value.threadId.trim() || value.threadId.includes('/')) {
     return { error: `entry ${index + 1} has a malformed threadId.` };
   }
@@ -513,10 +537,16 @@ function validateReplyEntry(value, index) {
 
 function resolutionStaleness(newestAt, generatedAt) {
   if (!generatedAt || !validGeneratedAt(generatedAt)) {
-    return { stale: true, detail: 'the dump generatedAt is missing or invalid, so resolution cannot safely be applied.' };
+    return {
+      stale: true,
+      detail: 'the dump generatedAt is missing or invalid, so resolution cannot safely be applied.',
+    };
   }
   if (!newestAt || !validGeneratedAt(newestAt)) {
-    return { stale: true, detail: 'the newest message timestamp is missing or invalid, so resolution cannot safely be applied.' };
+    return {
+      stale: true,
+      detail: 'the newest message timestamp is missing or invalid, so resolution cannot safely be applied.',
+    };
   }
   if (Date.parse(newestAt) > Date.parse(generatedAt)) {
     return { stale: true, detail: `newer message at ${newestAt} (dump generatedAt ${generatedAt})` };
@@ -534,7 +564,9 @@ function agentReplyBody(reply, metadata) {
 async function runDump(options, config, store) {
   const outputPath = options.out;
   if (pathUsesResearchDirectory(outputPath)) {
-    fail('dump: refusing to write stakeholder comment data into research/. Choose a private path such as comments/dump.md.');
+    fail(
+      'dump: refusing to write stakeholder comment data into research/. Choose a private path such as comments/dump.md.'
+    );
   }
   if (options.defaultOut) ensureDefaultDumpIgnored(PROTOTYPE_ROOT);
   const threads = await store.list();
@@ -564,13 +596,19 @@ async function runApply(options, config, store) {
     }
     const entry = validated.entry;
     if (seen.has(entry.threadId)) {
-      summary.warnings.push(`entry ${index + 1} repeats thread ${entry.threadId}; repeat application is deliberately visible, not deduplicated.`);
+      summary.warnings.push(
+        `entry ${index + 1} repeats thread ${entry.threadId}; repeat application is deliberately visible, not deduplicated.`
+      );
     }
     seen.add(entry.threadId);
 
     const generatedAt = entry.generatedAt || document.generatedAt || fallbackGeneratedAt;
     if (entry.resolve && !validGeneratedAt(generatedAt)) {
-      summary.skipped.push({ entry: index + 1, threadId: entry.threadId, reason: 'a resolving entry needs a valid generatedAt from its dump.' });
+      summary.skipped.push({
+        entry: index + 1,
+        threadId: entry.threadId,
+        reason: 'a resolving entry needs a valid generatedAt from its dump.',
+      });
       continue;
     }
     if (entry.resolve && !entry.reply) {
@@ -587,7 +625,11 @@ async function runApply(options, config, store) {
     } else if (result.state === 'stale') {
       summary.skipped.push({ entry: index + 1, threadId: entry.threadId, reason: result.detail });
     } else {
-      summary.skipped.push({ entry: index + 1, threadId: entry.threadId, reason: `unexpected store result ${result.state}.` });
+      summary.skipped.push({
+        entry: index + 1,
+        threadId: entry.threadId,
+        reason: `unexpected store result ${result.state}.`,
+      });
     }
   }
 
@@ -596,7 +638,9 @@ async function runApply(options, config, store) {
     console.log(`APPLIED ${result.threadId}${result.replied ? ' reply' : ''}${result.resolved ? ' resolve' : ''}`);
   });
   summary.warnings.forEach(warning => console.log(`WARNING ${warning}`));
-  summary.skipped.forEach(result => console.log(`SKIPPED ${result.threadId || `entry ${result.entry}`}: ${result.reason}`));
+  summary.skipped.forEach(result =>
+    console.log(`SKIPPED ${result.threadId || `entry ${result.entry}`}: ${result.reason}`)
+  );
   return summary.skipped.length > 0;
 }
 
@@ -618,18 +662,22 @@ async function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) {
-  main().then(shouldFail => {
-    if (shouldFail) process.exitCode = 1;
-  }).catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
+  main()
+    .then(shouldFail => {
+      if (shouldFail) process.exitCode = 1;
+    })
+    .catch(error => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
 }
 
 module.exports = {
   CREDENTIAL_HELP,
   DEFAULT_DUMP_PATH,
   agentReplyBody,
+  createCommentsStore,
+  currentCommit,
   deepLink,
   formatDump,
   parseArgs,

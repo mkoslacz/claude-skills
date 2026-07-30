@@ -17,10 +17,20 @@
   "engines": {
     "node": ">=22"
   },
+  "scripts": {
+    "test": "node --test",
+    "lint": "eslint --max-warnings=0 \"*.js\" \"test/**/*.js\"",
+    "format": "prettier --write \"*.js\" \"*.cjs\" \"test/**/*.js\" \"*.json\"",
+    "format:check": "prettier --check \"*.js\" \"*.cjs\" \"test/**/*.js\" \"*.json\""
+  },
   "dependencies": {
     "firebase-admin": "^13.10.0",
     "kiwi-schema": "^0.5.0",
     "pako": "^3.0.1",
     "puppeteer-core": "^25.4.0"
+  },
+  "devDependencies": {
+    "eslint": "10.8.0",
+    "prettier": "3.9.6"
   }
 }

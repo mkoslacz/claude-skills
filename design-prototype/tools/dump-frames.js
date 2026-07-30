@@ -38,8 +38,8 @@ const FRAME_TIMEOUT_MS = +(process.env.FRAME_TIMEOUT_MS || M.frameTimeoutMs || 9
 fs.mkdirSync(DUMPS, { recursive: true });
 
 const queue = [];
-for (const row of (M.rows || [])) {
-  for (const fr of (row.frames || [])) {
+for (const row of M.rows || []) {
+  for (const fr of row.frames || []) {
     if (only.size && !only.has(fr.id)) continue;
     const sep = fr.page.includes('?') ? '&' : '?';
     queue.push({
@@ -50,19 +50,34 @@ for (const row of (M.rows || [])) {
     });
   }
 }
-if (!queue.length) { console.error('nothing to dump'); process.exit(1); }
+if (!queue.length) {
+  console.error('nothing to dump');
+  process.exit(1);
+}
 
-let ok = 0, fail = 0;
+let ok = 0,
+  fail = 0;
 function runOne(job) {
   return new Promise(resolve => {
     // Same-directory temp name, not job.out: the child writes here, and only a clean
     // exit ever promotes it. pid + a random suffix keep two concurrent runs (or two
     // jobs that end up sharing an id) from renaming over each other's temp file.
     const tmpOut = job.out + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
-    const cleanupTmp = () => { try { fs.unlinkSync(tmpOut); } catch (e) { /* nothing left to remove */ } };
-    const p = spawn(process.execPath, [path.join(__dirname, 'dump-dom.js'), job.url, tmpOut, String(job.width)], { stdio: 'ignore' });
+    const cleanupTmp = () => {
+      try {
+        fs.unlinkSync(tmpOut);
+      } catch (e) {
+        /* nothing left to remove */
+      }
+    };
+    const p = spawn(process.execPath, [path.join(__dirname, 'dump-dom.js'), job.url, tmpOut, String(job.width)], {
+      stdio: 'ignore',
+    });
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, FRAME_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      p.kill('SIGKILL');
+    }, FRAME_TIMEOUT_MS);
     p.on('close', code => {
       // Clear first: an uncleared timer keeps the event loop alive past the last frame.
       clearTimeout(timer);
@@ -81,7 +96,8 @@ function runOne(job) {
           // its target instead of under, say, os.tmpdir(). This is the only line in this
           // function that ever touches job.out.
           fs.renameSync(tmpOut, job.out);
-          ok++; console.log('  ok   ' + job.id);
+          ok++;
+          console.log('  ok   ' + job.id);
         } catch (e) {
           fail++;
           cleanupTmp();

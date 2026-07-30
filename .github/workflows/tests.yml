@@ -38,6 +38,7 @@ jobs:
     # and the diff-coverage step below need to agree on the same path.
     env:
       COVERAGE_FILE: ${{ runner.temp }}/.coverage
+      PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
 
     steps:
       # Official GitHub actions, tracked by major tag rather than pinned to a
@@ -70,20 +71,23 @@ jobs:
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s tests -t .
 
+      - name: Python formatting
+        if: ${{ !cancelled() }}
+        run: python -m ruff format --check --cache-dir "${{ runner.temp }}/ruff-cache" .
+
       # No path arguments on purpose. Naming `lineage tests` would have left
-      # `brain-memory/setup/retrieval-eval.py` — 854 lines, and it had six real
-      # findings — permanently outside the only lint gate, and would silently
-      # exclude any Python file added later. Unscoped, the gate cannot be
-      # under-scoped by someone who does not know it exists.
+      # a future operational utility permanently outside the lint gate, and
+      # would silently exclude any Python file added later. Unscoped, the gate
+      # cannot be under-scoped by someone who does not know it exists.
       - name: Lint
         if: ${{ !cancelled() }}
         run: python -m ruff check --cache-dir "${{ runner.temp }}/ruff-cache"
 
       # No path argument, and for the opposite reason to Lint above: pyproject's
-      # [tool.mypy] files = ["lineage"] already scopes this, so adding one would
-      # override that scope and pull in tests/'s pre-existing errors the gate
-      # deliberately excludes. Two adjacent steps, two different reasons for the
-      # same missing argument.
+      # [tool.mypy] files list explicitly includes `lineage` and the retrieval
+      # evaluator. Adding a path here would override that boundary and pull in
+      # tests/'s pre-existing errors the gate deliberately excludes. Two adjacent
+      # steps, two different reasons for the same missing argument.
       - name: Type check
         if: ${{ !cancelled() }}
         run: python -m mypy --cache-dir "${{ runner.temp }}/mypy-cache"
@@ -225,3 +229,45 @@ jobs:
           if pct < threshold:
               print(f"Diff coverage failure: {pct:.1f}% is less than the required {threshold:.0f}%.")
               sys.exit(1)
+
+  tool-quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Node tool dependencies from the committed lockfile
+        working-directory: design-prototype/tools
+        run: |
+          test -f package-lock.json
+          npm ci
+
+      - name: Node behavior tests
+        working-directory: design-prototype/tools
+        run: npm run test
+
+      - name: Node formatter check
+        working-directory: design-prototype/tools
+        run: npm run format:check
+
+      - name: Node lint
+        working-directory: design-prototype/tools
+        run: npm run lint
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install --yes shellcheck
+
+      - name: ShellCheck shipped shell entry points and hook templates
+        run: |
+          test -n "$(git ls-files -- '*.sh')"
+          git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
+          regression="$RUNNER_TEMP/shellcheck-regression.sh"
+          printf 'if then\n' > "$regression"
+          if shellcheck --severity=error "$regression"; then
+            echo "ShellCheck did not reject the regression syntax defect."
+            exit 1
+          fi
