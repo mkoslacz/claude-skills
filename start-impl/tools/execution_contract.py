@@ -21,6 +21,8 @@ from typing import Any
 QUALITY_RECEIPT_SCHEMA = "start-impl/quality-gate-receipt/v1"
 ROUND_MANIFEST_SCHEMA = "start-impl/round-manifest/v1"
 WORKER_BRIEF_SCHEMA = "start-impl/worker-brief/v1"
+LOCAL_READY_LAUNCH_REQUEST_SCHEMA = "start-impl/local-ready-launch-request/v1"
+LOCAL_READY_PROCESS_RECEIPT_SCHEMA = "start-impl/local-ready-process-receipt/v1"
 SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
 GIT_COMMIT_PATTERN = re.compile(r"[0-9a-f]{7,64}\Z")
 GIT_REF_PATTERN = re.compile(r"git:[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
@@ -72,6 +74,30 @@ MAX_OUTPUT_ITEMS = 16
 MAX_OUTPUT_BYTES = 4_000
 MAX_LEDGER_RULE_BYTES = 1_000
 MAX_WORKER_BRIEF_BYTES = 32_000
+MAX_LOCAL_READY_LAUNCHES = MAX_MANIFEST_WORKSTREAMS
+MAX_LOCAL_READY_ARGV_ITEMS = 64
+MAX_LOCAL_READY_ARGV_TOKEN_BYTES = 4_096
+MAX_LOCAL_READY_ARGV_BYTES = 16_000
+MAX_LOCAL_READY_WORKTREE_BYTES = 4_096
+
+_SHELL_COMMAND_NAMES = frozenset(
+    {
+        "bash",
+        "cmd",
+        "cmd.exe",
+        "csh",
+        "dash",
+        "fish",
+        "ksh",
+        "powershell",
+        "powershell.exe",
+        "pwsh",
+        "pwsh.exe",
+        "sh",
+        "tcsh",
+        "zsh",
+    }
+)
 
 
 class ContractError(ValueError):
@@ -796,6 +822,301 @@ def compile_round_manifest(request: object) -> dict[str, object]:
             "deviations": deviations,
             "observation_scope": "compiler-planning-only",
         },
+    }
+
+
+def validate_compiled_round_manifest(value: object) -> dict[str, object]:
+    """Rebuild and exactly match a manifest emitted by :func:`compile_round_manifest`.
+
+    The ready-layer runner consumes an externally stored compiled manifest.  It
+    must not trust a hand-edited copy of that output, so this validator rebuilds
+    the only accepted compiler request from the canonical fields and compares
+    every emitted field.  This is deliberately planning-only: it neither reads
+    lineage nor claims that any workstream was dispatched or completed.
+    """
+
+    _request_within_budget(value, "compiled round manifest")
+    raw = _exact_keys(
+        value,
+        "compiled round manifest",
+        required={
+            "schema",
+            "guide_digest",
+            "base_ref_set",
+            "base_ref_set_digest",
+            "completed_workstreams",
+            "authority_boundary",
+            "workstreams",
+            "dag",
+            "ready_layer",
+            "remaining_workstreams",
+            "expected_launch_count",
+            "planned",
+            "plan_vs_derived",
+        },
+    )
+    planned = _exact_keys(
+        raw["planned"],
+        "compiled round manifest.planned",
+        required={"ready_layer", "expected_launch_count"},
+    )
+    expected = compile_round_manifest(
+        {
+            "guide_digest": raw["guide_digest"],
+            "base_ref_set": raw["base_ref_set"],
+            "workstreams": raw["workstreams"],
+            "completed_workstreams": raw["completed_workstreams"],
+            "planned_ready_layer": planned["ready_layer"],
+            "expected_launch_count": planned["expected_launch_count"],
+        }
+    )
+    if canonical_json(raw) != canonical_json(expected):
+        raise ContractError(
+            "compiled round manifest does not exactly reproduce compiler output"
+        )
+    plan_vs_derived = expected["plan_vs_derived"]
+    assert isinstance(plan_vs_derived, Mapping)
+    if plan_vs_derived["status"] != "match":
+        raise ContractError("compiled round manifest has a plan_vs_derived deviation")
+    return expected
+
+
+def _local_ready_argv(value: object, label: str) -> list[str]:
+    """Validate one direct argv vector without accepting a shell program."""
+
+    if not isinstance(value, list):
+        raise ContractError(f"{label} must be a non-empty argv array, not shell text")
+    if not value:
+        raise ContractError(f"{label} must contain at least one argv item")
+    if len(value) > MAX_LOCAL_READY_ARGV_ITEMS:
+        raise ContractError(f"{label} exceeds {MAX_LOCAL_READY_ARGV_ITEMS} item(s)")
+    argv = [
+        _string(item, f"{label}[{index}]", limit=MAX_LOCAL_READY_ARGV_TOKEN_BYTES)
+        for index, item in enumerate(value)
+    ]
+    if sum(len(item.encode("utf-8")) for item in argv) > MAX_LOCAL_READY_ARGV_BYTES:
+        raise ContractError(f"{label} exceeds {MAX_LOCAL_READY_ARGV_BYTES} UTF-8 bytes")
+    if Path(argv[0]).name.casefold() in _SHELL_COMMAND_NAMES:
+        raise ContractError(f"{label} must not invoke a shell command")
+    return argv
+
+
+def _local_ready_worktree(value: object, root: Path, label: str) -> Path:
+    """Resolve one existing local Git worktree outside the repository root."""
+
+    rendered = _string(value, label, limit=MAX_LOCAL_READY_WORKTREE_BYTES)
+    candidate = Path(rendered)
+    if not candidate.is_absolute():
+        raise ContractError(f"{label} must be an absolute path")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as error:
+        raise ContractError(f"{label} must name an existing local directory") from error
+    if not resolved.is_dir():
+        raise ContractError(f"{label} must name an existing local directory")
+    if not ((resolved / ".git").is_file() or (resolved / ".git").is_dir()):
+        raise ContractError(f"{label} must name a local Git worktree")
+    if (
+        resolved == root
+        or resolved.is_relative_to(root)
+        or root.is_relative_to(resolved)
+    ):
+        raise ContractError(f"{label} must be isolated from the repository root")
+    return resolved
+
+
+def compile_local_ready_launch_request(
+    request: object,
+    manifest: object,
+    *,
+    root: Path,
+) -> dict[str, object]:
+    """Bind direct local launch descriptors to one exact ready layer.
+
+    The returned structure contains only validated execution inputs.  It does
+    not launch a process, create a worktree, append a graph event, or infer a
+    command from guide prose.
+    """
+
+    compiled_manifest = validate_compiled_round_manifest(manifest)
+    _request_within_budget(request, "local ready launch request")
+    raw = _exact_keys(
+        request,
+        "local ready launch request",
+        required={"schema", "manifest_digest", "launches"},
+    )
+    if raw["schema"] != LOCAL_READY_LAUNCH_REQUEST_SCHEMA:
+        raise ContractError(
+            "local ready launch request has an unsupported schema"
+        )
+    manifest_digest = _digest(raw["manifest_digest"], "manifest_digest")
+    expected_manifest_digest = sha256_digest(compiled_manifest)
+    if manifest_digest != expected_manifest_digest:
+        raise ContractError("manifest_digest does not match the compiled manifest")
+    try:
+        resolved_root = root.resolve(strict=True)
+    except OSError as error:
+        raise ContractError("repository root must be an existing directory") from error
+    if not resolved_root.is_dir():
+        raise ContractError("repository root must be an existing directory")
+    launches_value = raw["launches"]
+    if not isinstance(launches_value, list):
+        raise ContractError("launches must be an array")
+    if not launches_value:
+        raise ContractError("launches must not be empty")
+    if len(launches_value) > MAX_LOCAL_READY_LAUNCHES:
+        raise ContractError(
+            f"launches exceeds {MAX_LOCAL_READY_LAUNCHES} item(s)"
+        )
+    ready_layer = compiled_manifest["ready_layer"]
+    assert isinstance(ready_layer, list)
+    if not ready_layer:
+        raise ContractError("compiled round manifest has no ready workstreams to run")
+    launches: list[dict[str, object]] = []
+    worktree_paths: list[Path] = []
+    for index, value in enumerate(launches_value):
+        item = _exact_keys(
+            value,
+            f"launches[{index}]",
+            required={"workstream_id", "argv", "worktree"},
+        )
+        workstream_id = _workstream_id(item["workstream_id"])
+        argv = _local_ready_argv(item["argv"], f"launches[{index}].argv")
+        worktree = _local_ready_worktree(
+            item["worktree"], resolved_root, f"launches[{index}].worktree"
+        )
+        for prior in worktree_paths:
+            if (
+                worktree == prior
+                or worktree.is_relative_to(prior)
+                or prior.is_relative_to(worktree)
+            ):
+                raise ContractError(
+                    "launch worktrees must be distinct and must not be nested"
+                )
+        worktree_paths.append(worktree)
+        launches.append(
+            {
+                "workstream_id": workstream_id,
+                "argv": argv,
+                "argv_digest": sha256_digest(argv),
+                "worktree": str(worktree),
+            }
+        )
+    identifiers = [str(item["workstream_id"]) for item in launches]
+    if identifiers != ready_layer:
+        raise ContractError(
+            "launches must exactly match the compiled ready_layer in its canonical order"
+        )
+    return {
+        "schema": LOCAL_READY_LAUNCH_REQUEST_SCHEMA,
+        "manifest_digest": manifest_digest,
+        "request_digest": sha256_digest(raw),
+        "launches": launches,
+    }
+
+
+def compile_local_ready_process_receipt(
+    *,
+    manifest_digest: object,
+    request_digest: object,
+    outcome: object,
+    processes: object,
+) -> dict[str, object]:
+    """Compile a process-only receipt for the local ready-layer runner."""
+
+    checked_manifest_digest = _digest(manifest_digest, "manifest_digest")
+    checked_request_digest = _digest(request_digest, "request_digest")
+    if outcome not in {"succeeded", "failed", "spawn_failed"}:
+        raise ContractError(
+            "local ready process receipt outcome must be succeeded, failed, or spawn_failed"
+        )
+    if not isinstance(processes, list) or not processes:
+        raise ContractError("local ready process receipt processes must be a non-empty array")
+    if len(processes) > MAX_LOCAL_READY_LAUNCHES:
+        raise ContractError(
+            "local ready process receipt processes exceeds launch limit"
+        )
+    compiled_processes: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for index, value in enumerate(processes):
+        item = _exact_keys(
+            value,
+            f"processes[{index}]",
+            required={
+                "workstream_id",
+                "argv_digest",
+                "worktree",
+                "started",
+                "state",
+                "exit_code",
+            },
+        )
+        workstream_id = _workstream_id(item["workstream_id"])
+        if workstream_id in seen:
+            raise ContractError("local ready process receipt repeats a workstream")
+        seen.add(workstream_id)
+        argv_digest = _digest(item["argv_digest"], f"processes[{index}].argv_digest")
+        worktree = _string(
+            item["worktree"], f"processes[{index}].worktree", limit=MAX_LOCAL_READY_WORKTREE_BYTES
+        )
+        if not Path(worktree).is_absolute():
+            raise ContractError(f"processes[{index}].worktree must be an absolute path")
+        started = item["started"]
+        if not isinstance(started, bool):
+            raise ContractError(f"processes[{index}].started must be a boolean")
+        state = _string(item["state"], f"processes[{index}].state")
+        if state not in {"exited", "failed", "cancelled", "spawn_failed"}:
+            raise ContractError(f"processes[{index}].state is unsupported")
+        exit_code = item["exit_code"]
+        if exit_code is not None and (
+            not isinstance(exit_code, int) or isinstance(exit_code, bool)
+        ):
+            raise ContractError(f"processes[{index}].exit_code must be an integer or null")
+        if state == "spawn_failed":
+            if started or exit_code is not None:
+                raise ContractError(
+                    f"processes[{index}] spawn_failed must not claim a started process"
+                )
+        else:
+            if not started or exit_code is None:
+                raise ContractError(
+                    f"processes[{index}] {state} must record a started process and exit code"
+                )
+            if state == "exited" and exit_code != 0:
+                raise ContractError(f"processes[{index}] exited must have exit code 0")
+            if state == "failed" and exit_code == 0:
+                raise ContractError(f"processes[{index}] failed must have a nonzero exit code")
+        compiled_processes.append(
+            {
+                "workstream_id": workstream_id,
+                "argv_digest": argv_digest,
+                "worktree": worktree,
+                "started": started,
+                "state": state,
+                "exit_code": exit_code,
+            }
+        )
+    if outcome == "succeeded" and any(
+        item["state"] != "exited" for item in compiled_processes
+    ):
+        raise ContractError("a succeeded local runner receipt must contain only exits")
+    if outcome == "spawn_failed" and not any(
+        item["state"] == "spawn_failed" for item in compiled_processes
+    ):
+        raise ContractError("a spawn_failed receipt must record a spawn failure")
+    if outcome == "failed" and not any(
+        item["state"] in {"failed", "cancelled"} for item in compiled_processes
+    ):
+        raise ContractError("a failed receipt must record a child failure or cancellation")
+    return {
+        "schema": LOCAL_READY_PROCESS_RECEIPT_SCHEMA,
+        "identity": {
+            "manifest_digest": checked_manifest_digest,
+            "request_digest": checked_request_digest,
+        },
+        "outcome": outcome,
+        "processes": compiled_processes,
     }
 
 
