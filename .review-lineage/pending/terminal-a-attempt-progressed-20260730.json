@@ -1,0 +1,36 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_terminal_continuation_a_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T10:18:23Z",
+  "payload": {
+    "attempt_id": "attempt_terminal_continuation_a_router",
+    "case_ids": [
+      "case_823b9b94beb68005007baf4e",
+      "case_9001d418acc194b598f59ba7"
+    ],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence_digest": "sha256:743bd1df539abf24007d9d40bc3e8e04192e47c95978b19ea876717d379eb893",
+    "evidence": "IMPL-3 and IMPL-4 are implemented in commit 4c90e9d: a pure standard-library terminal router validates bounded facts, refuses dynamic/non-portable identities and lifecycle controls, derives deterministic continuation IDs, selects one lawful primary and proactive action, and renders a Polish advisory handoff without filesystem, process, network, vault, or graph side effects. Checks: 784 tests OK (1 skipped); focused router tests 8 OK; Ruff format and lint clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "tree": "tree:sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "content_digest": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e"
+      }
+    ]
+  }
+}

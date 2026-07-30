@@ -1,0 +1,35 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_terminal_continuation_a_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T10:19:54Z",
+  "payload": {
+    "artifact_id": "art_terminal_continuation_a_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_terminal_continuation_plan_20260730"
+    ],
+    "content_digest": "sha256:451ca7e08712534332d76d339071800aa17538758e997b72fc48859e3a3d0080",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e:docs/impl-guides/terminal-continuation-a-integration-art_terminal_continuation_a_integration_20260730.md",
+    "run_id": "run_terminal_continuation_a_integration_20260730",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "tree": "tree:sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "content_digest": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e"
+      }
+    ]
+  }
+}
