@@ -1,5 +1,9 @@
 {
   "schema_version": 1,
+  "guide": {
+    "artifact_id": "art_worker_brief_fixture",
+    "digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
   "workstream_id": "A",
   "attempt": {
     "attempt_id": "attempt_payload_fixture",
@@ -48,6 +52,11 @@
   ],
   "output_contract": {
     "additional_required": []
+  },
+  "handoff_requirements": {
+    "cross_file_scope": [],
+    "required_evidence": ["targeted_test"],
+    "declared_exclusions": [".review-lineage"]
   },
   "execution": {
     "mode": "graph",
