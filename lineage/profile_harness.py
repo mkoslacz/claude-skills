@@ -53,14 +53,14 @@ from .model import (
     verify_finalized_artifact,
     write_unchecked_event,
 )
-from .profile_instrumentation import StageCollector, collecting, increment
+from .profile_instrumentation import StageCollector, collecting
 from .projection import project_cases
 from .active_planning import ACTIVE_PLANNING_SCHEMA, project_active_planning_set
 from .resolver import VALID_FLOWS, resolve
 from .schema import (
     INACTIVE_OUTCOMES,
     heads_carried_into,
-    revision_signature,
+    ref_sets_equal,
     validate_ref_set,
 )
 from .snapshot import create_snapshot, file_digest, verify_snapshot
@@ -75,6 +75,8 @@ MIN_LINEAR_EVENT_COUNT = 6
 # preserves the topology observed during the throughput investigation.
 REAL_SHAPE_EVENT_COUNT = 664
 REAL_SHAPE_HEAD_MOVEMENT_COUNT = 61
+REAL_SHAPE_PRE_NON_CARRY_MOVES = 54
+REAL_SHAPE_NON_CARRY_OPERATIONS = ("revert", "rollback", "override")
 # Three observations of the original ref are enough to prove repeat carry
 # semantics.  Making one observation per movement turns fixture replay into an
 # artificial quadratic workload before the graph engine is optimized.
@@ -1191,14 +1193,20 @@ class ProfileTemplates:
         }
 
     def _build_real_shape(self, root: Path) -> dict[str, Any]:
-        """Materialise the sanitized 664-event / 61-move throughput fixture.
+        """Deliberately left whole: materialise one causal throughput fixture.
 
         This is not a copy of the repository's ledger.  It is generated from
         stable IDs and hashes, then replayed through the normal reader.  Its
         shape deliberately contains two attempts, one completed verification,
-        an unverified verification batch, a chain of carry-forward integrations,
-        and repeated observations on the carried source ref.  Those are the
-        relationships that a simple long run-only ledger cannot exercise.
+        an unverified verification batch, explicit carry and non-carry head
+        transitions, and repeated observations on a carried source ref. Those
+        are the relationships that a simple long run-only ledger cannot
+        exercise. The fixture's value is the ordering between those facts:
+        extracting sequential phases would force opaque state bundles across
+        helper boundaries and make that relationship harder to audit.
+        ``run_and_artifact`` and ``record_integration`` already isolate the
+        reusable receipt shapes; the surrounding sequence intentionally stays
+        visible as one ledger narrative.
         """
 
         builder = self._base(root, "real-shape")
@@ -1262,6 +1270,53 @@ class ProfileTemplates:
                 },
             )
             return run_id, artifact_id
+
+        def record_integration(
+            movement: int,
+            *,
+            operation: str,
+            expected_refs: list[dict[str, str]],
+            result_refs: list[dict[str, str]],
+            attempt_ids: list[str] | None = None,
+            attempt_sources: list[dict[str, Any]] | None = None,
+            case_ids: list[str] | None = None,
+        ) -> None:
+            """Record one movement with the same receipt shape as production.
+
+            The non-carry operations deliberately move the code head without
+            claiming a repaired case.  They model a revert/rollback/override
+            boundary, not a synthetic implementation result.
+            """
+
+            proof_run, proof_artifact = run_and_artifact(
+                f"integration-{movement:02d}",
+                run_type="integration",
+                artifact_type="integration_receipt",
+                refs=result_refs,
+                filename="integration-receipt.md",
+            )
+            payload: dict[str, Any] = {
+                "operation": operation,
+                "expected_head_set": expected_refs,
+                "result_ref_set": result_refs,
+                "attempt_ids": attempt_ids or [],
+                "attempt_source_ref_sets": attempt_sources or [],
+                "case_ids": case_ids or [],
+                "integration_proof_run_id": proof_run,
+                "integration_proof_artifact_id": proof_artifact,
+                "integration_proof_digest": file_digest(
+                    builder.document_path("integration-receipt.md")
+                ),
+            }
+            if operation in REAL_SHAPE_NON_CARRY_OPERATIONS:
+                payload["reason"] = (
+                    "Profile fixture models an explicit non-carry head boundary."
+                )
+            builder.append_fixture(
+                f"integration-{movement:02d}-recorded",
+                "integration_recorded",
+                payload,
+            )
 
         review_run, review_artifact = run_and_artifact(
             "review",
@@ -1362,15 +1417,8 @@ class ProfileTemplates:
         )
 
         previous_refs = initial_refs
-        for movement in range(1, REAL_SHAPE_HEAD_MOVEMENT_COUNT):
+        for movement in range(1, REAL_SHAPE_PRE_NON_CARRY_MOVES + 1):
             result_refs = generated_ref(movement)
-            proof_run, proof_artifact = run_and_artifact(
-                f"integration-{movement:02d}",
-                run_type="integration",
-                artifact_type="integration_receipt",
-                refs=result_refs,
-                filename="integration-receipt.md",
-            )
             attempts = [first_attempt] if movement == 1 else []
             sources = (
                 [
@@ -1383,32 +1431,26 @@ class ProfileTemplates:
                 if movement == 1
                 else []
             )
-            builder.append_fixture(
-                f"integration-{movement:02d}-recorded",
-                "integration_recorded",
-                {
-                    "operation": "merge",
-                    "expected_head_set": previous_refs,
-                    "result_ref_set": result_refs,
-                    "attempt_ids": attempts,
-                    "attempt_source_ref_sets": sources,
-                    "case_ids": [verified_case] if attempts else [],
-                    "integration_proof_run_id": proof_run,
-                    "integration_proof_artifact_id": proof_artifact,
-                    "integration_proof_digest": file_digest(
-                        builder.document_path("integration-receipt.md")
-                    ),
-                },
+            record_integration(
+                movement,
+                operation="merge",
+                expected_refs=previous_refs,
+                result_refs=result_refs,
+                attempt_ids=attempts,
+                attempt_sources=sources,
+                case_ids=[verified_case] if attempts else [],
             )
             previous_refs = result_refs
 
-        # Verify the first attempt after sixty carry-forward moves.  This is a
-        # real carried-head lookup rather than a direct result-ref equality.
+        # Verify the first attempt while its original result is still carried.
+        # The following non-carry barrier must not retrospectively let this
+        # verification justify a later, replaced head.
+        pre_barrier_refs = previous_refs
         verification_run, verification_artifact = run_and_artifact(
             "verified-verification",
             run_type="verification",
             artifact_type="verification_report",
-            refs=previous_refs,
+            refs=pre_barrier_refs,
             filename="verification-report.md",
         )
         builder.append_fixture(
@@ -1420,7 +1462,7 @@ class ProfileTemplates:
                 "run_id": verification_run,
                 "case_id": verified_case,
                 "status": "not_observed",
-                "ref_set": previous_refs,
+                "ref_set": pre_barrier_refs,
             },
         )
         builder.append_fixture(
@@ -1431,12 +1473,89 @@ class ProfileTemplates:
                 "verification_run_id": verification_run,
                 "guide_artifact_id": guide_artifact,
                 "attempt_ids": [first_attempt],
-                "verified_ref_set": previous_refs,
+                "verified_ref_set": pre_barrier_refs,
                 "outcome": "passed",
                 "emitted_by": "impl-verify",
                 "case_results": [{"case_id": verified_case, "result": "resolved"}],
             },
         )
+        for number in range(REAL_SHAPE_CARRIED_OBSERVATION_COUNT):
+            builder.append_fixture(
+                f"pending-pre-barrier-observation-{number:02d}",
+                "observation_recorded",
+                {
+                    "observation_id": f"observation-profile-real-shape-pending-pre-barrier-{number:02d}",
+                    "artifact_id": review_artifact,
+                    "run_id": review_run,
+                    "case_id": pending_case,
+                    "status": "persists",
+                    "ref_set": initial_refs,
+                },
+            )
+
+        for movement, operation in enumerate(
+            REAL_SHAPE_NON_CARRY_OPERATIONS,
+            start=REAL_SHAPE_PRE_NON_CARRY_MOVES + 1,
+        ):
+            result_refs = generated_ref(movement)
+            record_integration(
+                movement,
+                operation=operation,
+                expected_refs=previous_refs,
+                result_refs=result_refs,
+            )
+            previous_refs = result_refs
+        post_barrier_refs = previous_refs
+
+        # A source observed after the override remains carryable into the final
+        # head.  It is also the normal resolver sample; the original review is
+        # retained separately as a deliberate non-carry refusal fixture.
+        post_barrier_run, post_barrier_artifact = run_and_artifact(
+            "post-barrier-review",
+            run_type="review",
+            artifact_type="review",
+            refs=post_barrier_refs,
+            filename="review-two.md",
+        )
+        post_barrier_case = "case-profile-real-shape-post-barrier"
+        builder.append_fixture(
+            "post-barrier-case",
+            "case_opened",
+            {
+                "case_id": post_barrier_case,
+                "fingerprint": sha256(
+                    {"fixture": "real-shape", "case": "post-barrier"}
+                ),
+                "title": "Profile real-shape post-barrier case",
+                "kind": "defect",
+                "history_incomplete": False,
+            },
+        )
+        builder.append_fixture(
+            "post-barrier-initial-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-post-barrier-initial",
+                "artifact_id": post_barrier_artifact,
+                "run_id": post_barrier_run,
+                "case_id": post_barrier_case,
+                "status": "open",
+                "ref_set": post_barrier_refs,
+            },
+        )
+
+        for movement in range(
+            REAL_SHAPE_PRE_NON_CARRY_MOVES + len(REAL_SHAPE_NON_CARRY_OPERATIONS) + 1,
+            REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+        ):
+            result_refs = generated_ref(movement)
+            record_integration(
+                movement,
+                operation="merge",
+                expected_refs=previous_refs,
+                result_refs=result_refs,
+            )
+            previous_refs = result_refs
 
         second_attempt = "attempt-profile-real-shape-pending"
         second_evidence = sha256({"fixture": "real-shape", "progress": "pending"})
@@ -1472,35 +1591,20 @@ class ProfileTemplates:
                 "evidence_digest": second_evidence,
             },
         )
-        proof_run, proof_artifact = run_and_artifact(
-            "integration-61",
-            run_type="integration",
-            artifact_type="integration_receipt",
-            refs=final_refs,
-            filename="integration-receipt.md",
-        )
-        builder.append_fixture(
-            "integration-61-recorded",
-            "integration_recorded",
-            {
-                "operation": "merge",
-                "expected_head_set": previous_refs,
-                "result_ref_set": final_refs,
-                "attempt_ids": [second_attempt],
-                "attempt_source_ref_sets": [
-                    {
-                        "attempt_id": second_attempt,
-                        "result_ref_set": final_refs,
-                        "progress_evidence_digest": second_evidence,
-                    }
-                ],
-                "case_ids": [pending_case],
-                "integration_proof_run_id": proof_run,
-                "integration_proof_artifact_id": proof_artifact,
-                "integration_proof_digest": file_digest(
-                    builder.document_path("integration-receipt.md")
-                ),
-            },
+        record_integration(
+            REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+            operation="merge",
+            expected_refs=previous_refs,
+            result_refs=final_refs,
+            attempt_ids=[second_attempt],
+            attempt_sources=[
+                {
+                    "attempt_id": second_attempt,
+                    "result_ref_set": final_refs,
+                    "progress_evidence_digest": second_evidence,
+                }
+            ],
+            case_ids=[pending_case],
         )
 
         # This verification receipt is intentionally prepared but not recorded.
@@ -1525,20 +1629,18 @@ class ProfileTemplates:
                 "ref_set": final_refs,
             },
         )
-
-        for number in range(REAL_SHAPE_CARRIED_OBSERVATION_COUNT):
-            builder.append_fixture(
-                f"pending-carried-observation-{number:02d}",
-                "observation_recorded",
-                {
-                    "observation_id": f"observation-profile-real-shape-pending-carried-{number:02d}",
-                    "artifact_id": review_artifact,
-                    "run_id": review_run,
-                    "case_id": pending_case,
-                    "status": "persists",
-                    "ref_set": initial_refs,
-                },
-            )
+        builder.append_fixture(
+            "post-barrier-carried-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-post-barrier-carried",
+                "artifact_id": post_barrier_artifact,
+                "run_id": post_barrier_run,
+                "case_id": post_barrier_case,
+                "status": "persists",
+                "ref_set": post_barrier_refs,
+            },
+        )
 
         filler = 0
         while _event_file_count(root) < REAL_SHAPE_EVENT_COUNT:
@@ -1569,29 +1671,41 @@ class ProfileTemplates:
                 "PROFILE_REAL_SHAPE_HEAD_MOVEMENT_MISMATCH:"
                 f"expected={REAL_SHAPE_HEAD_MOVEMENT_COUNT};actual={len(graph.head_moves)}"
             )
+        pre_barrier_carried = heads_carried_into(
+            graph.head_moves[:REAL_SHAPE_PRE_NON_CARRY_MOVES], pre_barrier_refs
+        )
+        if not any(
+            ref_sets_equal(initial_refs, state) for state in pre_barrier_carried
+        ):
+            raise AssertionError("PROFILE_REAL_SHAPE_PRE_BARRIER_CARRY_MISSING")
         carried = heads_carried_into(graph.head_moves, final_refs)
-        if len(carried) != REAL_SHAPE_HEAD_MOVEMENT_COUNT + 1:
-            raise AssertionError("PROFILE_REAL_SHAPE_CARRY_CLOSURE_MISMATCH")
+        if any(ref_sets_equal(initial_refs, state) for state in carried):
+            raise AssertionError("PROFILE_REAL_SHAPE_NON_CARRY_REF_LEAK")
+        if not any(ref_sets_equal(post_barrier_refs, state) for state in carried):
+            raise AssertionError("PROFILE_REAL_SHAPE_POST_BARRIER_CARRY_MISSING")
         if graph.cases[verified_case]["outcome"] != "verified_resolved":
             raise AssertionError("PROFILE_REAL_SHAPE_VERIFICATION_MISSING")
         if graph.attempts[second_attempt]["integration_state"] != "merged":
             raise AssertionError("PROFILE_REAL_SHAPE_PENDING_INTEGRATION_MISSING")
 
-        snapshots = list(graph.event_ref_snapshots.values())
-        distinct_signatures = {
-            revision_signature(list(snapshot.values())) for snapshot in snapshots
-        }
         return {
             "snapshot": builder.snapshot,
             "refs": final_refs,
             "initial_refs": initial_refs,
-            "source_refs": initial_refs,
-            "review_artifacts": [review_artifact],
-            # Resolver/planning samples need an active source case; keep the
-            # pending one first while retaining the verified one in the shape.
-            "review_cases": [pending_case, verified_case],
-            "primary_artifact": review_artifact,
-            "primary_run": review_run,
+            "pre_barrier_refs": pre_barrier_refs,
+            "post_barrier_refs": post_barrier_refs,
+            "source_refs": post_barrier_refs,
+            "review_artifacts": [post_barrier_artifact],
+            # Resolver/planning samples use the source recorded after the
+            # explicit boundary; the pre-boundary source remains only for the
+            # refusal assertion below and is never smuggled into a success row.
+            "review_cases": [post_barrier_case],
+            "primary_artifact": post_barrier_artifact,
+            "primary_run": post_barrier_run,
+            "non_carry_source_refs": initial_refs,
+            "non_carry_source_artifact": review_artifact,
+            "non_carry_source_run": review_run,
+            "non_carry_source_case": pending_case,
             "case_ids": [pending_case],
             "case_id": pending_case,
             "guide_artifact": guide_artifact,
@@ -1604,24 +1718,15 @@ class ProfileTemplates:
             "topology": {
                 "event_count": actual_event_count,
                 "head_movements": len(graph.head_moves),
+                "carry_movements": REAL_SHAPE_HEAD_MOVEMENT_COUNT
+                - len(REAL_SHAPE_NON_CARRY_OPERATIONS),
+                "non_carry_movements": len(REAL_SHAPE_NON_CARRY_OPERATIONS),
+                "non_carry_operations": list(REAL_SHAPE_NON_CARRY_OPERATIONS),
                 "carried_ref_observations": REAL_SHAPE_CARRIED_OBSERVATION_COUNT,
                 "attempts": len(graph.attempts),
                 "integrations": REAL_SHAPE_HEAD_MOVEMENT_COUNT,
                 "verification_records": 1,
                 "healthy_heads": len(graph.heads),
-            },
-            # These are baseline structural counters.  The memoized-closure
-            # counters are deliberately zero until IMPL-4 supplies such a
-            # cache; a zero is more honest than calling a repeated scan a hit.
-            "profile_counters": {
-                "fixture.events": actual_event_count,
-                "fixture.causal_edges": actual_event_count - 1,
-                "fixture.head_moves": len(graph.head_moves),
-                "fixture.carried_ref_observations": REAL_SHAPE_CARRIED_OBSERVATION_COUNT,
-                "signature.ref_sets_distinct": len(distinct_signatures),
-                "signature.ref_set_reuses": len(snapshots) - len(distinct_signatures),
-                "cache.memoized_closure_candidates": len(graph.head_moves),
-                "cache.memoized_closure_hits": 0,
             },
         }
 
@@ -1862,7 +1967,6 @@ class PreparedOperation:
     template_name: str
     before_manifest: dict[str, Any]
     before_events: int
-    fixture_counters: dict[str, int]
 
 
 def _event_file_count(root: Path) -> int:
@@ -1948,10 +2052,6 @@ class ProfileHarness:
             template_name=spec.scenario,
             before_manifest=_normalised_template_manifest(root),
             before_events=_event_file_count(root),
-            fixture_counters={
-                str(name): int(value)
-                for name, value in template.metadata.get("profile_counters", {}).items()
-            },
         )
 
     def _action(
@@ -2601,12 +2701,6 @@ class ProfileHarness:
             result = prepared.action()
             cpu_ns = time.process_time_ns() - cpu_start
             wall_ns = time.perf_counter_ns() - wall_start
-            # Fixture counters are calculated during deterministic setup and
-            # emitted after the public interval ends.  They describe the exact
-            # topology that invocation consumed, without adding a second graph
-            # replay to the measured call.
-            for name, amount in prepared.fixture_counters.items():
-                increment(name, amount)
         if not isinstance(result, dict):
             raise AssertionError("PROFILE_OPERATION_DID_NOT_RETURN_OBJECT")
         isolation = self._validate_sample(templates, spec, prepared, result)

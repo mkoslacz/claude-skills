@@ -8,17 +8,22 @@ directory and never writes a lineage event into the checkout passed with
 ## What the real-shape fixture proves
 
 The default suite includes a deterministic `real-shape` ledger with exactly
-664 events and 61 carry-forward head movements. It is generated from stable
-fixture IDs and hashes; it never copies this repository's event files. The
-fixture includes two attempts, 61 integration receipts, a verified attempt
-whose delivery is found through sixty carry-forward moves, one pending narrow
-verification batch, and repeated observations of an older carried ref.
+664 events and 61 head movements. It is generated from stable fixture IDs and
+hashes; it never copies this repository's event files. Fifty-eight movements
+carry work forward. The remaining three are a controlled `revert`, `rollback`,
+and `override` boundary: a source before the boundary is reachable before it
+but refused afterwards, while a source observed after it remains carryable into
+the final head. The fixture also includes two attempts, a completed
+verification, a pending narrow verification batch, and repeated observations
+of the carried source ref.
 
-The report records stage durations, causal-edge and ref-signature counters,
-and a zero-valued memoized-closure cache baseline. That zero is intentional:
-until the graph engine provides a cache, a repeated scan is not called a cache
-hit. Profile tests assert structural counts and semantic outcomes, never a
-local duration threshold.
+The report records stage durations and structural counters emitted inside the
+measured call paths: replayed event nodes/edges and ref snapshots, ref
+signatures, local signature-cache hits and misses, carry traversal edges and
+non-carry boundaries, plus resolver acceptance/refusal and verification carry
+checks. Fixture metadata describes topology only; it never injects counters
+into a sample. Profile tests assert those per-operation counters and semantic
+outcomes, never a local duration threshold.
 
 ## Before / after procedure
 
