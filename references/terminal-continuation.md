@@ -9,8 +9,8 @@ case-closing mechanism, or permission to invoke the recommended work.
 Every discovered skill contains this literal marker exactly once, after its own
 report, graph, and quality gates have finished:
 
-<!-- terminal-continuation:v1 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
 
 The marker is repository instruction. The rendered handoff and persisted
 continuation are intentional Polish operator-facing output under
@@ -70,10 +70,20 @@ is never evaluated. A `/goal` condition is a separate bounded literal directive,
 so its legitimate prohibitions may contain `latest`, `HEAD`, paths, `$()` and
 line breaks without becoming reference selectors.
 
-The returned payload exposes a stable `continuation_id`, `terminal_key`,
-`filename_key`, record, handoff, and `memory_routing` slot. Before writing,
-`memory_routing.memory_write` is `pending`; the writer returns the final
-`available`, `unavailable`, `blocked`, or `write_failed` result separately.
+The v2 returned payload exposes a stable `continuation_id`, `terminal_key`,
+`filename_key`, exact `handoff`, immutable `handoff_digest`, independent
+`memory_write` and `handoff_delivery` fields, and a canonical record. Before
+writing, `memory_write` is `pending` and `handoff_delivery` is `unobserved`.
+The local writer may report only its own final `memory_write` result
+(`available`, `unavailable`, `blocked`, or `write_failed`) and
+`handoff_delivery: host_required`. A handoff in stdout, a successful local
+write, or a hook invocation is not UI delivery evidence; repository code never
+returns `shown`. Only a host-owned renderer, outside this repository contract,
+may attest `handoff_delivery: shown` after observing its own UI.
+
+New pointers use `continuation_contract: 2`. The writer accepts immutable v1
+manifests and records for read-only validation and never rewrites them; v2
+retries remain append-only and idempotent against the same finalized facts.
 
 ## Route matrix
 

@@ -153,20 +153,30 @@ Two nearby counters mean something else:
 
 After a top-level skill has completed its own report, graph, and quality gates,
 its literal terminal marker routes finalized facts through the shared terminal
-contract. The result contains one rendered handoff, one primary action, one
-proactive recommendation, and a visible `memory_write` outcome. The local
-writer accepts the complete prepared payload (never its `record` field alone),
-rederives and validates its canonical record, then persists it only under the
-configured `AI/Continuations/`. It does not read the network, MCP, SSH, a Bot
-queue, or the project graph.
+contract. The result contains one exact handoff, one primary action, one
+proactive recommendation, an immutable `handoff_digest`, and independent
+`memory_write` / `handoff_delivery` facts. The local writer accepts the
+complete prepared payload (never its `record` field alone), rederives and
+validates its canonical record, then persists it only under the configured
+`AI/Continuations/`. It does not read the network, MCP, SSH, a Bot queue, or
+the project graph.
 
-Each continuation uses `continuation_contract: 1`, a stable
+Each new continuation uses `continuation_contract: 2`, a stable
 `continuation_id`, terminal boundary, bounded portable references, routing
-facts, and the exact handoff shown to the operator. It is append-only and
-idempotent for identical terminal facts. A failure to write remains visible in
-the terminal output with the handoff intact; it never causes a silent skip,
-another host's path, a V3 session receipt, or a fallback write to `Bot/Inbox`,
-`Drafts/`, `Quicknotes/`, or `Dashboards/`.
+facts, and the exact digest-bound handoff. It is append-only and idempotent
+for identical terminal facts. Before writing, repository code reports
+`memory_write: pending` and `handoff_delivery: unobserved`; after a local
+writer attempt it may report the final `memory_write` result with
+`handoff_delivery: host_required`. A handoff in stdout, a hook, or a local
+vault write is not proof that the user saw it, so repository code never reports
+`shown`; only a host-owned renderer outside this contract may attest that
+state. A failure to write remains visible with the same handoff intact; it
+never causes a silent skip, another host's path, a V3 session receipt, or a
+fallback write to `Bot/Inbox`, `Drafts/`, `Quicknotes/`, or `Dashboards/`.
+
+Historical v1 continuation manifests and records remain readable by the
+writer's read-only validator and are never rewritten; the v2 boundary applies
+only to newly created pointers.
 
 The continuation writer is invoked once, not as a new skill invocation. It
 must not create another continuation, a V3 session record, a graph event, a

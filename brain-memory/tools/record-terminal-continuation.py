@@ -10,6 +10,7 @@ file write.  It has no network, subprocess, MCP, or stdin dependency.
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,8 @@ import terminal_continuation as router
 
 
 WRITER_NAME: Final = "record-terminal-continuation.py"
-CONTRACT_VERSION: Final = 1
+CONTRACT_VERSION: Final = router.CONTRACT_VERSION
+LEGACY_CONTRACT_VERSION: Final = 1
 MAX_CONFIG_BYTES: Final = 16 * 1024
 MAX_REQUEST_BYTES: Final = 64 * 1024
 MAX_RECORD_BYTES: Final = 64 * 1024
@@ -51,7 +53,9 @@ _RECORD_FRONTMATTER_FIELDS: Final = frozenset(
         "skill",
         "terminal_outcome",
         "terminal_state",
+        "handoff_digest",
         "memory_write",
+        "handoff_delivery",
         "portable_reference",
         "primary_action",
         "proactive_action",
@@ -63,6 +67,9 @@ _RECORD_FRONTMATTER_FIELDS: Final = frozenset(
         "graph_frontier",
         "graph_ref_set",
     }
+)
+_LEGACY_RECORD_FRONTMATTER_FIELDS: Final = frozenset(
+    _RECORD_FRONTMATTER_FIELDS - {"handoff_digest", "handoff_delivery"}
 )
 _RECORD_SECTIONS: Final = (
     "# Kontynuacja terminalna",
@@ -185,12 +192,13 @@ def _read_regular_at(
         os.close(fd)
 
 
-def _safe_handoff_candidate(path: Path) -> str:
-    """Retain a bounded already-rendered handoff when the vault is unavailable.
+def _safe_prepared_candidate(path: Path) -> dict[str, Any] | None:
+    """Retain a verified prepared payload when the vault is unavailable.
 
-    The candidate never grants authority: it is merely echoed as literal text
-    in a failure result.  Full equivalence with the router output is checked
-    later, before any directory or record is created.
+    The candidate never grants UI-delivery authority: it only lets a local
+    failure echo the exact handoff, continuation ID, and handoff digest the
+    router already bound. Full equivalence is checked again before any
+    directory or record is created.
     """
 
     try:
@@ -201,7 +209,7 @@ def _safe_handoff_candidate(path: Path) -> str:
         )
         value = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, WriterError):
-        return _generic_handoff()
+        return None
     if not isinstance(value, dict) or set(value) != {
         "contract",
         "continuation_id",
@@ -209,20 +217,21 @@ def _safe_handoff_candidate(path: Path) -> str:
         "filename_stamp",
         "filename_key",
         "handoff",
+        "handoff_digest",
+        "memory_write",
+        "handoff_delivery",
         "facts",
         "routing",
-        "memory_routing",
         "record",
     }:
-        return _generic_handoff()
+        return None
     try:
         expected = router.prepare_terminal_continuation(value["facts"])
     except Exception:
-        return _generic_handoff()
+        return None
     if _canonical_json(value) != _canonical_json(expected):
-        return _generic_handoff()
-    handoff = expected["handoff"]
-    return handoff if isinstance(handoff, str) else _generic_handoff()
+        return None
+    return expected
 
 
 def _parse_request_path(argv: list[str]) -> Path:
@@ -452,9 +461,11 @@ def _prepare_request(path: Path) -> dict[str, Any]:
         "filename_stamp",
         "filename_key",
         "handoff",
+        "handoff_digest",
+        "memory_write",
+        "handoff_delivery",
         "facts",
         "routing",
-        "memory_routing",
         "record",
     }:
         raise WriterError(
@@ -486,6 +497,8 @@ def _continuation_filename(prepared: dict[str, Any]) -> str:
     stamp = prepared["filename_stamp"]
     continuation_id = prepared["continuation_id"]
     facts = prepared["facts"]
+    handoff = prepared.get("handoff")
+    handoff_digest = prepared.get("handoff_digest")
     if (
         not isinstance(stamp, str)
         or not _FILENAME_STAMP.fullmatch(stamp)
@@ -493,6 +506,12 @@ def _continuation_filename(prepared: dict[str, Any]) -> str:
         or not _CONTINUATION_ID.fullmatch(continuation_id)
         or not isinstance(facts, dict)
         or not isinstance(facts.get("invocation"), dict)
+        or not isinstance(handoff, str)
+        or not isinstance(handoff_digest, str)
+        or not router._DIGEST.fullmatch(handoff_digest)
+        or handoff_digest != router.handoff_digest(handoff)
+        or prepared.get("memory_write") != router.MEMORY_WRITE_PENDING
+        or prepared.get("handoff_delivery") != router.HANDOFF_DELIVERY_UNOBSERVED
     ):
         raise WriterError(
             "blocked",
@@ -530,7 +549,7 @@ def _manifest_bytes() -> bytes:
         b"Append-only, bounded pointers for completed top-level skill invocations. "
         b"They are advisory, never V3 session notes or graph authority.\n\n"
         b"Each record keeps only structured terminal facts, portable references, "
-        b"the rendered handoff and its memory-routing result. Do not replace, edit, "
+        b"the digest-bound handoff and independent local-write/delivery results. Do not replace, edit, "
         b"or add report bodies, transcripts, graph events or Bot dispatches here.\n"
     )
 
@@ -545,7 +564,10 @@ def _manifest_is_valid(content: bytes) -> bool:
         len(content) <= MAX_CONFIG_BYTES
         and len(lines) >= 5
         and lines[0] == "---"
-        and "continuation_contract: 1" in lines[:8]
+        and any(
+            f"continuation_contract: {version}" in lines[:8]
+            for version in (LEGACY_CONTRACT_VERSION, CONTRACT_VERSION)
+        )
         and "channel: AI/Continuations" in lines[:8]
         and f"writer: {WRITER_NAME}" in lines[:8]
     )
@@ -736,7 +758,7 @@ def _ensure_manifest(continuations_fd: int, *, create_if_missing: bool) -> None:
         raise WriterError(
             "blocked",
             "CONTINUATION_MANIFEST_INVALID",
-            "Manifest AI/Continuations/ nie spełnia kontraktu continuation v1.",
+            "Manifest AI/Continuations/ nie spełnia kontraktu continuation v1/v2.",
             "Przywróć kompatybilny manifest bez edycji istniejących rekordów.",
         )
 
@@ -789,7 +811,9 @@ def _record_bytes(prepared: dict[str, Any], portable_reference: str) -> bytes:
         f"skill: {invocation['skill']}",
         f"terminal_outcome: {terminal['outcome']}",
         f"terminal_state: {terminal['state']}",
+        f"handoff_digest: {prepared['handoff_digest']}",
         "memory_write: available",
+        f"handoff_delivery: {router.HANDOFF_DELIVERY_HOST_REQUIRED}",
         f"portable_reference: {portable_reference}",
         f"primary_action: {primary['branch']}",
         f"proactive_action: {proactive['branch']}",
@@ -820,7 +844,10 @@ def _record_bytes(prepared: dict[str, Any], portable_reference: str) -> bytes:
         "",
         "## Routing pamięci",
         "",
-        f"- `memory_write`: `available`; `portable_reference`: `{portable_reference}`.",
+        "- `memory_write`: `available`; `handoff_delivery`: `host_required`; "
+        f"`portable_reference`: `{portable_reference}`.",
+        "- Lokalny zapis potwierdza tylko pamięć i dokładne bajty pod "
+        "`handoff_digest`; nie jest dowodem renderowania handoffu w UI.",
         "- To jest jeden append-only wskaźnik doradczy. Nie jest wpisem sesji V3, "
         "zdarzeniem graphu, kopią raportu, transkrypcją ani dyspozycją dla Bota.",
         "",
@@ -840,7 +867,7 @@ def _record_error(reason: str) -> WriterError:
     return WriterError(
         "blocked",
         "RECORD_INVALID",
-        f"Rekord kontynuacji nie spełnia kontraktu v{CONTRACT_VERSION}: {reason}",
+        f"Rekord kontynuacji nie spełnia kontraktu v1/v{CONTRACT_VERSION}: {reason}",
         "Wygeneruj nowy rekord przez aktualny writer; nie poprawiaj istniejącego ręcznie.",
     )
 
@@ -862,9 +889,26 @@ def _record_frontmatter(content: bytes) -> tuple[dict[str, str], list[str]]:
         if match is None or match.group("key") in fields:
             raise _record_error("frontmatter ma niepoprawny albo zdublowany wiersz")
         fields[match.group("key")] = match.group("value")
-    if closing_index is None or set(fields) != _RECORD_FRONTMATTER_FIELDS:
-        raise _record_error("frontmatter nie ma dokładnego zestawu pól v1")
+    if closing_index is None:
+        raise _record_error("brakuje końca frontmatteru")
     return fields, lines[closing_index + 1 :]
+
+
+def _record_contract(fields: dict[str, str]) -> int:
+    """Accept immutable v1 history and require v2 fields for new records."""
+
+    raw = fields.get("continuation_contract")
+    if raw == str(LEGACY_CONTRACT_VERSION):
+        expected = _LEGACY_RECORD_FRONTMATTER_FIELDS
+    elif raw == str(CONTRACT_VERSION):
+        expected = _RECORD_FRONTMATTER_FIELDS
+    else:
+        raise _record_error("continuation_contract nie jest obsługiwanym v1 ani v2")
+    if set(fields) != expected:
+        raise _record_error(
+            f"frontmatter nie ma dokładnego zestawu pól kontraktu v{raw}"
+        )
+    return int(raw)
 
 
 def _record_json_field(fields: dict[str, str], field: str) -> object:
@@ -932,13 +976,29 @@ def _validate_record_sections(body_lines: list[str]) -> None:
             raise _record_error(f"sekcja {label} jest pusta")
 
 
-def _validate_record_file(path: Path) -> None:
+def _record_handoff_bytes(content: bytes) -> bytes:
+    """Extract the exact persisted handoff bytes without treating it as markup."""
+
+    prefix = "## Handoff następnej sesji\n\n".encode("utf-8")
+    suffix = "\n\n## Routing pamięci\n".encode("utf-8")
+    start = content.find(prefix)
+    if start < 0:
+        raise _record_error("brakuje sekcji handoffu")
+    start += len(prefix)
+    end = content.find(suffix, start)
+    if end < 0:
+        raise _record_error("brakuje końca sekcji handoffu")
+    return content[start:end]
+
+
+def _validate_record_file(path: Path) -> int:
     content = _read_regular_path(
         path,
         MAX_RECORD_BYTES,
         error=_record_error("plik nie jest bezpiecznym zwykłym rekordem"),
     )
     fields, body_lines = _record_frontmatter(content)
+    record_contract = _record_contract(fields)
     filename = _CONTINUATION_FILENAME.fullmatch(path.name)
     if filename is None:
         raise _record_error("nazwa pliku nie odpowiada kontraktowi")
@@ -946,7 +1006,7 @@ def _validate_record_file(path: Path) -> None:
     skill = filename.group("skill")
     continuation_id = filename.group("continuation_id")
     if (
-        fields["continuation_contract"] != str(CONTRACT_VERSION)
+        fields["continuation_contract"] != str(record_contract)
         or fields["type"] != "terminal-continuation"
         or fields["writer"] != WRITER_NAME
         or fields["continuation_id"] != continuation_id
@@ -987,8 +1047,24 @@ def _validate_record_file(path: Path) -> None:
         raise _record_error(f"review_trigger jest niepoprawny ({exc.code})") from exc
     _validate_record_references(fields)
     _validate_record_sections(body_lines)
+    if record_contract == CONTRACT_VERSION:
+        if (
+            not router._DIGEST.fullmatch(fields["handoff_digest"])
+            or fields["handoff_delivery"] != router.HANDOFF_DELIVERY_HOST_REQUIRED
+        ):
+            raise _record_error(
+                "v2 nie ma poprawnego handoff_digest albo handoff_delivery"
+            )
+        expected_handoff_digest = (
+            "sha256:" + hashlib.sha256(_record_handoff_bytes(content)).hexdigest()
+        )
+        if fields["handoff_digest"] != expected_handoff_digest:
+            raise _record_error(
+                "handoff_digest nie odpowiada dokładnym bajtom handoffu"
+            )
     if "## Findings" in body_lines or '"event_id"' in content.decode("utf-8"):
         raise _record_error("rekord zawiera niedozwolony report albo event body")
+    return record_contract
 
 
 def _validate_record_cli(arguments: list[str]) -> int:
@@ -1004,11 +1080,11 @@ def _validate_record_cli(arguments: list[str]) -> int:
             or os.path.normpath(raw_path) != raw_path
         ):
             raise _record_error("ścieżka rekordu musi być kanoniczna i absolutna")
-        _validate_record_file(Path(raw_path))
+        contract = _validate_record_file(Path(raw_path))
     except WriterError as error:
         _result_line({"valid": False, "code": error.code})
         return 1
-    _result_line({"valid": True, "contract": CONTRACT_VERSION})
+    _result_line({"valid": True, "contract": contract})
     return 0
 
 
@@ -1050,6 +1126,21 @@ def _matching_identity_records(
     return matches
 
 
+def _write_result(
+    prepared: dict[str, Any], *, created: bool, portable_reference: str
+) -> dict[str, object]:
+    return {
+        "written": True,
+        "created": created,
+        "continuation_id": prepared["continuation_id"],
+        "handoff_digest": prepared["handoff_digest"],
+        "memory_write": "available",
+        "handoff_delivery": router.HANDOFF_DELIVERY_HOST_REQUIRED,
+        "portable_reference": portable_reference,
+        "handoff": prepared["handoff"],
+    }
+
+
 def _write_prepared(layout: VaultLayout, prepared: dict[str, Any]) -> dict[str, object]:
     filename = _continuation_filename(prepared)
     portable_reference = f"vault:AI/Continuations/{filename}"
@@ -1062,14 +1153,9 @@ def _write_prepared(layout: VaultLayout, prepared: dict[str, Any]) -> dict[str, 
         existing = _matching_identity_records(continuations_fd, continuation_id)
         if existing:
             if len(existing) == 1 and existing[0] == (filename, expected):
-                return {
-                    "written": True,
-                    "created": False,
-                    "continuation_id": continuation_id,
-                    "memory_write": "available",
-                    "portable_reference": portable_reference,
-                    "handoff": prepared["handoff"],
-                }
+                return _write_result(
+                    prepared, created=False, portable_reference=portable_reference
+                )
             raise WriterError(
                 "blocked",
                 "COLLISION_CONFLICT",
@@ -1080,41 +1166,39 @@ def _write_prepared(layout: VaultLayout, prepared: dict[str, Any]) -> dict[str, 
         if not created:
             existing = _matching_identity_records(continuations_fd, continuation_id)
             if len(existing) == 1 and existing[0] == (filename, expected):
-                return {
-                    "written": True,
-                    "created": False,
-                    "continuation_id": continuation_id,
-                    "memory_write": "available",
-                    "portable_reference": portable_reference,
-                    "handoff": prepared["handoff"],
-                }
+                return _write_result(
+                    prepared, created=False, portable_reference=portable_reference
+                )
             raise WriterError(
                 "blocked",
                 "COLLISION_CONFLICT",
                 "Wyścig zapisu wykrył niezgodny rekord o tym samym continuation_id.",
                 "Nie nadpisuj go; sprawdź konflikt i przygotuj nowy terminal boundary.",
             )
-        return {
-            "written": True,
-            "created": True,
-            "continuation_id": continuation_id,
-            "memory_write": "available",
-            "portable_reference": portable_reference,
-            "handoff": prepared["handoff"],
-        }
+        return _write_result(
+            prepared, created=True, portable_reference=portable_reference
+        )
     finally:
         os.close(continuations_fd)
 
 
-def _failure(error: WriterError, handoff: str) -> dict[str, object]:
-    return {
+def _failure(
+    error: WriterError, handoff: str, prepared: dict[str, Any] | None = None
+) -> dict[str, object]:
+    result: dict[str, object] = {
         "written": False,
         "memory_write": error.memory_write,
+        "handoff_delivery": router.HANDOFF_DELIVERY_HOST_REQUIRED,
+        "handoff_digest": router.handoff_digest(handoff),
         "code": error.code,
         "reason": error.reason,
         "unblock": error.unblock,
         "handoff": handoff,
     }
+    if prepared is not None:
+        result["continuation_id"] = prepared["continuation_id"]
+        result["terminal_key"] = prepared["terminal_key"]
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1124,19 +1208,25 @@ def main(argv: list[str] | None = None) -> int:
     if arguments[:1] == ["--validate-record"]:
         return _validate_record_cli(arguments)
     handoff = _generic_handoff()
+    prepared_candidate: dict[str, Any] | None = None
     layout: VaultLayout | None = None
     try:
         request_path = _parse_request_path(arguments)
-        handoff = _safe_handoff_candidate(request_path)
+        prepared_candidate = _safe_prepared_candidate(request_path)
+        if prepared_candidate is not None:
+            candidate_handoff = prepared_candidate["handoff"]
+            assert isinstance(candidate_handoff, str)
+            handoff = candidate_handoff
         config = _load_config()
         layout = _validate_vault(config)
         prepared = _prepare_request(request_path)
+        prepared_candidate = prepared
         handoff = prepared["handoff"]
         assert isinstance(handoff, str)
         _result_line(_write_prepared(layout, prepared))
         return 0
     except WriterError as error:
-        _result_line(_failure(error, handoff))
+        _result_line(_failure(error, handoff, prepared_candidate))
         return 1
     except Exception:
         error = WriterError(
@@ -1145,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
             "Wystąpił nieoczekiwany lokalny błąd zapisu kontynuacji.",
             "Sprawdź lokalny vault i ponów ten sam payload bez zmiany graphu.",
         )
-        _result_line(_failure(error, handoff))
+        _result_line(_failure(error, handoff, prepared_candidate))
         return 1
     finally:
         if layout is not None:

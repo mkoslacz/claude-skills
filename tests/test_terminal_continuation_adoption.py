@@ -2,12 +2,14 @@
 
 The scenario matrix covers each terminal class an adopted skill can finish in.
 It proves the all-skill adapter's observable invariant: the rendered handoff
-is exactly what reaches the append-only pointer, and local memory writes never
-create or change a lineage event.
+is exactly what reaches the append-only pointer under one digest, local memory
+writes never create or change a lineage event, and repository output cannot
+claim that a host displayed the handoff.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -24,7 +26,7 @@ WRITER = REPOSITORY_ROOT / "brain-memory" / "tools" / "record-terminal-continuat
 
 
 class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
-    """The terminal record preserves the shown handoff without graph authority."""
+    """The terminal record preserves one bound handoff without display authority."""
 
     def environment(self, home: Path) -> dict[str, str]:
         environment = os.environ.copy()
@@ -210,6 +212,7 @@ class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
                     self.assertEqual(
                         expected_branch, prepared["routing"]["primary"]["branch"]
                     )
+                    self.assertEqual("unobserved", prepared["handoff_delivery"])
                     request = root / f"prepared-{label}.json"
                     request.write_text(json.dumps(prepared), encoding="utf-8")
                     completed = subprocess.run(
@@ -231,6 +234,12 @@ class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
                     self.assertEqual(True, result["written"])
                     self.assertEqual(True, result["created"])
                     self.assertEqual("available", result["memory_write"])
+                    self.assertEqual("host_required", result["handoff_delivery"])
+                    self.assertNotEqual("shown", result["handoff_delivery"])
+                    self.assertEqual(
+                        prepared["handoff_digest"], result["handoff_digest"]
+                    )
+                    self.assertNotIn('"shown"', completed.stdout)
                     self.assertEqual(
                         prepared["continuation_id"], result["continuation_id"]
                     )
@@ -247,9 +256,21 @@ class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
                         / portable.removeprefix("vault:AI/Continuations/")
                     )
                     self.assertTrue(record.is_file())
+                    record_text = record.read_text(encoding="utf-8")
+                    persisted_handoff = record_text.split(
+                        "## Handoff następnej sesji\n\n", 1
+                    )[1].split("\n\n## Routing pamięci\n", 1)[0]
+                    self.assertEqual(prepared["handoff"], persisted_handoff)
                     self.assertIn(
-                        prepared["handoff"], record.read_text(encoding="utf-8")
+                        f"handoff_digest: {prepared['handoff_digest']}", record_text
                     )
+                    self.assertEqual(
+                        prepared["handoff_digest"],
+                        "sha256:"
+                        + hashlib.sha256(persisted_handoff.encode("utf-8")).hexdigest(),
+                    )
+                    self.assertIn("handoff_delivery: host_required", record_text)
+                    self.assertNotIn("handoff_delivery: shown", record_text)
 
             continuations = vault / "AI" / "Continuations"
             self.assertEqual(7, len(list(continuations.glob("*tc_*.md"))))
