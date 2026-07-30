@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:eef6d0920ada3e03901241ddbc3c488dbc20af6e1e6fc7c58e8cabc8ba8d902d",
+  "event_id": "evt_terminal_continuation_c_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_terminal_continuation_c_attempt_started_20260730"
+  ],
+  "parents": [
+    "evt_terminal_continuation_c_attempt_started_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_terminal_continuation_c_adoption",
+    "case_ids": [
+      "case_8807ac3f532ab2ddb7330ffe"
+    ],
+    "evidence": "Adoption commit a1c62eb adds one exact terminal marker to all 18 dynamically discovered skills, converts competing next-step routing into factual constraints, documents the local advisory continuation channel, and adds dynamic integrity plus router-to-writer E2E coverage for report, plan, implementation, verification, review, no-graph, and blocked outcomes. Checks: 807 tests OK (1 skipped); Ruff format/lint and mypy clean; focused C/review suites and diff/syntax checks clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:caf20d06930dbe51fec28773625f3da5242bb273bad905c36ff508a257fd2b68",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:cbdf899f4b46b2ec1633724eda61123c57855f0aa6d02b6ac97d39a77d3e8228",
+        "head": "sha256:cbdf899f4b46b2ec1633724eda61123c57855f0aa6d02b6ac97d39a77d3e8228",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:cbdf899f4b46b2ec1633724eda61123c57855f0aa6d02b6ac97d39a77d3e8228"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T12:16:31Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
