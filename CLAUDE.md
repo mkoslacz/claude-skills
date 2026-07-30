@@ -174,6 +174,26 @@ cd ~/claude-skills
 ```
 `lineage/` stays stdlib-only; install Python tooling with `python3 -m pip install ruff mypy coverage`. Run the tier-2 gates with caches outside the tree: `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache python3 -m unittest discover -s tests -t .`; `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache python3 -m ruff format --check --cache-dir /tmp/claude-skills-ruff-cache .`; `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache python3 -m ruff check --cache-dir /tmp/claude-skills-ruff-cache .`; `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache MYPY_CACHE_DIR=/tmp/claude-skills-mypy-cache python3 -m mypy --cache-dir /tmp/claude-skills-mypy-cache`; and `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache COVERAGE_FILE=/tmp/claude-skills-coverage python3 -m coverage run --branch -m unittest discover -s tests -t . && COVERAGE_FILE=/tmp/claude-skills-coverage python3 -m coverage report`. Bare mypy preserves the deliberate `lineage` + evaluator scope; do not pass a path. No mutation gate. For Node ≥22 run `(cd design-prototype/tools && npm ci && npm run test && npm run format:check && npm run lint)`; `npm ci` creates `design-prototype/tools/node_modules/`, never a root dependency tree. ShellCheck uses `git ls-files -z -- '*.sh' | xargs -0 shellcheck --severity=error` for shipped shell entry points and generated hook templates. Tool dependencies remain declared and locked under `design-prototype/tools/` for copied target prototypes.
 
+### Implementation execution commands
+
+Start-impl compiles planning and worker payloads instead of treating a guide as
+a worker prompt. The commands are:
+
+    python3 start-impl/tools/round_manifest.py --request /private/tmp/round.json \
+      --output /private/tmp/round-manifest.json
+    python3 start-impl/tools/worker_brief.py --request /private/tmp/brief.json \
+      --format markdown
+    python3 start-impl/tools/quality_gate_receipt.py --root . \
+      --request /private/tmp/gate.json --output /private/tmp/gate-receipt.json
+    python3 tools/skill_payload_budget.py --root . --format markdown
+
+Quality receipts stay outside the repository and are reusable only on exact
+identity equality. A round manifest is repository-derived planning data, not
+host dispatch/queue/wait telemetry, and none of these commands writes lineage
+events or starts attempts. The payload checker reports the invocation kernel
+and the actual compiled worker-brief byte size; start-impl has no budget
+exception.
+
 ## Current State
 - Skills are discovered from `*/SKILL.md`; the README inventory is checked against that filesystem source
 - 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)

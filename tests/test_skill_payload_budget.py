@@ -206,7 +206,7 @@ class SkillPayloadBudgetTests(unittest.TestCase):
             any("duplicate compiled payloads" in item for item in report.violations)
         )
 
-    def test_repository_overage_is_visible_to_the_ci_callable_entry_point(self) -> None:
+    def test_repository_kernel_and_compiled_brief_pass_the_ci_entry_point(self) -> None:
         result = subprocess.run(
             [
                 "python3",
@@ -223,26 +223,20 @@ class SkillPayloadBudgetTests(unittest.TestCase):
             check=False,
         )
 
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("**Gate status:** FAIL", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("**Gate status:** PASS", result.stdout)
         self.assertIn("start-impl/SKILL.md", result.stdout)
+        self.assertIn("Compiled brief bytes", result.stdout)
         self.assertIn(ACTIVE_ROOT_CAUSE_CASE, result.stdout)
 
 
 class PromptReviewIntegrationTests(unittest.TestCase):
     """Both review paths must carry the live gate rather than a prose summary."""
 
-    def test_policy_is_machine_readable_and_time_bounded(self) -> None:
+    def test_policy_is_machine_readable_without_a_start_impl_exception(self) -> None:
         policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
         self.assertEqual(policy["schema_version"], 1)
-        transition = next(
-            item for item in policy["exceptions"] if item["skill"] == "start-impl"
-        )
-        self.assertEqual(
-            set(transition),
-            {"skill", "owner", "maximum_bytes", "expires_on", "remediation"},
-        )
-        self.assertGreater(transition["maximum_bytes"], policy["hard_cap_bytes"])
+        self.assertEqual([], policy["exceptions"])
 
     def test_full_and_delta_reviews_name_the_live_checker_and_source_case(self) -> None:
         for path in (EXTENDED_REVIEW, REDO_REVIEW):

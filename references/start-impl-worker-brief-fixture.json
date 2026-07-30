@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "attempt": {
+    "attempt_id": "attempt_payload_fixture",
+    "case_ids": ["case_payload_fixture"],
+    "hypothesis_id": "hyp_aaaaaaaaaaaaaaaa",
+    "hypothesis_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "approach_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "cards": [
+    {
+      "id": "IMPL-1",
+      "title": "Fixture execution card",
+      "instructions": [
+        "Implement only the owned fixture path.",
+        "Return targeted-test output and the commit."
+      ]
+    }
+  ],
+  "ownership": ["tests/test_fixture.py"],
+  "exact_base": {
+    "git_commit": "a798670",
+    "ref_set": [
+      {
+        "repo_id": "repo_fixture",
+        "component": "fixture",
+        "head": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "tree": "tree:sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "content_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ]
+  },
+  "quality_plan": {
+    "targeted_card_tests": ["python3 -m unittest tests.test_fixture"],
+    "affected_surface_gate": ["python3 -m unittest tests.test_fixture"],
+    "cross_runtime_global_gate": ["python3 -m unittest discover -s tests -t ."]
+  },
+  "ledger_prohibition": {
+    "may_write": false,
+    "rule": "Workers do not write .review-lineage."
+  },
+  "relevant_evidence": [
+    {
+      "kind": "baseline",
+      "value": "fixture baseline was green"
+    }
+  ],
+  "output_contract": {
+    "required": [
+      "commit",
+      "targeted test output",
+      "owned files",
+      "cross-file deferral"
+    ]
+  },
+  "execution": {
+    "mode": "graph",
+    "round_shape": "parallel",
+    "base_state": "clean",
+    "cross_file_state": "none",
+    "prior_work_state": "new",
+    "integration_state": "candidate"
+  }
+}

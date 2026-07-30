@@ -45,6 +45,23 @@ Additionally, load only the exact source artifacts recorded by the guide and
 its planning run. A graphless legacy root may show candidates to obtain an
 explicit path, but it must never auto-load the newest matching audit.
 
+## QUALITY RECEIPT BOUNDARY
+
+Read references/quality-feedback-loop.md and
+references/quality-gate-receipt.md before accepting implementation quality
+evidence. Use the shared ladder: targeted card tests, one affected-surface gate
+after a merged workstream/round, then cross-runtime/global gates only at
+finalization or a declared cross-cutting boundary. Coverage replaces an
+otherwise identical normal test run.
+
+A reusable receipt is valid only when the quality-gate receipt comparator
+accepts exact equality of its canonical snapshot/ref set, argv,
+toolchain/environment fingerprint, exit state, log digest, duration, changed
+surface, and cross-cutting reason. Tree, argv, environment, or log mismatch is
+a refusal, not a reason to infer an equivalent result. The receipt is
+out-of-repository evidence: it writes no lineage event, starts no attempt, and
+does not prove host dispatch, deployment, or release.
+
 ## PROCEDURE
 
 ### Step 1: Gather materials
