@@ -1,0 +1,36 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_terminal_continuation_a_contract_deferral_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T10:48:11Z",
+  "payload": {
+    "attempt_id": "attempt_terminal_continuation_a_contract_deferral",
+    "case_ids": [
+      "case_823b9b94beb68005007baf4e",
+      "case_9001d418acc194b598f59ba7"
+    ],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence_digest": "sha256:0319cdfd61bdf189711bb529aed096432fe907e2bea1ad84fae0cec6071c41a9",
+    "evidence": "Deferral repair in commit a9c5aa6 hardens IMPL-3 and IMPL-4 after the original router integration: full V4 ref sets and repository bindings, bounded literal rendering, real /goal conditions, proof-bound refresh and reconciliation paths, truthful open-scope routing, and evidence-gated proactive actions. Checks: 788 tests OK (1 skipped); focused router tests 12 OK; Ruff format/lint and mypy clean. Unverified.",
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842",
+        "tree": "tree:sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842",
+        "content_digest": "sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842"
+      }
+    ]
+  }
+}
