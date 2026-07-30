@@ -52,7 +52,7 @@ For each round in the execution plan:
    routing preflight has already proved integrated. Launch only the compiled
    `ready_layer`; it is compiler-derived from supplied planning inputs, not an
    attempt, lineage integration, graph write, host dispatch, queue, or wait fact.
-2. **Bind and open one attempt per workstream in the ready layer** — run steps
+2. **Open one attempt per workstream in the ready layer** — bind it by running steps
    1–3 of `### Lineage preflight — mandatory for every continued flow`, then
    use the one dispatch adapter before any agent launches:
 
