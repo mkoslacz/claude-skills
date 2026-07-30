@@ -26,6 +26,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { resolveContainedPath } = require('./converter-policy.js');
 
 class RefreshError extends Error {}
 
@@ -77,15 +78,7 @@ function isPlainObject(value) {
 }
 
 function relativePath(value, label) {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new RefreshError(label + ' must be a non-empty relative path');
-  }
-  if (path.isAbsolute(value)) throw new RefreshError(label + ' must be relative to the prototype root');
-  const resolved = path.resolve(ROOT, value);
-  if (resolved !== ROOT && !resolved.startsWith(ROOT + path.sep)) {
-    throw new RefreshError(label + ' escapes the prototype root');
-  }
-  return resolved;
+  return resolveContainedPath(ROOT, value, label, { fs, path });
 }
 
 function loadJson(file, label) {
