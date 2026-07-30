@@ -1618,6 +1618,7 @@ PROVENANCE_EVENT_WRITERS: dict[str, str] = {
     "review_ingested": "ingest-review",
     "findings_observed": "ingest-findings",
     "review_merged": "ingest-merged-review",
+    "attempt_started": "start-impl-attempt",
     "integration_recorded": "record-integration",
     "verification_recorded": "impl-verify-record",
 }
@@ -1666,6 +1667,63 @@ def append_lifecycle_event(
                 f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}"
             )
     return append_event(root, event, expected_heads)
+
+
+def append_guide_bound_attempt(
+    root: Path | str,
+    event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    guide_file: Path | str,
+    workstream_id: str,
+) -> dict[str, Any]:
+    """Append an attempt only from a header in the registered guide's bytes.
+
+    ``Graph.apply`` can check the resulting identifiers and digests, but it
+    cannot read the guide that authored those claims.  This dedicated writer
+    therefore parses the guide's one raw byte buffer under the append lock and
+    compares the result with the event immediately before it is sealed.
+    """
+
+    from .attempt_header import GuideAttemptHeaderError, parse_bound_attempt_header
+
+    with stage("request.checks"):
+        if not isinstance(event, dict) or event.get("event_type") != "attempt_started":
+            raise _error("GUIDE_BOUND_ATTEMPT_REQUIRES_ATTEMPT_STARTED_EVENT")
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            raise _error("INVALID_PAYLOAD")
+        guide_artifact_id = payload.get("guide_artifact_id")
+        if not isinstance(guide_artifact_id, str):
+            raise _error("INVALID_ID:attempt.guide_artifact_id")
+
+    def authority_check(graph: Graph, sealed: dict[str, Any]) -> None:
+        sealed_payload = sealed["payload"]
+        guide = graph._artifact(guide_artifact_id)
+        if guide.get("artifact_type") != "guide":
+            raise _error("ATTEMPT_GUIDE_NOT_GUIDE_ARTIFACT")
+        try:
+            header = parse_bound_attempt_header(
+                guide_file, guide["content_digest"], workstream_id
+            )
+        except GuideAttemptHeaderError as error:
+            raise _error(str(error)) from error
+        for field in ("attempt_id", "hypothesis_id", "hypothesis_digest"):
+            if sealed_payload.get(field) != header[field]:
+                raise _error(f"GUIDE_ATTEMPT_HEADER_EVENT_MISMATCH:{field}")
+        strategy_digest_field = f"{header['strategy_kind']}_digest"
+        other_strategy_field = (
+            "approach_digest"
+            if strategy_digest_field == "root_cause_digest"
+            else "root_cause_digest"
+        )
+        if sealed_payload.get(strategy_digest_field) != header["strategy_digest"]:
+            raise _error(
+                f"GUIDE_ATTEMPT_HEADER_EVENT_MISMATCH:{strategy_digest_field}"
+            )
+        if other_strategy_field in sealed_payload:
+            raise _error("GUIDE_ATTEMPT_HEADER_EVENT_MIXED_STRATEGY")
+
+    return _append_event(root, event, expected_heads, authority_check=authority_check)
 
 
 def append_verification_event(
@@ -2635,6 +2693,7 @@ __all__ = [
     "LedgerError",
     "StaleGraphHead",
     "append_event",
+    "append_guide_bound_attempt",
     "append_integration_event",
     "append_lifecycle_event",
     "append_verification_batch",

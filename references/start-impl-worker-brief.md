@@ -20,6 +20,11 @@ requires that it be absent rather than fabricating one. It rejects
 guide/source-report/unrelated-phase fields and card text that exceeds the
 minimal-brief budget.
 
+For a continued graph flow, call `attempt_dispatch.py`, not this compiler
+directly: it obtains the `attempt` and `workstream_id` from the guide's
+registered raw bytes before an attempt can be recorded. This tool remains the
+pure format compiler used by that adapter and by graphless execution.
+
 Every input JSON file is capped at 64 KiB and the emitted canonical brief at
 32 KiB. The compiler limits cards, attempts, ownership, evidence, commands, and
 additional report requirements before rendering, so a caller cannot turn the

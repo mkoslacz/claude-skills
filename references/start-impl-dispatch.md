@@ -52,26 +52,28 @@ For each round in the execution plan:
    routing preflight has already proved integrated. Launch only the compiled
    `ready_layer`; it is compiler-derived from supplied planning inputs, not an
    attempt, lineage integration, graph write, host dispatch, queue, or wait fact.
-2. **Open one attempt per workstream in the ready layer** — run steps 1–3 of `### Lineage preflight
-   — mandatory for every continued flow` and append `attempt_started` once for
-   each (step 4), before any agent launches. See `#### The unit of an attempt`
-   for why a workstream is the unit, and `#### When attempts come into existence`
-   below for why this step cannot be moved earlier or later.
-3. For each started attempt, compile one bounded worker request and send the
-   **exact canonical JSON stdout** as the worker's implementation prompt:
+2. **Bind and open one attempt per workstream in the ready layer** — run steps
+   1–3 of `### Lineage preflight — mandatory for every continued flow`, then
+   use the one dispatch adapter before any agent launches:
 
    ```text
-   python3 start-impl/tools/worker_brief.py --root . \
-     --request /private/tmp/worker-request-{attempt_id}.json \
-     --output /private/tmp/worker-brief-{attempt_id}.json --format json
+   python3 start-impl/tools/attempt_dispatch.py --root . \
+     --guide-file /absolute/path/to/exact-guide.md \
+     --workstream {workstream_id} \
+     --request /private/tmp/attempt-dispatch-{workstream_id}.json
    ```
 
-   The request is the only worker context: workstream identifier, attempt header,
-   selected cards and instructions, exclusive ownership, an orchestrator-asserted
-   Git/snapshot base, quality ladder, ledger prohibition, bounded relevant
-   evidence, a compiler-owned output contract, and execution branch. The compiler
-   validates base shape and emits worker-local Git checks; routing preflight owns
-   lineage/snapshot authority. Refuse a brief whose `launch_permitted` is false.
+   Its request carries the resolver-approved guide content digest, selected case
+   IDs, expected graph heads, an event envelope without attempt fields, and a
+   worker-brief template without `attempt` or `workstream_id`. The adapter reads
+   the guide once, verifies those raw bytes, parses exactly one defect or
+   capability header, and derives both the event payload and worker brief from
+   that canonical header. The dedicated writer repeats the byte/header check
+   under the graph lock immediately before `attempt_started`; generic
+   `lineage-v4.py append` refuses that event type.
+3. Send the adapter's **exact canonical JSON stdout** as the worker's
+   implementation prompt. Refuse the run if the adapter
+   does not emit it or its `launch_permitted` value is false.
    Do **not** append a
    guide path, source report, full phase section, feedback archive, or another
    prompt wrapper; those are orchestrator inputs, not worker payload.

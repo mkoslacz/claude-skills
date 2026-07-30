@@ -4,9 +4,11 @@
   "attempt": {
     "attempt_id": "attempt_payload_fixture",
     "case_ids": ["case_payload_fixture"],
-    "hypothesis_id": "hyp_aaaaaaaaaaaaaaaa",
-    "hypothesis_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "approach_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "hypothesis_id": "hyp_e0a4b060ab62cc38",
+    "hypothesis_digest": "sha256:e0a4b060ab62cc383e6cacabde9f06058592dc95e23e165b54e0c050e45977f3",
+    "approach_digest": "sha256:b08d1a4a0f0b4ca13e9ed8f1ccd63efd24830cace2040d0dd6842570f92b278c",
+    "hypothesis": "The fixture validates one bounded delivery approach.",
+    "approach": "Compile the fixture worker brief from the declared capability approach."
   },
   "cards": [
     {

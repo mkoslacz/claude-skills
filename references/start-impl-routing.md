@@ -100,19 +100,22 @@ Neither of the other two units survives contact with the code:
    An explicit old guide may later receive only `impl-verify`'s detached,
    report-only historical assessment; that assessment never authorizes
    `/start-impl`, an attempt, an integration, or any graph event.
-4. Append **one `attempt_started` per attempt** (`#### The unit of an attempt`)
-   for `mode: create`, or record a resume/progress event for `mode: resume`.
-   Repeat steps 1–3 for each attempt before appending it: a round with three
-   workstreams appends three `attempt_started` events, each with its own
-   hypothesis and kind-specific strategy statement. Each attempt binds one
-   explicit hypothesis plus a root cause or approach and one exact code head to
-   one or more cases. Its `base_ref_set`, `head_ref_set`, and `expected_head_set`
-   must all be the resolver-approved current head — which is why a round's
-   attempts all open at the same head, and only after the previous round's
-   integration (`#### When attempts come into existence`). A retry after a
-   failed, flaky, environmental, or inconclusive result needs a changed
-   hypothesis or matching strategy statement even when it narrows the case scope
-   or starts from a newer code head; a blind repeat is invalid.
+4. For `mode: create`, run `start-impl/tools/attempt_dispatch.py` once per
+   attempt (`#### The unit of an attempt`); it appends the one
+   `attempt_started` only after the header parsed from the guide's registered
+   raw bytes also compiles the worker brief. For `mode: resume`, record the
+   appropriate resume/progress event instead. Repeat steps 1–3 for each
+   attempt before dispatching it: a round with three workstreams appends three
+   `attempt_started` events, each with its own hypothesis and kind-specific
+   strategy statement. Each attempt binds one explicit hypothesis plus a root
+   cause or approach and one exact code head to one or more cases. Its
+   `base_ref_set`, `head_ref_set`, and `expected_head_set` must all be the
+   resolver-approved current head — which is why a round's attempts all open at
+   the same head, and only after the previous round's integration (`#### When
+   attempts come into existence`). A retry after a failed, flaky,
+   environmental, or inconclusive result needs a changed hypothesis or matching
+   strategy statement even when it narrows the case scope or starts from a newer
+   code head; a blind repeat is invalid.
 5. Every `attempt_progressed` event names one attempt, repeats that attempt's
    exact `case_ids` and includes `work_state`, registered `result_ref_set`,
    canonical `evidence_state`, and immutable `evidence_digest`. Only `unverified`

@@ -64,12 +64,17 @@ def render_markdown(brief: dict[str, Any]) -> str:
     if attempt is None:
         lines.append("- Graphless: no attempt or lineage event exists.")
     else:
+        strategy_label = "Root cause" if "root_cause" in attempt else "Approach"
+        strategy_digest_field = (
+            "root_cause_digest" if "root_cause" in attempt else "approach_digest"
+        )
+        strategy_field = "root_cause" if "root_cause" in attempt else "approach"
         lines.extend(
             [
                 f"- Attempt: {attempt['attempt_id']}",
                 f"- Cases: {', '.join(str(item) for item in attempt['case_ids'])}",
-                f"- Hypothesis: {attempt['hypothesis_id']} ({attempt['hypothesis_digest']})",
-                f"- Approach: {attempt['approach_digest']}",
+                f"- Hypothesis: {attempt['hypothesis_id']} ({attempt['hypothesis_digest']}) — {attempt['hypothesis']}",
+                f"- {strategy_label}: {attempt[strategy_digest_field]} — {attempt[strategy_field]}",
             ]
         )
     lines.extend(

@@ -1421,6 +1421,7 @@ name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
 | `review_ingested` | `ingest-review` | verified snapshot plus finalized review bytes |
 | `findings_observed` | `ingest-findings` | the rows admitted are the rows the finalized document holds — see `#### Reading the rows out of the registered document` |
 | `review_merged` | `ingest-merged-review` | finalized merged bytes |
+| `attempt_started` | `start-impl-attempt` | the selected hypothesis and kind-specific strategy digest are exactly the header printed by the registered guide's raw bytes |
 | `integration_recorded` | `record-integration` | the receipt's raw bytes still match at the moment the head moves |
 | `verification_recorded` | `impl-verify-record` | the `impl-verify` producer, stamped rather than claimed |
 

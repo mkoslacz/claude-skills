@@ -1,12 +1,9 @@
 """Repository-local, append-only review-lineage V4 primitives.
 
-The package exports exactly one un-caveated append writer,
-:func:`lineage.model.append_lifecycle_event`, and it carries the whole
-:data:`lineage.model.PROVENANCE_EVENT_WRITERS` refusal set.  ``append_event``,
-the layer below it, is package-internal and deliberately absent from ``__all__``
-— it refuses only the verification closure, so exporting it beside the guarded
-writer let a caller reaching for the obvious public name bypass the provenance
-boundary without saying so.
+The package exports one general lifecycle writer plus named dedicated writers
+for provenance-establishing events.  ``append_event``, the layer below them,
+is package-internal and deliberately absent from ``__all__`` — exporting it
+beside the guarded writers would let a caller bypass their authority checks.
 """
 
 from .model import (
@@ -16,6 +13,7 @@ from .model import (
     GraphError,
     LedgerError,
     StaleGraphHead,
+    append_guide_bound_attempt,
     append_integration_event,
     append_lifecycle_event,
     append_verification_batch,
@@ -58,6 +56,7 @@ __all__ = [
     "GraphError",
     "LedgerError",
     "StaleGraphHead",
+    "append_guide_bound_attempt",
     "append_integration_event",
     "append_lifecycle_event",
     "append_verification_batch",

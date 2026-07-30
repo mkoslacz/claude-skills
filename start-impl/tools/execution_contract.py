@@ -57,6 +57,7 @@ MAX_WORKER_CARD_ITEMS = 16
 MAX_ATTEMPT_IDENTIFIER_BYTES = 256
 MAX_ATTEMPT_CASE_IDS = 16
 MAX_ATTEMPT_CASE_ID_BYTES = 256
+MAX_ATTEMPT_STATEMENT_BYTES = 2_000
 MAX_CARD_TEXT_BYTES = 12_000
 MAX_EVIDENCE_VALUE_BYTES = 2_000
 MAX_EVIDENCE_ITEMS = 16
@@ -799,17 +800,38 @@ def compile_round_manifest(request: object) -> dict[str, object]:
 
 
 def _attempt(value: object) -> dict[str, object]:
-    raw = _exact_keys(
-        value,
-        "attempt",
-        required={
-            "attempt_id",
-            "case_ids",
-            "hypothesis_id",
-            "hypothesis_digest",
-            "approach_digest",
-        },
-    )
+    common = {
+        "attempt_id",
+        "case_ids",
+        "hypothesis_id",
+        "hypothesis_digest",
+        "hypothesis",
+    }
+    candidate = _mapping(value, "attempt")
+    has_root_cause = bool({"root_cause_digest", "root_cause"} & set(candidate))
+    has_approach = bool({"approach_digest", "approach"} & set(candidate))
+    if has_root_cause and has_approach:
+        raise ContractError(
+            "attempt must carry exactly one strategy: root cause or approach"
+        )
+    if has_root_cause:
+        strategy_name = "root_cause"
+        strategy_label = "root cause"
+        strategy_digest_field = "root_cause_digest"
+        raw = _exact_keys(
+            candidate,
+            "attempt",
+            required=common | {strategy_digest_field, strategy_name},
+        )
+    else:
+        strategy_name = "approach"
+        strategy_label = "approach"
+        strategy_digest_field = "approach_digest"
+        raw = _exact_keys(
+            candidate,
+            "attempt",
+            required=common | {strategy_digest_field, strategy_name},
+        )
     case_ids = _bounded_items(
         _strings(
             raw["case_ids"],
@@ -821,23 +843,65 @@ def _attempt(value: object) -> dict[str, object]:
         maximum_items=MAX_ATTEMPT_CASE_IDS,
         maximum_bytes=MAX_MANIFEST_IDENTIFIER_LIST_BYTES,
     )
-    return {
+    hypothesis = _string(
+        raw["hypothesis"],
+        "attempt.hypothesis",
+        limit=MAX_ATTEMPT_STATEMENT_BYTES,
+    )
+    strategy = _string(
+        raw[strategy_name],
+        f"attempt.{strategy_name}",
+        limit=MAX_ATTEMPT_STATEMENT_BYTES,
+    )
+    hypothesis_digest = _digest(
+        raw["hypothesis_digest"], "attempt.hypothesis_digest"
+    )
+    expected_hypothesis_digest = sha256_digest({"hypothesis": hypothesis})
+    if hypothesis_digest != expected_hypothesis_digest:
+        raise ContractError(
+            "attempt.hypothesis_digest must match the supplied hypothesis statement"
+        )
+    expected_hypothesis_id = (
+        "hyp_" + expected_hypothesis_digest.removeprefix("sha256:")[:16]
+    )
+    hypothesis_id = _string(
+        raw["hypothesis_id"],
+        "attempt.hypothesis_id",
+        limit=MAX_ATTEMPT_IDENTIFIER_BYTES,
+    )
+    if hypothesis_id != expected_hypothesis_id:
+        raise ContractError(
+            "attempt.hypothesis_id must derive from the supplied hypothesis statement"
+        )
+    strategy_digest = _digest(
+        raw[strategy_digest_field], f"attempt.{strategy_digest_field}"
+    )
+    expected_strategy_digest = sha256_digest({strategy_name: strategy})
+    if strategy_digest != expected_strategy_digest:
+        raise ContractError(
+            f"attempt.{strategy_digest_field} must match the supplied "
+            f"{strategy_label} statement"
+        )
+    result: dict[str, object] = {
         "attempt_id": _string(
             raw["attempt_id"],
             "attempt.attempt_id",
             limit=MAX_ATTEMPT_IDENTIFIER_BYTES,
         ),
         "case_ids": sorted(case_ids),
-        "hypothesis_id": _string(
-            raw["hypothesis_id"],
-            "attempt.hypothesis_id",
-            limit=MAX_ATTEMPT_IDENTIFIER_BYTES,
-        ),
-        "hypothesis_digest": _digest(
-            raw["hypothesis_digest"], "attempt.hypothesis_digest"
-        ),
-        "approach_digest": _digest(raw["approach_digest"], "attempt.approach_digest"),
+        "hypothesis_id": hypothesis_id,
+        "hypothesis_digest": hypothesis_digest,
+        "hypothesis": hypothesis,
     }
+    result[strategy_digest_field] = strategy_digest
+    result[strategy_name] = strategy
+    return result
+
+
+def canonical_attempt(value: object) -> dict[str, object]:
+    """Validate one kind-specific attempt header for event and brief consumers."""
+
+    return _attempt(value)
 
 
 def _cards(value: object) -> list[dict[str, object]]:
@@ -1209,7 +1273,7 @@ def compile_worker_brief(request: object) -> dict[str, object]:
             "Verify the expected base before writing; refuse a stale or dirty base.",
             "Edit only owned paths; the sole exception is a minimal build/import restoration that your change broke, reported as Ownership collision.",
             "Do not write .review-lineage or claim verification.",
-            "Do not re-propose a prior attempt recorded in relevant evidence; change the hypothesis or approach and produce fresh targeted evidence.",
+            "Do not re-propose a prior attempt recorded in relevant evidence; change the hypothesis or applicable strategy and produce fresh targeted evidence.",
             "Return actual targeted-test output; a bare success claim is insufficient.",
             "Never overwrite or delete an impl-save tag; stop and report a tag collision.",
             "Run only card-targeted tests; merged and final gates are orchestrator work.",

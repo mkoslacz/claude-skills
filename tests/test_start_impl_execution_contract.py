@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from lineage.snapshot import file_digest
 from tools.skill_payload_budget import analyse
 
 
@@ -20,6 +21,7 @@ CONTRACT_PATH = REPOSITORY_ROOT / "start-impl" / "tools" / "execution_contract.p
 RECEIPT_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "quality_gate_receipt.py"
 MANIFEST_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "round_manifest.py"
 WORKER_BRIEF_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "worker_brief.py"
+ATTEMPT_DISPATCH_PATH = REPOSITORY_ROOT / "start-impl" / "tools" / "attempt_dispatch.py"
 FIXTURE = REPOSITORY_ROOT / "references" / "start-impl-worker-brief-fixture.json"
 POLICY = REPOSITORY_ROOT / "references" / "skill-byte-budget-exceptions.json"
 KERNEL = REPOSITORY_ROOT / "start-impl" / "SKILL.md"
@@ -45,7 +47,26 @@ def load_contract() -> Any:
     return module
 
 
+def load_attempt_dispatch() -> Any:
+    """Load the adapter with its sibling executable contract on sys.path."""
+
+    tool_directory = str(ATTEMPT_DISPATCH_PATH.parent)
+    sys.path.insert(0, tool_directory)
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "start_impl_attempt_dispatch_test", ATTEMPT_DISPATCH_PATH
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path.remove(tool_directory)
+
+
 CONTRACT = load_contract()
+ATTEMPT_DISPATCH = load_attempt_dispatch()
 
 
 def digest(letter: str) -> str:
@@ -769,6 +790,35 @@ class WorkerBriefContractTests(unittest.TestCase):
         with self.assertRaisesRegex(CONTRACT.ContractError, "at least 1"):
             CONTRACT.compile_worker_brief(request)
 
+    def test_compiler_refuses_missing_or_forged_attempt_header_statements(self) -> None:
+        request = self.fixture_request()
+        attempt = request["attempt"]
+        assert isinstance(attempt, dict)
+        attempt.pop("approach")
+        with self.assertRaisesRegex(CONTRACT.ContractError, "missing required field"):
+            CONTRACT.compile_worker_brief(request)
+
+        request = self.fixture_request()
+        attempt = request["attempt"]
+        assert isinstance(attempt, dict)
+        attempt["hypothesis"] = "A different hypothesis."
+        with self.assertRaisesRegex(CONTRACT.ContractError, "hypothesis_digest must match"):
+            CONTRACT.compile_worker_brief(request)
+
+        request = self.fixture_request()
+        attempt = request["attempt"]
+        assert isinstance(attempt, dict)
+        attempt["hypothesis_id"] = "hyp_aaaaaaaaaaaaaaaa"
+        with self.assertRaisesRegex(CONTRACT.ContractError, "hypothesis_id must derive"):
+            CONTRACT.compile_worker_brief(request)
+
+        request = self.fixture_request()
+        attempt = request["attempt"]
+        assert isinstance(attempt, dict)
+        attempt["approach"] = "A different capability approach."
+        with self.assertRaisesRegex(CONTRACT.ContractError, "approach_digest must match"):
+            CONTRACT.compile_worker_brief(request)
+
     def test_golden_execution_branches_preserve_each_refusal_boundary(self) -> None:
         scenarios = (
             ("parallel", {"round_shape": "parallel"}, True, "Parallel round"),
@@ -1161,6 +1211,163 @@ class WorkerBriefContractTests(unittest.TestCase):
             CONTRACT.compile_worker_brief(request)
 
 
+class GuideBoundAttemptDispatchTests(unittest.TestCase):
+    """One source header must be the only input for an attempt and its brief."""
+
+    def worker_template(self) -> tuple[dict[str, object], dict[str, object]]:
+        request = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        attempt = request.pop("attempt")
+        request.pop("workstream_id")
+        assert isinstance(attempt, dict)
+        return request, attempt
+
+    def dispatch_request(self, guide_digest: str) -> dict[str, object]:
+        worker_template, attempt = self.worker_template()
+        exact_base = worker_template["exact_base"]
+        assert isinstance(exact_base, dict)
+        ref_set = exact_base["ref_set"]
+        return {
+            "guide_digest": guide_digest,
+            "case_ids": attempt["case_ids"],
+            "expected_graph_heads": ["evt_fixture_frontier"],
+            "event": {
+                "event_id": "evt_fixture_attempt",
+                "project": {
+                    "project_id": "prj_fixture",
+                    "project_key": "fixture/project",
+                },
+                "scope": [{"repo_id": "repo_fixture", "component": "fixture"}],
+                "payload": {
+                    "guide_artifact_id": "art_fixture_guide",
+                    "base_ref_set": ref_set,
+                    "head_ref_set": ref_set,
+                    "expected_head_set": ref_set,
+                },
+            },
+            "worker_brief": worker_template,
+        }
+
+    def guide(self, *, strategy_kind: str) -> str:
+        if strategy_kind == "approach":
+            attempt_id = "attempt_payload_fixture"
+            hypothesis = "The fixture validates one bounded delivery approach."
+            strategy = (
+                "Compile the fixture worker brief from the declared capability approach."
+            )
+            strategy_label = "Approach"
+            strategy_digest_label = "Approach digest"
+        else:
+            attempt_id = "attempt_defect_fixture"
+            hypothesis = "The fixture isolates the root cause before repair."
+            strategy = "The defect comes from an unbound attempt header."
+            strategy_label = "Root cause"
+            strategy_digest_label = "Root cause digest"
+        hypothesis_digest = CONTRACT.sha256_digest({"hypothesis": hypothesis})
+        hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
+        strategy_digest = CONTRACT.sha256_digest({strategy_kind: strategy})
+        return "\n".join(
+            [
+                "# Fixture guide",
+                "",
+                "## Workstream A — Fixture dispatch",
+                "",
+                f"**Attempt:** {attempt_id}",
+                f"**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}",
+                f"**{strategy_digest_label}:** {strategy_digest}",
+                "",
+                f"**Hypothesis:** {hypothesis}",
+                "",
+                f"**{strategy_label}:** {strategy}",
+                "",
+                "### IMPL-1: Fixture card",
+                "",
+            ]
+        )
+
+    def test_capability_and_defect_headers_feed_one_event_and_brief(self) -> None:
+        for strategy_kind, event_digest_field in (
+            ("approach", "approach_digest"),
+            ("root_cause", "root_cause_digest"),
+        ):
+            with self.subTest(strategy_kind=strategy_kind), tempfile.TemporaryDirectory() as temporary:
+                guide = Path(temporary) / "guide.md"
+                guide.write_text(self.guide(strategy_kind=strategy_kind), encoding="utf-8")
+                request = self.dispatch_request(file_digest(guide))
+                prepared = ATTEMPT_DISPATCH.prepare_attempt_dispatch(
+                    guide, "A", request
+                )
+                header = prepared["header"]
+                event = prepared["event"]
+                brief = prepared["worker_brief"]
+                assert isinstance(header, dict)
+                assert isinstance(event, dict)
+                assert isinstance(brief, dict)
+                payload = event["payload"]
+                attempt = brief["attempt"]
+                assert isinstance(payload, dict)
+                assert isinstance(attempt, dict)
+                self.assertEqual(header["attempt_id"], payload["attempt_id"])
+                self.assertEqual(header["hypothesis_id"], payload["hypothesis_id"])
+                self.assertEqual(
+                    header["hypothesis_digest"], payload["hypothesis_digest"]
+                )
+                self.assertEqual(
+                    header["strategy_digest"], payload[event_digest_field]
+                )
+                self.assertEqual(header["hypothesis"], attempt["hypothesis"])
+                self.assertEqual(
+                    header["strategy_digest"], attempt[event_digest_field]
+                )
+                self.assertEqual(header["strategy"], attempt[strategy_kind])
+
+    def test_malformed_or_mutated_header_never_calls_attempt_started_writer(self) -> None:
+        calls: list[tuple[object, ...]] = []
+
+        def writer(*args: object) -> dict[str, object]:
+            calls.append(args)
+            return {"event_id": "evt_should_not_exist"}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            guide = Path(temporary) / "guide.md"
+            valid = self.guide(strategy_kind="approach")
+            guide.write_text(valid, encoding="utf-8")
+            original_digest = file_digest(guide)
+            guide.write_text(valid + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(
+                ATTEMPT_DISPATCH.ContractError, "BYTES_MISMATCH"
+            ):
+                ATTEMPT_DISPATCH.dispatch_attempt(
+                    REPOSITORY_ROOT,
+                    guide,
+                    "A",
+                    self.dispatch_request(original_digest),
+                    writer=writer,
+                )
+            self.assertEqual([], calls)
+
+            malformed = valid.replace(
+                "**Approach digest:** "
+                + CONTRACT.sha256_digest(
+                    {
+                        "approach": "Compile the fixture worker brief from the declared capability approach."
+                    }
+                ),
+                "**Approach digest:** sha256:" + "0" * 64,
+            )
+            guide.write_text(malformed, encoding="utf-8")
+            with self.assertRaisesRegex(
+                ATTEMPT_DISPATCH.ContractError, "DIGEST_MISMATCH:approach"
+            ):
+                ATTEMPT_DISPATCH.dispatch_attempt(
+                    REPOSITORY_ROOT,
+                    guide,
+                    "A",
+                    self.dispatch_request(file_digest(guide)),
+                    writer=writer,
+                )
+            self.assertEqual([], calls)
+
+
 class KernelAndBudgetContractTests(unittest.TestCase):
     """The small kernel is discoverable and the live checker measures its brief."""
 
@@ -1194,7 +1401,7 @@ class KernelAndBudgetContractTests(unittest.TestCase):
         content = DISPATCH.read_text(encoding="utf-8")
         for required in (
             "round_manifest.py --root .",
-            "worker_brief.py --root .",
+            "attempt_dispatch.py --root .",
             "quality_gate_receipt.py",
             "exact canonical JSON stdout",
         ):

@@ -1054,7 +1054,11 @@ class _FixtureBuilder:
     ) -> str:
         attempt_id = f"attempt-profile-{self.name}-{label}"
         case_ids = [self.cases[item] for item in case_labels]
-        self.append(
+        # Profiling fixtures intentionally model a historical attempt without a
+        # real guide header; production `attempt_started` now enters only through
+        # the guide-bound writer.  This disposable fixture path already writes
+        # unchecked events for setup and is never a production authority route.
+        self.append_fixture(
             f"{label}-started",
             "attempt_started",
             {

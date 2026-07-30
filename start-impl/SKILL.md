@@ -82,6 +82,9 @@ Use the executable contracts rather than recreating their schemas:
   `start-impl/tools/worker_brief.py` compile the minimal structured worker
   brief. Do not paste an entire guide, report, or unrelated phase into a
   worker prompt.
+- `start-impl/tools/attempt_dispatch.py` is the only continued-flow route that
+  opens `attempt_started`: it binds one registered guide's raw bytes and
+  canonical defect/capability header before deriving both the event and brief.
 - `references/quality-feedback-loop.md` owns tool-tier discovery and the
   ladder's command policy. `impl-verify/SKILL.md` reads the same receipt
   schema during verification.

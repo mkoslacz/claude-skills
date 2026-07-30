@@ -470,6 +470,9 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "artifact_registered",
                 "review_ingested",
                 "review_merged",
+                # A guide header's statement is external source material; graph
+                # projection sees only its claimed digest, not the guide bytes.
+                "attempt_started",
                 "integration_recorded",
                 "verification_recorded",
                 # Opening a case makes a finding in an outside document
