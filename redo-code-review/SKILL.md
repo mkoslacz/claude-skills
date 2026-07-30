@@ -78,6 +78,8 @@ review in one confirmation, then return to this delta.
 
 Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
+If the project exposes any `*/SKILL.md`, run `python3 tools/skill_payload_budget.py --root . --format markdown` without suppressing its exit status. Preserve the complete output and pass/fail fact in the delta report for areas 16, 18, 19, and 22, including raw bytes, compiled payload contribution, shared payload inventory, and duplicate-payload result. A non-zero result is a review finding, not a reason to stop rendering the report or claim a green run. A transition record documents ownership but never waives a breach; retain the checker-provided active source-bound case `case_b3950697f0ba9e5ae9611c8f` without claiming to close it. If skills exist but no checker does, report the missing gate.
+
 **Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
