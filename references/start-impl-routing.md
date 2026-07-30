@@ -100,9 +100,9 @@ Neither of the other two units survives contact with the code:
    An explicit old guide may later receive only `impl-verify`'s detached,
    report-only historical assessment; that assessment never authorizes
    `/start-impl`, an attempt, an integration, or any graph event.
-4. For `mode: create`, run `start-impl/tools/attempt_dispatch.py` once per
-   attempt (`#### The unit of an attempt`); it appends the one
-   `attempt_started` only after the header parsed from the guide's registered
+4. For `mode: create`: Append **one `attempt_started` per attempt** (`#### The
+   unit of an attempt`) through `start-impl/tools/attempt_dispatch.py`; the
+   adapter performs that append only after the header parsed from the guide's registered
    raw bytes also compiles the worker brief. For `mode: resume`, record the
    appropriate resume/progress event instead. Repeat steps 1–3 for each
    attempt before dispatching it: a round with three workstreams appends three

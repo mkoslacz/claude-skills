@@ -886,6 +886,13 @@ class _FixtureBuilder:
             )
         else:
             appended = append_lifecycle_event(self.root, event, expected_heads)
+        # ``append_fixture`` deliberately bypasses replay while it builds the
+        # large disposable topology.  Checked events may be interleaved with
+        # those fixture events (notably attempt progress between two attempts),
+        # so keep its causal cursor on every successful checked append as well.
+        # This remains fixture-only bookkeeping; production attempts still use
+        # their dedicated guide-bound writer.
+        self._fixture_head = appended["event_id"]
         self.event_number += 1
         return appended
 
