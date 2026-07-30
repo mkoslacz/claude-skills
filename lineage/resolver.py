@@ -18,9 +18,7 @@ from .model import (
     Graph,
     GraphError,
     LedgerError,
-    heads_carried_into,
     normalize_heads,
-    ref_set_is_current_or_carried_forward,
     ref_set_matches_current,
     ref_sets_equal,
     require_id,
@@ -241,9 +239,7 @@ def _carried_forward_ref_gate(
     except GraphError as exc:
         return response(_error_status(exc), str(exc)), None
     increment("resolver.carried_ref_gates")
-    carried = ref_set_is_current_or_carried_forward(
-        ref_set, graph.current_refs, graph.head_moves
-    )
+    carried = graph.ref_set_is_current_or_carried_forward(ref_set)
     if not carried:
         increment("resolver.carried_ref_refused")
         return (
@@ -626,7 +622,7 @@ def _resolve_verify(
         return ref_gate
     assert verified_ref_set is not None
     increment("resolver.verification_carry_checks")
-    carried_heads = heads_carried_into(graph.head_moves, verified_ref_set)
+    carried_heads = graph.heads_carried_into(verified_ref_set)
     for attempt in attempts:
         direct_progress = (
             attempt["progress_history"][-1] if attempt["progress_history"] else None

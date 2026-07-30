@@ -46,6 +46,7 @@ from .profile_instrumentation import increment, is_collecting, stage
 # and silencing the unused-import rule would hide a real one later.
 from .schema import (
     CARRY_FORWARD_OPERATIONS,
+    CarriedHeadIndex,
     CASE_KIND_BY_ARTIFACT_TYPE,
     CASE_OPENING_ARTIFACT_TYPES,
     GUIDE_SOURCE_ARTIFACT_TYPES,
@@ -66,6 +67,7 @@ from .schema import (
     require_immutable_ref,
     require_string,
     revision_key,
+    replay_ref_signatures,
     validate_digest,
     validate_document_ref,
     validate_ref_set,
@@ -87,6 +89,8 @@ INITIALIZATION_BATCH_TYPES = [
     "repository_registered",
     "review_ingested",
 ]
+VERIFICATION_BATCH_TRANSACTION_FILE = ".verification-batch-recovery.json"
+VERIFICATION_BATCH_SCHEMA = "review-lineage/v4-verification-batch"
 LEGACY_BOOTSTRAP_TRANSACTION_FILE = ".legacy-bootstrap-recovery.json"
 LEGACY_BOOTSTRAP_LOCK_FILE = ".legacy-bootstrap.lock"
 
@@ -459,6 +463,56 @@ class Graph(ProjectionHandlers):
     # because `events` is the whole index and would expose moves this projection
     # has not applied yet. `heads_carried_into` is the only reader.
     head_moves: list[dict[str, Any]] = field(default_factory=list)
+    # This belongs to the materialized projection, not to the module.  A fresh
+    # ``load_graph`` receives a fresh index and closure cache, so no caller can
+    # observe reachability from an older replay.
+    carried_head_index: CarriedHeadIndex = field(default_factory=CarriedHeadIndex)
+
+    def _record_head_move(
+        self,
+        operation: str,
+        previous: list[dict[str, Any]],
+        target: list[dict[str, Any]],
+    ) -> None:
+        """Apply one movement to the public log and its private reverse index."""
+
+        self.head_moves.append({"operation": operation, "from": previous, "to": target})
+        self.carried_head_index.add(operation, previous, target)
+
+    def _rebuild_carried_head_index(self) -> None:
+        """Rebuild the private index after a branch clone or reconciliation."""
+
+        index = CarriedHeadIndex()
+        for move in self.head_moves:
+            operation = move.get("operation")
+            previous = move.get("from")
+            target = move.get("to")
+            if (
+                isinstance(operation, str)
+                and isinstance(previous, list)
+                and isinstance(target, list)
+            ):
+                index.add(operation, previous, target)
+        self.carried_head_index = index
+
+    def heads_carried_into(
+        self, verified_ref_set: list[dict[str, Any]]
+    ) -> list[list[dict[str, Any]]]:
+        """Reuse this replay's reverse index for a carried-forward query."""
+
+        return self.carried_head_index.carried_into(verified_ref_set)
+
+    def ref_set_is_current_or_carried_forward(
+        self, ref_set: list[dict[str, Any]]
+    ) -> bool:
+        """Graph-local equivalent of the public schema helper without rescans."""
+
+        if ref_set_matches_current(ref_set, self.current_refs):
+            return True
+        return any(
+            ref_sets_equal(ref_set, state)
+            for state in self.heads_carried_into(list(self.current_refs.values()))
+        )
 
     def _require_project(self, event: dict[str, Any]) -> None:
         project = event["project"]
@@ -824,7 +878,7 @@ def _clone_projection(
     """
 
     increment("graph.clone")
-    return Graph(
+    cloned = Graph(
         events=events,
         topological_order=order,
         heads=heads,
@@ -850,6 +904,10 @@ def _clone_projection(
         root_bootstrap=copy.deepcopy(source.root_bootstrap),
         head_moves=copy.deepcopy(source.head_moves),
     )
+    # The reverse index is a derived cache.  Rebuilding it from this clone's
+    # own head movements avoids mutable cache sharing between sibling branches.
+    cloned._rebuild_carried_head_index()
+    return cloned
 
 
 # Entity dicts are keyed by a plain id (runs, artifacts, observations) or by a
@@ -1026,10 +1084,18 @@ def _merge_parent_projections(
     # The reconciliation handler validates all parent head snapshots and writes
     # its exact result, so no branch gets to win merely by event sort order.
     merged.current_refs = {}
+    merged._rebuild_carried_head_index()
     return merged
 
 
 def build_graph(events: Iterable[dict[str, Any]]) -> Graph:
+    """Build one projection with signatures interned only for this replay."""
+
+    with replay_ref_signatures():
+        return _build_graph(events)
+
+
+def _build_graph(events: Iterable[dict[str, Any]]) -> Graph:
     indexed: dict[str, dict[str, Any]] = {}
     for raw in events:
         event = validate_envelope(raw)
@@ -1137,6 +1203,20 @@ def initialization_transaction_path(root: Path | str) -> Path:
     return events_path(root).parent / INITIALIZATION_TRANSACTION_FILE
 
 
+def verification_batch_transaction_path(root: Path | str) -> Path:
+    """Return the recovery journal for the sole multi-event V4 transaction."""
+
+    # Like the initialization journal, this lives beside the event directory:
+    # it must survive a partial write and must be visible to every reader
+    # before that reader can project incomplete verification evidence.
+    return events_path(root).parent / VERIFICATION_BATCH_TRANSACTION_FILE
+
+
+def _raise_if_verification_batch_pending(root: Path | str) -> None:
+    if verification_batch_transaction_path(root).exists():
+        raise LedgerError("VERIFICATION_BATCH_RECOVERY_REQUIRED")
+
+
 def write_atomic_json(
     path: Path,
     value: dict[str, Any],
@@ -1170,17 +1250,23 @@ def write_atomic_json(
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
-        directory_descriptor = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_descriptor)
-        finally:
-            os.close(directory_descriptor)
+        _fsync_directory(path.parent)
     except OSError as exc:
         # The target directory itself may be the thing that is unusable.
         # Cleanup failure must not replace the caller's structured error.
         with contextlib.suppress(OSError):
             temporary.unlink(missing_ok=True)
         raise LedgerError(error) from exc
+
+
+def _fsync_directory(path: Path) -> None:
+    """Persist directory entries before their recovery descriptor disappears."""
+
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _read_initialization_transaction(root: Path | str) -> list[dict[str, Any]] | None:
@@ -1219,6 +1305,13 @@ def _read_initialization_transaction(root: Path | str) -> list[dict[str, Any]] |
     return events
 
 
+def _raise_if_initialization_pending(root: Path | str) -> None:
+    """Refuse all ordinary writers while genesis recovery remains durable."""
+
+    if _read_initialization_transaction(root) is not None:
+        raise LedgerError("LEDGER_INITIALIZATION_RECOVERY_REQUIRED")
+
+
 def _ledger_has_event_files(root: Path | str) -> bool:
     directory = events_path(root)
     return directory.exists() and any(
@@ -1228,8 +1321,8 @@ def _ledger_has_event_files(root: Path | str) -> bool:
 
 def load_graph(root: Path | str) -> Graph:
     _raise_if_legacy_bootstrap_pending(root)
-    if _read_initialization_transaction(root) is not None:
-        raise LedgerError("LEDGER_INITIALIZATION_RECOVERY_REQUIRED")
+    _raise_if_verification_batch_pending(root)
+    _raise_if_initialization_pending(root)
     events = _load_event_files(events_path(root))
     with stage("event.replay"):
         graph = build_graph(events)
@@ -1242,6 +1335,7 @@ def graph_heads(root: Path | str) -> tuple[str, ...]:
     # files and an interrupted initialization are unavailable states, never a
     # license to append a competing root.
     _raise_if_legacy_bootstrap_pending(root)
+    _raise_if_verification_batch_pending(root)
     if (
         not _ledger_has_event_files(root)
         and _read_initialization_transaction(root) is None
@@ -1265,6 +1359,11 @@ def _write_event_file(directory: Path, event: dict[str, Any]) -> Path:
             handle.write(body)
             handle.flush()
             os.fsync(handle.fileno())
+        # A durable file body alone is insufficient: the directory entry is
+        # what makes the event discoverable after power loss.  Every writer,
+        # including initialization and verification-batch recovery, uses this
+        # one primitive, so this closes the same window everywhere.
+        _fsync_directory(directory)
     except BaseException:
         target.unlink(missing_ok=True)
         raise
@@ -1296,14 +1395,58 @@ def _release_local_lock(handle: Any) -> None:
         _msvcrt.locking(handle.fileno(), _msvcrt.LK_UNLCK, 1)
 
 
-def _append_event(
-    root: Path | str, event: dict[str, Any], expected_heads: Iterable[str] | str | None
-) -> dict[str, Any]:
-    """Atomically append one event under a local CAS precondition.
+def _apply_candidate_to_authoritative_projection(
+    graph: Graph,
+    existing_events: list[dict[str, Any]],
+    sealed: dict[str, Any],
+) -> None:
+    """Validate one child against the replay already held by the CAS lock.
 
+    The usual writer shape has exactly one head.  Re-applying that one child to
+    the in-memory projection retains every handler check while avoiding a
+    second full replay under the lock.  A true multi-head reconciliation is a
+    distinct semantic shape; it still uses ``build_graph`` because its parent
+    projections are intentionally not synthesized on a read-only graph.
+    """
+
+    if len(graph.heads) != 1:
+        build_graph([*existing_events, sealed])
+        return
+    if sealed["event_id"] in graph.events:
+        raise _error(f"DUPLICATE_ID:event:{sealed['event_id']}")
+    parent = graph.heads[0]
+    if sealed["parents"] != [parent]:
+        raise _error("CAS_PARENT_MISMATCH")
+    graph.events[sealed["event_id"]] = sealed
+    graph.topological_order.append(sealed["event_id"])
+    graph.heads = (sealed["event_id"],)
+    graph.active_parent_ref_snapshots = (copy.deepcopy(graph.current_refs),)
+    graph.active_parent_event_ids = (parent,)
+    try:
+        graph.apply(sealed)
+        _assert_acyclic(graph.case_edges, "case")
+        _assert_acyclic(graph.artifact_edges, "artifact")
+    finally:
+        graph.active_parent_ref_snapshots = ()
+        graph.active_parent_event_ids = ()
+        graph.active_event_id = None
+
+
+def _append_event(
+    root: Path | str,
+    event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    *,
+    authority_check: Callable[[Graph, dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Atomically append one event through one authoritative locked projection.
+
+    The projection used for CAS is also the one that validates timestamps,
+    authority bytes and the candidate.  Ordinary one-head appends therefore do
+    not replay the complete ledger a second time while holding the local lock.
     A remote worktree can still create a divergent event branch before Git
-    merges its event file.  That is retained and surfaced as ambiguity; it is
-    never overwritten by this function.
+    merges its event file; that state remains explicit and requires its normal
+    reconciliation event.
     """
 
     with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
@@ -1311,6 +1454,8 @@ def _append_event(
             _acquire_local_lock(bootstrap_lock)
         try:
             _raise_if_legacy_bootstrap_pending(root)
+            _raise_if_verification_batch_pending(root)
+            _raise_if_initialization_pending(root)
             directory = events_path(root)
             directory.mkdir(parents=True, exist_ok=True)
             lock_path = directory.parent / LOCK_FILE
@@ -1320,38 +1465,54 @@ def _append_event(
                     _acquire_local_lock(lock)
                 try:
                     _raise_if_legacy_bootstrap_pending(root)
-                    with stage("writer.head_cas"):
-                        actual_heads = graph_heads(root)
-                        normalized_expected = normalize_heads(expected_heads)
-                    if not normalized_expected:
-                        normalized_expected = (
-                            (GENESIS,) if actual_heads == (GENESIS,) else ()
+                    _raise_if_verification_batch_pending(root)
+                    _raise_if_initialization_pending(root)
+                    with replay_ref_signatures():
+                        with stage("writer.head_cas"):
+                            existing_events = (
+                                _load_event_files(directory)
+                                if _ledger_has_event_files(root)
+                                else []
+                            )
+                            graph = (
+                                build_graph(existing_events)
+                                if existing_events
+                                else None
+                            )
+                            actual_heads = (
+                                graph.heads if graph is not None else (GENESIS,)
+                            )
+                            normalized_expected = normalize_heads(expected_heads)
+                        if not normalized_expected:
+                            normalized_expected = (
+                                (GENESIS,) if actual_heads == (GENESIS,) else ()
+                            )
+                        if normalized_expected != actual_heads:
+                            raise StaleGraphHead(
+                                "STALE_GRAPH_HEAD:expected="
+                                + ",".join(normalized_expected)
+                                + ";actual="
+                                + ",".join(actual_heads)
+                            )
+                        sealed = seal_event(event, actual_heads)
+                        # The parents are already in hand for the CAS check, so
+                        # both clock comparisons cost nothing extra and happen
+                        # before any file is created.
+                        _require_recorded_at_not_before_parents(sealed, existing_events)
+                        _require_recorded_at_not_ahead_of_writer_clock(
+                            sealed, existing_events
                         )
-                    if normalized_expected != actual_heads:
-                        raise StaleGraphHead(
-                            "STALE_GRAPH_HEAD:expected="
-                            + ",".join(normalized_expected)
-                            + ";actual="
-                            + ",".join(actual_heads)
-                        )
-                    sealed = seal_event(event, actual_heads)
-                    with stage("writer.candidate_replay"):
-                        existing_events = (
-                            []
-                            if actual_heads == (GENESIS,)
-                            else _load_event_files(directory)
-                        )
-                    # The parents are already in hand for the CAS check, so both
-                    # clock comparisons cost nothing extra and happen before any
-                    # file is created.
-                    _require_recorded_at_not_before_parents(sealed, existing_events)
-                    _require_recorded_at_not_ahead_of_writer_clock(
-                        sealed, existing_events
-                    )
-                    with stage("writer.candidate_replay"):
-                        build_graph([*existing_events, sealed])
-                    _write_event_file(directory, sealed)
-                    return sealed
+                        if graph is not None and authority_check is not None:
+                            authority_check(graph, sealed)
+                        with stage("writer.candidate_replay"):
+                            if graph is None:
+                                build_graph([sealed])
+                            else:
+                                _apply_candidate_to_authoritative_projection(
+                                    graph, existing_events, sealed
+                                )
+                        _write_event_file(directory, sealed)
+                        return sealed
                 finally:
                     _release_local_lock(lock)
         finally:
@@ -1478,6 +1639,373 @@ def append_verification_event(
     return _append_event(root, raw, expected_heads)
 
 
+def _require_verification_batch_event(
+    event: Any, expected_type: str, label: str
+) -> dict[str, Any]:
+    if not isinstance(event, dict) or event.get("event_type") != expected_type:
+        raise _error(f"VERIFICATION_BATCH_REQUIRES_{label}")
+    return copy.deepcopy(event)
+
+
+def _seal_verification_batch(
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    observation_events: list[dict[str, Any]],
+    verification_event: dict[str, Any],
+    parents: tuple[str, ...],
+    existing_events: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Seal only the fixed verification chain; no generic event-list exists."""
+
+    run = _require_verification_batch_event(run_event, "run_recorded", "RUN")
+    artifact = _require_verification_batch_event(
+        artifact_event, "artifact_registered", "ARTIFACT"
+    )
+    if not isinstance(observation_events, list) or not observation_events:
+        raise _error("VERIFICATION_BATCH_OBSERVATIONS_REQUIRED")
+    observations = [
+        _require_verification_batch_event(event, "observation_recorded", "OBSERVATION")
+        for event in observation_events
+    ]
+    verification = _require_verification_batch_event(
+        verification_event, "verification_recorded", "CLOSURE"
+    )
+    payload = verification.get("payload")
+    if not isinstance(payload, dict):
+        raise _error("INVALID_PAYLOAD")
+    supplied_emitter = payload.get("emitted_by")
+    if supplied_emitter is not None and supplied_emitter != "impl-verify":
+        raise _error("VERIFICATION_WRITER_MISMATCH")
+    payload["emitted_by"] = "impl-verify"
+
+    sealed = [seal_event(run, parents)]
+    sealed.append(seal_event(artifact, (sealed[-1]["event_id"],)))
+    for observation in observations:
+        sealed.append(seal_event(observation, (sealed[-1]["event_id"],)))
+    sealed.append(seal_event(verification, (sealed[-1]["event_id"],)))
+    candidate_events = list(existing_events)
+    for event in sealed:
+        _require_recorded_at_not_before_parents(event, candidate_events)
+        _require_recorded_at_not_ahead_of_writer_clock(event, candidate_events)
+        candidate_events.append(event)
+    return sealed
+
+
+def _verification_batch_journal(
+    base_events: list[dict[str, Any]], batch: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Build the durable descriptor needed to resume exactly this batch."""
+
+    journal = {
+        "schema": VERIFICATION_BATCH_SCHEMA,
+        "base_events": [
+            {"event_id": event["event_id"], "event_digest": event["event_digest"]}
+            for event in sorted(base_events, key=lambda item: item["event_id"])
+        ],
+        "events": batch,
+    }
+    journal["digest"] = sha256(journal)
+    return journal
+
+
+def _validate_verification_batch_shape(events: list[dict[str, Any]]) -> None:
+    if len(events) < 4:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    expected_types = ["run_recorded", "artifact_registered"]
+    if [event["event_type"] for event in events[:2]] != expected_types:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    if any(event["event_type"] != "observation_recorded" for event in events[2:-1]):
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    if events[-1]["event_type"] != "verification_recorded":
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    for parent, child in zip(events, events[1:], strict=False):
+        if child["parents"] != [parent["event_id"]]:
+            raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+
+
+def _read_verification_batch_transaction(
+    root: Path | str,
+) -> dict[str, Any] | None:
+    path = verification_batch_transaction_path(root)
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_UNREADABLE") from exc
+    if not isinstance(raw, dict) or set(raw) != {
+        "schema",
+        "base_events",
+        "events",
+        "digest",
+    }:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    if raw.get("schema") != VERIFICATION_BATCH_SCHEMA:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    raw_base_events = raw.get("base_events")
+    raw_events = raw.get("events")
+    if not isinstance(raw_base_events, list) or not isinstance(raw_events, list):
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    base_events: list[dict[str, str]] = []
+    for item in raw_base_events:
+        if not isinstance(item, dict) or set(item) != {"event_id", "event_digest"}:
+            raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+        try:
+            base_events.append(
+                {
+                    "event_id": require_id(item["event_id"], "verification_batch.base"),
+                    "event_digest": validate_digest(
+                        item["event_digest"], "verification_batch.base"
+                    ),
+                }
+            )
+        except GraphError as exc:
+            raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID") from exc
+    if [item["event_id"] for item in base_events] != sorted(
+        item["event_id"] for item in base_events
+    ) or len({item["event_id"] for item in base_events}) != len(base_events):
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    if raw.get("digest") != sha256(
+        {
+            "schema": raw["schema"],
+            "base_events": raw_base_events,
+            "events": raw_events,
+        }
+    ):
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_DIGEST_MISMATCH")
+    try:
+        events = [validate_envelope(event) for event in raw_events]
+    except GraphError as exc:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID") from exc
+    if len({event["event_id"] for event in events}) != len(events):
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_INVALID")
+    _validate_verification_batch_shape(events)
+    return {"base_events": base_events, "events": events}
+
+
+def _delete_verification_batch_transaction(root: Path | str) -> None:
+    path = verification_batch_transaction_path(root)
+    try:
+        # The journal is the only recovery route until every event directory
+        # entry is durable.  Sync it before deleting the journal, then sync the
+        # journal's own parent after deletion.
+        _fsync_directory(events_path(root))
+        path.unlink()
+        _fsync_directory(path.parent)
+    except OSError as exc:
+        raise LedgerError("VERIFICATION_BATCH_JOURNAL_UNWRITABLE") from exc
+
+
+def _commit_verified_batch_locked(
+    root: Path | str, batch: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Durably write the batch already validated before its journal was made.
+
+    This is deliberately smaller than recovery: the normal writer still holds
+    the authoritative projection, has re-hashed the artifact, and has checked
+    the full candidate before making the journal durable. Replaying that same
+    graph again here would make the ordinary path pay recovery's crash-only
+    cost. If an event write is interrupted, the journal remains and the public
+    recovery path performs the complete independent replay before resuming.
+    """
+
+    directory = events_path(root)
+    for event in batch:
+        _write_event_file(directory, event)
+    _delete_verification_batch_transaction(root)
+    return batch
+
+
+def _recover_verification_batch_locked(
+    root: Path | str, artifact_file: Path | str | None
+) -> list[dict[str, Any]] | None:
+    """Finish the one durable verification chain while both writer locks hold."""
+
+    journal = _read_verification_batch_transaction(root)
+    if journal is None:
+        return None
+    if artifact_file is None:
+        raise LedgerError("VERIFICATION_BATCH_ARTIFACT_FILE_REQUIRED")
+    directory = events_path(root)
+    try:
+        existing_events = _load_event_files(directory)
+    except LedgerError as exc:
+        raise LedgerError("VERIFICATION_BATCH_RECOVERY_CONFLICT") from exc
+    by_id = {event["event_id"]: event for event in existing_events}
+    base_events = journal["base_events"]
+    batch = journal["events"]
+    base_ids = {item["event_id"] for item in base_events}
+    batch_ids = [event["event_id"] for event in batch]
+    for item in base_events:
+        existing = by_id.get(item["event_id"])
+        if existing is None or existing["event_digest"] != item["event_digest"]:
+            raise LedgerError("VERIFICATION_BATCH_RECOVERY_CONFLICT")
+    if set(by_id) - base_ids - set(batch_ids):
+        raise LedgerError("VERIFICATION_BATCH_RECOVERY_CONFLICT")
+    present = [event_id for event_id in batch_ids if event_id in by_id]
+    if present != batch_ids[: len(present)]:
+        raise LedgerError("VERIFICATION_BATCH_RECOVERY_CONFLICT")
+    for event in batch:
+        existing = by_id.get(event["event_id"])
+        if existing is not None and not _same_event(existing, event):
+            raise LedgerError("VERIFICATION_BATCH_RECOVERY_CONFLICT")
+    # Validate the exact intended full chain before writing any missing tail.
+    base_projection_events = [by_id[item["event_id"]] for item in base_events]
+    base_graph = build_graph(base_projection_events)
+    _validate_verification_batch_artifact(base_graph, batch[1], artifact_file)
+    build_graph([*base_projection_events, *batch])
+    for event in batch:
+        if event["event_id"] not in by_id:
+            _write_event_file(directory, event)
+            by_id[event["event_id"]] = event
+    _delete_verification_batch_transaction(root)
+    return batch
+
+
+def recover_verification_batch(
+    root: Path | str, *, artifact_file: Path | str | None = None
+) -> list[dict[str, Any]] | None:
+    """Recover only the fixed pending verification batch, if one exists."""
+
+    with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
+        _acquire_local_lock(bootstrap_lock)
+        try:
+            _raise_if_legacy_bootstrap_pending(root)
+            _raise_if_initialization_pending(root)
+            directory = events_path(root)
+            directory.mkdir(parents=True, exist_ok=True)
+            lock_path = directory.parent / LOCK_FILE
+            lock_path.touch(exist_ok=True)
+            with lock_path.open("a+") as lock:
+                _acquire_local_lock(lock)
+                try:
+                    return _recover_verification_batch_locked(root, artifact_file)
+                finally:
+                    _release_local_lock(lock)
+        finally:
+            _release_local_lock(bootstrap_lock)
+
+
+def _validate_verification_batch_artifact(
+    graph: Graph, artifact_event: dict[str, Any], artifact_file: Path | str
+) -> None:
+    """Re-read the verification report and bind its locator under the CAS lock."""
+
+    from .locator import bind_document_ref
+    from .snapshot import SnapshotError, file_digest
+
+    payload = artifact_event["payload"]
+    declared_digest = validate_digest(
+        payload.get("content_digest"), "artifact.content_digest"
+    )
+    try:
+        with stage("document.hash"):
+            actual_digest = file_digest(artifact_file)
+    except SnapshotError as exc:
+        raise LedgerError(str(exc)) from exc
+    if declared_digest != actual_digest:
+        raise _error("ARTIFACT_DIGEST_BYTES_MISMATCH")
+    bind_document_ref(
+        payload.get("document_ref"),
+        "document_ref",
+        ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
+        repo_keys_by_repo_id={
+            repo_id: repository["repo_key"]
+            for repo_id, repository in graph.repositories.items()
+        },
+    )
+
+
+def append_verification_batch(
+    root: Path | str,
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    observation_events: list[dict[str, Any]],
+    verification_event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    artifact_file: Path | str,
+) -> list[dict[str, Any]]:
+    """Commit one recoverable ``run → artifact → observations → closure`` batch.
+
+    This is intentionally the only multi-event writer.  Its parameters name
+    every legal position in the sequence rather than accepting an arbitrary
+    event list, and a durable journal makes interruption either resumable or
+    visibly unreadable until recovery completes.
+    """
+
+    with _open_legacy_bootstrap_lock(root) as bootstrap_lock:
+        with stage("writer.lock_wait"):
+            _acquire_local_lock(bootstrap_lock)
+        try:
+            _raise_if_legacy_bootstrap_pending(root)
+            _raise_if_verification_batch_pending(root)
+            _raise_if_initialization_pending(root)
+            directory = events_path(root)
+            directory.mkdir(parents=True, exist_ok=True)
+            lock_path = directory.parent / LOCK_FILE
+            lock_path.touch(exist_ok=True)
+            with lock_path.open("a+") as lock:
+                with stage("writer.lock_wait"):
+                    _acquire_local_lock(lock)
+                try:
+                    _raise_if_legacy_bootstrap_pending(root)
+                    _raise_if_verification_batch_pending(root)
+                    _raise_if_initialization_pending(root)
+                    with replay_ref_signatures():
+                        with stage("writer.head_cas"):
+                            existing_events = _load_event_files(directory)
+                            graph = build_graph(existing_events)
+                            actual_heads = graph.heads
+                            normalized_expected = normalize_heads(expected_heads)
+                        if (
+                            not normalized_expected
+                            or normalized_expected != actual_heads
+                        ):
+                            raise StaleGraphHead(
+                                "STALE_GRAPH_HEAD:expected="
+                                + ",".join(normalized_expected)
+                                + ";actual="
+                                + ",".join(actual_heads)
+                            )
+                        batch = _seal_verification_batch(
+                            run_event=run_event,
+                            artifact_event=artifact_event,
+                            observation_events=observation_events,
+                            verification_event=verification_event,
+                            parents=actual_heads,
+                            existing_events=existing_events,
+                        )
+                        _validate_verification_batch_artifact(
+                            graph, batch[1], artifact_file
+                        )
+                        with stage("writer.candidate_replay"):
+                            if len(graph.heads) != 1:
+                                # The fast in-memory application below is a
+                                # one-head optimization. A parallel frontier
+                                # must still receive the ordinary writer's
+                                # full-candidate validation, which correctly
+                                # yields its existing reconciliation refusal.
+                                build_graph([*existing_events, *batch])
+                            else:
+                                for event in batch:
+                                    _apply_candidate_to_authoritative_projection(
+                                        graph, existing_events, event
+                                    )
+                        journal = _verification_batch_journal(existing_events, batch)
+                        write_atomic_json(
+                            verification_batch_transaction_path(root),
+                            journal,
+                            error="VERIFICATION_BATCH_JOURNAL_UNWRITABLE",
+                        )
+                        return _commit_verified_batch_locked(root, batch)
+                finally:
+                    _release_local_lock(lock)
+        finally:
+            _release_local_lock(bootstrap_lock)
+
+
 def append_integration_event(
     root: Path | str,
     event: dict[str, Any],
@@ -1514,6 +2042,8 @@ def append_integration_event(
             payload.get("integration_proof_digest"),
             "integration.integration_proof_digest",
         )
+
+    def authority_check(_graph: Graph, _sealed: dict[str, Any]) -> None:
         try:
             with stage("document.hash"):
                 actual_digest = file_digest(receipt_file)
@@ -1521,7 +2051,8 @@ def append_integration_event(
             raise LedgerError(str(exc)) from exc
         if declared_digest != actual_digest:
             raise _error("INTEGRATION_RECEIPT_BYTES_MISMATCH")
-    return _append_event(root, event, expected_heads)
+
+    return _append_event(root, event, expected_heads, authority_check=authority_check)
 
 
 def register_finalized_artifact(
@@ -1561,28 +2092,27 @@ def register_finalized_artifact(
         payload = event.get("payload")
         if not isinstance(payload, dict):
             raise _error("INVALID_PAYLOAD")
+        declared_digest = payload.get("content_digest")
+
+    def authority_check(graph: Graph, _sealed: dict[str, Any]) -> None:
         try:
             with stage("document.hash"):
                 actual_digest = file_digest(artifact_file)
         except SnapshotError as exc:
             raise LedgerError(str(exc)) from exc
-        declared_digest = payload.get("content_digest")
         if declared_digest != actual_digest:
             raise _error("ARTIFACT_DIGEST_BYTES_MISMATCH")
-        # Loading the graph for the registered repository keys is a second read on a
-        # path that already takes a lock further down.  A repository registered
-        # between this read and the append can only make the CAS refuse the write,
-        # never make an unadmitted locator pass.
         bind_document_ref(
             payload.get("document_ref"),
             "document_ref",
             ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
             repo_keys_by_repo_id={
                 repo_id: repository["repo_key"]
-                for repo_id, repository in load_graph(root).repositories.items()
+                for repo_id, repository in graph.repositories.items()
             },
         )
-    return append_event(root, event, expected_heads)
+
+    return _append_event(root, event, expected_heads, authority_check=authority_check)
 
 
 def verify_finalized_artifact(
@@ -2050,6 +2580,7 @@ __all__ = [
     "append_event",
     "append_integration_event",
     "append_lifecycle_event",
+    "append_verification_batch",
     "append_verification_event",
     "build_graph",
     "canonical_json",
@@ -2065,6 +2596,7 @@ __all__ = [
     "load_graph",
     "normalize_heads",
     "recover_initialization",
+    "recover_verification_batch",
     "ref_set_is_current_or_carried_forward",
     "ref_set_matches_current",
     "ref_sets_equal",
@@ -2083,6 +2615,7 @@ __all__ = [
     "validate_ref_set",
     "validate_root_bootstrap",
     "verify_finalized_artifact",
+    "verification_batch_transaction_path",
     "write_atomic_json",
     "write_unchecked_event",
 ]
