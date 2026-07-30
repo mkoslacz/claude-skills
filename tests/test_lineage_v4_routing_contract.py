@@ -2358,11 +2358,11 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             self.text,
             "`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and "
             "`.claude/worktrees` from the defaults, plus "
-            "`.claude/settings.local.json`, `docs/audits` and "
-            "`docs/impl-guides` from the recorded set",
+            "`.claude/settings.local.json`, `docs/audits`, `docs/impl-guides` and bare "
+            "`node_modules` directories from the recorded set",
             "the enumerated union drifted from DEFAULT_EXCLUSIONS",
         )
-        # The second half the prose above now depends on: the three paths it
+        # The second half the prose above now depends on: the recorded paths it
         # attributes to the recorded set must actually be in the recorded set,
         # or the sentence is pinned to a source that no longer says it.  Read
         # by containment, never by equality — the file is a project convention
@@ -2372,7 +2372,12 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
         )
         recorded_paths = {entry["path"] for entry in recorded["exclusions"]}
         self.assertLessEqual(
-            {".claude/settings.local.json", "docs/audits", "docs/impl-guides"},
+            {
+                ".claude/settings.local.json",
+                "docs/audits",
+                "docs/impl-guides",
+                "node_modules",
+            },
             recorded_paths,
         )
 

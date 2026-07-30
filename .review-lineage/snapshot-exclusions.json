@@ -12,6 +12,10 @@
     {
       "path": "docs/impl-guides",
       "reason": "Generated planning, implementation, integration and verification output, for the same reason as `docs/audits`. `start-impl` writes its report here after the snapshot that its own integration records."
+    },
+    {
+      "path": "node_modules",
+      "reason": "Generated local dependency trees. The toolkit's Node quality lane runs `npm ci` below `design-prototype/tools`, and snapshotting that machine-installed tree would make a code head depend on whether a local quality command ran; the bare directory entry intentionally excludes this generated path at every depth while committed manifests and lockfiles remain in scope."
     }
   ]
 }
