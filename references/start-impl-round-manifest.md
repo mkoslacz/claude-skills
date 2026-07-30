@@ -34,3 +34,8 @@ worker was dispatched, queued, waited for, started, or completed.
 This is repository planning data. It does not call a host API, does not write a
 lineage event, and does not start an attempt. A host adapter is the only
 producer of actual dispatch, queue, or wait evidence.
+
+For repository-local process execution of the compiler-derived ready layer,
+follow [the local ready runner](start-impl-local-ready-runner.md). That runner
+accepts this compiled manifest plus exact local argv descriptors; it does not
+turn planning data into lineage, verification, or delivery evidence.

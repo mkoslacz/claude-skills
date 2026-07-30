@@ -77,6 +77,12 @@ For each round in the execution plan:
    Do **not** append a
    guide path, source report, full phase section, feedback archive, or another
    prompt wrapper; those are orchestrator inputs, not worker payload.
+   For the repository-local process route, open attempts through this adapter
+   first, then follow [the local ready runner](start-impl-local-ready-runner.md)
+   with the already compiled manifest and one exact argv/worktree descriptor per
+   ready workstream. Its external receipt records local process facts only; it
+   neither writes lineage nor substitutes for verification or user-facing
+   delivery evidence.
 4. **Launch one agent per ready workstream** using the Agent tool with
    `isolation: "worktree"`. Set the `model` parameter from the card's `Model`
    field (`opus` or `sonnet`), using the highest card model if mixed. The tool

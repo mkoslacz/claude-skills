@@ -78,6 +78,11 @@ Use the executable contracts rather than recreating their schemas:
   `start-impl/tools/round_manifest.py` compile a planned DAG. Its readiness
   is compiler-derived from caller-asserted planning data; it is neither a
   lineage integration fact nor host dispatch telemetry.
+- `references/start-impl-local-ready-runner.md` and
+  `start-impl/tools/local_ready_runner.py` define the optional local process
+  route for a compiled ready layer. Read the reference rather than copying its
+  procedure here; its external receipt is process-only and never graph,
+  verification, or delivery evidence.
 - `references/start-impl-worker-brief.md` and
   `start-impl/tools/worker_brief.py` compile the minimal structured worker
   brief. Do not paste an entire guide, report, or unrelated phase into a
