@@ -111,8 +111,13 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 ## Condition-string template
 
 Fill the placeholders, keep it under 4000 chars, display in a fenced block so the user can copy it verbatim.
+The condition is intentional Polish operator-facing output: apply
+[`references/polish-output-profile.md`](polish-output-profile.md). Preserve commands,
+paths, opaque IDs, and exact machine status values verbatim; do not translate or
+inflect them.
 
 ```text
+Tekst operacyjny pisz po polsku zgodnie z `references/polish-output-profile.md`; zachowuj dosłownie, bez tłumaczenia i odmiany, polecenia, ścieżki, ID i statusy maszynowe.
 Prowadź pętlę implementacyjną z {GOAL-DOC ARTIFACT ID + PATH}. Każda tura = jedna iteracja:
 najpierw odczytaj z poprzedniej tury dokładne ID i refy z grafu (project, graph frontier,
 guide, cases, attempt, verify/run, immutable head set) i uruchom resolver. Jeśli
