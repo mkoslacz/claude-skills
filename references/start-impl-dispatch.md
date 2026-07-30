@@ -413,6 +413,35 @@ always cherry-pick it.
 
 **How to merge after agents complete:**
 
+**Handoff record gate — before merge coordination.** This is the single
+acceptance call for a completed worker handoff, and it runs before the existing
+base ancestry check or any cherry-pick. Before the round launches, derive one
+bounded policy from the selected guide cards and the existing ownership map;
+it records the immutable guide identity, expected base ref set, each card's
+owned scope, any exact cross-file sentence, required evidence kinds, and
+declared exclusions. Do not derive it after reading a worker result. On return,
+derive `changed-files.json` in the orchestrator's private temporary directory
+from that agent commit's actual file list, as a lexically sorted JSON array.
+Then run:
+
+```bash
+python3 start-impl/tools/workstream_handoff.py \
+  --policy /absolute/orchestrator-temp/round-policy.json \
+  --handoff /absolute/orchestrator-temp/worker-handoff.json \
+  --changed-files /absolute/orchestrator-temp/changed-files.json
+```
+
+The handoff itself is versioned and must contain the guide and selected card
+identities, `BASE_OK` base evidence, exact owned and cross-file scope, the
+ownership result, required per-card output, and exclusions. The command fails
+on malformed data, a stale base, an unknown card, an undeclared or out-of-scope
+file, a missing cross-file entry, an ordinary ownership collision, or missing
+evidence. It does not repair order, paths, scope, or evidence. A reported
+build/import restoration remains the one existing ownership exception and
+still goes through its prescribed merge re-check below. A refusal means **do
+not pick**: repair the handoff or re-run the workstream. An acceptance is not a
+lineage event, merge decision, or replacement for the Git checks below.
+
 **Before each pick, verify the commit's base.** This is the orchestrator's half
 of the round-correctness condition stated in `### The expected base in the compiler
 input`; the worker's half is the mandatory `Started from base` field, and a

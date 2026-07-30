@@ -21,6 +21,8 @@ from typing import Any
 QUALITY_RECEIPT_SCHEMA = "start-impl/quality-gate-receipt/v1"
 ROUND_MANIFEST_SCHEMA = "start-impl/round-manifest/v1"
 WORKER_BRIEF_SCHEMA = "start-impl/worker-brief/v1"
+WORKSTREAM_HANDOFF_POLICY_SCHEMA = "start-impl/workstream-handoff-policy/v1"
+WORKSTREAM_HANDOFF_SCHEMA = "start-impl/workstream-handoff/v1"
 SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
 GIT_COMMIT_PATTERN = re.compile(r"[0-9a-f]{7,64}\Z")
 GIT_REF_PATTERN = re.compile(r"git:[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
@@ -29,6 +31,7 @@ TREE_REF_PATTERN = re.compile(r"tree:sha256:[0-9a-f]{64}\Z")
 REPOSITORY_ID_PATTERN = re.compile(r"[a-z][a-z0-9_-]{2,127}\Z")
 CARD_ID_PATTERN = re.compile(r"IMPL-[1-9][0-9]*\Z")
 WORKSTREAM_ID_PATTERN = re.compile(r"[A-Z][A-Z0-9_-]{0,31}\Z")
+EVIDENCE_KIND_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 MAX_JSON_INPUT_BYTES = 64 * 1024
 MAX_REF_SET_ENTRIES = 32
 MAX_REF_IDENTIFIER_BYTES = 256
@@ -71,6 +74,13 @@ MAX_OUTPUT_ITEMS = 16
 MAX_OUTPUT_BYTES = 4_000
 MAX_LEDGER_RULE_BYTES = 1_000
 MAX_WORKER_BRIEF_BYTES = 32_000
+MAX_HANDOFF_CARDS = 16
+MAX_HANDOFF_SCOPE_ITEMS = 128
+MAX_HANDOFF_SCOPE_BYTES = 16_000
+MAX_HANDOFF_CROSS_FILE_ITEMS = 64
+MAX_HANDOFF_CROSS_FILE_TEXT_BYTES = 4_000
+MAX_HANDOFF_EVIDENCE_ITEMS = 32
+MAX_HANDOFF_EVIDENCE_OUTPUT_BYTES = 8_000
 
 
 class ContractError(ValueError):
@@ -244,6 +254,648 @@ def canonical_ref_set(
             }
         )
     return sorted(entries, key=lambda item: (item["repo_id"], item["component"]))
+
+
+def _handoff_path(value: object, label: str) -> str:
+    """Reject a path that needs canonicalization before it can be compared."""
+
+    rendered = _string(value, label, limit=MAX_CHANGED_SURFACE_PATH_BYTES)
+    canonical = _path(rendered, label)
+    if rendered != canonical:
+        raise ContractError(
+            f"{label}: malformed: use the canonical repository-relative path"
+        )
+    return canonical
+
+
+def _handoff_paths(
+    value: object,
+    label: str,
+    *,
+    minimum: int = 0,
+    maximum_items: int = MAX_HANDOFF_SCOPE_ITEMS,
+    maximum_bytes: int = MAX_HANDOFF_SCOPE_BYTES,
+) -> list[str]:
+    """Read an ordered path list without repairing its order or spelling."""
+
+    if not isinstance(value, list):
+        raise ContractError(f"{label}: malformed: must be an array")
+    if len(value) < minimum:
+        raise ContractError(
+            f"{label}: malformed: must contain at least {minimum} item(s)"
+        )
+    paths = [_handoff_path(item, f"{label}[{index}]") for index, item in enumerate(value)]
+    _bounded_items(
+        paths,
+        label,
+        maximum_items=maximum_items,
+        maximum_bytes=maximum_bytes,
+    )
+    if len(set(paths)) != len(paths):
+        raise ContractError(f"{label}: malformed: must not contain duplicates")
+    if paths != sorted(paths):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return paths
+
+
+def _path_is_within(path: str, scope: str) -> bool:
+    return path == scope or path.startswith(f"{scope}/")
+
+
+def _scopes_overlap(first: str, second: str) -> bool:
+    return _path_is_within(first, second) or _path_is_within(second, first)
+
+
+def _handoff_guide(value: object, label: str) -> dict[str, str]:
+    raw = _exact_keys(value, label, required={"artifact_id", "digest"})
+    return {
+        "artifact_id": _string(raw["artifact_id"], f"{label}.artifact_id", limit=256),
+        "digest": _digest(raw["digest"], f"{label}.digest"),
+    }
+
+
+def _handoff_base(value: object, label: str) -> dict[str, object]:
+    raw = _exact_keys(value, label, required={"git_commit", "ref_set"})
+    git_commit = _string(raw["git_commit"], f"{label}.git_commit")
+    if not GIT_COMMIT_PATTERN.fullmatch(git_commit):
+        raise ContractError(f"{label}.git_commit: malformed: must be a Git commit hash")
+    ref_set = canonical_ref_set(raw["ref_set"], f"{label}.ref_set")
+    if raw["ref_set"] != ref_set:
+        raise ContractError(
+            f"{label}.ref_set: malformed: must be canonical and sorted; retry without normalization"
+        )
+    return {
+        "git_commit": git_commit,
+        "ref_set": ref_set,
+        "ref_set_digest": sha256_digest(ref_set),
+    }
+
+
+def _handoff_card_ids(value: object, label: str) -> list[str]:
+    values = _strings(value, label, minimum=1, limit=MAX_MANIFEST_IDENTIFIER_BYTES)
+    _bounded_items(
+        values,
+        label,
+        maximum_items=MAX_HANDOFF_CARDS,
+        maximum_bytes=MAX_MANIFEST_IDENTIFIER_LIST_BYTES,
+    )
+    for index, identifier in enumerate(values):
+        if not CARD_ID_PATTERN.fullmatch(identifier):
+            raise ContractError(f"{label}[{index}]: malformed: must be an IMPL card id")
+    if values != sorted(values):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return values
+
+
+def _handoff_evidence_kinds(value: object, label: str) -> list[str]:
+    values = _strings(value, label, minimum=1, limit=64)
+    _bounded_items(
+        values,
+        label,
+        maximum_items=MAX_HANDOFF_EVIDENCE_ITEMS,
+        maximum_bytes=MAX_MANIFEST_IDENTIFIER_LIST_BYTES,
+    )
+    for index, kind in enumerate(values):
+        if not EVIDENCE_KIND_PATTERN.fullmatch(kind):
+            raise ContractError(
+                f"{label}[{index}]: malformed: must be a lower_snake_case evidence kind"
+            )
+    if values != sorted(values):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return values
+
+
+def _handoff_cross_file_scope(value: object, label: str) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise ContractError(f"{label}: malformed: must be an array")
+    if len(value) > MAX_HANDOFF_CROSS_FILE_ITEMS:
+        raise ContractError(f"{label}: malformed: exceeds {MAX_HANDOFF_CROSS_FILE_ITEMS} item(s)")
+    result: list[dict[str, str]] = []
+    total_bytes = 0
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"{label}[{index}]",
+            required={"path", "required_sentence"},
+        )
+        path = _handoff_path(raw["path"], f"{label}[{index}].path")
+        sentence = _string(
+            raw["required_sentence"],
+            f"{label}[{index}].required_sentence",
+            limit=MAX_HANDOFF_CROSS_FILE_TEXT_BYTES,
+        )
+        total_bytes += len(path.encode("utf-8")) + len(sentence.encode("utf-8"))
+        if total_bytes > MAX_HANDOFF_SCOPE_BYTES:
+            raise ContractError(
+                f"{label}: malformed: exceeds {MAX_HANDOFF_SCOPE_BYTES} UTF-8 bytes"
+            )
+        result.append({"path": path, "required_sentence": sentence})
+    identities = [(item["path"], item["required_sentence"]) for item in result]
+    if len(set(identities)) != len(identities):
+        raise ContractError(f"{label}: malformed: must not contain duplicates")
+    if identities != sorted(identities):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return result
+
+
+def _handoff_policy_card(value: object, label: str) -> dict[str, object]:
+    raw = _exact_keys(
+        value,
+        label,
+        required={"id", "owned_scope", "cross_file_scope", "required_evidence"},
+    )
+    card_id = _string(raw["id"], f"{label}.id", limit=MAX_MANIFEST_IDENTIFIER_BYTES)
+    if not CARD_ID_PATTERN.fullmatch(card_id):
+        raise ContractError(f"{label}.id: malformed: must be an IMPL card id")
+    owned_scope = _handoff_paths(raw["owned_scope"], f"{label}.owned_scope", minimum=1)
+    cross_file_scope = _handoff_cross_file_scope(
+        raw["cross_file_scope"], f"{label}.cross_file_scope"
+    )
+    for cross_file in cross_file_scope:
+        if any(_path_is_within(cross_file["path"], path) for path in owned_scope):
+            raise ContractError(
+                f"{label}.cross_file_scope: out_of_scope: {cross_file['path']} is owned by {card_id}"
+            )
+    return {
+        "id": card_id,
+        "owned_scope": owned_scope,
+        "cross_file_scope": cross_file_scope,
+        "required_evidence": _handoff_evidence_kinds(
+            raw["required_evidence"], f"{label}.required_evidence"
+        ),
+    }
+
+
+def _workstream_handoff_policy(value: object) -> dict[str, object]:
+    raw = _exact_keys(
+        value,
+        "handoff policy",
+        required={"schema", "guide", "base", "cards", "declared_exclusions"},
+    )
+    schema = _string(raw["schema"], "handoff policy.schema")
+    if schema != WORKSTREAM_HANDOFF_POLICY_SCHEMA:
+        raise ContractError(
+            "handoff policy.schema: malformed: unsupported handoff policy schema"
+        )
+    if not isinstance(raw["cards"], list) or not raw["cards"]:
+        raise ContractError("handoff policy.cards: malformed: must be a non-empty array")
+    if len(raw["cards"]) > MAX_HANDOFF_CARDS:
+        raise ContractError(
+            f"handoff policy.cards: malformed: exceeds {MAX_HANDOFF_CARDS} item(s)"
+        )
+    cards = [
+        _handoff_policy_card(item, f"handoff policy.cards[{index}]")
+        for index, item in enumerate(raw["cards"])
+    ]
+    card_ids = [str(card["id"]) for card in cards]
+    if len(set(card_ids)) != len(card_ids):
+        raise ContractError("handoff policy.cards: malformed: must not repeat card ids")
+    if card_ids != sorted(card_ids):
+        raise ContractError(
+            "handoff policy.cards: malformed: must be lexically sorted; retry without normalization"
+        )
+    owned_paths: list[tuple[str, str]] = []
+    cross_files: set[tuple[str, str]] = set()
+    for card in cards:
+        card_id = str(card["id"])
+        owned_scope = card["owned_scope"]
+        cross_file_scope = card["cross_file_scope"]
+        assert isinstance(owned_scope, list)
+        assert isinstance(cross_file_scope, list)
+        for path in owned_scope:
+            assert isinstance(path, str)
+            for prior_path, prior_card in owned_paths:
+                if _scopes_overlap(path, prior_path):
+                    raise ContractError(
+                        "handoff policy.cards: ownership_collision: "
+                        f"{path} ({card_id}) overlaps {prior_path} ({prior_card})"
+                    )
+            owned_paths.append((path, card_id))
+        for cross_file in cross_file_scope:
+            assert isinstance(cross_file, dict)
+            identity = (cross_file["path"], cross_file["required_sentence"])
+            assert isinstance(identity[0], str)
+            assert isinstance(identity[1], str)
+            if identity in cross_files:
+                raise ContractError(
+                    "handoff policy.cards: malformed: must not repeat cross-file requirements"
+                )
+            cross_files.add(identity)
+    exclusions = _handoff_paths(
+        raw["declared_exclusions"],
+        "handoff policy.declared_exclusions",
+        minimum=1,
+    )
+    if ".review-lineage" not in exclusions:
+        raise ContractError(
+            "handoff policy.declared_exclusions: malformed: must declare .review-lineage"
+        )
+    return {
+        "schema": schema,
+        "guide": _handoff_guide(raw["guide"], "handoff policy.guide"),
+        "base": _handoff_base(raw["base"], "handoff policy.base"),
+        "cards": cards,
+        "declared_exclusions": exclusions,
+    }
+
+
+def _handoff_base_evidence(value: object) -> dict[str, str]:
+    raw = _exact_keys(
+        value,
+        "handoff.base_evidence",
+        required={"git_commit", "ref_set_digest", "status"},
+    )
+    commit = _string(raw["git_commit"], "handoff.base_evidence.git_commit")
+    if not GIT_COMMIT_PATTERN.fullmatch(commit):
+        raise ContractError(
+            "handoff.base_evidence.git_commit: malformed: must be a Git commit hash"
+        )
+    return {
+        "git_commit": commit,
+        "ref_set_digest": _digest(
+            raw["ref_set_digest"], "handoff.base_evidence.ref_set_digest"
+        ),
+        "status": _string(raw["status"], "handoff.base_evidence.status", limit=64),
+    }
+
+
+def _handoff_ownership_result(value: object) -> dict[str, object]:
+    raw = _exact_keys(
+        value,
+        "handoff.ownership_result",
+        required={"status", "collisions"},
+    )
+    status = _string(raw["status"], "handoff.ownership_result.status", limit=64)
+    if status not in {"clean", "build_import_restoration"}:
+        raise ContractError(
+            "handoff.ownership_result.status: ownership_collision: only clean or "
+            "build_import_restoration is allowed; retry with the existing ownership rule"
+        )
+    collisions_value = raw["collisions"]
+    if not isinstance(collisions_value, list):
+        raise ContractError("handoff.ownership_result.collisions: malformed: must be an array")
+    if len(collisions_value) > MAX_HANDOFF_CROSS_FILE_ITEMS:
+        raise ContractError(
+            "handoff.ownership_result.collisions: malformed: exceeds "
+            f"{MAX_HANDOFF_CROSS_FILE_ITEMS} item(s)"
+        )
+    collisions: list[dict[str, str]] = []
+    for index, item in enumerate(collisions_value):
+        collision = _exact_keys(
+            item,
+            f"handoff.ownership_result.collisions[{index}]",
+            required={"path", "failure_kind", "failure", "edit"},
+        )
+        failure_kind = _string(
+            collision["failure_kind"],
+            f"handoff.ownership_result.collisions[{index}].failure_kind",
+            limit=64,
+        )
+        if failure_kind not in {"build", "import"}:
+            raise ContractError(
+                "handoff.ownership_result.collisions["
+                f"{index}].failure_kind: ownership_collision: must be build or import"
+            )
+        collisions.append(
+            {
+                "path": _handoff_path(
+                    collision["path"],
+                    f"handoff.ownership_result.collisions[{index}].path",
+                ),
+                "failure_kind": failure_kind,
+                "failure": _string(
+                    collision["failure"],
+                    f"handoff.ownership_result.collisions[{index}].failure",
+                    limit=MAX_HANDOFF_CROSS_FILE_TEXT_BYTES,
+                ),
+                "edit": _string(
+                    collision["edit"],
+                    f"handoff.ownership_result.collisions[{index}].edit",
+                    limit=MAX_HANDOFF_CROSS_FILE_TEXT_BYTES,
+                ),
+            }
+        )
+    collision_paths = [item["path"] for item in collisions]
+    if len(set(collision_paths)) != len(collision_paths):
+        raise ContractError(
+            "handoff.ownership_result.collisions: malformed: must not repeat paths"
+        )
+    if collision_paths != sorted(collision_paths):
+        raise ContractError(
+            "handoff.ownership_result.collisions: malformed: must be lexically sorted; "
+            "retry without normalization"
+        )
+    if status == "clean" and collisions:
+        raise ContractError(
+            "handoff.ownership_result: ownership_collision: clean cannot report collisions"
+        )
+    if status == "build_import_restoration" and not collisions:
+        raise ContractError(
+            "handoff.ownership_result: ownership_collision: restoration requires a "
+            "build or import failure record"
+        )
+    return {"status": status, "collisions": collisions}
+
+
+def _handoff_required_evidence(value: object) -> list[dict[str, str]]:
+    if not isinstance(value, list) or not value:
+        raise ContractError("handoff.required_evidence: malformed: must be a non-empty array")
+    if len(value) > MAX_HANDOFF_EVIDENCE_ITEMS:
+        raise ContractError(
+            "handoff.required_evidence: malformed: exceeds "
+            f"{MAX_HANDOFF_EVIDENCE_ITEMS} item(s)"
+        )
+    result: list[dict[str, str]] = []
+    total_bytes = 0
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"handoff.required_evidence[{index}]",
+            required={"card_id", "kind", "output"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"handoff.required_evidence[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                f"handoff.required_evidence[{index}].card_id: malformed: must be an IMPL card id"
+            )
+        kind = _string(raw["kind"], f"handoff.required_evidence[{index}].kind", limit=64)
+        if not EVIDENCE_KIND_PATTERN.fullmatch(kind):
+            raise ContractError(
+                f"handoff.required_evidence[{index}].kind: malformed: must be lower_snake_case"
+            )
+        output = _string(
+            raw["output"],
+            f"handoff.required_evidence[{index}].output",
+            limit=MAX_HANDOFF_EVIDENCE_OUTPUT_BYTES,
+        )
+        total_bytes += (
+            len(card_id.encode("utf-8"))
+            + len(kind.encode("utf-8"))
+            + len(output.encode("utf-8"))
+        )
+        if total_bytes > MAX_HANDOFF_SCOPE_BYTES:
+            raise ContractError(
+                f"handoff.required_evidence: malformed: exceeds {MAX_HANDOFF_SCOPE_BYTES} UTF-8 bytes"
+            )
+        result.append({"card_id": card_id, "kind": kind, "output": output})
+    identities = [(item["card_id"], item["kind"]) for item in result]
+    if len(set(identities)) != len(identities):
+        raise ContractError(
+            "handoff.required_evidence: malformed: must not repeat card/evidence pairs"
+        )
+    if identities != sorted(identities):
+        raise ContractError(
+            "handoff.required_evidence: malformed: must be lexically sorted; retry without normalization"
+        )
+    return result
+
+
+def _workstream_handoff(value: object) -> dict[str, object]:
+    raw = _exact_keys(
+        value,
+        "handoff",
+        required={
+            "schema",
+            "guide",
+            "cards",
+            "base_evidence",
+            "owned_scope",
+            "cross_file_scope",
+            "ownership_result",
+            "required_evidence",
+            "declared_exclusions",
+        },
+    )
+    schema = _string(raw["schema"], "handoff.schema")
+    if schema != WORKSTREAM_HANDOFF_SCHEMA:
+        raise ContractError("handoff.schema: malformed: unsupported handoff schema")
+    return {
+        "schema": schema,
+        "guide": _handoff_guide(raw["guide"], "handoff.guide"),
+        "cards": _handoff_card_ids(raw["cards"], "handoff.cards"),
+        "base_evidence": _handoff_base_evidence(raw["base_evidence"]),
+        "owned_scope": _handoff_paths(raw["owned_scope"], "handoff.owned_scope", minimum=1),
+        "cross_file_scope": _handoff_cross_file_scope(
+            raw["cross_file_scope"], "handoff.cross_file_scope"
+        ),
+        "ownership_result": _handoff_ownership_result(raw["ownership_result"]),
+        "required_evidence": _handoff_required_evidence(raw["required_evidence"]),
+        "declared_exclusions": _handoff_paths(
+            raw["declared_exclusions"],
+            "handoff.declared_exclusions",
+            minimum=1,
+        ),
+    }
+
+
+def validate_workstream_handoff(
+    policy: object, handoff: object, changed_files: object
+) -> dict[str, object]:
+    """Accept one exact worker handoff only before the existing merge steps.
+
+    The guide/policy, BASE_OK result, and committed file list are caller
+    assertions. This validator makes their structural comparison fail closed;
+    it neither writes lineage nor replaces the orchestrator's Git ancestry,
+    collision re-check, or merge decisions.
+    """
+
+    _request_within_budget(
+        {"policy": policy, "handoff": handoff, "changed_files": changed_files},
+        "workstream handoff request",
+    )
+    declared_policy = _workstream_handoff_policy(policy)
+    candidate = _workstream_handoff(handoff)
+    committed_files = _handoff_paths(
+        changed_files,
+        "changed_files",
+        minimum=1,
+    )
+    policy_guide = declared_policy["guide"]
+    handoff_guide = candidate["guide"]
+    assert isinstance(policy_guide, dict)
+    assert isinstance(handoff_guide, dict)
+    if handoff_guide != policy_guide:
+        raise ContractError(
+            "handoff.guide: out_of_scope: must exactly match the declared guide identity; "
+            "retry from the selected guide"
+        )
+    policy_cards = declared_policy["cards"]
+    selected_cards = candidate["cards"]
+    assert isinstance(policy_cards, list)
+    assert isinstance(selected_cards, list)
+    cards_by_id = {str(card["id"]): card for card in policy_cards}
+    for index, card_id in enumerate(selected_cards):
+        assert isinstance(card_id, str)
+        if card_id not in cards_by_id:
+            raise ContractError(
+                f"handoff.cards[{index}]: unknown_card: {card_id} is not declared by policy; "
+                "retry with selected guide cards"
+            )
+    evidence = candidate["base_evidence"]
+    base = declared_policy["base"]
+    assert isinstance(evidence, dict)
+    assert isinstance(base, dict)
+    if evidence["status"] != "BASE_OK":
+        raise ContractError(
+            "handoff.base_evidence.status: stale_base: expected BASE_OK; re-run base "
+            "verification before merge"
+        )
+    if evidence["git_commit"] != base["git_commit"]:
+        raise ContractError(
+            "handoff.base_evidence.git_commit: stale_base: does not match the declared "
+            "base; re-run the workstream"
+        )
+    if evidence["ref_set_digest"] != base["ref_set_digest"]:
+        raise ContractError(
+            "handoff.base_evidence.ref_set_digest: stale_base: does not match the declared "
+            "base ref set; re-run the workstream"
+        )
+    selected_policy_cards = [cards_by_id[str(card_id)] for card_id in selected_cards]
+    expected_owned_scope = sorted(
+        path
+        for card in selected_policy_cards
+        for path in card["owned_scope"]
+    )
+    owned_scope = candidate["owned_scope"]
+    assert isinstance(owned_scope, list)
+    if owned_scope != expected_owned_scope:
+        raise ContractError(
+            "handoff.owned_scope: out_of_scope: must exactly match selected-card ownership; "
+            "retry without widening or dropping scope"
+        )
+    expected_cross_file_scope = sorted(
+        (
+            item
+            for card in selected_policy_cards
+            for item in card["cross_file_scope"]
+        ),
+        key=lambda item: (item["path"], item["required_sentence"]),
+    )
+    cross_file_scope = candidate["cross_file_scope"]
+    assert isinstance(cross_file_scope, list)
+    missing_cross_file = [
+        item for item in expected_cross_file_scope if item not in cross_file_scope
+    ]
+    if missing_cross_file:
+        missing_path = missing_cross_file[0]["path"]
+        raise ContractError(
+            "handoff.cross_file_scope: missing_cross_file: "
+            f"{missing_path} must carry the declared exact sentence; retry the handoff"
+        )
+    if cross_file_scope != expected_cross_file_scope:
+        raise ContractError(
+            "handoff.cross_file_scope: out_of_scope: contains a file or sentence not "
+            "declared by selected cards"
+        )
+    exclusions = declared_policy["declared_exclusions"]
+    handoff_exclusions = candidate["declared_exclusions"]
+    assert isinstance(exclusions, list)
+    assert isinstance(handoff_exclusions, list)
+    if handoff_exclusions != exclusions:
+        raise ContractError(
+            "handoff.declared_exclusions: out_of_scope: must exactly match policy exclusions"
+        )
+    expected_evidence = sorted(
+        (str(card["id"]), kind)
+        for card in selected_policy_cards
+        for kind in card["required_evidence"]
+    )
+    handoff_evidence = candidate["required_evidence"]
+    assert isinstance(handoff_evidence, list)
+    actual_evidence = [
+        (item["card_id"], item["kind"])
+        for item in handoff_evidence
+    ]
+    for index, (card_id, _kind) in enumerate(actual_evidence):
+        if card_id not in selected_cards:
+            raise ContractError(
+                f"handoff.required_evidence[{index}].card_id: unknown_card: {card_id} "
+                "is not selected for this handoff"
+            )
+    missing_evidence = [item for item in expected_evidence if item not in actual_evidence]
+    if missing_evidence:
+        card_id, kind = missing_evidence[0]
+        raise ContractError(
+            "handoff.required_evidence: missing_evidence: "
+            f"{card_id}/{kind} needs actual output; retry after its targeted check"
+        )
+    if actual_evidence != expected_evidence:
+        raise ContractError(
+            "handoff.required_evidence: out_of_scope: contains evidence not required by "
+            "selected cards"
+        )
+    ownership_result = candidate["ownership_result"]
+    assert isinstance(ownership_result, dict)
+    collisions = ownership_result["collisions"]
+    assert isinstance(collisions, list)
+    collision_paths = {item["path"] for item in collisions}
+    for collision in collisions:
+        path = collision["path"]
+        assert isinstance(path, str)
+        if any(_path_is_within(path, scope) for scope in expected_owned_scope):
+            raise ContractError(
+                "handoff.ownership_result.collisions: ownership_collision: "
+                f"{path} is already owned by this handoff"
+            )
+        if path not in committed_files:
+            raise ContractError(
+                "handoff.ownership_result.collisions: ownership_collision: "
+                f"{path} is not in the committed file list"
+            )
+    all_owned_scope = [
+        path
+        for card in policy_cards
+        for path in card["owned_scope"]
+    ]
+    cross_file_paths = {item["path"] for item in expected_cross_file_scope}
+    for index, path in enumerate(committed_files):
+        if any(_path_is_within(path, exclusion) for exclusion in exclusions):
+            raise ContractError(
+                f"changed_files[{index}]: excluded_file: {path} is declared excluded"
+            )
+        if any(_path_is_within(path, scope) for scope in expected_owned_scope):
+            continue
+        if path in collision_paths:
+            continue
+        if path in cross_file_paths:
+            raise ContractError(
+                "changed_files["
+                f"{index}]: out_of_scope: {path} is deferred cross-file work, not a worker edit"
+            )
+        if any(_path_is_within(path, scope) for scope in all_owned_scope):
+            raise ContractError(
+                "changed_files["
+                f"{index}]: ownership_collision: {path} belongs to another workstream; "
+                "record only a minimal build/import restoration"
+            )
+        raise ContractError(
+            "changed_files["
+            f"{index}]: undeclared_file: {path} is outside declared ownership and scope"
+        )
+    return {
+        "schema": WORKSTREAM_HANDOFF_SCHEMA,
+        "status": "accepted",
+        "guide": handoff_guide,
+        "cards": selected_cards,
+        "base_evidence": evidence,
+        "changed_files": committed_files,
+        "authority_boundary": (
+            "caller_asserted guide, BASE_OK, and committed-file facts; validator only "
+            "rejects structural mismatches and does not write lineage or merge"
+        ),
+    }
 
 
 def _environment(value: object, label: str) -> dict[str, str]:
