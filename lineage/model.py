@@ -98,6 +98,18 @@ LEGACY_BOOTSTRAP_LOCK_FILE = ".legacy-bootstrap.lock"
 # its deterministic sort; this bounds the traversal input as well as avoiding a
 # recursive call stack. The limit is intentionally shared by both graphs so one
 # candidate cannot bypass it by splitting its work across relation types.
+#
+# Calibration policy: the supported profiler fixture is a 512-event linear
+# history, deliberately just above the 503 event files in the 2026-07-29
+# repository snapshot (``docs/lineage-profiling.md``). 100,000 relation units
+# therefore leave more than 195x headroom over that supported event-scale shape.
+# Its concrete relation-workload margin is more than 13x: the focused validation
+# test exercises 7,200 units (two disconnected 1,200-edge case chains and one
+# 1,200-edge artifact chain). This does not assume one relation per event: every
+# key and directed edge is charged independently. Re-profile and revise this
+# policy before a supported ledger's measured key-plus-edge count reaches 10,000
+# (10% of the hard limit), retaining tenfold operational headroom before a
+# controlled refusal is possible.
 RELATION_GRAPH_VALIDATION_WORK_BUDGET = 100_000
 
 
