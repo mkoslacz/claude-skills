@@ -301,6 +301,61 @@ def _handoff_paths(
     return paths
 
 
+def _raw_git_path(value: object, label: str) -> str:
+    """Validate one Git-diff path without NFC-normalizing its byte spelling."""
+
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ContractError(f"{label}: malformed: must be a non-empty Git path")
+    try:
+        length = len(value.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ContractError(f"{label}: malformed: must be valid UTF-8") from error
+    if length > MAX_CHANGED_SURFACE_PATH_BYTES:
+        raise ContractError(
+            f"{label}: malformed: exceeds {MAX_CHANGED_SURFACE_PATH_BYTES} UTF-8 bytes"
+        )
+    parsed = Path(value)
+    if parsed.is_absolute() or ".." in parsed.parts or value == ".":
+        raise ContractError(f"{label}: malformed: must be a repository-relative path")
+    if parsed.as_posix() != value:
+        raise ContractError(
+            f"{label}: malformed: must use the exact Git repository-relative spelling"
+        )
+    return value
+
+
+def _raw_git_paths(
+    value: object,
+    label: str,
+    *,
+    minimum: int = 0,
+) -> list[str]:
+    """Keep Git's raw UTF-8 names distinct from normalized brief paths."""
+
+    if not isinstance(value, list):
+        raise ContractError(f"{label}: malformed: must be an array")
+    if len(value) < minimum:
+        raise ContractError(
+            f"{label}: malformed: must contain at least {minimum} item(s)"
+        )
+    paths = [
+        _raw_git_path(item, f"{label}[{index}]") for index, item in enumerate(value)
+    ]
+    _bounded_items(
+        paths,
+        label,
+        maximum_items=MAX_HANDOFF_SCOPE_ITEMS,
+        maximum_bytes=MAX_HANDOFF_SCOPE_BYTES,
+    )
+    if len(set(paths)) != len(paths):
+        raise ContractError(f"{label}: malformed: must not contain duplicates")
+    if paths != sorted(paths):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted without path normalization"
+        )
+    return paths
+
+
 def _path_is_within(path: str, scope: str) -> bool:
     return path == scope or path.startswith(f"{scope}/")
 
@@ -754,7 +809,7 @@ def validate_workstream_handoff(
     )
     declared_policy = derive_workstream_handoff_policy(worker_brief)
     candidate = _workstream_handoff(handoff)
-    committed_files = _handoff_paths(
+    committed_files = _raw_git_paths(
         changed_files,
         "changed_files",
         minimum=1,

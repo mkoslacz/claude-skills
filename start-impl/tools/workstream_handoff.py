@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from execution_contract import (
@@ -27,6 +29,15 @@ PROTECTED_TAG_PATTERN = re.compile(
 PROTECTED_TAG_NAME_PATTERN = re.compile(
     r"impl-save/[A-Z][A-Z0-9_-]{0,31}-(?P<commit>[0-9a-f]{40}|[0-9a-f]{64})\Z"
 )
+MAX_GITDIR_FILE_BYTES = 4 * 1024
+
+
+@dataclass(frozen=True)
+class RepositoryBinding:
+    """One filesystem-bound worktree and the Git directory that owns it."""
+
+    work_tree: Path
+    git_dir: Path
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -44,14 +55,150 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
-    """Run read-only Git inspection without shell interpolation."""
+def _git_transport(
+    repository: RepositoryBinding, *arguments: str
+) -> subprocess.CompletedProcess[bytes]:
+    """Run one sterile Git subprocess bound to the physical worktree."""
 
     return subprocess.run(
-        ["git", "-C", str(repository), *arguments],
+        [
+            "git",
+            "--no-pager",
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "--git-dir",
+            str(repository.git_dir),
+            "--work-tree",
+            str(repository.work_tree),
+            *arguments,
+        ],
         capture_output=True,
         check=False,
+        cwd=repository.work_tree,
+        env={
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("GIT_")
+            },
+            "GIT_TERMINAL_PROMPT": "0",
+            # Git's repository-local info/grafts otherwise changes ancestry even
+            # after the inherited environment has been stripped.
+            "GIT_GRAFT_FILE": os.devnull,
+            # Resolve the Git executable through system directories only; the
+            # caller-controlled PATH is outside this gate's trust boundary.
+            "PATH": os.defpath,
+        },
     )
+
+
+def _git(
+    repository: RepositoryBinding, *arguments: str
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a read-only Git command through the immutable repository binding."""
+
+    return _git_transport(repository, *arguments)
+
+
+def _read_git_path_file(path: Path, label: str, *, prefix: str = "") -> Path:
+    """Read one bounded, standard Git path file without repairing its spelling."""
+
+    try:
+        payload = path.read_bytes()
+    except OSError as error:
+        raise ContractError(
+            f"{label}: unavailable: could not read Git path file"
+        ) from error
+    if not payload or len(payload) > MAX_GITDIR_FILE_BYTES:
+        raise ContractError(f"{label}: malformed: invalid Git path file size")
+    try:
+        rendered = payload.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ContractError(
+            f"{label}: malformed: Git path file is not UTF-8"
+        ) from error
+    if not rendered.endswith("\n") or rendered.count("\n") != 1 or "\r" in rendered:
+        raise ContractError(f"{label}: malformed: Git path file must contain one line")
+    value = rendered[:-1]
+    if prefix:
+        if not value.startswith(prefix):
+            raise ContractError(f"{label}: malformed: missing {prefix!r} prefix")
+        value = value[len(prefix) :]
+    if not value or value != value.strip() or "\x00" in value:
+        raise ContractError(f"{label}: malformed: invalid Git path")
+    return Path(value)
+
+
+def _resolve_git_path(path: Path, value: Path, label: str) -> Path:
+    """Resolve a Git-owned path relative to its pointer file when needed."""
+
+    target = value if value.is_absolute() else path.parent / value
+    try:
+        resolved = target.resolve(strict=True)
+    except OSError as error:
+        raise ContractError(
+            f"{label}: unavailable: referenced Git path is missing"
+        ) from error
+    return resolved
+
+
+def _physical_git_dir(candidate: Path) -> Path:
+    """Bind a candidate worktree to its own `.git` directory by filesystem data."""
+
+    marker = candidate / ".git"
+    try:
+        marker.lstat()
+    except OSError as error:
+        raise ContractError("repository: unavailable: missing .git marker") from error
+    if marker.is_symlink():
+        raise ContractError("repository: malformed: .git marker must not be a symlink")
+    if marker.is_dir():
+        try:
+            return marker.resolve(strict=True)
+        except OSError as error:
+            raise ContractError(
+                "repository: unavailable: .git directory disappeared"
+            ) from error
+    if not marker.is_file():
+        raise ContractError(
+            "repository: malformed: .git marker must be a directory or file"
+        )
+
+    git_dir = _resolve_git_path(
+        marker,
+        _read_git_path_file(marker, "repository.gitdir", prefix="gitdir: "),
+        "repository.gitdir",
+    )
+    if not git_dir.is_dir():
+        raise ContractError(
+            "repository.gitdir: malformed: referenced Git path is not a directory"
+        )
+    inverse = git_dir / "gitdir"
+    if inverse.exists() or inverse.is_symlink():
+        inverse_marker = _resolve_git_path(
+            inverse,
+            _read_git_path_file(inverse, "repository.gitdir", prefix=""),
+            "repository.gitdir",
+        )
+        if not inverse_marker.is_file():
+            raise ContractError(
+                "repository.gitdir: malformed: linked-worktree marker is not a file"
+            )
+        try:
+            expected_marker = marker.resolve(strict=True)
+        except OSError as error:
+            raise ContractError(
+                "repository: unavailable: .git marker disappeared"
+            ) from error
+        if inverse_marker != expected_marker:
+            raise ContractError(
+                "repository.gitdir: malformed: linked-worktree marker does not bind to candidate"
+            )
+    elif (git_dir / "commondir").exists() or (git_dir / "commondir").is_symlink():
+        raise ContractError(
+            "repository.gitdir: malformed: linked-worktree Git directory lacks its marker"
+        )
+    return git_dir
 
 
 def _decode(value: bytes, label: str) -> str:
@@ -61,8 +208,8 @@ def _decode(value: bytes, label: str) -> str:
         raise ContractError(f"{label}: malformed: Git output is not UTF-8") from error
 
 
-def repository_root(path: Path) -> Path:
-    """Resolve a readable local Git worktree without writing to it."""
+def repository_root(path: Path) -> RepositoryBinding:
+    """Resolve and validate the physical worktree selected by the caller."""
 
     try:
         candidate = path.resolve(strict=True)
@@ -70,18 +217,41 @@ def repository_root(path: Path) -> Path:
         raise ContractError("repository: unavailable: path does not exist") from error
     if not candidate.is_dir():
         raise ContractError("repository: malformed: must be an existing directory")
-    completed = _git(candidate, "rev-parse", "--show-toplevel")
+    repository = RepositoryBinding(candidate, _physical_git_dir(candidate))
+    completed = _git(repository, "rev-parse", "--is-inside-work-tree")
     if completed.returncode != 0:
         raise ContractError("repository: unavailable: must be inside a Git worktree")
+    if _decode(completed.stdout, "repository").strip() != "true":
+        raise ContractError("repository: unavailable: must be inside a Git worktree")
+    completed = _git(repository, "rev-parse", "--git-dir")
+    if completed.returncode != 0:
+        raise ContractError("repository: unavailable: could not inspect Git directory")
+    try:
+        observed_git_dir = Path(
+            _decode(completed.stdout, "repository").strip()
+        ).resolve(strict=True)
+    except OSError as error:
+        raise ContractError(
+            "repository: unavailable: Git directory disappeared"
+        ) from error
+    if observed_git_dir != repository.git_dir:
+        raise ContractError(
+            "repository: malformed: Git directory does not equal the physical .git binding"
+        )
+    completed = _git(repository, "rev-parse", "--show-toplevel")
+    if completed.returncode != 0:
+        raise ContractError("repository: unavailable: could not inspect Git worktree")
     try:
         root = Path(_decode(completed.stdout, "repository").strip()).resolve(
             strict=True
         )
     except OSError as error:
         raise ContractError("repository: unavailable: Git root disappeared") from error
-    if not root.is_dir():
-        raise ContractError("repository: unavailable: Git root is not a directory")
-    return root
+    if root != candidate:
+        raise ContractError(
+            "repository: malformed: Git worktree does not equal the supplied directory"
+        )
+    return repository
 
 
 def _canonical_worker_brief(path: Path) -> object:
@@ -118,7 +288,7 @@ def _canonical_worker_brief(path: Path) -> object:
     return parsed
 
 
-def protected_commit(repository: Path, protected_ref: str) -> str:
+def protected_commit(repository: RepositoryBinding, protected_ref: str) -> str:
     """Resolve only an unambiguous full hash or a protected tag bound to it."""
 
     if (
@@ -168,7 +338,7 @@ def protected_commit(repository: Path, protected_ref: str) -> str:
     return commit
 
 
-def verify_base(repository: Path, base_commit: str, commit: str) -> None:
+def verify_base(repository: RepositoryBinding, base_commit: str, commit: str) -> None:
     """Require the protected commit to descend from its same-brief expected base."""
 
     completed = _git(repository, "merge-base", "--is-ancestor", base_commit, commit)
@@ -185,7 +355,7 @@ def verify_base(repository: Path, base_commit: str, commit: str) -> None:
     )
 
 
-def resolved_base_commit(repository: Path, base_commit: str) -> str:
+def resolved_base_commit(repository: RepositoryBinding, base_commit: str) -> str:
     """Resolve the brief's Git spelling once before every same-commit check."""
 
     completed = _git(repository, "rev-parse", "--verify", f"{base_commit}^{{commit}}")
@@ -202,12 +372,15 @@ def resolved_base_commit(repository: Path, base_commit: str) -> str:
     return resolved
 
 
-def changed_files(repository: Path, base_commit: str, commit: str) -> list[str]:
+def changed_files(
+    repository: RepositoryBinding, base_commit: str, commit: str
+) -> list[str]:
     """Derive the protected commit's complete, lexical file list inside the gate."""
 
     completed = _git(
         repository,
         "diff",
+        "--no-ext-diff",
         "--name-only",
         "-z",
         "--no-renames",

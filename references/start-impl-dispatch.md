@@ -446,6 +446,14 @@ its prescribed merge re-check below. A refusal means **do not pick**: repair
 the handoff or re-run the workstream. An acceptance is not a lineage event,
 merge decision, or replacement for the Git checks below.
 
+The gate binds the supplied repository to its physical `.git` marker and
+worktree before inspection; it does not accept a configuration-derived root.
+Every Git read uses that fixed binding, ignores inherited `GIT_*` state, local
+replacement refs, and graft ancestry, and compares the raw UTF-8 Git path
+spelling rather than normalizing it into the brief's spelling. A caller cannot
+redirect the inspected repository, history, or executable through its
+environment.
+
 **Before each pick, verify the commit's base.** This is the orchestrator's half
 of the round-correctness condition stated in `### The expected base in the compiler
 input`; the worker's half is the mandatory `Started from base` field, and a
