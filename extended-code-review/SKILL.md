@@ -51,7 +51,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
 **Execution strategy:**
-- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation. Suggested split: agent 1 (areas 1-4: quality, architecture, duplication, tests), agent 2 (areas 5-8: security, performance, errors, defensive), agent 3 (areas 9-13: readability, config, devops, observability, deps), agent 4 (areas 14-17: concurrency, data integrity, bloat, quality feedback loop), agent 5 (areas 18-24: LLM areas, if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format. Area agents never fill `Match` — that column is joined from the ingress receipt when the report is rendered.
+- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation. Suggested split: agent 1 (areas 1-4: quality, architecture, duplication, tests), agent 2 (areas 5-8: security, performance, errors, defensive), agent 3 (areas 9-13: readability, config, devops, observability, deps), agent 4 (areas 14-17: concurrency, data integrity, bloat, quality feedback loop), agent 5 (areas 18-24: LLM areas, if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the canonical `| # | Type | Area | Severity | Location | Problem | Recommendation |` format. `Type` names the problem class (for example, `defect`); it is not an area label. Area agents never fill `Match` — that column is joined from the ingress receipt when the report is rendered.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
 - **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
 
@@ -93,41 +93,61 @@ immutable `review_ingested` graph event and its detached CLI receipt.
    is non-plannable — do not silently resnapshot a different tree after the
    findings have been written.
 
-2. **Project each finding before rendering the table.** Every actionable code
-   finding gets a producer-local key and a normalized projection. The rendered
-   `#` column, its sort order, report version, timestamp, branch, and line
-   number alone are not stable identities. Normalize semantic fields (case and
-   whitespace), use sorted repository-relative locations without volatile
-   host paths, and include the canonical review area plus the problem class.
-   Compute:
-
-   ```text
-   fingerprint = lineage.ingress.review_case_fingerprint(
-       "extended-code-review",
-       {"kind": "code-finding", "area": <canonical-area-number>,
-        "locations": <sorted-normalized-locations>, "problem": <normalized-problem>}
-   )
-   producer_key = "CR-A{area:02d}-{first-12-hex-of-fingerprint}"
-   ```
-
-   The same finding described in Details, Quick Wins, or Technical Debt keeps
-   one `CR-...` key; do not create extra cases for those repeated prose
-   sections. Merge duplicate projections before ingress. If a relationship to
-   an existing but differently fingerprinted case is genuinely intended, name
-   the exact prior case only through an explicit guided/human choice. Never
-   guess, silently deduplicate, or collapse an ambiguous match.
+2. **Write one canonical row for each finding.** Every actionable code finding
+   must use the explicit `Type`, `Severity`, `Location`, and `Problem` columns
+   defined by `lineage/findings_table.py` and
+   `references/lineage-v4.md`'s **Producer keys and fingerprints** contract.
+   `Area` remains useful display context, but it is never a substitute for
+   `Type`, must never be mapped to `Type`, and is not fingerprint input. Use
+   repository-relative locations without volatile host paths. The rendered `#`
+   column, its sort order, report
+   version, timestamp, branch, recommendation, and line number alone are not
+   stable identities. The same finding described in Details, Quick Wins, or
+   Technical Debt keeps one Findings-table row; do not create extra cases for
+   repeated prose. Merge duplicates before rendering. If a relationship to an
+   existing but differently fingerprinted case is genuinely intended, name the
+   exact prior case only through an explicit guided/human choice. Never guess,
+   silently deduplicate, or collapse an ambiguous match.
 
 3. **Finalize once.** Render a complete report with the static source-lineage
    header below and atomically write its final bytes to
    `docs/audits/code-review-report-v{N}.md`. Do not edit it again to insert a
    digest, frontier, or case IDs. This avoids a self-referential digest.
 
-4. **Call the common ingress, not hand-authored events.** Create a request JSON
-   with `project_id`, `project_key`, `repo_id`, `repo_key`, the new
-   `review_run_id`, `artifact_id`, a portable immutable `document_ref`, every
-   `{producer_key, fingerprint, title}` finding, and the exact
-   `expected_graph_heads` captured above. `document_ref` may use the snapshot
-   digest, for example
+4. **Call the common ingress, not hand-authored events.** After the final report
+   bytes are written, parse that exact table once and derive every
+   `{producer_key, fingerprint, title}` item from it. Do not transcribe a
+   second normalized object or map `Area` to `Type` heuristically:
+
+   ```python
+   from pathlib import Path
+   from lineage.findings_table import (
+       NO_FINDINGS_TABLE,
+       PARSED,
+       finding_producer_key,
+       parse_findings_table,
+   )
+   from lineage.ingress import review_case_fingerprint
+
+   table = parse_findings_table(
+       Path("docs/audits/code-review-report-v{N}.md").read_text(encoding="utf-8")
+   )
+   if table.state not in {PARSED, NO_FINDINGS_TABLE}:
+       raise ValueError(f"unreadable Findings columns: {table.state}")
+   findings = [
+       {
+           "producer_key": finding_producer_key(artifact_id, row.row_number),
+           "fingerprint": review_case_fingerprint("extended-code-review", row.normalized),
+           "title": row.cells["Problem"],
+       }
+       for row in table.rows
+   ]
+   ```
+
+   Create a request JSON with `project_id`, `project_key`, `repo_id`, `repo_key`,
+   the new `review_run_id`, `artifact_id`, a portable immutable `document_ref`,
+   that derived `findings` list, and the exact `expected_graph_heads` captured
+   above. `document_ref` may use the snapshot digest, for example
    `repo:<repo_key>@<snapshot_digest>:docs/audits/code-review-report-v{N}.md`.
    Then run:
 
@@ -286,11 +306,11 @@ graph run/artifact/ref/case identity and do not call ingress.]
 
 ## Findings (sorted by severity)
 
-| # | Area | Severity | Location | Problem | Recommendation | Match |
-|---|------|----------|----------|---------|----------------|-------|
-| 1 | ...  | ❌ crit. | file:line | ...    | ...            | regression |
-| 2 | ...  | ⚠️ med.  | file:line | ...    | ...            | exact |
-| 3 | ...  | 💡 low   | file:line | ...    | ...            | new |
+| # | Type | Area | Severity | Location | Problem | Recommendation | Match |
+|---|------|------|----------|----------|---------|----------------|-------|
+| 1 | defect | ... | ❌ crit. | file:line | ... | ... | regression |
+| 2 | defect | ... | ⚠️ med. | file:line | ... | ... | exact |
+| 3 | defect | ... | 💡 low | file:line | ... | ... | new |
 
 [`Match` is `new` / `exact` / `related` / `regression`, copied from the detached
 receipt's `case_mapping` joined on this finding's producer key — no other source
