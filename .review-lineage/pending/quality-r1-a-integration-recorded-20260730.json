@@ -1,0 +1,64 @@
+{
+  "event_id": "evt_quality_r1_a_integration_20260730",
+  "event_type": "integration_recorded",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T08:29:15Z",
+  "payload": {
+    "operation": "cherry_pick",
+    "reason": "Quality round 1A of art_v6_quality_plan_20260730_r2: the independently committed formatter and cross-runtime quality foundation were cherry-picked onto codex/quality-terminal-implementation-20260730; the snapshot convention update was included before the integration snapshot.",
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795",
+        "tree": "tree:sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795",
+        "content_digest": "sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795"
+      }
+    ],
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "attempt_ids": [
+      "attempt_v6_quality_foundation_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_v6_quality_foundation_20260730",
+        "result_ref_set": [
+          {
+            "repo_id": "repo_claude_skills",
+            "component": "toolkit",
+            "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+            "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+            "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+          }
+        ],
+        "progress_evidence_digest": "sha256:851f524723b3a650dbcf21c2233cb2a95ca88b90414ca94a8deee5fdc9e5a565"
+      }
+    ],
+    "case_ids": [
+      "case_32ca312635d8e3f046f777dc",
+      "case_bb05d9b203f3bc7a2c37fec9",
+      "case_2b0a334315563bb5a6d71c49"
+    ],
+    "integration_proof_run_id": "run_v6_quality_r1_a_integration_20260730",
+    "integration_proof_artifact_id": "art_v6_quality_r1_a_integration_20260730",
+    "integration_proof_digest": "sha256:f02b25a1217dec918f97fa912d1b08c8548a0f40188f4dd64fc21d462e36ea36"
+  }
+}
