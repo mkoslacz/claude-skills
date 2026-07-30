@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "workstream_id": "A",
   "attempt": {
     "attempt_id": "attempt_payload_fixture",
     "case_ids": ["case_payload_fixture"],
@@ -46,12 +47,7 @@
     }
   ],
   "output_contract": {
-    "required": [
-      "commit",
-      "targeted test output",
-      "owned files",
-      "cross-file deferral"
-    ]
+    "additional_required": []
   },
   "execution": {
     "mode": "graph",

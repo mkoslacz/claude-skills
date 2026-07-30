@@ -12,7 +12,8 @@ from execution_contract import (
     ContractError,
     compile_round_manifest,
     load_json,
-    write_json,
+    prepare_external_output,
+    write_prepared_json,
 )
 
 
@@ -20,6 +21,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse one manifest compile request."""
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     return parser.parse_args(argv)
@@ -34,8 +36,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.output is None:
             print(json.dumps(manifest, ensure_ascii=False, sort_keys=True))
         else:
-            write_json(args.output, manifest)
-            print(json.dumps({"status": "compiled", "manifest": str(args.output)}))
+            output = prepare_external_output(Path(args.root), args.output)
+            write_prepared_json(output, manifest)
+            print(json.dumps({"status": "compiled", "manifest": str(output.path)}))
         return 0
     except ContractError as error:
         print(json.dumps({"status": "refused", "reason": str(error)}))

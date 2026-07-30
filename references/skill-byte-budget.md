@@ -116,10 +116,11 @@ profile containing its direct shared Markdown references.
 
 Static references are not substituted for the real dispatch payload. For
 start-impl, tools/skill_payload_budget.py loads the checked-in worker-brief
-fixture through the real compiler and reports its canonical JSON byte size. The
-fixture has only the attempt header, selected cards, ownership, exact base,
-quality ladder, ledger prohibition, bounded evidence, and output contract; it
-is never a whole guide or source report.
+fixture through the real compiler and reports the exact canonical JSON bytes
+emitted by the standard worker dispatch command. The fixture has only the
+attempt header, selected cards, ownership, exact base, quality ladder, ledger
+prohibition, bounded evidence, safeguards, execution branch, and output
+contract; it is never a whole guide or source report.
 
 Machine-readable transition records remain available for a future genuinely
 oversized skill, but start-impl has none. The checker rejects a transition for

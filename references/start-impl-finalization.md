@@ -341,7 +341,7 @@ never from what each card's own Scope section claims.** The ref sets in the
 Lineage block above are content digests (`sha256:…`) from `create_snapshot`,
 not git revisions, so they cannot be passed to `git diff` directly — use the
 git commits this run already produced instead: `{base}` is the commit this
-run's first round filled into `### The expected base in the agent briefing`,
+run's first round filled into `### The expected base in the compiler input`,
 and `{result}` is `git rev-parse HEAD` on the main checkout at the moment this
 report is written — the run's own last commit, whatever produced it (round
 merge, cross-file deferral, CLAUDE.md update, version bump). Then:

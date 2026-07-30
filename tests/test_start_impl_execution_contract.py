@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,9 +19,11 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = REPOSITORY_ROOT / "start-impl" / "tools" / "execution_contract.py"
 RECEIPT_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "quality_gate_receipt.py"
 MANIFEST_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "round_manifest.py"
+WORKER_BRIEF_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "worker_brief.py"
 FIXTURE = REPOSITORY_ROOT / "references" / "start-impl-worker-brief-fixture.json"
 POLICY = REPOSITORY_ROOT / "references" / "skill-byte-budget-exceptions.json"
 KERNEL = REPOSITORY_ROOT / "start-impl" / "SKILL.md"
+DISPATCH = REPOSITORY_ROOT / "references" / "start-impl-dispatch.md"
 PHASES = (
     REPOSITORY_ROOT / "references" / "start-impl-routing.md",
     REPOSITORY_ROOT / "references" / "start-impl-dispatch.md",
@@ -62,6 +65,36 @@ def ref_set(letter: str = "a") -> list[dict[str, str]]:
             "head": head,
             "tree": f"tree:{head}",
             "content_digest": head,
+        }
+    ]
+
+
+def ref_set_many(count: int) -> list[dict[str, str]]:
+    """Build a valid ref set whose cardinality is the variable under test."""
+
+    head = digest("a")
+    return [
+        {
+            "repo_id": "repo_fixture",
+            "component": f"fixture_{index}",
+            "head": head,
+            "tree": f"tree:{head}",
+            "content_digest": head,
+        }
+        for index in range(count)
+    ]
+
+
+def git_ref_set(*, git_tree: bool = False) -> list[dict[str, str]]:
+    """Build one legal V4 ref set whose Git head is distinct from its content."""
+
+    return [
+        {
+            "repo_id": "repo_fixture",
+            "component": "git_component",
+            "head": f"git:{'a' * 40}",
+            "tree": (f"git-tree:{'b' * 40}" if git_tree else f"tree:sha256:{'b' * 64}"),
+            "content_digest": digest("c"),
         }
     ]
 
@@ -151,6 +184,28 @@ class QualityReceiptContractTests(unittest.TestCase):
                 self.assertEqual("refused", decision["reuse"])
                 self.assertIn(field, decision["mismatches"])
 
+    def test_v4_git_ref_sets_are_accepted_without_false_head_coupling(self) -> None:
+        """V4 permits a Git head with independent immutable tree/content facts."""
+
+        quality = quality_request()
+        quality["snapshot_ref_set"] = git_ref_set()
+        receipt = CONTRACT.compile_quality_receipt(quality)
+        identity = receipt["identity"]
+        assert isinstance(identity, dict)
+        self.assertEqual(git_ref_set(), identity["snapshot_ref_set"])
+
+        manifest = manifest_request()
+        manifest["base_ref_set"] = git_ref_set(git_tree=True)
+        compiled_manifest = CONTRACT.compile_round_manifest(manifest)
+        self.assertEqual(git_ref_set(git_tree=True), compiled_manifest["base_ref_set"])
+
+        worker = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        worker["exact_base"]["ref_set"] = git_ref_set()
+        compiled_worker = CONTRACT.compile_worker_brief(worker)
+        worker_base = compiled_worker["exact_base"]
+        assert isinstance(worker_base, dict)
+        self.assertEqual(git_ref_set(), worker_base["ref_set"])
+
     def test_receipt_cli_requires_an_output_outside_the_repository(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repo"
@@ -195,9 +250,262 @@ class QualityReceiptContractTests(unittest.TestCase):
             self.assertEqual(0, recorded.returncode, recorded.stdout + recorded.stderr)
             self.assertTrue(output.is_file())
 
+    def test_receipt_cli_refuses_an_external_hard_link_to_repository_content(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repo"
+            root.mkdir()
+            protected = root / "protected.json"
+            protected.write_text('{"unchanged": true}\n', encoding="utf-8")
+            output = Path(temporary) / "receipt.json"
+            os.link(protected, output)
+            request_path = Path(temporary) / "request.json"
+            request_path.write_text(json.dumps(quality_request()), encoding="utf-8")
+
+            refused = subprocess.run(
+                [
+                    "python3",
+                    str(RECEIPT_CLI),
+                    "--root",
+                    str(root),
+                    "--request",
+                    str(request_path),
+                    "--output",
+                    str(output),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(2, refused.returncode)
+            self.assertIn("will not be overwritten", refused.stdout)
+            self.assertEqual(
+                '{"unchanged": true}\n', protected.read_text(encoding="utf-8")
+            )
+
+    def test_quality_receipt_refuses_every_bounded_input(self) -> None:
+        """Receipt identity remains concise before sorting, hashing, or reuse."""
+
+        cases: tuple[tuple[str, object, str], ...] = (
+            ("ref set", ("snapshot_ref_set", ref_set_many(33)), "exceeds 32"),
+            ("argv items", ("argv", [str(index) for index in range(33)]), "exceeds 32"),
+            ("argv token", ("argv", ["x" * 1_001]), "exceeds 1000"),
+            (
+                "argv aggregate",
+                ("argv", [f"{index:02d}{'x' * 998}" for index in range(9)]),
+                "exceeds 8000",
+            ),
+            (
+                "toolchain items",
+                ("toolchain", {f"tool{index}": "x" for index in range(33)}),
+                "exceeds 32",
+            ),
+            (
+                "environment value",
+                ("environment", {"PATH": "x" * 1_001}),
+                "exceeds 1000",
+            ),
+            (
+                "environment aggregate",
+                (
+                    "environment",
+                    {f"key{index}": "x" * 950 for index in range(9)},
+                ),
+                "exceeds 8000",
+            ),
+            (
+                "changed surface items",
+                (
+                    "changed_surface",
+                    [f"src/file_{index}.py" for index in range(129)],
+                ),
+                "exceeds 128",
+            ),
+            (
+                "changed surface path",
+                ("changed_surface", ["x" * 513]),
+                "exceeds 512",
+            ),
+            (
+                "changed surface aggregate",
+                (
+                    "changed_surface",
+                    [f"{index:03d}-{'x' * 124}.py" for index in range(128)],
+                ),
+                "exceeds 16000",
+            ),
+            (
+                "cross-cutting reason",
+                ("cross_cutting_reason", "x" * 2_001),
+                "exceeds 2000",
+            ),
+            (
+                "duration",
+                ("duration_ms", CONTRACT.MAX_DURATION_MS + 1),
+                "no greater",
+            ),
+        )
+        for name, change, expected in cases:
+            with self.subTest(bound=name):
+                field, value = change
+                request = quality_request()
+                request[field] = value
+                with self.assertRaisesRegex(CONTRACT.ContractError, expected):
+                    CONTRACT.compile_quality_receipt(request)
+
+        normalized_collision = quality_request()
+        normalized_collision["environment"] = {"é": "one", "e\u0301": "two"}
+        with self.assertRaisesRegex(CONTRACT.ContractError, "repeats normalized key"):
+            CONTRACT.compile_quality_receipt(normalized_collision)
+
+    def test_cli_refuses_an_oversized_json_input_before_any_output(self) -> None:
+        """Every compiler shares the file-size limit and leaves no output behind."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            root = temporary_path / "repo"
+            root.mkdir()
+            request = temporary_path / "oversized.json"
+            request.write_bytes(b"x" * (CONTRACT.MAX_JSON_INPUT_BYTES + 1))
+            invocations = (
+                ("receipt", RECEIPT_CLI),
+                ("manifest", MANIFEST_CLI),
+                ("brief", WORKER_BRIEF_CLI),
+            )
+            for name, cli in invocations:
+                with self.subTest(cli=name):
+                    output = temporary_path / f"{name}.json"
+                    result = subprocess.run(
+                        [
+                            "python3",
+                            str(cli),
+                            "--root",
+                            str(root),
+                            "--request",
+                            str(request),
+                            "--output",
+                            str(output),
+                        ],
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(2, result.returncode)
+                    self.assertIn("JSON input exceeds", result.stdout)
+                    self.assertFalse(output.exists())
+
+
+class CompilerOutputSafetyTests(unittest.TestCase):
+    """Every explicit compiler output must be a fresh external filesystem entry."""
+
+    def test_prepared_output_refuses_a_parent_swapped_to_repository_symlink(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            root = temporary_path / "repo"
+            root.mkdir()
+            outside = temporary_path / "outside"
+            outside.mkdir()
+            target = CONTRACT.prepare_external_output(root, outside / "receipt.json")
+
+            moved = temporary_path / "outside-before-swap"
+            outside.rename(moved)
+            os.symlink(root, outside, target_is_directory=True)
+
+            with self.assertRaisesRegex(CONTRACT.ContractError, "output parent"):
+                CONTRACT.write_prepared_json(target, {"safe": True})
+            self.assertFalse((root / "receipt.json").exists())
+            self.assertFalse((moved / "receipt.json").exists())
+
+    def test_each_output_cli_refuses_an_external_hard_link_to_repository_content(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            root = temporary_path / "repo"
+            root.mkdir()
+            protected = root / "protected.json"
+            protected.write_text('{"unchanged": true}\n', encoding="utf-8")
+            request_paths = {
+                "receipt": temporary_path / "receipt-request.json",
+                "manifest": temporary_path / "manifest-request.json",
+                "brief": temporary_path / "brief-request.json",
+            }
+            request_paths["receipt"].write_text(
+                json.dumps(quality_request()), encoding="utf-8"
+            )
+            request_paths["manifest"].write_text(
+                json.dumps(manifest_request()), encoding="utf-8"
+            )
+            request_paths["brief"].write_text(
+                FIXTURE.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            invocations = (
+                (
+                    "receipt",
+                    RECEIPT_CLI,
+                    ["--request", str(request_paths["receipt"])],
+                ),
+                (
+                    "manifest",
+                    MANIFEST_CLI,
+                    ["--request", str(request_paths["manifest"])],
+                ),
+                (
+                    "brief",
+                    WORKER_BRIEF_CLI,
+                    ["--request", str(request_paths["brief"])],
+                ),
+            )
+
+            for label, cli, request_args in invocations:
+                with self.subTest(compiler=label):
+                    output = temporary_path / f"{label}.json"
+                    os.link(protected, output)
+                    refused = subprocess.run(
+                        [
+                            "python3",
+                            str(cli),
+                            "--root",
+                            str(root),
+                            *request_args,
+                            "--output",
+                            str(output),
+                        ],
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(2, refused.returncode)
+                    self.assertIn("will not be overwritten", refused.stdout)
+                    self.assertEqual(
+                        '{"unchanged": true}\n',
+                        protected.read_text(encoding="utf-8"),
+                    )
+
 
 class RoundManifestContractTests(unittest.TestCase):
     """The manifest derives readiness without pretending to dispatch workers."""
+
+    @staticmethod
+    def stream(
+        identifier: str,
+        *,
+        cards: list[str] | None = None,
+        ownership: list[str] | None = None,
+        depends_on: list[str] | None = None,
+    ) -> dict[str, object]:
+        """Build one small, otherwise-valid manifest workstream."""
+
+        return {
+            "id": identifier,
+            "cards": cards or ["IMPL-1"],
+            "ownership": ownership or [f"src/{identifier}.py"],
+            "depends_on": depends_on or [],
+        }
 
     def test_serialised_ready_layer_is_a_planning_deviation_not_host_facts(
         self,
@@ -210,10 +518,167 @@ class RoundManifestContractTests(unittest.TestCase):
         self.assertEqual(
             "planned_ready_layer_serialised", deviation["deviations"][0]["kind"]
         )
+        authority = manifest["authority_boundary"]
+        assert isinstance(authority, dict)
+        self.assertIn("caller_asserted", authority["completed_workstreams"])
+        self.assertIn("compiler-derived", authority["ready_layer"])
         rendered = json.dumps(manifest)
-        for forbidden in ("dispatch", "queue", "wait", "started", "completed"):
+        self.assertIn('"compiler_derived"', rendered)
+        self.assertNotIn('"repository_derived"', rendered)
+        for forbidden in (
+            '"host_dispatch"',
+            '"queue"',
+            '"wait"',
+            '"started"',
+            '"completed"',
+        ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, rendered)
+
+    def test_caller_asserted_completed_workstreams_unlock_the_next_ready_layer(
+        self,
+    ) -> None:
+        request = manifest_request()
+        request["completed_workstreams"] = ["A", "B"]
+        request["planned_ready_layer"] = ["C"]
+        request["expected_launch_count"] = 1
+
+        manifest = CONTRACT.compile_round_manifest(request)
+
+        self.assertEqual(["A", "B"], manifest["completed_workstreams"])
+        self.assertEqual(["C"], manifest["ready_layer"])
+        self.assertEqual(["C"], manifest["remaining_workstreams"])
+        self.assertEqual("match", manifest["plan_vs_derived"]["status"])
+        self.assertIn(
+            "does not read lineage",
+            manifest["authority_boundary"]["completed_workstreams"],
+        )
+
+    def test_manifest_refuses_invalid_completion_and_nested_ownership(self) -> None:
+        request = manifest_request()
+        request["completed_workstreams"] = ["C"]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "dependency-closed"):
+            CONTRACT.compile_round_manifest(request)
+
+        request = manifest_request()
+        request["workstreams"][0]["ownership"] = ["pkg"]
+        request["workstreams"][1]["ownership"] = ["pkg/file.py"]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "ownership collision"):
+            CONTRACT.compile_round_manifest(request)
+
+    def test_manifest_refuses_every_bounded_graph_input_before_derivation(
+        self,
+    ) -> None:
+        """DAG and ownership checks remain bounded before pairwise work begins."""
+
+        def with_streams(streams: list[dict[str, object]]) -> dict[str, object]:
+            return {
+                "guide_digest": digest("c"),
+                "base_ref_set": ref_set("d"),
+                "workstreams": streams,
+                "planned_ready_layer": [streams[0]["id"]],
+                "expected_launch_count": 1,
+            }
+
+        too_many_streams = [
+            self.stream(f"W{index}", cards=[f"IMPL-{index + 1}"]) for index in range(33)
+        ]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "workstreams exceeds 32"):
+            CONTRACT.compile_round_manifest(with_streams(too_many_streams))
+
+        too_many_cards = with_streams(
+            [self.stream("W0", cards=[f"IMPL-{index + 1}" for index in range(17)])]
+        )
+        with self.assertRaisesRegex(CONTRACT.ContractError, "cards exceeds 16"):
+            CONTRACT.compile_round_manifest(too_many_cards)
+
+        global_cards: list[dict[str, object]] = []
+        next_card = 1
+        for index in range(9):
+            card_count = 16 if index < 8 else 1
+            global_cards.append(
+                self.stream(
+                    f"W{index}",
+                    cards=[
+                        f"IMPL-{number}"
+                        for number in range(next_card, next_card + card_count)
+                    ],
+                )
+            )
+            next_card += card_count
+        with self.assertRaisesRegex(CONTRACT.ContractError, "cards exceed 128"):
+            CONTRACT.compile_round_manifest(with_streams(global_cards))
+
+        too_many_ownership = with_streams(
+            [
+                self.stream(
+                    "W0",
+                    ownership=[f"src/file_{index}.py" for index in range(128)],
+                ),
+                self.stream("W1", cards=["IMPL-2"]),
+            ]
+        )
+        with self.assertRaisesRegex(CONTRACT.ContractError, "ownership exceeds 128"):
+            CONTRACT.compile_round_manifest(too_many_ownership)
+
+        ownership_path = with_streams([self.stream("W0", ownership=["x" * 513])])
+        with self.assertRaisesRegex(CONTRACT.ContractError, "ownership.*exceeds 512"):
+            CONTRACT.compile_round_manifest(ownership_path)
+
+        ownership_aggregate = with_streams(
+            [
+                self.stream(
+                    "W0",
+                    ownership=[
+                        f"src/{index:03d}-{'x' * 121}.py" for index in range(128)
+                    ],
+                )
+            ]
+        )
+        with self.assertRaisesRegex(CONTRACT.ContractError, "ownership exceeds 16000"):
+            CONTRACT.compile_round_manifest(ownership_aggregate)
+
+        dependencies = with_streams(
+            [self.stream("W0", depends_on=[f"W{index}" for index in range(1, 33)])]
+        )
+        with self.assertRaisesRegex(CONTRACT.ContractError, "depends_on exceeds 31"):
+            CONTRACT.compile_round_manifest(dependencies)
+
+        for field in ("planned_ready_layer", "completed_workstreams"):
+            with self.subTest(bound=field):
+                request = with_streams([self.stream("W0")])
+                request[field] = [f"W{index}" for index in range(33)]
+                with self.assertRaisesRegex(
+                    CONTRACT.ContractError, f"{field} exceeds 32"
+                ):
+                    CONTRACT.compile_round_manifest(request)
+
+        invalid_identifier = with_streams([self.stream("lowercase")])
+        with self.assertRaisesRegex(CONTRACT.ContractError, "uppercase letter"):
+            CONTRACT.compile_round_manifest(invalid_identifier)
+
+        impossible_launch_count = with_streams([self.stream("W0")])
+        impossible_launch_count["expected_launch_count"] = 2
+        with self.assertRaisesRegex(CONTRACT.ContractError, "no greater"):
+            CONTRACT.compile_round_manifest(impossible_launch_count)
+
+    def test_ref_set_bound_is_shared_by_receipt_manifest_and_worker_base(self) -> None:
+        """One canonical ref-set limit applies to every compiler identity path."""
+
+        receipt = quality_request()
+        receipt["snapshot_ref_set"] = ref_set_many(33)
+        with self.assertRaisesRegex(CONTRACT.ContractError, "exceeds 32"):
+            CONTRACT.compile_quality_receipt(receipt)
+
+        manifest = manifest_request()
+        manifest["base_ref_set"] = ref_set_many(33)
+        with self.assertRaisesRegex(CONTRACT.ContractError, "exceeds 32"):
+            CONTRACT.compile_round_manifest(manifest)
+
+        worker = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        worker["exact_base"]["ref_set"] = ref_set_many(33)
+        with self.assertRaisesRegex(CONTRACT.ContractError, "exceeds 32"):
+            CONTRACT.compile_worker_brief(worker)
 
     def test_manifest_cli_never_changes_a_lineage_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -242,6 +707,25 @@ class RoundManifestContractTests(unittest.TestCase):
             )
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             self.assertEqual(before, event.read_bytes())
+            self.assertEqual([event], list(events.iterdir()))
+
+            refused = subprocess.run(
+                [
+                    "python3",
+                    str(MANIFEST_CLI),
+                    "--root",
+                    str(root),
+                    "--request",
+                    str(request_path),
+                    "--output",
+                    str(events / "evt_after.json"),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(2, refused.returncode)
+            self.assertIn("outside the repository", refused.stdout)
             self.assertEqual([event], list(events.iterdir()))
 
 
@@ -310,6 +794,13 @@ class WorkerBriefContractTests(unittest.TestCase):
             with self.subTest(branch=name):
                 request = self.fixture_request()
                 request["execution"].update(update)
+                if name in {"failed", "reworked"}:
+                    request["relevant_evidence"].append(
+                        {
+                            "kind": "prior_attempt",
+                            "value": "prior attempt required a different route",
+                        }
+                    )
                 if name == "graphless":
                     request.pop("attempt")
                 brief = CONTRACT.compile_worker_brief(request)
@@ -325,6 +816,349 @@ class WorkerBriefContractTests(unittest.TestCase):
                 )
                 if name == "graphless":
                     self.assertIsNone(brief["attempt"])
+
+    def test_brief_owns_base_verification_commit_and_report_protocol(self) -> None:
+        brief = CONTRACT.compile_worker_brief(self.fixture_request())
+        exact_base = brief["exact_base"]
+        output = brief["output_contract"]
+        assert isinstance(exact_base, dict)
+        assert isinstance(output, dict)
+        verification = exact_base["verification"]
+        assert isinstance(verification, dict)
+        self.assertEqual(
+            [
+                "git rev-parse HEAD",
+                'test -z "$(git status --porcelain)" || { echo BASE_DIRTY; exit 1; }',
+                "git merge-base --is-ancestor a798670 HEAD && echo BASE_OK || { echo BASE_STALE; exit 1; }",
+            ],
+            verification["before_writing_commands"],
+        )
+        self.assertIn("BASE_DIRTY", verification["clean_worktree_rule"])
+        self.assertIn("orchestrator_asserted", exact_base["provenance"])
+        self.assertEqual(
+            ["git merge --ff-only a798670", "git checkout a798670"],
+            verification["if_stale_without_own_commits"],
+        )
+        self.assertIn("git reset --hard", verification["prohibition"])
+        self.assertEqual("A", output["workstream"]["id"])
+        self.assertEqual(
+            "impl-save/A-<commit hash>", output["commit"]["protection_tag_template"]
+        )
+        self.assertEqual(
+            'git tag "impl-save/A-$(git rev-parse HEAD)" HEAD',
+            output["commit"]["tag_command"],
+        )
+        self.assertIn("Never use git tag -f", output["commit"]["existing_tag_rule"])
+        self.assertIn(
+            "Started from base: {the commit the agent verified BASE_OK against}",
+            output["report"]["required_fields"],
+        )
+        self.assertIn(
+            "Protection tag: {derived tag name, or an equal existing tag}",
+            output["report"]["required_fields"],
+        )
+        self.assertIn(
+            "Ownership collision: {file I do not own + the minimal edit I applied + what it broke, or none}",
+            output["report"]["required_fields"],
+        )
+        self.assertIn(
+            "Never overwrite or delete an impl-save tag; stop and report a tag collision.",
+            brief["safeguards"],
+        )
+
+    def test_base_verification_commands_fail_closed_for_dirty_and_stale_worktrees(
+        self,
+    ) -> None:
+        """The generated shell checks must not turn a refusal into a green echo."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*arguments: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["git", *arguments],
+                    cwd=root,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "contract@example.test")
+            git("config", "user.name", "Contract Test")
+            (root / "base.txt").write_text("base\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("commit", "-qm", "base")
+            git("checkout", "-qb", "expected")
+            (root / "expected.txt").write_text("expected\n", encoding="utf-8")
+            git("add", "expected.txt")
+            git("commit", "-qm", "expected")
+            expected_commit = git("rev-parse", "HEAD").stdout.strip()
+            git("checkout", "-q", "main")
+            (root / "actual.txt").write_text("actual\n", encoding="utf-8")
+            git("add", "actual.txt")
+            git("commit", "-qm", "actual")
+
+            request = self.fixture_request()
+            exact_base = request["exact_base"]
+            assert isinstance(exact_base, dict)
+            exact_base["git_commit"] = expected_commit
+            compiled = CONTRACT.compile_worker_brief(request)
+            compiled_base = compiled["exact_base"]
+            assert isinstance(compiled_base, dict)
+            verification = compiled_base["verification"]
+            assert isinstance(verification, dict)
+            commands = verification["before_writing_commands"]
+            assert isinstance(commands, list)
+
+            clean_status = subprocess.run(
+                ["sh", "-c", commands[1]],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(0, clean_status.returncode, clean_status.stdout)
+
+            stale_base = subprocess.run(
+                ["sh", "-c", commands[2]],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(0, stale_base.returncode)
+            self.assertIn("BASE_STALE", stale_base.stdout)
+
+            (root / "dirty.txt").write_text("dirty\n", encoding="utf-8")
+            dirty_base = subprocess.run(
+                ["sh", "-c", commands[1]],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(0, dirty_base.returncode)
+            self.assertIn("BASE_DIRTY", dirty_base.stdout)
+
+    def test_graphless_attempt_and_prior_history_are_structurally_refused(self) -> None:
+        graphless = self.fixture_request()
+        graphless["execution"]["mode"] = "graphless"
+        graphless["attempt"] = None
+        with self.assertRaisesRegex(
+            CONTRACT.ContractError, "must not carry an attempt"
+        ):
+            CONTRACT.compile_worker_brief(graphless)
+
+        stale_history = self.fixture_request()
+        stale_history["execution"]["prior_work_state"] = "failed"
+        with self.assertRaisesRegex(CONTRACT.ContractError, "prior_attempt evidence"):
+            CONTRACT.compile_worker_brief(stale_history)
+
+    def test_worker_brief_refuses_bounded_headers_cards_and_schema_version(
+        self,
+    ) -> None:
+        """Brief-only fields are bounded before they can inflate the payload."""
+
+        cases: tuple[tuple[str, str, str, object, str], ...] = (
+            (
+                "workstream id",
+                "request",
+                "workstream_id",
+                "lowercase",
+                "uppercase letter",
+            ),
+            ("attempt id", "attempt", "attempt_id", "x" * 257, "exceeds 256"),
+            (
+                "attempt cases",
+                "attempt",
+                "case_ids",
+                [f"case_{index}" for index in range(17)],
+                "exceeds 16",
+            ),
+            (
+                "hypothesis id",
+                "attempt",
+                "hypothesis_id",
+                "x" * 257,
+                "exceeds 256",
+            ),
+        )
+        for name, target, field, value, expected in cases:
+            with self.subTest(bound=name):
+                request = self.fixture_request()
+                if target == "request":
+                    request[field] = value
+                else:
+                    attempt = request["attempt"]
+                    assert isinstance(attempt, dict)
+                    attempt[field] = value
+                with self.assertRaisesRegex(CONTRACT.ContractError, expected):
+                    CONTRACT.compile_worker_brief(request)
+
+        request = self.fixture_request()
+        request["cards"] = [
+            {
+                "id": f"IMPL-{index + 1}",
+                "title": "bounded card",
+                "instructions": ["run its targeted test"],
+            }
+            for index in range(17)
+        ]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "cards exceeds 16"):
+            CONTRACT.compile_worker_brief(request)
+
+        request = self.fixture_request()
+        request["schema_version"] = True
+        with self.assertRaisesRegex(
+            CONTRACT.ContractError, "unsupported schema_version"
+        ):
+            CONTRACT.compile_worker_brief(request)
+
+    def test_multi_card_brief_exposes_one_shared_worker_rung_only(self) -> None:
+        """A worker with two cards never receives a full suite per card."""
+
+        request = self.fixture_request()
+        cards = request["cards"]
+        assert isinstance(cards, list)
+        cards.append(
+            {
+                "id": "IMPL-2",
+                "title": "second bounded card",
+                "instructions": ["exercise the second focused behavior"],
+            }
+        )
+        quality_plan = request["quality_plan"]
+        assert isinstance(quality_plan, dict)
+        quality_plan["targeted_card_tests"] = [
+            "python3 -m unittest tests.test_fixture tests.test_second_fixture"
+        ]
+
+        brief = CONTRACT.compile_worker_brief(request)
+        cards_out = brief["cards"]
+        ladder = brief["quality_ladder"]
+        assert isinstance(cards_out, list)
+        assert isinstance(ladder, dict)
+        self.assertEqual(["IMPL-1", "IMPL-2"], [card["id"] for card in cards_out])
+        self.assertEqual(
+            ["python3 -m unittest tests.test_fixture tests.test_second_fixture"],
+            ladder["card"],
+        )
+        self.assertEqual(["card"], ladder["worker_runnable_rungs"])
+        self.assertEqual(
+            ["after_merged_workstream", "finalization_or_cross_cutting_boundary"],
+            ladder["orchestrator_only_rungs"],
+        )
+
+    def test_standard_json_and_markdown_dispatches_keep_every_required_field(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            request = self.fixture_request()
+            request_path = Path(temporary) / "worker-request.json"
+            request_path.write_text(json.dumps(request), encoding="utf-8")
+            expected = CONTRACT.compile_worker_brief(request)
+            standard = subprocess.run(
+                [
+                    "python3",
+                    str(WORKER_BRIEF_CLI),
+                    "--root",
+                    str(REPOSITORY_ROOT),
+                    "--request",
+                    str(request_path),
+                    "--format",
+                    "json",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(0, standard.returncode, standard.stdout + standard.stderr)
+            self.assertEqual(expected, json.loads(standard.stdout))
+            self.assertEqual(
+                CONTRACT.worker_brief_bytes(expected),
+                len(standard.stdout.strip().encode("utf-8")),
+            )
+
+            graphless = self.fixture_request()
+            graphless["execution"]["mode"] = "graphless"
+            graphless.pop("attempt")
+            request_path.write_text(json.dumps(graphless), encoding="utf-8")
+            rendered = subprocess.run(
+                [
+                    "python3",
+                    str(WORKER_BRIEF_CLI),
+                    "--root",
+                    str(REPOSITORY_ROOT),
+                    "--request",
+                    str(request_path),
+                    "--format",
+                    "markdown",
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(0, rendered.returncode, rendered.stdout + rendered.stderr)
+            for required in (
+                "Graphless: no attempt",
+                "Implement only the owned fixture path.",
+                "tests/test_fixture.py",
+                "python3 -m unittest tests.test_fixture",
+                "Workers do not write .review-lineage.",
+                "fixture baseline was green",
+                "Do not write .review-lineage or claim verification.",
+                "Run only card-targeted tests; merged and final gates are orchestrator work.",
+                "actual targeted-test output",
+                "git status --porcelain",
+                "git merge-base --is-ancestor a798670 HEAD",
+                'git tag "impl-save/A-$(git rev-parse HEAD)" HEAD',
+                "Never use git tag -f",
+                "Started from base: {the commit the agent verified BASE_OK against}",
+                "start-impl/worker-brief/v1",
+            ):
+                with self.subTest(required=required):
+                    self.assertIn(required, rendered.stdout)
+
+    def test_worker_brief_refuses_repository_output_and_oversized_allowed_fields(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            request_path = Path(temporary) / "worker-request.json"
+            request_path.write_text(
+                json.dumps(self.fixture_request()), encoding="utf-8"
+            )
+            inside = REPOSITORY_ROOT / ".review-lineage" / "worker-brief.json"
+            refused = subprocess.run(
+                [
+                    "python3",
+                    str(WORKER_BRIEF_CLI),
+                    "--root",
+                    str(REPOSITORY_ROOT),
+                    "--request",
+                    str(request_path),
+                    "--output",
+                    str(inside),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(2, refused.returncode)
+            self.assertIn("outside the repository", refused.stdout)
+            self.assertFalse(inside.exists())
+
+        request = self.fixture_request()
+        request["output_contract"]["additional_required"] = ["x" * 1_001]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "exceeds 1000"):
+            CONTRACT.compile_worker_brief(request)
+
+        request = self.fixture_request()
+        request["output_contract"]["additional_required"] = [
+            f"{index}:{'x' * 898}" for index in range(5)
+        ]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "exceeds 4000"):
+            CONTRACT.compile_worker_brief(request)
 
 
 class KernelAndBudgetContractTests(unittest.TestCase):
@@ -353,6 +1187,27 @@ class KernelAndBudgetContractTests(unittest.TestCase):
         self.assertEqual(
             CONTRACT.worker_brief_bytes(fixture_brief), profile.compiled_brief_bytes
         )
+
+    def test_dispatch_uses_compiled_contracts_and_never_the_full_worker_prompt(
+        self,
+    ) -> None:
+        content = DISPATCH.read_text(encoding="utf-8")
+        for required in (
+            "round_manifest.py --root .",
+            "worker_brief.py --root .",
+            "quality_gate_receipt.py",
+            "exact canonical JSON stdout",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, content)
+        for forbidden in (
+            "- Path to the impl-guide file",
+            "- Path to the source report for original context",
+            '- The full "How to implement a card" section below',
+            "Run the full test suite to catch cross-workstream conflicts.",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, content)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -182,15 +182,16 @@ a worker prompt. The commands are:
     python3 start-impl/tools/round_manifest.py --request /private/tmp/round.json \
       --output /private/tmp/round-manifest.json
     python3 start-impl/tools/worker_brief.py --request /private/tmp/brief.json \
-      --format markdown
+      --format json
     python3 start-impl/tools/quality_gate_receipt.py --root . \
       --request /private/tmp/gate.json --output /private/tmp/gate-receipt.json
     python3 tools/skill_payload_budget.py --root . --format markdown
 
 Quality receipts stay outside the repository and are reusable only on exact
-identity equality. A round manifest is repository-derived planning data, not
-host dispatch/queue/wait telemetry, and none of these commands writes lineage
-events or starts attempts. The payload checker reports the invocation kernel
+identity equality. A round manifest is compiler-derived from caller-asserted
+planning data, not a lineage integration or host dispatch/queue/wait fact, and
+none of these commands writes lineage events or starts attempts. `--format
+markdown` is inspection-only; dispatch uses canonical JSON. The payload checker reports the invocation kernel
 and the actual compiled worker-brief byte size; start-impl has no budget
 exception.
 
@@ -328,7 +329,7 @@ The overflow — a defect surviving a large suite on a boundary no test crosses,
 All 37 entries live in [docs/pipeline-notes.md](docs/pipeline-notes.md) — open the one section you need, never the whole file.
 
 - **[Lineage graph operation](docs/pipeline-notes.md#lineage-graph-operation)** — 11 entries. What actually moves `current_refs`, why `STALE_CODE_HEAD` is a missing record rather than a refused permission, what `V4` versions, the admission/planning window, and the legacy-ledger cutover
-- **[Implementation execution](docs/pipeline-notes.md#implementation-execution)** — 7 entries. Worktree isolation with `impl-save/{letter}` tag anchoring, why cherry-pick needs a committed base, exclusive file ownership and the deferrals it creates, per-card model routing, the `--goal` handoff
+- **[Implementation execution](docs/pipeline-notes.md#implementation-execution)** — 7 entries. Worktree isolation with immutable `impl-save/{letter}-<commit>` tag anchoring, why cherry-pick needs a committed base, exclusive file ownership and the deferrals it creates, per-card model routing, the `--goal` handoff
 - **[Review skill design decisions](docs/pipeline-notes.md#review-skill-design-decisions)** — 10 entries. Why design-prototype's zstd/URL-parameter contract holds, why conversion-review scores money only and how its ordering rule degenerates without analytics, ux-review's deliberately split PREPARATION, legal-review's counsel handoff, vault-review's cross-repo read-only rule
 - **[Skill mechanics and arguments](docs/pipeline-notes.md#skill-mechanics-and-arguments)** — 4 entries. Trigger matching against the `description` field, the optional argument each skill accepts, latest-changes-review's smart scope, kickstart's existing-project guard
 - **[Quality, versioning and context flow](docs/pipeline-notes.md#quality-versioning-and-context-flow)** — 6 entries. The three quality tiers and where each one runs, the versioning policy's reach across five skills, the six untagged changelog-only versions, review agentization and its total-failure mode, who writes CLAUDE.md versus memory
