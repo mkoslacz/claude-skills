@@ -6,6 +6,8 @@ TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 CHECK_NETWORK=false
 CHECK_SESSION_QUALITY=false
 CHECK_SESSION_QUALITY_ONLY=false
+CHECK_CONTINUATION_QUALITY=false
+CHECK_CONTINUATION_QUALITY_ONLY=false
 CHECK_RETRIEVAL_QUALITY=false
 QUALITY_SINCE=""
 RETRIEVAL_FIXTURE=""
@@ -19,6 +21,8 @@ usage() {
   cat <<'EOF'
 Użycie: ./doctor.sh [--target-home PATH] [--network] [--session-quality [--since YYYY-MM-DD-HHMM]]
                    [--session-quality-only [--since YYYY-MM-DD-HHMM]]
+                   [--continuation-quality]
+                   [--continuation-quality-only]
                    [--retrieval-quality --fixture /absolutna/sciezka.json]
 
 Bez --network sprawdza wyłącznie lokalną instalację i raportuje stan MCP
@@ -28,6 +32,9 @@ oddzielnie jako skonfigurowany, pominięty lub network-unverified.
 zadeklarowanym w manifeście. Nie zapisuje vaultu ani nie uruchamia hooków.
 Z --since waliduje wyłącznie wpisy od tej chwili; historyczne kontrakty są legacy.
 --session-quality-only pomija diagnostykę hooków i MCP.
+--continuation-quality sprawdza wyłącznie append-only AI/Continuations/.
+--continuation-quality-only pomija hooki, MCP i AI/Sessions/; brak katalogu
+kontynuacji jest poprawny, dopóki żaden writer nie utworzył jeszcze rekordu.
 --retrieval-quality uruchamia rzeczywisty test Codex-config → SSH → MCP → indeks
 z prywatnego fixture; raportuje `INCONCLUSIVE` bez automatycznego reindeksu.
 EOF
@@ -38,6 +45,8 @@ while [ "$#" -gt 0 ]; do
     --network) CHECK_NETWORK=true; shift ;;
     --session-quality) CHECK_SESSION_QUALITY=true; shift ;;
     --session-quality-only) CHECK_SESSION_QUALITY=true; CHECK_SESSION_QUALITY_ONLY=true; shift ;;
+    --continuation-quality) CHECK_CONTINUATION_QUALITY=true; shift ;;
+    --continuation-quality-only) CHECK_CONTINUATION_QUALITY=true; CHECK_CONTINUATION_QUALITY_ONLY=true; shift ;;
     --since) QUALITY_SINCE="${2:-}"; shift 2 ;;
     --retrieval-quality) CHECK_RETRIEVAL_QUALITY=true; shift ;;
     --fixture) RETRIEVAL_FIXTURE="${2:-}"; shift 2 ;;
@@ -49,6 +58,10 @@ case "$TARGET_HOME" in /*) ;; *) echo "--target-home musi być ścieżką absolu
 [ -z "$QUALITY_SINCE" ] || [ "$CHECK_SESSION_QUALITY" = true ] || { echo "--since wymaga --session-quality." >&2; exit 64; }
 [ -z "$QUALITY_SINCE" ] || [[ "$QUALITY_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]] || { echo "--since musi mieć format YYYY-MM-DD-HHMM." >&2; exit 64; }
 [ "$CHECK_SESSION_QUALITY_ONLY" = false ] || [ "$CHECK_RETRIEVAL_QUALITY" = false ] || { echo "--session-quality-only nie łączy się z --retrieval-quality." >&2; exit 64; }
+[ "$CHECK_CONTINUATION_QUALITY_ONLY" = false ] || [ "$CHECK_RETRIEVAL_QUALITY" = false ] || { echo "--continuation-quality-only nie łączy się z --retrieval-quality." >&2; exit 64; }
+[ "$CHECK_CONTINUATION_QUALITY_ONLY" = false ] || [ "$CHECK_NETWORK" = false ] || { echo "--continuation-quality-only nie łączy się z --network." >&2; exit 64; }
+[ "$CHECK_SESSION_QUALITY_ONLY" = false ] || [ "$CHECK_CONTINUATION_QUALITY" = false ] || { echo "--session-quality-only nie łączy się z kontrolą kontynuacji." >&2; exit 64; }
+[ "$CHECK_CONTINUATION_QUALITY_ONLY" = false ] || [ "$CHECK_SESSION_QUALITY" = false ] || { echo "--continuation-quality-only nie łączy się z kontrolą sesji." >&2; exit 64; }
 [ "$CHECK_RETRIEVAL_QUALITY" = false ] || [ -n "$RETRIEVAL_FIXTURE" ] || { echo "--retrieval-quality wymaga --fixture." >&2; exit 64; }
 [ -z "$RETRIEVAL_FIXTURE" ] || case "$RETRIEVAL_FIXTURE" in /*) ;; *) echo "--fixture musi być ścieżką absolutną." >&2; exit 64 ;; esac
 
@@ -84,7 +97,9 @@ MCP_CONFIGURED="$(jq -r 'if .mcp_configured == true then "true" elif .mcp_config
 has_agent() { jq -e --arg agent "$1" '(.installed_agents | index($agent)) != null' "$CONFIG" >/dev/null; }
 
 [ -f "$VAULT/AI/__manifest.md" ] && pass "vault: $VAULT" || fail "brak AI/__manifest.md w $VAULT"
-[ -f "$VAULT/AI/Sessions/__manifest.md" ] && pass "szablon sesji" || fail "brak AI/Sessions/__manifest.md"
+if [ "$CHECK_CONTINUATION_QUALITY_ONLY" = false ]; then
+  [ -f "$VAULT/AI/Sessions/__manifest.md" ] && pass "szablon sesji" || fail "brak AI/Sessions/__manifest.md"
+fi
 
 check_marker() {
   local file="$1" label="$2" starts ends
@@ -102,7 +117,7 @@ check_script() {
 CODEX_SCRIPT="$TARGET_HOME/.codex/hooks/brain-memory-codex-session-start.sh"
 CLAUDE_SCRIPT="$TARGET_HOME/.claude/hooks/brain-memory-claude-session-start.sh"
 
-if [ "$CHECK_SESSION_QUALITY_ONLY" = false ] && has_agent codex; then
+if [ "$CHECK_SESSION_QUALITY_ONLY" = false ] && [ "$CHECK_CONTINUATION_QUALITY_ONLY" = false ] && has_agent codex; then
   check_marker "$TARGET_HOME/.codex/AGENTS.md" "Codex"
   check_script "$CODEX_SCRIPT" "skrypt hooka Codexa"
   CODEX_HOOKS="$TARGET_HOME/.codex/hooks.json"
@@ -116,7 +131,7 @@ if [ "$CHECK_SESSION_QUALITY_ONLY" = false ] && has_agent codex; then
   fi
 fi
 
-if [ "$CHECK_SESSION_QUALITY_ONLY" = false ] && has_agent claude; then
+if [ "$CHECK_SESSION_QUALITY_ONLY" = false ] && [ "$CHECK_CONTINUATION_QUALITY_ONLY" = false ] && has_agent claude; then
   check_marker "$TARGET_HOME/.claude/CLAUDE.md" "Claude"
   check_script "$CLAUDE_SCRIPT" "skrypt hooka startu Claude'a"
   CLAUDE_SETTINGS="$TARGET_HOME/.claude/settings.json"
@@ -438,9 +453,104 @@ check_session_quality() {
   pass "sesje: sprawdzono $total wpisów; zwalidowano: $validated; kontrakt: v$contract"
 }
 
+check_continuation_quality() {
+  local continuation_dir manifest note base stamp skill continuation_id portable size field
+  local total=0 validated=0
+  continuation_dir="$VAULT/AI/Continuations"
+  if [ ! -e "$continuation_dir" ]; then
+    warn "kontynuacje: brak katalogu — writer nie zapisał jeszcze żadnego wskaźnika"
+    pass "kontynuacje: sprawdzono 0 wpisów; zwalidowano: 0; kontrakt: v1"
+    return
+  fi
+  if [ -L "$continuation_dir" ] || [ ! -d "$continuation_dir" ]; then
+    fail "kontynuacje: AI/Continuations musi być zwykłym katalogiem bez dowiązań"
+    return
+  fi
+  manifest="$continuation_dir/__manifest.md"
+  if [ -L "$manifest" ] || [ ! -f "$manifest" ]; then
+    fail "kontynuacje: brak bezpiecznego __manifest.md"
+    return
+  fi
+  if [ "$(field_value "$manifest" continuation_contract)" != 1 ] ||
+    [ "$(field_value "$manifest" channel)" != AI/Continuations ] ||
+    [ "$(field_value "$manifest" writer)" != record-terminal-continuation.py ]; then
+    fail "kontynuacje: niepoprawny manifest continuation v1"
+    return
+  fi
+  pass "kontynuacje: manifest continuation v1"
+  if find "$continuation_dir" -maxdepth 1 -type l -print -quit | grep -q .; then
+    fail "kontynuacje: katalog zawiera dowiązanie symboliczne"
+  fi
+  while IFS= read -r note; do
+    [ -n "$note" ] || continue
+    base="$(basename "$note")"
+    total=$((total + 1))
+    if [[ ! "$base" =~ ^([0-9]{8}-[0-9]{6}Z)-record-terminal-continuation-([A-Za-z][A-Za-z0-9_.-]{1,127})-(tc_[a-f0-9]{20})\.md$ ]]; then
+      fail "kontynuacja $base: niepoprawna nazwa pliku"
+      continue
+    fi
+    stamp="${BASH_REMATCH[1]}"
+    skill="${BASH_REMATCH[2]}"
+    continuation_id="${BASH_REMATCH[3]}"
+    size="$(wc -c < "$note")"
+    if [ "$size" -gt 65536 ]; then
+      fail "kontynuacja $base: przekracza limit 65536 B"
+      continue
+    fi
+    if [ "$(field_value "$note" continuation_contract)" != 1 ] ||
+      [ "$(field_value "$note" type)" != terminal-continuation ] ||
+      [ "$(field_value "$note" writer)" != record-terminal-continuation.py ] ||
+      [ "$(field_value "$note" continuation_id)" != "$continuation_id" ] ||
+      [ "$(field_value "$note" skill)" != "$skill" ] ||
+      [ "$(field_value "$note" memory_write)" != available ]; then
+      fail "kontynuacja $base: niepoprawne pola kontraktu"
+      continue
+    fi
+    portable="$(field_value "$note" portable_reference)"
+    if [ "$portable" != "vault:AI/Continuations/$base" ]; then
+      fail "kontynuacja $base: portable_reference nie wskazuje własnego pliku"
+      continue
+    fi
+    [[ "$(field_value "$note" terminal_key)" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+      fail "kontynuacja $base: terminal_key nie jest digestem"; continue;
+    }
+    [[ "$(field_value "$note" occurred_at)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || {
+      fail "kontynuacja $base: occurred_at nie ma czasu UTC"; continue;
+    }
+    [[ "$(field_value "$note" primary_action)" =~ ^[a-z][a-z_]+$ ]] || {
+      fail "kontynuacja $base: brak primary_action"; continue;
+    }
+    [[ "$(field_value "$note" proactive_action)" =~ ^[a-z][a-z_]+$ ]] || {
+      fail "kontynuacja $base: brak proactive_action"; continue;
+    }
+    [ -n "$(field_value "$note" review_trigger)" ] || {
+      fail "kontynuacja $base: brak review_trigger"; continue;
+    }
+    for field in source_refs output_refs graph_frontier graph_ref_set; do
+      printf '%s' "$(field_value "$note" "$field")" | jq -e 'type == "array"' >/dev/null 2>&1 || {
+        fail "kontynuacja $base: $field nie jest bounded listą JSON"; continue 2;
+      }
+    done
+    has_section "$note" '## State and boundary' || { fail "kontynuacja $base: brak ## State and boundary"; continue; }
+    has_section "$note" '## Next-session handoff' || { fail "kontynuacja $base: brak ## Next-session handoff"; continue; }
+    has_section "$note" '## Memory routing' || { fail "kontynuacja $base: brak ## Memory routing"; continue; }
+    if grep -Fqx '## Findings' "$note" || grep -Fq '"event_id"' "$note"; then
+      fail "kontynuacja $base: zawiera niedozwolony report albo event body"
+      continue
+    fi
+    validated=$((validated + 1))
+  done < <(find "$continuation_dir" -maxdepth 1 -type f -name '*.md' ! -name '__manifest.md' -print)
+  pass "kontynuacje: sprawdzono $total wpisów; zwalidowano: $validated; kontrakt: v1"
+}
+
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality
+[ "$CHECK_CONTINUATION_QUALITY" = true ] && check_continuation_quality
 if [ "$CHECK_SESSION_QUALITY_ONLY" = true ]; then
   [ "$ok" = true ] && pass "tylko jakość sesji: zakończono" || exit 1
+  exit 0
+fi
+if [ "$CHECK_CONTINUATION_QUALITY_ONLY" = true ]; then
+  [ "$ok" = true ] && pass "tylko jakość kontynuacji: zakończono" || exit 1
   exit 0
 fi
 

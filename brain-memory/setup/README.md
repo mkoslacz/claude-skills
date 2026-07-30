@@ -18,6 +18,35 @@ Jedynym parametrem zależnym od maszyny jest absolutne `--vault`. Po instalacji 
 
 Nie jest instalowany automatyczny zapis transkryptu na końcu sesji Claude’a. Nieufny transkrypt nie powinien uruchamiać procesu z prawem dowolnego zapisu. Gdy sesja ma trwały wynik, Codex lub Claude Code zapisuje świadomie jedną notatkę **bezpośrednio do lokalnego** `AI/Sessions/` według `AI/Sessions/__manifest.md`: najpierw destyluje każdy trwały element, aktualizuje właściwe źródło prawdy albo zapisuje uzasadniony wyjątek `session-only`, a potem zostawia ślad routingu, stanu dostarczenia i dowodów provenance w notatce. Ten receipt nie jest zadaniem OpenClaw: nie wymaga MCP, hosta bota, `Bot/Inbox` ani wolnego slotu admission.
 
+## Kontynuacje terminalne
+
+Po zakończeniu własnych bramek top-level skill zapisuje osobny, krótki wskaźnik
+w `AI/Continuations/`. To nie jest sesja V3, kopia raportu, event graphu ani
+wysyłka do OpenClaw. Writer działa wyłącznie lokalnie, nie uruchamia sieci,
+MCP, SSH ani subprocessów i zwraca zawsze jeden obiekt JSON na stdout.
+
+Skill serializuje **pełny wynik**
+`prepare_terminal_continuation(...)` do prywatnego pliku JSON, a następnie
+wywołuje:
+
+```bash
+python3 ../tools/record-terminal-continuation.py \
+  --request /absolutna/sciezka/do/prepared-terminal-continuation.json
+```
+
+Nie przekazuj samego pola `record`: pełny prepared payload pozwala writerowi
+ponownie wyprowadzić i sprawdzić `continuation_id`, terminal boundary oraz
+rendered handoff przed utworzeniem katalogu albo pliku. Sukces zwraca
+`memory_write: available`, `created`, przenośną referencję
+`vault:AI/Continuations/...` i dokładnie ten sam `handoff`; błąd zwraca
+`memory_write: unavailable | blocked | write_failed`, kod, przyczynę, sposób
+odblokowania i handoff. Retry identycznego payloadu nie zmienia pierwszego
+pliku; zmieniony boundary tworzy kolejny rekord append-only.
+
+Writer tworzy `AI/Continuations/` oraz jego manifest tylko pod już
+zweryfikowanym, zapisywalnym `AI/`. Nie modyfikuje `AI/Sessions/`, plików
+rdzeniowych, `Bot/Inbox`, `Drafts/`, `Quicknotes` ani `Dashboards`.
+
 ## Poza zakresem
 
 - zdalny ChatGPT, ChatGPT Work w chmurze i Secure MCP Tunnel;
@@ -91,6 +120,8 @@ Po instalacji uruchom tylko do odczytu:
 ./doctor.sh
 ./doctor.sh --session-quality
 ./doctor.sh --session-quality-only --since 2026-07-24-1720
+./doctor.sh --continuation-quality
+./doctor.sh --continuation-quality-only
 ./doctor.sh --network
 ```
 
@@ -103,6 +134,7 @@ Po instalacji uruchom tylko do odczytu:
 | Klucz hosta / sieć | klucz jest uprzednio zaufany, a po `--network` DNS, Tailscale i SSH odpowiadają |
 | Zaufanie hooka Codexa | hook jest zainstalowany; jego zaufanie sprawdza i nadaje człowiek w interfejsie |
 | Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od wybranego cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
+| Jakość kontynuacji | opcjonalne `--continuation-quality` czyta wyłącznie `AI/Continuations/`; wariant `--continuation-quality-only` nie wymaga istniejącego `AI/Sessions/` ani katalogu kontynuacji przed pierwszym zapisem |
 
 Po `--apply` dla Codexa otwórz nową **interaktywną** sesję, wpisz `/hooks`, sprawdź pełną komendę `brain-memory` i ręcznie nadaj zaufanie. Nie używaj `--dangerously-bypass-hook-trust`.
 
