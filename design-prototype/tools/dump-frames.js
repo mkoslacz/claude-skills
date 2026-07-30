@@ -156,9 +156,7 @@ function runOne(job, overrides = {}) {
 
       cleanupTmp();
       if (outcome.kind === 'timeout') {
-        deps.log(
-          '  FAIL ' + job.id + '  (' + job.url + ')  timed out after ' + deps.timeoutMs + ' ms, killed'
-        );
+        deps.log('  FAIL ' + job.id + '  (' + job.url + ')  timed out after ' + deps.timeoutMs + ' ms, killed');
       } else if (outcome.kind === 'error') {
         deps.log('  FAIL ' + job.id + '  (' + job.url + ')  could not start: ' + outcome.error.message);
       } else {

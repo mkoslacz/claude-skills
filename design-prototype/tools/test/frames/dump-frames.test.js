@@ -101,30 +101,24 @@ async function flushPromises() {
   for (let index = 0; index < 5; index++) await Promise.resolve();
 }
 
-test(
-  'resolveConfig applies environment precedence and rejects non-finite, non-integer, and out-of-range settings',
-  () => {
-    assert.deepEqual(
-      resolveConfig(
-        { JOBS: '2', FRAME_TIMEOUT_MS: '2000' },
-        { jobs: 4, frameTimeoutMs: 4000 }
-      ),
-      { jobs: 2, frameTimeoutMs: 2000 }
-    );
-    assert.deepEqual(resolveConfig({}, { jobs: 4, frameTimeoutMs: 4000 }), { jobs: 4, frameTimeoutMs: 4000 });
-    assert.deepEqual(resolveConfig({}, {}), { jobs: 3, frameTimeoutMs: 90_000 });
+test('resolveConfig applies environment precedence and rejects non-finite, non-integer, and out-of-range settings', () => {
+  assert.deepEqual(resolveConfig({ JOBS: '2', FRAME_TIMEOUT_MS: '2000' }, { jobs: 4, frameTimeoutMs: 4000 }), {
+    jobs: 2,
+    frameTimeoutMs: 2000,
+  });
+  assert.deepEqual(resolveConfig({}, { jobs: 4, frameTimeoutMs: 4000 }), { jobs: 4, frameTimeoutMs: 4000 });
+  assert.deepEqual(resolveConfig({}, {}), { jobs: 3, frameTimeoutMs: 90_000 });
 
-    for (const invalid of ['NaN', 'Infinity', '0', '-1', '1.5', ' ', String(MAX_JOBS + 1)]) {
-      assert.throws(() => resolveConfig({ JOBS: invalid }, {}), FrameDumpError);
-    }
-    for (const invalid of ['NaN', 'Infinity', '0', '-1', '1.5', ' ', String(MAX_FRAME_TIMEOUT_MS + 1)]) {
-      assert.throws(() => resolveConfig({ FRAME_TIMEOUT_MS: invalid }, {}), FrameDumpError);
-    }
-    assert.throws(() => resolveConfig({}, { jobs: 1.5 }), FrameDumpError);
-    assert.throws(() => resolveConfig({}, { frameTimeoutMs: Infinity }), FrameDumpError);
-    assert.throws(() => resolveConfig({}, { jobs: true }), FrameDumpError);
+  for (const invalid of ['NaN', 'Infinity', '0', '-1', '1.5', ' ', String(MAX_JOBS + 1)]) {
+    assert.throws(() => resolveConfig({ JOBS: invalid }, {}), FrameDumpError);
   }
-);
+  for (const invalid of ['NaN', 'Infinity', '0', '-1', '1.5', ' ', String(MAX_FRAME_TIMEOUT_MS + 1)]) {
+    assert.throws(() => resolveConfig({ FRAME_TIMEOUT_MS: invalid }, {}), FrameDumpError);
+  }
+  assert.throws(() => resolveConfig({}, { jobs: 1.5 }), FrameDumpError);
+  assert.throws(() => resolveConfig({}, { frameTimeoutMs: Infinity }), FrameDumpError);
+  assert.throws(() => resolveConfig({}, { jobs: true }), FrameDumpError);
+});
 
 test('invalid settings stop before creating the dump directory or spawning a child', async () => {
   const invalidSettings = [
@@ -245,21 +239,25 @@ test('runQueue enforces the job cap and releases slots as jobs settle', async ()
   let active = 0;
   let maximumActive = 0;
   let started = 0;
-  const completion = runQueue(queue, { jobs: 2, frameTimeoutMs: 2_000 }, {
-    log: () => {},
-    runOne(job, deps) {
-      assert.equal(deps.timeoutMs, 2_000);
-      active++;
-      started++;
-      maximumActive = Math.max(maximumActive, active);
-      return new Promise(resolve => {
-        pending.push(() => {
-          active--;
-          resolve({ ok: true, job });
+  const completion = runQueue(
+    queue,
+    { jobs: 2, frameTimeoutMs: 2_000 },
+    {
+      log: () => {},
+      runOne(job, deps) {
+        assert.equal(deps.timeoutMs, 2_000);
+        active++;
+        started++;
+        maximumActive = Math.max(maximumActive, active);
+        return new Promise(resolve => {
+          pending.push(() => {
+            active--;
+            resolve({ ok: true, job });
+          });
         });
-      });
-    },
-  });
+      },
+    }
+  );
 
   await flushPromises();
   assert.equal(started, 2);
