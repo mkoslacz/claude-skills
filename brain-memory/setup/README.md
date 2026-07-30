@@ -1,6 +1,6 @@
 # Brain Memory — przenośny bootstrap
 
-Ten katalog podłącza lokalnie zsynchronizowany vault Obsidiana do **Codexa i Claude Code** na jednej maszynie. Jest przeznaczony dla macOS/Linux (`bash`, `jq`, katalogi `~/.codex` i `~/.claude`). Nie kopiuje vaultu, nie tworzy jego drugiej wersji i nigdy nie zakłada ścieżki z innego hosta.
+Ten katalog podłącza lokalnie zsynchronizowany vault Obsidiana do **Codexa i Claude Code** na jednej maszynie. Jest przeznaczony dla macOS/Linux (`bash`, `jq`, `python3`, katalogi `~/.codex` i `~/.claude`). Nie kopiuje vaultu, nie tworzy jego drugiej wersji i nigdy nie zakłada ścieżki z innego hosta.
 
 Jedynym parametrem zależnym od maszyny jest absolutne `--vault`. Po instalacji oba klienckie mechanizmy czytają tę wartość z lokalnego pliku konfiguracyjnego, a nie z kodu skilla.
 
@@ -63,7 +63,7 @@ Potrzebne są:
 1. Lokalna, zsynchronizowana kopia vaultu z `AI/__manifest.md` i `AI/Sessions/__manifest.md`.
 2. Repozytorium `claude-skills` na tej maszynie.
 3. Zainstalowane lokalnie Codex i Claude Code dla tego samego użytkownika systemowego.
-4. `bash` i `jq`.
+4. `bash`, `jq` i `python3` (wyłącznie standardowa biblioteka Pythona).
 
 Nie zgaduj ścieżki po nazwie użytkownika ani nie przenoś jej z pierwszego Maca.
 

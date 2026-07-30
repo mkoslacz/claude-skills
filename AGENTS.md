@@ -17,7 +17,7 @@ Read [`CLAUDE.md`](CLAUDE.md) for the full project intelligence shared with Clau
 
 It updates only symlinks already owned by this repository and leaves a same-named foreign symlink untouched. `./uninstall.sh` removes only this repository's symlinks.
 
-The skills themselves are Markdown. The optional `brain-memory/setup/` bootstrap requires Bash, `jq`, the local Codex/Claude CLIs and, for semantic search, a separately verified SSH/Tailscale path.
+The skills themselves are Markdown. The optional `brain-memory/setup/` bootstrap requires Bash, `jq`, `python3` with its standard library, the local Codex/Claude CLIs and, for semantic search, a separately verified SSH/Tailscale path.
 
 ## Project structure
 

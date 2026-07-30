@@ -18,7 +18,7 @@ Wykonaj kolejno:
    - sprawdź, że wybrana ścieżka vaultu jest absolutna oraz że ma `AI/__manifest.md` i `AI/Sessions/__manifest.md`;
    - przeczytaj `README.md` z bieżącego katalogu oraz `../SKILL.md`;
    - sprawdź obecność lokalnych binarek Codexa i Claude Code;
-   - sprawdź, czy w systemie jest `jq`.
+   - sprawdź, czy w systemie są `jq` i `python3` (wystarcza standardowa biblioteka Pythona).
 
 2. Zainstaluj skill dla obu klientów z korzenia repozytorium, nie zastępując cudzych symlinków:
    `cd ../.. && ./install.sh`

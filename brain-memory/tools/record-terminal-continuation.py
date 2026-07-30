@@ -34,6 +34,42 @@ MAX_CONTINUATIONS: Final = 4_096
 _FILENAME_STAMP = re.compile(r"^\d{8}-\d{6}Z$")
 _CONTINUATION_ID = re.compile(r"^tc_[a-f0-9]{20}$")
 _SKILL = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{1,127}$")
+_CONTINUATION_FILENAME = re.compile(
+    r"^(?P<stamp>\d{8}-\d{6}Z)-record-terminal-continuation-"
+    r"(?P<skill>[A-Za-z][A-Za-z0-9_.-]{1,127})-"
+    r"(?P<continuation_id>tc_[a-f0-9]{20})\.md$"
+)
+_FRONTMATTER_LINE = re.compile(r"^(?P<key>[a-z_]+): (?P<value>.*)$")
+_RECORD_FRONTMATTER_FIELDS: Final = frozenset(
+    {
+        "continuation_contract",
+        "type",
+        "writer",
+        "continuation_id",
+        "terminal_key",
+        "occurred_at",
+        "skill",
+        "terminal_outcome",
+        "terminal_state",
+        "memory_write",
+        "portable_reference",
+        "primary_action",
+        "proactive_action",
+        "review_trigger",
+        "source_refs",
+        "output_refs",
+        "guide_ref",
+        "findings_ref",
+        "graph_frontier",
+        "graph_ref_set",
+    }
+)
+_RECORD_SECTIONS: Final = (
+    "# Kontynuacja terminalna",
+    "## Stan i granica",
+    "## Handoff następnej sesji",
+    "## Routing pamięci",
+)
 
 
 @dataclass(frozen=True)
@@ -766,27 +802,27 @@ def _record_bytes(prepared: dict[str, Any], portable_reference: str) -> bytes:
         f"graph_ref_set: {_frontmatter_value(references['graph_ref_set'])}",
         "---",
         "",
-        "# Terminal continuation",
+        "# Kontynuacja terminalna",
         "",
-        "## State and boundary",
+        "## Stan i granica",
         "",
-        f"- Terminal: `{terminal['outcome']}` / `{terminal['state']}`.",
-        "- Boundary: "
-        f"work `{boundary['work']}`, integration `{boundary['integration']}`, "
-        f"evidence `{boundary['evidence']}`, release `{boundary['release']}`.",
-        f"- Primary action: `{primary['branch']}`; proactive action: `{proactive['branch']}`.",
-        "- Structured portable references and routing facts are bounded in the "
-        "frontmatter; this record intentionally contains no report body or transcript.",
+        f"- Stan terminalny: `{terminal['outcome']}` / `{terminal['state']}`.",
+        "- Granica: "
+        f"praca `{boundary['work']}`, integracja `{boundary['integration']}`, "
+        f"dowód `{boundary['evidence']}`, wydanie `{boundary['release']}`.",
+        f"- Działanie główne: `{primary['branch']}`; działanie proaktywne: `{proactive['branch']}`.",
+        "- Ustrukturyzowane przenośne referencje i fakty routingu są ograniczone "
+        "we frontmatterze; rekord celowo nie zawiera treści raportu ani transkrypcji.",
         "",
-        "## Next-session handoff",
+        "## Handoff następnej sesji",
         "",
         prepared["handoff"],
         "",
-        "## Memory routing",
+        "## Routing pamięci",
         "",
         f"- `memory_write`: `available`; `portable_reference`: `{portable_reference}`.",
-        "- This is one append-only advisory pointer. It is not a V3 session note, "
-        "graph event, report copy, transcript, or Bot dispatch.",
+        "- To jest jeden append-only wskaźnik doradczy. Nie jest wpisem sesji V3, "
+        "zdarzeniem graphu, kopią raportu, transkrypcją ani dyspozycją dla Bota.",
         "",
     ]
     content = "\n".join(lines).encode("utf-8")
@@ -798,6 +834,182 @@ def _record_bytes(prepared: dict[str, Any], portable_reference: str) -> bytes:
             "Skróć fakty terminalne i przygotuj nowy payload routera.",
         )
     return content
+
+
+def _record_error(reason: str) -> WriterError:
+    return WriterError(
+        "blocked",
+        "RECORD_INVALID",
+        f"Rekord kontynuacji nie spełnia kontraktu v{CONTRACT_VERSION}: {reason}",
+        "Wygeneruj nowy rekord przez aktualny writer; nie poprawiaj istniejącego ręcznie.",
+    )
+
+
+def _record_frontmatter(content: bytes) -> tuple[dict[str, str], list[str]]:
+    try:
+        lines = content.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise _record_error("rekord nie jest UTF-8") from exc
+    if not lines or lines[0] != "---":
+        raise _record_error("brakuje początkowego frontmatteru")
+    fields: dict[str, str] = {}
+    closing_index: int | None = None
+    for index, line in enumerate(lines[1:], start=1):
+        if line == "---":
+            closing_index = index
+            break
+        match = _FRONTMATTER_LINE.fullmatch(line)
+        if match is None or match.group("key") in fields:
+            raise _record_error("frontmatter ma niepoprawny albo zdublowany wiersz")
+        fields[match.group("key")] = match.group("value")
+    if closing_index is None or set(fields) != _RECORD_FRONTMATTER_FIELDS:
+        raise _record_error("frontmatter nie ma dokładnego zestawu pól v1")
+    return fields, lines[closing_index + 1 :]
+
+
+def _record_json_field(fields: dict[str, str], field: str) -> object:
+    try:
+        return json.loads(fields[field])
+    except json.JSONDecodeError as exc:
+        raise _record_error(f"{field} nie jest poprawnym JSON-em") from exc
+
+
+def _validate_record_references(fields: dict[str, str]) -> None:
+    try:
+        router._require_refs(
+            _record_json_field(fields, "source_refs"), "record.source_refs"
+        )
+        router._require_refs(
+            _record_json_field(fields, "output_refs"), "record.output_refs"
+        )
+        for field in ("guide_ref", "findings_ref"):
+            value = _record_json_field(fields, field)
+            if value is not None:
+                router._require_reference(value, f"record.{field}")
+        frontier = router._require_ids(
+            _record_json_field(fields, "graph_frontier"), "record.graph_frontier"
+        )
+        graph_ref_set_raw = _record_json_field(fields, "graph_ref_set")
+        state = fields["terminal_state"]
+        if state == "graphless":
+            if frontier or graph_ref_set_raw != []:
+                raise _record_error("graphless rekord zawiera dane graphu")
+        else:
+            if not frontier:
+                raise _record_error("rekord graphowy nie ma graph_frontier")
+            if state == "current" and len(frontier) != 1:
+                raise _record_error(
+                    "stan current wymaga dokładnie jednego graph_frontier"
+                )
+            if state == "parallel" and len(frontier) < 2:
+                raise _record_error(
+                    "stan parallel wymaga co najmniej dwóch graph_frontier"
+                )
+            router._require_ref_set(graph_ref_set_raw, "record.graph_ref_set")
+    except router.TerminalContinuationError as exc:
+        raise _record_error(f"referencje są niezgodne z routerem ({exc.code})") from exc
+
+
+def _validate_record_sections(body_lines: list[str]) -> None:
+    positions: dict[str, int] = {}
+    for section in _RECORD_SECTIONS:
+        matches = [index for index, line in enumerate(body_lines) if line == section]
+        if len(matches) != 1:
+            raise _record_error("wymagane polskie sekcje nie występują dokładnie raz")
+        positions[section] = matches[0]
+    title, state, handoff, routing = (
+        positions[section] for section in _RECORD_SECTIONS
+    )
+    if not title < state < handoff < routing:
+        raise _record_error("wymagane polskie sekcje są w niepoprawnej kolejności")
+    required_content = (
+        ("stan i granica", body_lines[state + 1 : handoff]),
+        ("handoff następnej sesji", body_lines[handoff + 1 : routing]),
+        ("routing pamięci", body_lines[routing + 1 :]),
+    )
+    for label, section_lines in required_content:
+        if not any(line.strip() for line in section_lines):
+            raise _record_error(f"sekcja {label} jest pusta")
+
+
+def _validate_record_file(path: Path) -> None:
+    content = _read_regular_path(
+        path,
+        MAX_RECORD_BYTES,
+        error=_record_error("plik nie jest bezpiecznym zwykłym rekordem"),
+    )
+    fields, body_lines = _record_frontmatter(content)
+    filename = _CONTINUATION_FILENAME.fullmatch(path.name)
+    if filename is None:
+        raise _record_error("nazwa pliku nie odpowiada kontraktowi")
+    stamp = filename.group("stamp")
+    skill = filename.group("skill")
+    continuation_id = filename.group("continuation_id")
+    if (
+        fields["continuation_contract"] != str(CONTRACT_VERSION)
+        or fields["type"] != "terminal-continuation"
+        or fields["writer"] != WRITER_NAME
+        or fields["continuation_id"] != continuation_id
+        or fields["skill"] != skill
+        or fields["memory_write"] != "available"
+        or fields["portable_reference"] != f"vault:AI/Continuations/{path.name}"
+    ):
+        raise _record_error(
+            "pola identyfikujące nie odpowiadają nazwie lub kontraktowi"
+        )
+    if (
+        not _CONTINUATION_ID.fullmatch(fields["continuation_id"])
+        or not _SKILL.fullmatch(fields["skill"])
+        or not router._DIGEST.fullmatch(fields["terminal_key"])
+        or not router._TIMESTAMP.fullmatch(fields["occurred_at"])
+        or fields["terminal_outcome"] not in router._OUTCOMES
+        or fields["terminal_state"] not in router._TERMINAL_STATES
+        or not re.fullmatch(r"[a-z][a-z_]+", fields["primary_action"])
+        or not re.fullmatch(r"[a-z][a-z_]+", fields["proactive_action"])
+    ):
+        raise _record_error("pola terminalne są niepoprawne")
+    occurred_stamp = (
+        fields["occurred_at"][:4]
+        + fields["occurred_at"][5:7]
+        + fields["occurred_at"][8:10]
+        + "-"
+        + fields["occurred_at"][11:13]
+        + fields["occurred_at"][14:16]
+        + fields["occurred_at"][17:19]
+        + "Z"
+    )
+    if stamp != occurred_stamp:
+        raise _record_error("timestamp nazwy nie odpowiada occurred_at")
+    review_trigger = _record_json_field(fields, "review_trigger")
+    try:
+        router._require_literal_text(review_trigger, "record.review_trigger")
+    except router.TerminalContinuationError as exc:
+        raise _record_error(f"review_trigger jest niepoprawny ({exc.code})") from exc
+    _validate_record_references(fields)
+    _validate_record_sections(body_lines)
+    if "## Findings" in body_lines or '"event_id"' in content.decode("utf-8"):
+        raise _record_error("rekord zawiera niedozwolony report albo event body")
+
+
+def _validate_record_cli(arguments: list[str]) -> int:
+    try:
+        if len(arguments) != 2 or arguments[0] != "--validate-record":
+            raise _record_error(
+                "walidator wymaga --validate-record z absolutną ścieżką"
+            )
+        raw_path = arguments[1]
+        if (
+            not raw_path
+            or not os.path.isabs(raw_path)
+            or os.path.normpath(raw_path) != raw_path
+        ):
+            raise _record_error("ścieżka rekordu musi być kanoniczna i absolutna")
+        _validate_record_file(Path(raw_path))
+    except WriterError as error:
+        _result_line({"valid": False, "code": error.code})
+        return 1
+    _result_line({"valid": True, "contract": CONTRACT_VERSION})
+    return 0
 
 
 def _matching_identity_records(
@@ -909,6 +1121,8 @@ def main(argv: list[str] | None = None) -> int:
     """Run the machine-readable writer protocol without emitting diagnostics."""
 
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["--validate-record"]:
+        return _validate_record_cli(arguments)
     handoff = _generic_handoff()
     layout: VaultLayout | None = None
     try:

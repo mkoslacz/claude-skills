@@ -16,6 +16,8 @@ MCP_HOST="macbook-bot-mateusz"
 MCP_USER="botmateusz"
 MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=main OPENCLAW_MCP_CANONICAL_AGENT=main OPENCLAW_MCP_ARTIFACT_CORPORA=impl-guides,audits OPENCLAW_MCP_TIMEOUT_SEC=150 /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
 MCP_CODEX_TOOL_TIMEOUT_SEC="180"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+CONTINUATION_VALIDATOR="$SCRIPT_DIR/../tools/record-terminal-continuation.py"
 
 usage() {
   cat <<'EOF'
@@ -454,7 +456,7 @@ check_session_quality() {
 }
 
 check_continuation_quality() {
-  local continuation_dir manifest note base stamp skill continuation_id portable size field
+  local continuation_dir manifest note base stamp skill continuation_id portable size validation
   local total=0 validated=0
   continuation_dir="$VAULT/AI/Continuations"
   if [ ! -e "$continuation_dir" ]; then
@@ -478,6 +480,10 @@ check_continuation_quality() {
     return
   fi
   pass "kontynuacje: manifest continuation v1"
+  if ! command -v python3 >/dev/null 2>&1 || [ ! -f "$CONTINUATION_VALIDATOR" ]; then
+    fail "kontynuacje: brak lokalnego walidatora kontraktu Python"
+    return
+  fi
   if find "$continuation_dir" -maxdepth 1 -type l -print -quit | grep -q .; then
     fail "kontynuacje: katalog zawiera dowiązanie symboliczne"
   fi
@@ -526,16 +532,8 @@ check_continuation_quality() {
     [ -n "$(field_value "$note" review_trigger)" ] || {
       fail "kontynuacja $base: brak review_trigger"; continue;
     }
-    for field in source_refs output_refs graph_frontier graph_ref_set; do
-      printf '%s' "$(field_value "$note" "$field")" | jq -e 'type == "array"' >/dev/null 2>&1 || {
-        fail "kontynuacja $base: $field nie jest bounded listą JSON"; continue 2;
-      }
-    done
-    has_section "$note" '## State and boundary' || { fail "kontynuacja $base: brak ## State and boundary"; continue; }
-    has_section "$note" '## Next-session handoff' || { fail "kontynuacja $base: brak ## Next-session handoff"; continue; }
-    has_section "$note" '## Memory routing' || { fail "kontynuacja $base: brak ## Memory routing"; continue; }
-    if grep -Fqx '## Findings' "$note" || grep -Fq '"event_id"' "$note"; then
-      fail "kontynuacja $base: zawiera niedozwolony report albo event body"
+    if ! validation="$(python3 "$CONTINUATION_VALIDATOR" --validate-record "$note" 2>/dev/null)"; then
+      fail "kontynuacja $base: nie spełnia pełnego kontraktu rekordu ($validation)"
       continue
     fi
     validated=$((validated + 1))

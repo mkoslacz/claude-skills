@@ -304,7 +304,7 @@ Reports are versioned (`v1`, `v2`, ...) so you never overwrite previous runs.
 
 ## How It Works
 
-Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude Code and/or Codex. The review skills have no runtime dependency or build step. The optional `brain-memory/setup/` bootstrap additionally requires `bash`, `jq`, local agent CLIs and, for semantic search, a separately verified SSH/Tailscale path.
+Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude Code and/or Codex. The review skills have no runtime dependency or build step. The optional `brain-memory/setup/` bootstrap additionally requires `bash`, `jq`, `python3` with its standard library, local agent CLIs and, for semantic search, a separately verified SSH/Tailscale path.
 
 Skills are installed as symlinks from `~/.claude/skills/{skill-name}/` and `~/.codex/skills/{skill-name}/` pointing into this repo. They share common reference files (review checklists, templates, memory schemas) via a `references/` directory.
 

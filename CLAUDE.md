@@ -6,7 +6,7 @@ A collection of Claude Code and Codex skills forming a review-driven development
 ## Tech Stack
 - Format: Markdown (SKILL.md files with YAML frontmatter)
 - Installation: Bash scripts (`install.sh`, `uninstall.sh`) creating symlinks for both agents
-- Review skills: pure markdown; the optional `brain-memory/setup/` bootstrap additionally uses Bash, jq and local agent CLIs
+- Review skills: pure markdown; the optional `brain-memory/setup/` bootstrap additionally uses Bash, jq, Python 3 standard library and local agent CLIs
 - Quality gates: Python tests/Ruff format+lint/mypy/coverage, hermetic Node-tool tests/format/lint, and ShellCheck in CI; exact local commands are under Environment & Setup
 - Licence: MIT (`LICENSE`); releases carry annotated `v*` tags
 

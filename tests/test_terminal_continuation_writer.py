@@ -5,12 +5,13 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_terminal_continuation_router import ROUTER, facts
+from tests.test_terminal_continuation_router import ROUTER, facts, reference
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +83,22 @@ class TerminalContinuationWriterTests(unittest.TestCase):
         self.assertEqual(1, len(result.stdout.splitlines()), result.stdout)
         return result, json.loads(result.stdout)
 
+    def run_doctor(self, home: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                str(DOCTOR),
+                "--target-home",
+                str(home),
+                "--continuation-quality-only",
+            ],
+            cwd=REPO_ROOT,
+            env=self.environment(home),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+
     def test_valid_request_is_append_only_idempotent_and_doctor_is_session_independent(
         self,
     ) -> None:
@@ -91,20 +108,7 @@ class TerminalContinuationWriterTests(unittest.TestCase):
             prepared = ROUTER.prepare_terminal_continuation(facts())
             request = self.write_request(root, prepared)
 
-            empty_doctor = subprocess.run(
-                [
-                    str(DOCTOR),
-                    "--target-home",
-                    str(home),
-                    "--continuation-quality-only",
-                ],
-                cwd=REPO_ROOT,
-                env=self.environment(home),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
-            )
+            empty_doctor = self.run_doctor(home)
             self.assertEqual(
                 0, empty_doctor.returncode, empty_doctor.stdout + empty_doctor.stderr
             )
@@ -126,9 +130,9 @@ class TerminalContinuationWriterTests(unittest.TestCase):
             continuations = vault / "AI" / "Continuations"
             record = continuations / portable.removeprefix("vault:AI/Continuations/")
             first_bytes = record.read_bytes()
-            self.assertIn(b"## State and boundary", first_bytes)
-            self.assertIn(b"## Next-session handoff", first_bytes)
-            self.assertIn(b"## Memory routing", first_bytes)
+            self.assertIn(b"## Stan i granica", first_bytes)
+            self.assertIn(b"## Handoff nast\xc4\x99pnej sesji", first_bytes)
+            self.assertIn(b"## Routing pami\xc4\x99ci", first_bytes)
             self.assertIn(prepared["handoff"].encode("utf-8"), first_bytes)
             self.assertFalse((vault / "AI" / "Sessions").exists())
 
@@ -139,22 +143,147 @@ class TerminalContinuationWriterTests(unittest.TestCase):
             self.assertEqual(portable, second_body["portable_reference"])
             self.assertEqual(first_bytes, record.read_bytes())
 
-            doctor = subprocess.run(
-                [
-                    str(DOCTOR),
-                    "--target-home",
-                    str(home),
-                    "--continuation-quality-only",
-                ],
-                cwd=REPO_ROOT,
-                env=self.environment(home),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
-            )
+            doctor = self.run_doctor(home)
             self.assertEqual(0, doctor.returncode, doctor.stdout + doctor.stderr)
             self.assertIn("kontynuacje: sprawdzono 1", doctor.stdout)
+
+    def test_doctor_rejects_nonportable_or_unbounded_reference_fields(self) -> None:
+        oversized_source_refs = [
+            reference(
+                f"art_terminal_source_{index}",
+                "sha256:" + "a" * 64,
+                f"run_terminal_source_{index}",
+                f"terminal-source-{index}",
+            )
+            for index in range(17)
+        ]
+        graph_ref_row = facts()["evidence"]["graph"]["ref_set"][0]
+        self.assertIsInstance(graph_ref_row, dict)
+        oversized_graph_ref_set = [
+            {**graph_ref_row, "component": f"toolkit-{index}"} for index in range(17)
+        ]
+        mutations = [
+            ("guide absolute", "guide_ref", "/absolute/path/not-portable"),
+            ("findings absolute", "findings_ref", "/absolute/path/not-portable"),
+            ("guide object", "guide_ref", {}),
+            ("findings object", "findings_ref", {}),
+            ("source refs bound", "source_refs", oversized_source_refs),
+            (
+                "graph frontier bound",
+                "graph_frontier",
+                [f"evt_terminal_{index}" for index in range(17)],
+            ),
+            ("graph ref set bound", "graph_ref_set", oversized_graph_ref_set),
+        ]
+        for label, field, value in mutations:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                vault, home = self.make_vault(root)
+                prepared = ROUTER.prepare_terminal_continuation(facts())
+                created, body = self.run_writer(
+                    self.write_request(root, prepared), home
+                )
+                self.assertEqual(0, created.returncode, created.stdout)
+                record = (
+                    vault
+                    / "AI"
+                    / "Continuations"
+                    / str(body["portable_reference"]).removeprefix(
+                        "vault:AI/Continuations/"
+                    )
+                )
+                original = record.read_text(encoding="utf-8")
+                self.assertIn("guide_ref: null\n", original)
+                self.assertIn("findings_ref: null\n", original)
+                valid = self.run_doctor(home)
+                self.assertEqual(0, valid.returncode, valid.stdout + valid.stderr)
+
+                replacement = f"{field}: {json.dumps(value, separators=(',', ':'))}"
+                mutated, count = re.subn(
+                    rf"(?m)^{re.escape(field)}: .*$", replacement, original
+                )
+                self.assertEqual(1, count)
+                record.write_text(mutated, encoding="utf-8")
+
+                rejected = self.run_doctor(home)
+                self.assertNotEqual(
+                    0, rejected.returncode, rejected.stdout + rejected.stderr
+                )
+                self.assertIn("nie spełnia pełnego kontraktu", rejected.stdout)
+
+    def test_doctor_rejects_empty_required_body_sections(self) -> None:
+        mutations = [
+            (
+                "state and boundary",
+                r"(?s)(## Stan i granica\n).*?(?=\n## Handoff następnej sesji\n)",
+            ),
+            (
+                "next-session handoff",
+                r"(?s)(## Handoff następnej sesji\n).*?(?=\n## Routing pamięci\n)",
+            ),
+            ("memory routing", r"(?s)(## Routing pamięci\n).*"),
+        ]
+        for label, expression in mutations:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                vault, home = self.make_vault(root)
+                prepared = ROUTER.prepare_terminal_continuation(facts())
+                created, body = self.run_writer(
+                    self.write_request(root, prepared), home
+                )
+                self.assertEqual(0, created.returncode, created.stdout)
+                record = (
+                    vault
+                    / "AI"
+                    / "Continuations"
+                    / str(body["portable_reference"]).removeprefix(
+                        "vault:AI/Continuations/"
+                    )
+                )
+                original = record.read_text(encoding="utf-8")
+                valid = self.run_doctor(home)
+                self.assertEqual(0, valid.returncode, valid.stdout + valid.stderr)
+
+                mutated, count = re.subn(expression, r"\1", original)
+                self.assertEqual(1, count)
+                record.write_text(mutated, encoding="utf-8")
+
+                rejected = self.run_doctor(home)
+                self.assertNotEqual(
+                    0, rejected.returncode, rejected.stdout + rejected.stderr
+                )
+                self.assertIn("nie spełnia pełnego kontraktu", rejected.stdout)
+
+    def test_doctor_rejects_parallel_state_with_one_graph_head(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            vault, home = self.make_vault(root)
+            prepared = ROUTER.prepare_terminal_continuation(facts())
+            created, body = self.run_writer(self.write_request(root, prepared), home)
+            self.assertEqual(0, created.returncode, created.stdout)
+            record = (
+                vault
+                / "AI"
+                / "Continuations"
+                / str(body["portable_reference"]).removeprefix(
+                    "vault:AI/Continuations/"
+                )
+            )
+            original = record.read_text(encoding="utf-8")
+            valid = self.run_doctor(home)
+            self.assertEqual(0, valid.returncode, valid.stdout + valid.stderr)
+
+            mutated, count = re.subn(
+                r"(?m)^terminal_state: current$", "terminal_state: parallel", original
+            )
+            self.assertEqual(1, count)
+            record.write_text(mutated, encoding="utf-8")
+
+            rejected = self.run_doctor(home)
+            self.assertNotEqual(
+                0, rejected.returncode, rejected.stdout + rejected.stderr
+            )
+            self.assertIn("nie spełnia pełnego kontraktu", rejected.stdout)
 
     def test_changed_terminal_boundary_creates_a_distinct_successor(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
