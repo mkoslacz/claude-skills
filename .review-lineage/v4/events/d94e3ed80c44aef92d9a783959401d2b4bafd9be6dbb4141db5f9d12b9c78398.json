@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:d94e3ed80c44aef92d9a783959401d2b4bafd9be6dbb4141db5f9d12b9c78398",
+  "event_id": "evt_flow_d_e_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_flow_d_e_integration_run_20260730"
+  ],
+  "parents": [
+    "evt_flow_d_e_integration_run_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_flow_d_e_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_flow_throughput_plan_20260730_r2"
+    ],
+    "content_digest": "sha256:7ef05da569b22ea214a443e8b74080e5ff32fc0eeec4a64dff4d15796ef8c37a",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0:docs/impl-guides/flow-d-e-integration-art_flow_d_e_integration_20260730.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0",
+        "head": "sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0"
+      }
+    ],
+    "run_id": "run_flow_d_e_integration_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T19:29:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

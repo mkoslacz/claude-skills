@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:936709c5c530b7731246e63906495d5df27eb05482c04ca28719c740f41a4455",
+  "event_id": "evt_flow_throughput_e_execution_kernel_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_flow_throughput_d_graph_engine_progressed_20260730"
+  ],
+  "parents": [
+    "evt_flow_throughput_d_graph_engine_progressed_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_flow_throughput_e_execution_kernel",
+    "case_ids": [
+      "case_f084985a93c7bb4b920de346",
+      "case_96d4b4f230457b064407a486"
+    ],
+    "evidence": "Flow E implements IMPL-6 and IMPL-7: quality-gate and round-manifest contracts, phase-specific execution references, minimal compiled worker briefs, exact-base refusal, protected unique implementation tags, and hardened external-output handling. Candidates 42df50e and 5a90378 were integrated into the recorded repository result. Root gates at the result snapshot passed: full unittest discovery, Ruff format/check, mypy, lineage lint, and payload budget. Independent review found no P0/P1. Unverified pending independent impl-verify.",
+    "evidence_digest": "sha256:cdb681c102d1ada6e52e8829d166715167b9fcc0dc6696e2f3f93593a5f7fca2",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0",
+        "head": "sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5559eb50f950d2a050866d977e5e9b0e684b1fff4fb14d59fa810d958aafabb0"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T19:27:13Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
