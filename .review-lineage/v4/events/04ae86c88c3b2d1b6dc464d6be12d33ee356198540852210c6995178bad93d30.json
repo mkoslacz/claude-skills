@@ -1,0 +1,85 @@
+{
+  "event_digest": "sha256:04ae86c88c3b2d1b6dc464d6be12d33ee356198540852210c6995178bad93d30",
+  "event_id": "evt_quality_r1_ef_integration_20260730",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_quality_r1_ef_integration_artifact_20260730"
+  ],
+  "parents": [
+    "evt_quality_r1_ef_integration_artifact_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_v6_ingress_truth_20260730",
+      "attempt_v6_polish_output_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_v6_ingress_truth_20260730",
+        "progress_evidence_digest": "sha256:f3dc2f8bd5d824444e0e7ac0bdbcb27134d045c62bf52d8a3ff812eda1702e48",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+            "head": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_v6_polish_output_20260730",
+        "progress_evidence_digest": "sha256:eda310884eab88f7bbb520dfdf8545c5dba62469cb44419aa2d8a7616dd5fe20",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+            "head": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_ebbebf98fa9b6292612f12af",
+      "case_a9a6c1e8d8921b899ea757df",
+      "case_1c6c1fc2e37a901cc1f1a28a"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "integration_proof_artifact_id": "art_v6_quality_r1_ef_integration_20260730",
+    "integration_proof_digest": "sha256:ee3a41d2b2b187b3c6e9bfad6da7a676a4613be635a3659bf211654862c56fb0",
+    "integration_proof_run_id": "run_v6_quality_r1_ef_integration_20260730",
+    "operation": "cherry_pick",
+    "reason": "Quality round 1E/F of art_v6_quality_plan_20260730_r2: the independently committed deterministic ingress and Polish operational-output workstreams were cherry-picked onto codex/quality-terminal-implementation-20260730 after the round-1A quality foundation.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+        "head": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T08:55:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

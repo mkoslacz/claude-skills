@@ -1,0 +1,36 @@
+{
+  "event_id": "evt_quality_r1_e_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T08:52:45Z",
+  "payload": {
+    "attempt_id": "attempt_v6_ingress_truth_20260730",
+    "case_ids": [
+      "case_ebbebf98fa9b6292612f12af",
+      "case_a9a6c1e8d8921b899ea757df"
+    ],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-6 and IMPL-7 are implemented in commit aa348a4: the shared findings parser refuses duplicate normalized fingerprint headers before any admission, and non-bootstrap review, findings and merged-review ingress now separately report durable append truth and structured degraded postflight health. Checks from the integration checkout: 775 tests OK (1 skipped); Ruff format and lint clean; mypy clean for 18 source files; branch coverage 78.4%; npm ci/test/format/lint clean; ShellCheck clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:f3dc2f8bd5d824444e0e7ac0bdbcb27134d045c62bf52d8a3ff812eda1702e48",
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+        "tree": "tree:sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4",
+        "content_digest": "sha256:52cbd68cea7efbebf92cb4f04f861a6d1ea185da49c26cc9ff07616500d42fc4"
+      }
+    ]
+  }
+}
