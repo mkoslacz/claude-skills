@@ -185,6 +185,10 @@ a worker prompt. The commands are:
       --format json
     python3 start-impl/tools/quality_gate_receipt.py --root . \
       --request /private/tmp/gate.json --output /private/tmp/gate-receipt.json
+    python3 start-impl/tools/local_ready_runner.py --root . \
+      --manifest /private/tmp/round-manifest.json \
+      --request /private/tmp/local-ready-launch-request.json \
+      --output /private/tmp/local-ready-process-receipt.json
     python3 tools/skill_payload_budget.py --root . --format markdown
 
 Quality receipts stay outside the repository and are reusable only on exact
@@ -194,6 +198,11 @@ none of these commands writes lineage events or starts attempts. `--format
 markdown` is inspection-only; dispatch uses canonical JSON. The payload checker reports the invocation kernel
 and the actual compiled worker-brief byte size; start-impl has no budget
 exception.
+
+The local ready runner consumes a compiled manifest plus exact local argv and
+isolated-worktree descriptors. Its external receipt is process-only: it proves
+neither graph mutation nor verification nor user-facing delivery. Its full
+contract is [`references/start-impl-local-ready-runner.md`](references/start-impl-local-ready-runner.md).
 
 ## Current State
 - Skills are discovered from `*/SKILL.md`; the README inventory is checked against that filesystem source
