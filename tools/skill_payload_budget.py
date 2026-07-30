@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Measure every skill's static dispatch payload and enforce its byte budget.
+"""Measure every skill's invocation payload and enforce its byte budget.
 
-The compiled payload is deliberately a deterministic *static* profile: the
-bytes of a skill's ``SKILL.md`` plus each distinct top-level ``references/*.md``
-file that the skill cites.  A runtime may lazily read fewer references, but it
-must not claim a smaller dispatch budget until it has an explicit, tested
-compiler.  That compiler is owned by the later execution-kernel workstream.
+Every profile reports a deterministic static view: SKILL.md bytes plus each
+distinct directly cited shared Markdown reference. Start-impl additionally
+reports the real byte size of its fixture-compiled structured worker brief.
+That brief is the dispatch payload, not a whole guide or source report.
 
-An exception is documentary transition data, not a waiver.  A current hard-cap
-breach therefore remains a non-zero result even when its owner, expiry, and
-remediation are valid.  This keeps the present oversized ``start-impl`` state
-visible until its planned structural reduction lands.
+Transition records remain documentary rather than waivers. A raw hard-cap
+breach is nonzero until the skill body itself fits the cap.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -46,6 +44,7 @@ class SkillProfile:
     reference_paths: tuple[str, ...]
     reference_bytes: int
     compiled_bytes: int
+    compiled_brief_bytes: int | None
 
 
 @dataclass(frozen=True)
@@ -118,6 +117,30 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def compiled_worker_brief_bytes(root: Path, skill_path: Path) -> int | None:
+    """Measure start-impl's real fixture-based worker payload, if applicable."""
+
+    if skill_path.parent.name != "start-impl":
+        return None
+    tool_path = root / "start-impl" / "tools" / "execution_contract.py"
+    fixture_path = root / "references" / "start-impl-worker-brief-fixture.json"
+    if not tool_path.is_file() or not fixture_path.is_file():
+        raise ValueError(
+            "start-impl must provide execution_contract.py and a worker brief fixture"
+        )
+    spec = importlib.util.spec_from_file_location(
+        "start_impl_execution_contract", tool_path
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError("could not load start-impl execution contract")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    request = json.loads(fixture_path.read_text(encoding="utf-8"))
+    brief = module.compile_worker_brief(request)
+    return module.worker_brief_bytes(brief)
+
+
 def profile_skills(root: Path) -> tuple[SkillProfile, ...]:
     """Build raw and static-compiled byte profiles for every discovered skill."""
 
@@ -135,6 +158,7 @@ def profile_skills(root: Path) -> tuple[SkillProfile, ...]:
                 reference_paths=reference_paths,
                 reference_bytes=reference_bytes,
                 compiled_bytes=raw_bytes + reference_bytes,
+                compiled_brief_bytes=compiled_worker_brief_bytes(root, skill_path),
             )
         )
     return tuple(profiles)
@@ -397,18 +421,25 @@ def render_text(report: BudgetReport) -> str:
     lines = [
         f"Skill payload budget: {'PASS' if report.passes else 'FAIL'}",
         f"Raw hard cap: {report.hard_cap_bytes} bytes",
-        "Compiled payload = SKILL.md bytes + each distinct directly cited references/*.md payload.",
+        "Static profile = SKILL.md bytes + each distinct directly cited references/*.md payload.",
+        "Compiled worker brief is measured from start-impl's fixture when available.",
         "",
-        "skill | raw bytes | reference bytes | compiled bytes | transition",
-        "--- | ---: | ---: | ---: | ---",
+        "skill | raw bytes | reference bytes | static bytes | compiled brief bytes | transition",
+        "--- | ---: | ---: | ---: | ---: | ---",
     ]
     for profile in report.profiles:
         exception = report.exceptions.get(Path(profile.path).parent.name)
         transition = "-"
         if exception is not None:
             transition = f"{exception.owner}; max {exception.maximum_bytes}; expires {exception.expires_on.isoformat()}"
+        brief = (
+            "-"
+            if profile.compiled_brief_bytes is None
+            else str(profile.compiled_brief_bytes)
+        )
         lines.append(
-            f"{profile.path} | {profile.raw_bytes} | {profile.reference_bytes} | {profile.compiled_bytes} | {transition}"
+            f"{profile.path} | {profile.raw_bytes} | {profile.reference_bytes} | "
+            f"{profile.compiled_bytes} | {brief} | {transition}"
         )
     lines.extend(_render_payload_sections(report, markdown=False))
     return "\n".join(lines)
@@ -421,18 +452,24 @@ def render_markdown(report: BudgetReport) -> str:
         "## Skill payload budget",
         "",
         f"**Gate status:** {'PASS' if report.passes else 'FAIL'} — raw hard cap: `{report.hard_cap_bytes}` bytes.",
-        "Compiled payload is the deterministic static profile: `SKILL.md` plus each distinct directly cited `references/*.md` file.",
+        "Static profile is `SKILL.md` plus each distinct directly cited `references/*.md` file. Start-impl also reports its real fixture-compiled worker brief.",
         "",
-        "| Skill | Raw bytes | Reference bytes | Compiled bytes | Transition |",
-        "|---|---:|---:|---:|---|",
+        "| Skill | Raw bytes | Reference bytes | Static bytes | Compiled brief bytes | Transition |",
+        "|---|---:|---:|---:|---:|---|",
     ]
     for profile in report.profiles:
         exception = report.exceptions.get(Path(profile.path).parent.name)
         transition = "—"
         if exception is not None:
             transition = f"{exception.owner}; max `{exception.maximum_bytes}`; expires `{exception.expires_on.isoformat()}`"
+        brief = (
+            "—"
+            if profile.compiled_brief_bytes is None
+            else str(profile.compiled_brief_bytes)
+        )
         lines.append(
-            f"| `{profile.path}` | {profile.raw_bytes} | {profile.reference_bytes} | {profile.compiled_bytes} | {transition} |"
+            f"| `{profile.path}` | {profile.raw_bytes} | {profile.reference_bytes} | "
+            f"{profile.compiled_bytes} | {brief} | {transition} |"
         )
     lines.extend(_render_payload_sections(report, markdown=True))
     return "\n".join(lines)
@@ -512,6 +549,7 @@ def render_json(report: BudgetReport) -> str:
                 "reference_paths": list(profile.reference_paths),
                 "reference_bytes": profile.reference_bytes,
                 "compiled_bytes": profile.compiled_bytes,
+                "compiled_brief_bytes": profile.compiled_brief_bytes,
             }
             for profile in report.profiles
         ],

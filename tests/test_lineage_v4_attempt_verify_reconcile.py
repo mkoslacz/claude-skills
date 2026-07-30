@@ -11,6 +11,7 @@ from lineage.model import heads_carried_into
 from lineage.resolver import resolve
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
+from tests.start_impl_test_support import read_start_impl_bundle
 
 CAS_SECTION_START = "\n## CAS, worktrees, and manual changes\n"
 CAS_SECTION_END = "\n## Legacy, split, merge, and duplicate\n"
@@ -767,7 +768,7 @@ class RouteChangeProvenanceContractTests(unittest.TestCase):
         self.contract_raw = (root / "references" / "lineage-v4.md").read_text(
             encoding="utf-8"
         )
-        self.impl_raw = (root / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        self.impl_raw = read_start_impl_bundle(root)
         self.contract = self._slice(
             self.contract_raw, self.CONTRACT_START, self.CONTRACT_END
         )

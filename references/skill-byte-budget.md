@@ -107,45 +107,22 @@ was verified: take the set difference of area headings between the pre-change
 file and the union of `SKILL.md` plus its new reference files, and require zero.
 Rewriting a checklist while relocating it is how a review silently loses a check.
 
-## Transitional exception: `start-impl`
+## Start-impl execution kernel
 
-`start-impl/SKILL.md` is currently over the hard cap. Its former exemption is
-withdrawn: a long linear procedure still needs a different kind of split, by
-execution phase (dispatch / merge / record), and that work is explicitly owned
-by Flow IMPL-7. Until then, the breach must remain visible rather than being
-waived in prose or by raising the cap.
+Start-impl now keeps its invocation kernel below the hard cap and moves detailed
+operations into named phase references. The checker discovers every skill
+dynamically and reports both the raw kernel size and a deterministic static
+profile containing its direct shared Markdown references.
 
-[`tools/skill_payload_budget.py`](../tools/skill_payload_budget.py) is the
-single CI-callable measurement. It discovers every `*/SKILL.md` dynamically and
-reports both raw bytes and a deterministic static compiled profile: the skill
-body plus each distinct directly cited `references/*.md` payload. The profile
-is deliberately conservative until IMPL-7 ships a real minimal-brief compiler;
-lazy runtime reads are not evidence of a smaller dispatch payload.
+Static references are not substituted for the real dispatch payload. For
+start-impl, tools/skill_payload_budget.py loads the checked-in worker-brief
+fixture through the real compiler and reports its canonical JSON byte size. The
+fixture has only the attempt header, selected cards, ownership, exact base,
+quality ladder, ledger prohibition, bounded evidence, and output contract; it
+is never a whole guide or source report.
 
-Machine-readable transition records live in
-[`skill-byte-budget-exceptions.json`](skill-byte-budget-exceptions.json). Each
-record must contain exactly these fields:
-
-```json
-{
-  "skill": "start-impl",
-  "owner": "named accountable owner",
-  "maximum_bytes": 96000,
-  "expires_on": "YYYY-MM-DD",
-  "remediation": "docs/impl-guides/...#named-card"
-}
-```
-
-The checker rejects a missing owner, a non-exact numeric maximum, an expired or
-more-than-90-day transition, a missing remediation file, an exception for an
-under-cap skill, and a maximum below current bytes. It also rejects two
-byte-identical direct reference payloads inside one compiled skill profile;
-ordinary reuse of one named reference across skills is reported as inventory,
-not treated as duplication.
-
-**A valid record does not change the exit result of a hard-cap breach.** It
-documents who will remove it and when; `python3 tools/skill_payload_budget.py`
-still exits non-zero while the raw body is over 88,000 bytes. This is intentional
-so a review cannot turn the present `start-impl` overage into a green result
-before IMPL-7 actually reduces it. Use `wc -c` or the checker's live output for
-measurements; no prose byte count is authoritative.
+Machine-readable transition records remain available for a future genuinely
+oversized skill, but start-impl has none. The checker rejects a transition for
+an under-cap skill and rejects two byte-identical direct reference payloads
+inside one static profile. Ordinary reuse of one named shared reference across
+skills is reported as inventory, not treated as duplication.

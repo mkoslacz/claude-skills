@@ -1,13 +1,5 @@
 {
   "schema_version": 1,
   "hard_cap_bytes": 88000,
-  "exceptions": [
-    {
-      "skill": "start-impl",
-      "owner": "implementation-kernel",
-      "maximum_bytes": 96000,
-      "expires_on": "2026-08-31",
-      "remediation": "docs/impl-guides/flow-throughput-art_flow_throughput_plan_20260730_r2.md#impl-7-split-start-impl-and-compile-minimal-worker-briefs"
-    }
-  ]
+  "exceptions": []
 }

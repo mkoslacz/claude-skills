@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from tests.start_impl_test_support import read_start_impl_bundle
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,6 +97,8 @@ class ArtifactFinalizationOrderContractTests(unittest.TestCase):
     )
 
     def read_file(self, relative_path: str) -> str:
+        if relative_path == "start-impl/SKILL.md":
+            return read_start_impl_bundle(REPOSITORY_ROOT)
         return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
     def test_reference_states_the_order_once(self) -> None:

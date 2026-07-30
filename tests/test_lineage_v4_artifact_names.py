@@ -20,6 +20,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tests.start_impl_test_support import read_start_impl_bundle
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 CONTRACT_PATH = "references/lineage-v4.md"
@@ -42,6 +44,8 @@ SOURCE_FILENAME_PLACEHOLDERS = (
 
 
 def read(relative_path: str) -> str:
+    if relative_path == "start-impl/SKILL.md":
+        return read_start_impl_bundle(REPOSITORY_ROOT)
     return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
 

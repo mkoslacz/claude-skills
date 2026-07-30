@@ -62,6 +62,7 @@ from lineage.snapshot import (
 )
 
 from tests.lineage_test_support import LedgerHarness, digest, fixture, git_ref, ref_set
+from tests.start_impl_test_support import read_start_impl_bundle
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = "references/lineage-v4.md"
@@ -2926,7 +2927,10 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
     SKILLS = Path(__file__).resolve().parents[1]
 
     def slice_of(self, skill: str, start: str, end: str) -> str:
-        text = (self.SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+        if skill == "start-impl":
+            text = read_start_impl_bundle(self.SKILLS)
+        else:
+            text = (self.SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
         self.assertEqual(1, text.count(start), f"anchor is not unique: {start!r}")
         self.assertEqual(1, text.count(end), f"anchor is not unique: {end!r}")
         head = text.index(start)
