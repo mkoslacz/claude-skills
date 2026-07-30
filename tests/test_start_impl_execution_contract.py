@@ -740,6 +740,7 @@ class WorkerBriefContractTests(unittest.TestCase):
         self.assertEqual(
             {
                 "schema",
+                "guide",
                 "attempt",
                 "cards",
                 "ownership",
@@ -748,6 +749,7 @@ class WorkerBriefContractTests(unittest.TestCase):
                 "ledger_prohibition",
                 "relevant_evidence",
                 "output_contract",
+                "handoff_contract",
                 "safeguards",
                 "execution_branch",
             },
@@ -760,7 +762,7 @@ class WorkerBriefContractTests(unittest.TestCase):
 
     def test_compiler_rejects_whole_guide_and_missing_test_evidence(self) -> None:
         request = self.fixture_request()
-        request["guide"] = "not permitted"
+        request["untrusted_guide"] = "not permitted"
         with self.assertRaisesRegex(CONTRACT.ContractError, "unknown field"):
             CONTRACT.compile_worker_brief(request)
 
@@ -835,6 +837,18 @@ class WorkerBriefContractTests(unittest.TestCase):
         )
         self.assertIn("BASE_DIRTY", verification["clean_worktree_rule"])
         self.assertIn("orchestrator_asserted", exact_base["provenance"])
+        self.assertEqual(
+            {
+                "artifact_id": "art_worker_brief_fixture",
+                "digest": digest("d"),
+            },
+            brief["guide"],
+        )
+        handoff_contract = brief["handoff_contract"]
+        assert isinstance(handoff_contract, dict)
+        self.assertEqual(CONTRACT.WORKSTREAM_HANDOFF_SCHEMA, handoff_contract["schema"])
+        self.assertEqual(["targeted_test"], handoff_contract["required_evidence"])
+        self.assertEqual([".review-lineage"], handoff_contract["declared_exclusions"])
         self.assertEqual(
             ["git merge --ff-only a798670", "git checkout a798670"],
             verification["if_stale_without_own_commits"],

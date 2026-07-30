@@ -85,8 +85,11 @@ Use the executable contracts rather than recreating their schemas:
 - `start-impl/tools/workstream_handoff.py` rejects a completed worker handoff
   before merge coordination unless its guide, selected cards, `BASE_OK` base
   evidence, ownership scope, cross-file requirements, exclusions, and actual
-  targeted-test output exactly match the pre-launch policy. It is a structural
-  gate only: the existing Git checks and ownership rules remain authority.
+  targeted-test output exactly match the canonical compiled worker brief it
+  digests. It resolves the protected commit/tag, verifies the same brief base,
+  and reads the real Git diff itself; caller-provided policy and file lists are
+  not acceptance inputs. It is a structural gate only: the existing ownership
+  rules remain authority.
 - `references/quality-feedback-loop.md` owns tool-tier discovery and the
   ladder's command policy. `impl-verify/SKILL.md` reads the same receipt
   schema during verification.
