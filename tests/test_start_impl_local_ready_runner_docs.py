@@ -130,14 +130,7 @@ class LocalReadyRunnerDocumentationTests(unittest.TestCase):
                     document.read_text(encoding="utf-8"),
                 )
         registry = COMMAND_REGISTRY.read_text(encoding="utf-8")
-        self.assertIn("python3 start-impl/tools/local_ready_runner.py", registry)
-        self.assertIn("--manifest /private/tmp/round-manifest.json", registry)
-        self.assertIn(
-            "--request /private/tmp/local-ready-launch-request.json", registry
-        )
-        self.assertIn(
-            "--output /private/tmp/local-ready-process-receipt.json", registry
-        )
+        self.assertIn("references/start-impl-local-ready-runner.md", registry)
 
     def test_contract_rejects_stale_command_and_promoted_delivery_evidence(
         self,
