@@ -99,12 +99,12 @@ ignore = [
 # Deliberately NOT selected, each for a stated reason — this list is the record
 # of what was considered and declined, so a later reader can reopen any of them:
 #
-#   E501 (line-too-long) and the formatter — 979 lines exceed ruff's default 88,
-#     and the longest legitimate line in the tree is 156 (`lineage/`) / 181
-#     (`tests/`). Any limit that made the current tree pass would be a number
-#     reverse-engineered to go green. Width is a formatter's decision, and
-#     `ruff format` would rewrite 32 of 36 files (9,866 diff lines) — a change
-#     that has to land on its own, not inside a gate-installation commit.
+#   E501 (line-too-long) — 979 lines exceed ruff's default 88, and the longest
+#     legitimate line in the tree is 156 (`lineage/`) / 181 (`tests/`). Any
+#     limit that made the current tree pass would be a number reverse-engineered
+#     to go green. Width is instead owned by the required `ruff format --check`
+#     gate; its 2026-07-30 baseline normalization landed as a separate
+#     mechanical commit.
 #
 #   I (import sorting) — 24 import blocks are unsorted. The fix is mechanical
 #     and autofixable, but it rewrites the top of most test modules, so it
@@ -140,16 +140,11 @@ python_version = "3.12"
 #
 # `tests/` — 12,150 lines whose contract is enforced by running them.
 #
-# `brain-memory/setup/retrieval-eval.py` — measured at 3 errors, and unlike the
-# six lint findings in the same file those are not mechanical: one needs a new
-# error path deciding what happens when the MCP queue yields a non-`bytes`
-# object. That is a judgement for whoever owns that subsystem, not something to
-# settle inside the commit that installs CI. The other two are a missing
-# `NoReturn` on an `ArgumentParser.error` override and a variable reused at two
-# types.
-#
-# Widening this is the natural next step once those are triaged.
-files = ["lineage"]
+# `brain-memory/setup/retrieval-eval.py` — the evaluator controls a live MCP
+# subprocess and its bounded stdout protocol path is production operational
+# code. It is included deliberately alongside `lineage`, rather than widening
+# to tests or every utility script whose type boundary has not been reviewed.
+files = ["lineage", "brain-memory/setup/retrieval-eval.py"]
 ignore_missing_imports = true
 warn_unused_ignores = true
 

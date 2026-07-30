@@ -10,13 +10,23 @@ const buf = fs.readFileSync(path.join(dir, 'canvas.fig'));
 const magic = buf.subarray(0, 8).toString('latin1');
 if (!magic.startsWith('fig-')) throw new Error('bad magic: ' + magic);
 let off = 8;
-const version = buf.readUInt32LE(off); off += 4;
+const version = buf.readUInt32LE(off);
+off += 4;
 const chunks = [];
 while (off + 4 <= buf.length) {
-  const len = buf.readUInt32LE(off); off += 4;
-  chunks.push(buf.subarray(off, off + len)); off += len;
+  const len = buf.readUInt32LE(off);
+  off += 4;
+  chunks.push(buf.subarray(off, off + len));
+  off += len;
 }
-console.log('magic', JSON.stringify(magic), 'version', version, 'chunks', chunks.map(c => c.length));
+console.log(
+  'magic',
+  JSON.stringify(magic),
+  'version',
+  version,
+  'chunks',
+  chunks.map(c => c.length)
+);
 
 const zlib = require('zlib');
 // Chunk 0 is deflate-raw and chunk 1 is zstd, so each codec is tried in turn and the
@@ -25,9 +35,21 @@ const zlib = require('zlib');
 // defeated and how, instead of the caller guessing from a bare "inflate failed".
 function inflate(b) {
   const tried = [];
-  try { return pako.inflateRaw(b); } catch (e) { tried.push('deflate-raw: ' + e.message); }
-  try { return pako.inflate(b); } catch (e) { tried.push('deflate: ' + e.message); }
-  try { return new Uint8Array(zlib.zstdDecompressSync(b)); } catch (e) { tried.push('zstd: ' + e.message); }
+  try {
+    return pako.inflateRaw(b);
+  } catch (e) {
+    tried.push('deflate-raw: ' + e.message);
+  }
+  try {
+    return pako.inflate(b);
+  } catch (e) {
+    tried.push('deflate: ' + e.message);
+  }
+  try {
+    return new Uint8Array(zlib.zstdDecompressSync(b));
+  } catch (e) {
+    tried.push('zstd: ' + e.message);
+  }
   console.error('could not decompress a ' + b.length + '-byte chunk — ' + tried.join('; '));
   return null;
 }
@@ -41,7 +63,7 @@ console.log('message keys:', Object.keys(msg));
 console.log('nodeChanges:', msg.nodeChanges ? msg.nodeChanges.length : 0, 'blobs:', msg.blobs ? msg.blobs.length : 0);
 
 // hex helper for Uint8Array (image hashes)
-const toHex = (u8) => Buffer.from(u8).toString('hex');
+const toHex = u8 => Buffer.from(u8).toString('hex');
 
 function sanitize(v, key) {
   if (v instanceof Uint8Array) {
@@ -52,7 +74,10 @@ function sanitize(v, key) {
   if (v && typeof v === 'object') {
     const o = {};
     for (const k of Object.keys(v)) {
-      if (k === 'vectorData' || k === 'commandsBlob') { o[k] = '<geo>'; continue; }
+      if (k === 'vectorData' || k === 'commandsBlob') {
+        o[k] = '<geo>';
+        continue;
+      }
       o[k] = sanitize(v[k], k);
     }
     return o;
@@ -60,7 +85,7 @@ function sanitize(v, key) {
   return v;
 }
 
-const gid = g => g ? `${g.sessionID}:${g.localID}` : null;
+const gid = g => (g ? `${g.sessionID}:${g.localID}` : null);
 
 // write JSONL of sanitized nodes
 const out = fs.createWriteStream(path.join(dir, 'nodes.jsonl'));
@@ -75,7 +100,8 @@ for (const n of msg.nodeChanges) {
     children.get(p).push({ id, pos: n.parentIndex.position });
   }
   const s = sanitize(n);
-  s._id = id; s._parent = p;
+  s._id = id;
+  s._parent = p;
   out.write(JSON.stringify(s) + '\n');
 }
 out.end();
@@ -94,14 +120,14 @@ function walk(id, depth, maxDepth) {
   if (depth >= 0) lines.push(`${'  '.repeat(depth)}[${t}] ${JSON.stringify(n.name || '')} ${size} id=${id}`);
   if (depth >= maxDepth) return;
   // skip descending into instances/symbols at deep levels to keep output sane
-  for (const c of (children.get(id) || [])) walk(c.id, depth + 1, maxDepth);
+  for (const c of children.get(id) || []) walk(c.id, depth + 1, maxDepth);
 }
 // find roots (DOCUMENT)
 const roots = msg.nodeChanges.filter(n => !n.parentIndex).map(n => gid(n.guid));
 for (const r of roots) {
   const rn = byId.get(r);
   lines.push(`ROOT [${rn.type}] ${rn.name || ''} id=${r}`);
-  for (const c of (children.get(r) || [])) walk(c.id, 0, parseInt(process.argv[3] || '1', 10));
+  for (const c of children.get(r) || []) walk(c.id, 0, parseInt(process.argv[3] || '1', 10));
 }
 fs.writeFileSync(path.join(dir, 'tree.txt'), lines.join('\n'));
 console.log('tree lines:', lines.length, '-> tree.txt, nodes.jsonl');

@@ -874,7 +874,11 @@ def findings_from_registered_document(
     artifact_digest: Any,
     producer: Any,
 ) -> dict[str, Any]:
-    """Compose the findings list out of the artifact's own registered bytes.
+    """Deliberately left whole: compose one artifact's findings from its registered bytes.
+
+    The validation and derivation sequence is one admission boundary: splitting
+    it would either duplicate the file-to-artifact proof or let an intermediate
+    findings list cross that proof boundary without its validation context.
 
     **This is the seam the whole card is about.** `ingest-findings` could always
     open cases from a report; what it could not do was *read* one. Every

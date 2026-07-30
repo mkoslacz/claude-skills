@@ -1643,7 +1643,11 @@ def legacy_detached_verify_preflight(
     guide_file: Path | str,
     archive_id: str | None = None,
 ) -> dict[str, Any]:
-    """Authorize only a non-V4 assessment of one byte-pinned archived guide.
+    """Deliberately left whole: authorize one byte-pinned archived-guide assessment.
+
+    Its checks establish one archive-to-fresh-root proof; splitting the sequence
+    would require carrying partially validated historical authority between
+    helpers, which is less auditable than this explicit read-only boundary.
 
     This is intentionally separate from :func:`resolve`: it neither resumes a
     guide nor produces an event.  It proves just enough historical provenance

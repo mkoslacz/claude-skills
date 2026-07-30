@@ -45,7 +45,7 @@ import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 
 EXIT_OK = 0
@@ -57,6 +57,17 @@ EXPECTED_MAX_RESULTS = 20
 SOURCE_READ_END_LINE = 250
 DEFAULT_TIMEOUT_SECONDS = 180.0
 MAX_ERROR_CHARS = 1_200
+# MCP responses are small JSON-RPC records.  These bounds protect the evaluator
+# from a noisy or malformed configured transport without imposing a limit on
+# the fixture's semantic payload.
+#
+# A newline counts towards MAX_PROTOCOL_LINE_BYTES.  Therefore a line whose
+# final newline is byte MAX_PROTOCOL_LINE_BYTES is accepted; the next byte is
+# the first one that fails the protocol boundary.
+MAX_PENDING_STDOUT_RECORDS = 64
+MAX_PROTOCOL_LINE_BYTES = 256 * 1024
+STDOUT_READ_CHUNK_BYTES = 8 * 1024
+READER_JOIN_TIMEOUT_SECONDS = 1.0
 
 
 class EvaluationError(Exception):
@@ -75,10 +86,21 @@ class DirtyIndexError(InconclusiveError):
     """The index is rebuilding, so result ranking is not yet meaningful."""
 
 
+class _EndOfStdout:
+    """Typed sentinel for a clean end of the MCP stdout stream."""
+
+
+class _StdoutProtocolFailure(Exception):
+    """Wake a waiting request when the stdout reader crosses a hard bound."""
+
+
+type ResponseItem = bytes | BaseException | _EndOfStdout
+
+
 class EvalArgumentParser(argparse.ArgumentParser):
     """Keep every non-help CLI failure inside the documented exit-code set."""
 
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         raise FixtureError(message)
 
 
@@ -310,18 +332,22 @@ def load_mcp_config(mcp_name: str) -> McpConfig:
 class NewlineJsonRpcClient:
     """Small stdlib-only client for an MCP server using newline JSON-RPC."""
 
-    _EOF = object()
+    _EOF = _EndOfStdout()
 
     def __init__(self, config: McpConfig, timeout_seconds: float) -> None:
         self._config = config
         self._timeout_seconds = timeout_seconds
         self._next_id = 1
-        self._responses: queue.Queue[bytes | BaseException | object] = queue.Queue()
+        self._responses: queue.Queue[ResponseItem] = queue.Queue(
+            maxsize=MAX_PENDING_STDOUT_RECORDS
+        )
         self._stderr: list[bytes] = []
         self._stderr_size = 0
         self._process: subprocess.Popen[bytes] | None = None
         self._stdout_thread: threading.Thread | None = None
         self._stderr_thread: threading.Thread | None = None
+        self._stdout_failure: str | None = None
+        self._stdout_failure_lock = threading.Lock()
 
     @property
     def stderr_text(self) -> str:
@@ -364,17 +390,66 @@ class NewlineJsonRpcClient:
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         self.close()
 
+    def _terminate_process(self) -> None:
+        process = self._process
+        if process is not None and process.poll() is None:
+            with contextlib.suppress(OSError):
+                process.terminate()
+
+    def _set_stdout_failure(self, code: str) -> None:
+        with self._stdout_failure_lock:
+            if self._stdout_failure is not None:
+                return
+            self._stdout_failure = code
+        # A line limit can be reached while a request is blocked on an empty
+        # response queue.  Wake that request immediately; if the queue is full,
+        # its next dequeued record will observe _stdout_failure instead.
+        with contextlib.suppress(queue.Full):
+            self._responses.put_nowait(_StdoutProtocolFailure(code))
+        # Do not wait or join from the reader thread: close() does that from
+        # the request path after it has observed the deterministic failure.
+        self._terminate_process()
+
+    def _stdout_failure_code(self) -> str | None:
+        with self._stdout_failure_lock:
+            return self._stdout_failure
+
+    def _enqueue_response(self, item: ResponseItem) -> bool:
+        try:
+            self._responses.put_nowait(item)
+        except queue.Full:
+            self._set_stdout_failure("MCP_STDOUT_QUEUE_LIMIT_EXCEEDED")
+            return False
+        return True
+
     def _read_stdout(self) -> None:
         assert self._process is not None and self._process.stdout is not None
         try:
+            line = bytearray()
             while True:
-                line = self._process.stdout.readline()
-                if not line:
-                    self._responses.put(self._EOF)
+                # `readline()` can retain a whole unterminated record before it
+                # returns.  Fixed-size reads make the byte boundary effective
+                # before that record is accumulated by this process.
+                chunk = self._process.stdout.read(STDOUT_READ_CHUNK_BYTES)
+                if not chunk:
+                    if line and not self._enqueue_response(bytes(line)):
+                        return
+                    self._enqueue_response(self._EOF)
                     return
-                self._responses.put(line)
+                if not isinstance(chunk, bytes):
+                    self._set_stdout_failure("MCP_STDOUT_INVALID_CHUNK")
+                    return
+                for byte in chunk:
+                    if len(line) >= MAX_PROTOCOL_LINE_BYTES:
+                        self._set_stdout_failure("MCP_STDOUT_LINE_LIMIT_EXCEEDED")
+                        return
+                    line.append(byte)
+                    if byte == ord("\n"):
+                        if not self._enqueue_response(bytes(line)):
+                            return
+                        line.clear()
         except BaseException as exc:  # pragma: no cover - depends on pipe failures
-            self._responses.put(exc)
+            self._enqueue_response(exc)
 
     def _read_stderr(self) -> None:
         assert self._process is not None and self._process.stderr is not None
@@ -423,6 +498,10 @@ class NewlineJsonRpcClient:
             ) from exc
 
     def _read_response(self, request_id: int) -> dict[str, Any]:
+        failure = self._stdout_failure_code()
+        if failure is not None:
+            self.close()
+            raise InconclusiveError(failure)
         try:
             raw = self._responses.get(timeout=self._timeout_seconds)
         except queue.Empty as exc:
@@ -431,6 +510,10 @@ class NewlineJsonRpcClient:
             raise InconclusiveError(
                 f"timeout JSON-RPC po {self._timeout_seconds:g}s dla requestu {request_id}{suffix}"
             ) from exc
+        failure = self._stdout_failure_code()
+        if failure is not None:
+            self.close()
+            raise InconclusiveError(failure)
         if raw is self._EOF:
             detail = self._process_detail()
             suffix = f" ({detail})" if detail else ""
@@ -441,6 +524,8 @@ class NewlineJsonRpcClient:
             raise InconclusiveError(
                 f"błąd odczytu stdout MCP: {compact_error(raw)}"
             ) from raw
+        if not isinstance(raw, bytes):
+            raise InconclusiveError("MCP_STDOUT_INVALID_RECORD")
         try:
             decoded = raw.decode("utf-8")
             response = json.loads(decoded)
@@ -500,22 +585,22 @@ class NewlineJsonRpcClient:
         if not isinstance(content, list):
             raise InconclusiveError(f"{name}: MCP nie zwrócił listy content")
         if result.get("isError") is True:
-            text = " ".join(
+            error_text = " ".join(
                 item.get("text", "")
                 for item in content
                 if isinstance(item, dict) and isinstance(item.get("text"), str)
             )
             raise InconclusiveError(
-                f"{name}: narzędzie MCP zwróciło błąd: {compact_error(text)}"
+                f"{name}: narzędzie MCP zwróciło błąd: {compact_error(error_text)}"
             )
         for item in content:
             if not isinstance(item, dict) or item.get("type") != "text":
                 continue
-            text = item.get("text")
-            if not isinstance(text, str):
+            payload_text = item.get("text")
+            if not isinstance(payload_text, str):
                 continue
             try:
-                return json.loads(text)
+                return json.loads(payload_text)
             except json.JSONDecodeError:
                 continue
         raise InconclusiveError(
@@ -538,10 +623,19 @@ class NewlineJsonRpcClient:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=3)
-        if self._stdout_thread is not None:
-            self._stdout_thread.join(timeout=0.2)
-        if self._stderr_thread is not None:
-            self._stderr_thread.join(timeout=0.2)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                with contextlib.suppress(OSError):
+                    stream.close()
+        current_thread = threading.current_thread()
+        for reader in (self._stdout_thread, self._stderr_thread):
+            if reader is not None and reader is not current_thread:
+                reader.join(timeout=READER_JOIN_TIMEOUT_SECONDS)
+        while True:
+            try:
+                self._responses.get_nowait()
+            except queue.Empty:
+                break
         self._process = None
 
 

@@ -666,7 +666,11 @@ class ProjectionHandlers:
         )
 
     def _apply_review_merged(self, payload: dict[str, Any]) -> None:
-        """Materialize an immutable merge presentation without changing cases.
+        """Deliberately left whole: materialize one immutable merge presentation without changing cases.
+
+        Validation and projection share a single no-partial-state boundary;
+        splitting them would require staging untrusted row state outside the
+        graph mutation that consumes it.
 
         A merge is a review of already-recorded review evidence, not a fresh
         observation.  Its rows therefore point back to exact source
@@ -1197,6 +1201,13 @@ class ProjectionHandlers:
             self.cases[case_id]["work_state"] = work_state
 
     def _apply_integration(self, payload: dict[str, Any]) -> None:
+        """Deliberately left whole: validate and apply one atomic integration projection.
+
+        The proof, ref movement, attempts, and affected-case transitions must
+        agree before any graph state changes; dividing them would introduce a
+        partial-state handoff into the authoritative projection path.
+        """
+
         operation = require_string(payload.get("operation"), "integration.operation")
         valid_operations = {
             "merge",

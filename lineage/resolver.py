@@ -561,6 +561,13 @@ def _resolve_verify(
     case_ids: tuple[str, ...],
     warnings: list[str],
 ) -> dict[str, Any]:
+    """Deliberately left whole: resolve both verification phases against one evidence chain.
+
+    Preparation and recorded verification share every identity, scope, attempt,
+    and ref gate.  Splitting them would duplicate those gates or pass partially
+    resolved authority between helpers, obscuring why a verification is stale.
+    """
+
     phase = request.get("verification_phase", "prepare")
     if phase not in {"prepare", "recorded"}:
         return response("invalid", "INVALID_VERIFICATION_PHASE")

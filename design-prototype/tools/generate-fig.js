@@ -60,8 +60,11 @@ const BG = hexColor(M.background, { r: 0.949, g: 0.945, b: 0.941, a: 1 });
 function schemaSource() {
   const p = rel(M.schemaFrom || 'tools/.schema/canvas.fig');
   if (!fs.existsSync(p)) {
-    console.error('schema donor not found: ' + p +
-      '\nExport any file from Figma, then: unzip -o -j <file>.fig canvas.fig -d tools/.schema/');
+    console.error(
+      'schema donor not found: ' +
+        p +
+        '\nExport any file from Figma, then: unzip -o -j <file>.fig canvas.fig -d tools/.schema/'
+    );
     process.exit(1);
   }
   // Both a .fig export (a ZIP) and an extracted canvas.fig end in .fig — tell them
@@ -72,7 +75,11 @@ function schemaSource() {
   const head = Buffer.alloc(8);
   const fd = fs.openSync(p, 'r');
   let headLen = 0;
-  try { headLen = fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+  try {
+    headLen = fs.readSync(fd, head, 0, 8, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
   // A file shorter than eight bytes cannot carry the magic; compare only what was read.
   if (headLen === 8 && head.toString('latin1', 0, 8) === 'fig-kiwi') return fs.readFileSync(p);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'figschema-'));
@@ -81,15 +88,19 @@ function schemaSource() {
 }
 const src = schemaSource();
 let off = 8;
-const version = src.readUInt32LE(off); off += 4;
-const len0 = src.readUInt32LE(off); off += 4;
-const chunk0raw = src.subarray(off, off + len0);          // keep the compressed bytes verbatim
+const version = src.readUInt32LE(off);
+off += 4;
+const len0 = src.readUInt32LE(off);
+off += 4;
+const chunk0raw = src.subarray(off, off + len0); // keep the compressed bytes verbatim
 const schema = compileSchema(decodeBinarySchema(pako.inflateRaw(chunk0raw)));
 console.log('schema ok, fig version', version);
 
 /* ---------- image registry ---------- */
 const images = new Map(); // sha1hex -> {bytes, name}
-function sha1(buf) { return crypto.createHash('sha1').update(buf).digest(); }
+function sha1(buf) {
+  return crypto.createHash('sha1').update(buf).digest();
+}
 function regImage(bytes, name) {
   const h = sha1(bytes);
   const hex = h.toString('hex');
@@ -98,13 +109,17 @@ function regImage(bytes, name) {
 }
 function imgDims(buf) {
   if (buf[0] === 0x89 && buf[1] === 0x50) return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }; // png
-  if (buf[0] === 0xFF && buf[1] === 0xD8) { // jpeg
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    // jpeg
     let i = 2;
     while (i < buf.length - 8) {
-      if (buf[i] !== 0xFF) { i++; continue; }
+      if (buf[i] !== 0xff) {
+        i++;
+        continue;
+      }
       const marker = buf[i + 1];
       const len = buf.readUInt16BE(i + 2);
-      if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
         return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
       }
       i += 2 + len;
@@ -115,25 +130,43 @@ function imgDims(buf) {
 
 /* ---------- paint / geometry helpers ---------- */
 const IDENT = { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 };
-function pos(i) { // fractional index position strings, strictly increasing
+function pos(i) {
+  // fractional index position strings, strictly increasing
   const A = '!"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}';
   if (i < A.length) return A[i];
   return A[Math.floor(i / A.length) - 1] + A[i % A.length];
 }
 function solid(c) {
-  return { type: 'SOLID', color: { r: c.r, g: c.g, b: c.b, a: 1 }, opacity: c.a != null ? c.a : 1, visible: true, blendMode: 'NORMAL' };
+  return {
+    type: 'SOLID',
+    color: { r: c.r, g: c.g, b: c.b, a: 1 },
+    opacity: c.a != null ? c.a : 1,
+    visible: true,
+    blendMode: 'NORMAL',
+  };
 }
 function gradientPaint(g) {
   // css angle: 0 = to top → d=(0,-1); 90 = to right; 180 = to bottom
   const th = (g.angle * Math.PI) / 180;
-  const ddx = Math.sin(th), ddy = -Math.cos(th);
+  const ddx = Math.sin(th),
+    ddy = -Math.cos(th);
   const t = {
-    m00: ddx, m01: ddy, m02: 0.5 - 0.5 * (ddx + ddy),
-    m10: -ddy, m11: ddx, m12: 0.5 - 0.5 * (ddx - ddy),
+    m00: ddx,
+    m01: ddy,
+    m02: 0.5 - 0.5 * (ddx + ddy),
+    m10: -ddy,
+    m11: ddx,
+    m12: 0.5 - 0.5 * (ddx - ddy),
   };
   return {
-    type: 'GRADIENT_LINEAR', opacity: 1, visible: true, blendMode: 'NORMAL',
-    stops: g.stops.map(s => ({ color: { r: s.color.r, g: s.color.g, b: s.color.b, a: s.color.a }, position: s.position })),
+    type: 'GRADIENT_LINEAR',
+    opacity: 1,
+    visible: true,
+    blendMode: 'NORMAL',
+    stops: g.stops.map(s => ({
+      color: { r: s.color.r, g: s.color.g, b: s.color.b, a: s.color.a },
+      position: s.position,
+    })),
     transform: t,
   };
 }
@@ -141,14 +174,32 @@ function imagePaint(bytes, name, scaleMode) {
   const h = regImage(bytes, name);
   const d = imgDims(bytes);
   return {
-    type: 'IMAGE', opacity: 1, visible: true, blendMode: 'NORMAL', transform: IDENT,
-    image: { hash: h, name: name || '' }, imageScaleMode: scaleMode || 'FILL',
-    imageShouldColorManage: true, rotation: 0, scale: 0.5,
-    originalImageWidth: d.w, originalImageHeight: d.h,
+    type: 'IMAGE',
+    opacity: 1,
+    visible: true,
+    blendMode: 'NORMAL',
+    transform: IDENT,
+    image: { hash: h, name: name || '' },
+    imageScaleMode: scaleMode || 'FILL',
+    imageShouldColorManage: true,
+    rotation: 0,
+    scale: 0.5,
+    originalImageWidth: d.w,
+    originalImageHeight: d.h,
   };
 }
 function styleFromWeight(w, italic) {
-  const map = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' };
+  const map = {
+    100: 'Thin',
+    200: 'ExtraLight',
+    300: 'Light',
+    400: 'Regular',
+    500: 'Medium',
+    600: 'SemiBold',
+    700: 'Bold',
+    800: 'ExtraBold',
+    900: 'Black',
+  };
   const base = map[w] || 'Regular';
   if (!italic) return base;
   return base === 'Regular' ? 'Italic' : base + ' Italic';
@@ -156,18 +207,36 @@ function styleFromWeight(w, italic) {
 
 /* ---------- document + canvas ---------- */
 const nodeChanges = [];
-const S = 1;              // content sessionID
+const S = 1; // content sessionID
 let localCounter = 1;
 
 nodeChanges.push({
-  guid: { sessionID: 0, localID: 0 }, phase: 'CREATED', type: 'DOCUMENT', name: 'Document',
-  visible: true, opacity: 1, transform: IDENT, strokeWeight: 0, strokeAlign: 'CENTER', strokeJoin: 'BEVEL',
+  guid: { sessionID: 0, localID: 0 },
+  phase: 'CREATED',
+  type: 'DOCUMENT',
+  name: 'Document',
+  visible: true,
+  opacity: 1,
+  transform: IDENT,
+  strokeWeight: 0,
+  strokeAlign: 'CENTER',
+  strokeJoin: 'BEVEL',
 });
 nodeChanges.push({
-  guid: { sessionID: 0, localID: 1 }, phase: 'CREATED', type: 'CANVAS', name: M.canvasName || M.fileName || 'Prototype',
+  guid: { sessionID: 0, localID: 1 },
+  phase: 'CREATED',
+  type: 'CANVAS',
+  name: M.canvasName || M.fileName || 'Prototype',
   parentIndex: { guid: { sessionID: 0, localID: 0 }, position: '!' },
-  visible: true, opacity: 1, transform: IDENT, strokeWeight: 0, strokeAlign: 'CENTER', strokeJoin: 'BEVEL',
-  backgroundColor: BG, backgroundOpacity: 1, backgroundEnabled: true,
+  visible: true,
+  opacity: 1,
+  transform: IDENT,
+  strokeWeight: 0,
+  strokeAlign: 'CENTER',
+  strokeJoin: 'BEVEL',
+  backgroundColor: BG,
+  backgroundOpacity: 1,
+  backgroundEnabled: true,
 });
 
 /* ---------- layout: rows top to bottom, frames left to right ---------- */
@@ -176,11 +245,15 @@ const pages = [];
 const canvasExtent = { w: 0, h: 0 };
 {
   let oy = 0;
-  for (const row of (M.rows || [])) {
-    let ox = 0, rowH = 0;
-    for (const fr of (row.frames || [])) {
+  for (const row of M.rows || []) {
+    let ox = 0,
+      rowH = 0;
+    for (const fr of row.frames || []) {
       const file = path.join(DUMPS, 'dump-' + fr.id + '.json');
-      if (!fs.existsSync(file)) { console.warn('  missing ' + path.basename(file) + ' — skipped'); continue; }
+      if (!fs.existsSync(file)) {
+        console.warn('  missing ' + path.basename(file) + ' — skipped');
+        continue;
+      }
       const r = frameBox(file);
       pages.push({ file, name: fr.name || fr.id, ox, oy });
       ox += r.w + GAP_X;
@@ -192,7 +265,10 @@ const canvasExtent = { w: 0, h: 0 };
     canvasExtent.h = oy - GAP_Y;
   }
 }
-if (!pages.length) { console.error('no dumps found in ' + DUMPS + ' — run dump-frames.js first'); process.exit(1); }
+if (!pages.length) {
+  console.error('no dumps found in ' + DUMPS + ' — run dump-frames.js first');
+  process.exit(1);
+}
 
 /* ---------- assets referenced from the page ---------- */
 const assetCache = new Map();
@@ -201,7 +277,11 @@ function loadAsset(url) {
   if (!m) return null;
   const p = path.join(ASSETS, m[1]);
   if (!assetCache.has(p)) {
-    try { assetCache.set(p, fs.readFileSync(p)); } catch (e) { assetCache.set(p, null); }
+    try {
+      assetCache.set(p, fs.readFileSync(p));
+    } catch (e) {
+      assetCache.set(p, null);
+    }
   }
   return assetCache.get(p) ? { bytes: assetCache.get(p), name: m[1] } : null;
 }
@@ -215,7 +295,7 @@ for (const page of pages) {
     if (!kids.has(n.parent)) kids.set(n.parent, []);
     kids.get(n.parent).push(n.id);
   }
-  const body = dump[0];              // body is always first
+  const body = dump[0]; // body is always first
   const figIds = new Map();
   const childCounters = new Map();
 
@@ -240,18 +320,22 @@ for (const page of pages) {
   function emit(n, parentDumpId, parentRect, isRoot) {
     const g = guidFor(n.id);
     const parentGuid = isRoot ? { sessionID: 0, localID: 1 } : guidFor(parentDumpId);
-    const idx = (childCounters.get(parentDumpId ?? 'root') || 0);
+    const idx = childCounters.get(parentDumpId ?? 'root') || 0;
     childCounters.set(parentDumpId ?? 'root', idx + 1);
     const relX = isRoot ? page.ox : n.rect.x - parentRect.x;
-    const relY = isRoot ? (page.oy || 0) : n.rect.y - parentRect.y;
+    const relY = isRoot ? page.oy || 0 : n.rect.y - parentRect.y;
 
     const node = {
-      guid: g, phase: 'CREATED',
+      guid: g,
+      phase: 'CREATED',
       parentIndex: { guid: parentGuid, position: pos(idx) },
-      visible: true, opacity: n.opacity != null && !isRoot ? n.opacity : 1,
+      visible: true,
+      opacity: n.opacity != null && !isRoot ? n.opacity : 1,
       transform: { ...IDENT, m02: relX, m12: relY },
       size: { x: Math.max(1, n.rect.w), y: Math.max(1, n.rect.h) },
-      strokeWeight: 0, strokeAlign: 'INSIDE', strokeJoin: 'MITER',
+      strokeWeight: 0,
+      strokeAlign: 'INSIDE',
+      strokeJoin: 'MITER',
     };
 
     if (n.type === 'text') {
@@ -260,10 +344,29 @@ for (const page of pages) {
       node.size = { x: Math.max(2, n.rect.w + 2), y: Math.max(2, n.rect.h) };
       node.fontSize = n.font.size;
       node.fontName = { family: n.font.family, style: styleFromWeight(n.font.weight, n.font.italic), postscript: '' };
-      node.textData = { characters: n.text, lines: [{ lineType: 'PLAIN', styleId: 0, indentationLevel: 0, sourceDirectionality: 'AUTO', listStartOffset: 0, isFirstLineOfList: false }] };
+      node.textData = {
+        characters: n.text,
+        lines: [
+          {
+            lineType: 'PLAIN',
+            styleId: 0,
+            indentationLevel: 0,
+            sourceDirectionality: 'AUTO',
+            listStartOffset: 0,
+            isFirstLineOfList: false,
+          },
+        ],
+      };
       node.lineHeight = { value: n.lineHeight, units: 'PIXELS' };
       if (n.letterSpacing) node.letterSpacing = { value: n.letterSpacing, units: 'PIXELS' };
-      node.textAlignHorizontal = n.align === 'center' ? 'CENTER' : (n.align === 'right' || n.align === 'end') ? 'RIGHT' : n.align === 'justify' ? 'JUSTIFIED' : 'LEFT';
+      node.textAlignHorizontal =
+        n.align === 'center'
+          ? 'CENTER'
+          : n.align === 'right' || n.align === 'end'
+            ? 'RIGHT'
+            : n.align === 'justify'
+              ? 'JUSTIFIED'
+              : 'LEFT';
       node.textAlignVertical = 'TOP';
       // single-line text keeps its own size so nothing re-wraps in Figma
       node.textAutoResize = n.text.includes('\n') ? 'NONE' : 'WIDTH_AND_HEIGHT';
@@ -281,7 +384,7 @@ for (const page of pages) {
       node.name = 'photo';
       const a = loadAsset(n.src || '');
       const mode = n.objectFit === 'contain' ? 'FIT' : n.objectFit === 'fill' ? 'STRETCH' : 'FILL';
-      node.fillPaints = a ? [imagePaint(a.bytes, a.name, mode)] : [solid({ r: .8, g: .8, b: .8, a: 1 })];
+      node.fillPaints = a ? [imagePaint(a.bytes, a.name, mode)] : [solid({ r: 0.8, g: 0.8, b: 0.8, a: 1 })];
       setRadius(node, n.radius);
       nodeChanges.push(node);
       return;
@@ -323,8 +426,10 @@ for (const page of pages) {
         else {
           node.strokeWeight = maxW;
           node.borderStrokeWeightsIndependent = true;
-          node.borderTopWeight = ws[0]; node.borderRightWeight = ws[1];
-          node.borderBottomWeight = ws[2]; node.borderLeftWeight = ws[3];
+          node.borderTopWeight = ws[0];
+          node.borderRightWeight = ws[1];
+          node.borderBottomWeight = ws[2];
+          node.borderLeftWeight = ws[3];
         }
       }
     }
@@ -332,13 +437,17 @@ for (const page of pages) {
     const effs = (n.shadows || []).map(s => ({
       type: s.inset ? 'INNER_SHADOW' : 'DROP_SHADOW',
       color: { r: s.color.r, g: s.color.g, b: s.color.b, a: s.color.a },
-      offset: { x: s.x, y: s.y }, radius: s.blur, spread: s.spread || 0,
-      visible: true, blendMode: 'NORMAL', showShadowBehindNode: false,
+      offset: { x: s.x, y: s.y },
+      radius: s.blur,
+      spread: s.spread || 0,
+      visible: true,
+      blendMode: 'NORMAL',
+      showShadowBehindNode: false,
     }));
     if (effs.length) node.effects = effs;
     nodeChanges.push(node);
 
-    for (const cid of (kids.get(n.id) || [])) emit(byId.get(cid), n.id, n.rect, false);
+    for (const cid of kids.get(n.id) || []) emit(byId.get(cid), n.id, n.rect, false);
   }
 
   emit(body, null, body.rect, true);
@@ -353,49 +462,62 @@ const encoded = schema.encodeMessage({ type: 'NODE_CHANGES', sessionID: 0, ackID
 console.log('encoded message: ' + encoded.length + ' bytes, images: ' + images.size);
 
 const chunk1 = zlib.zstdCompressSync(Buffer.from(encoded));
-const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+const u32 = n => {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(n);
+  return b;
+};
 const header = Buffer.alloc(12);
 header.write('fig-kiwi', 0, 'latin1');
 header.writeUInt32LE(version, 8);
 const canvasFig = Buffer.concat([
   header,
-  u32(chunk0raw.length), Buffer.from(chunk0raw),
-  u32(chunk1.length), Buffer.from(chunk1),
+  u32(chunk0raw.length),
+  Buffer.from(chunk0raw),
+  u32(chunk1.length),
+  Buffer.from(chunk1),
 ]);
 
 /* ---------- assemble the zip ---------- */
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'figout-'));
 fs.mkdirSync(path.join(stage, 'images'), { recursive: true });
 fs.writeFileSync(path.join(stage, 'canvas.fig'), canvasFig);
-fs.writeFileSync(path.join(stage, 'meta.json'), JSON.stringify({
-  client_meta: {
-    background_color: BG,
-    thumbnail_size: { width: 400, height: 225 },
-    render_coordinates: { x: 0, y: 0, width: Math.ceil(canvasExtent.w), height: Math.ceil(canvasExtent.h) },
-  },
-  file_name: M.fileName || 'Prototype',
-  developer_related_links: [],
-  exported_at: new Date().toISOString(),
-}));
+fs.writeFileSync(
+  path.join(stage, 'meta.json'),
+  JSON.stringify({
+    client_meta: {
+      background_color: BG,
+      thumbnail_size: { width: 400, height: 225 },
+      render_coordinates: { x: 0, y: 0, width: Math.ceil(canvasExtent.w), height: Math.ceil(canvasExtent.h) },
+    },
+    file_name: M.fileName || 'Prototype',
+    developer_related_links: [],
+    exported_at: new Date().toISOString(),
+  })
+);
 let thumbed = false;
 if (M.thumbnail) {
   const source = rel(M.thumbnail);
   try {
     // stderr is captured rather than inherited so a real sips failure can be quoted below.
-    run('sips', ['-Z', '400', source, '--out', path.join(stage, 'thumbnail.png')],
-      { stdio: ['ignore', 'ignore', 'pipe'] });
+    run('sips', ['-Z', '400', source, '--out', path.join(stage, 'thumbnail.png')], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
     thumbed = fs.existsSync(path.join(stage, 'thumbnail.png'));
   } catch (e) {
     // Two different failures used to look identical here. `sips` is macOS-only, so on
     // Linux it is simply absent (ENOENT) and the stub thumbnail is the expected result;
     // anything else is a real failure on a real binary and reads differently.
     if (e.code === 'ENOENT') {
-      console.warn('  thumbnail: `sips` not found — it ships with macOS only. ' +
-        'Using the stub thumbnail; the .fig is still valid.');
+      console.warn(
+        '  thumbnail: `sips` not found — it ships with macOS only. ' +
+          'Using the stub thumbnail; the .fig is still valid.'
+      );
     } else {
       const why = (e.stderr && e.stderr.toString().trim()) || e.message;
-      console.warn('  thumbnail: sips failed on ' + source + ' — ' + why +
-        '\n  Using the stub thumbnail; the .fig is still valid.');
+      console.warn(
+        '  thumbnail: sips failed on ' + source + ' — ' + why + '\n  Using the stub thumbnail; the .fig is still valid.'
+      );
     }
   }
 }
@@ -412,10 +534,15 @@ for (const [hex, v] of images) fs.writeFileSync(path.join(stage, 'images', hex),
 // replacement is actually ready. The temp file stays beside outFig rather than under
 // os.tmpdir(), because a rename across filesystems is not atomic.
 const tmpFig = outFig + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
-const cleanupTmpFig = () => { try { fs.rmSync(tmpFig, { force: true }); } catch (e) { /* nothing left to remove */ } };
+const cleanupTmpFig = () => {
+  try {
+    fs.rmSync(tmpFig, { force: true });
+  } catch (e) {
+    /* nothing left to remove */
+  }
+};
 try {
-  run('zip', ['-X', '-q', '-0', '-r', tmpFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'],
-    { cwd: stage });
+  run('zip', ['-X', '-q', '-0', '-r', tmpFig, 'canvas.fig', 'meta.json', 'thumbnail.png', 'images'], { cwd: stage });
   // This is the only line in this file that ever touches outFig.
   fs.renameSync(tmpFig, outFig);
 } catch (e) {

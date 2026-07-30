@@ -1,0 +1,167 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const { createCommentsStore, currentCommit } = require('../../comments.js');
+const { captureEntries } = require('../../build-usecases.js');
+
+function timestamp(value) {
+  return { toDate: () => new Date(value) };
+}
+
+function fakeThread(id, createdAt, messages) {
+  return {
+    id,
+    data: () => ({ createdAt: timestamp(createdAt), status: 'open' }),
+    ref: {
+      collection: name => {
+        assert.equal(name, 'messages');
+        return {
+          get: async () => ({
+            docs: messages.map(message => ({
+              id: message.id,
+              data: () => ({ ...message, createdAt: timestamp(message.createdAt) }),
+            })),
+          }),
+        };
+      },
+    },
+  };
+}
+
+test('comments store uses a fake Firebase boundary and never needs credentials or a network', async () => {
+  const initialized = [];
+  const threadCollection = {
+    get: async () => ({
+      docs: [
+        fakeThread('later', '2025-01-02T00:00:00.000Z', [
+          { id: 'message-b', createdAt: '2025-01-02T00:00:02.000Z', body: 'second' },
+          { id: 'message-a', createdAt: '2025-01-02T00:00:01.000Z', body: 'first' },
+        ]),
+        fakeThread('earlier', '2025-01-01T00:00:00.000Z', []),
+      ],
+    }),
+    doc: () => ({ id: 'unused' }),
+  };
+  const database = {
+    collection: name => {
+      assert.equal(name, 'prototypes');
+      return {
+        doc: prototypeId => {
+          assert.equal(prototypeId, 'prototype-test');
+          return { collection: () => threadCollection };
+        },
+      };
+    },
+  };
+  const firebaseAdmin = {
+    apps: [],
+    credential: { cert: serviceAccount => ({ serviceAccount }) },
+    initializeApp(options) {
+      initialized.push(options);
+      this.apps.push(options);
+    },
+    firestore: () => database,
+  };
+
+  const store = createCommentsStore({ prototypeId: 'prototype-test' }, '/not-a-real-service-account.json', {
+    firebaseAdmin,
+    readFileSync: () => JSON.stringify({ project_id: 'fake-project' }),
+  });
+  const threads = await store.list();
+
+  assert.equal(initialized.length, 1);
+  assert.equal(initialized[0].projectId, 'fake-project');
+  assert.deepEqual(
+    threads.map(thread => thread.id),
+    ['earlier', 'later']
+  );
+  assert.deepEqual(
+    threads[1].messages.map(message => message.id),
+    ['message-a', 'message-b']
+  );
+});
+
+test('currentCommit delegates only to the injected Git seam', () => {
+  const calls = [];
+
+  const commit = currentCommit('/prototype', {
+    execFileSync(command, args, options) {
+      calls.push({ command, args, options });
+      return '0123456789abcdef\n';
+    },
+  });
+
+  assert.equal(commit, '0123456789abcdef');
+  assert.deepEqual(calls, [
+    {
+      command: 'git',
+      args: ['-C', '/prototype', 'rev-parse', 'HEAD'],
+      options: { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    },
+  ]);
+});
+
+test('captureEntries drives a fake browser without launching Chrome', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'design-prototype-tools-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  const chrome = path.join(directory, 'fake-chrome');
+  fs.writeFileSync(chrome, 'not executable, never launched');
+  const root = path.join(directory, 'prototype');
+  fs.mkdirSync(root);
+  const output = path.join(root, 'docs', 'usecases.md');
+  const events = [];
+  let evaluateCount = 0;
+  const page = {
+    close: async () => events.push('page.close'),
+    evaluate: async () => {
+      evaluateCount += 1;
+      return evaluateCount === 2 ? 420 : undefined;
+    },
+    goto: async url => events.push(`page.goto:${url}`),
+    screenshot: async options => fs.writeFileSync(options.path, 'fake-png'),
+    setViewport: async viewport => events.push(`page.viewport:${viewport.width}x${viewport.height}`),
+  };
+  const browser = {
+    close: async () => events.push('browser.close'),
+    newPage: async () => page,
+  };
+
+  const captures = await captureEntries(
+    [
+      {
+        id: 'checkout',
+        screens: [{ screen: 'checkout.html', viewport: 'desktop', width: 1280 }],
+        state: { language: 'en' },
+      },
+    ],
+    root,
+    output,
+    {
+      captureTimeoutMs: 50,
+      chrome,
+      loadPuppeteer: () => ({
+        launch: async options => {
+          events.push(`browser.launch:${options.executablePath}`);
+          return browser;
+        },
+      }),
+    }
+  );
+
+  const target = captures.get('checkout\0checkout.html');
+  assert.ok(target);
+  assert.ok(fs.existsSync(target));
+  assert.deepEqual(events, [
+    `browser.launch:${chrome}`,
+    'page.viewport:1280x1200',
+    `page.goto:file://${path.join(root, 'checkout.html')}?language=en&nopanel=1`,
+    'page.viewport:1280x420',
+    'page.close',
+    'browser.close',
+  ]);
+});

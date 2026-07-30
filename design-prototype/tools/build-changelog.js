@@ -95,7 +95,9 @@ function normaliseGitHubRemote(remote) {
 }
 
 function normaliseRepositoryPath(owner, repository) {
-  const repo = String(repository || '').replace(/\.git$/i, '').replace(/\/+$/, '');
+  const repo = String(repository || '')
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '');
   if (!owner || !repo || repo.includes('/')) return null;
   return 'https://github.com/' + owner + '/' + repo;
 }
@@ -122,14 +124,23 @@ function parseLog(output) {
 }
 
 function generatedArtifactOnly(files) {
-  return files.length > 0 && files.every(file => {
-    const name = file.replace(/\\/g, '/');
-    return name === 'changelog.json' || name.endsWith('/changelog.json') ||
-      name === 'usecases.built.json' || name.endsWith('/usecases.built.json') ||
-      name === 'docs/usecases.md' || name.endsWith('/docs/usecases.md') ||
-      /(^|\/)docs\/usecases(?:\/|$)/.test(name) ||
-      /(^|\/)preview-[^/]+\.png$/i.test(name) || /\.fig$/i.test(name);
-  });
+  return (
+    files.length > 0 &&
+    files.every(file => {
+      const name = file.replace(/\\/g, '/');
+      return (
+        name === 'changelog.json' ||
+        name.endsWith('/changelog.json') ||
+        name === 'usecases.built.json' ||
+        name.endsWith('/usecases.built.json') ||
+        name === 'docs/usecases.md' ||
+        name.endsWith('/docs/usecases.md') ||
+        /(^|\/)docs\/usecases(?:\/|$)/.test(name) ||
+        /(^|\/)preview-[^/]+\.png$/i.test(name) ||
+        /\.fig$/i.test(name)
+      );
+    })
+  );
 }
 
 function rTags(root) {
@@ -149,7 +160,11 @@ function closestRound(root, sha, tags) {
     } catch (_) {
       // This r* tag is older than, or unrelated to, the commit.
     }
-    if (count !== null && Number.isFinite(count) && (!best || count < best.distance || (count === best.distance && tag < best.tag))) {
+    if (
+      count !== null &&
+      Number.isFinite(count) &&
+      (!best || count < best.distance || (count === best.distance && tag < best.tag))
+    ) {
       best = { tag, distance: count };
     }
   }
@@ -158,11 +173,11 @@ function closestRound(root, sha, tags) {
 
 function loadEntries(root, repository, limit) {
   // Unit and record separators keep multi-line bodies and punctuation in subjects intact.
-  const raw = git([
-    'log', '--no-merges', '--date=short',
-    '--format=%x1e%H%x00%h%x00%ad%x00%s%x00%b%x00',
-    '--name-only', '-z',
-  ], root, 'could not read Git history');
+  const raw = git(
+    ['log', '--no-merges', '--date=short', '--format=%x1e%H%x00%h%x00%ad%x00%s%x00%b%x00', '--name-only', '-z'],
+    root,
+    'could not read Git history'
+  );
   const tags = rTags(root);
   return parseLog(raw)
     .filter(entry => !generatedArtifactOnly(entry.files))
@@ -186,7 +201,11 @@ function writeAtomic(file, contents) {
     fs.writeFileSync(temporary, contents);
     fs.renameSync(temporary, file);
   } finally {
-    try { fs.unlinkSync(temporary); } catch (_) { /* promoted or already absent */ }
+    try {
+      fs.unlinkSync(temporary);
+    } catch (_) {
+      /* promoted or already absent */
+    }
   }
 }
 
@@ -212,7 +231,10 @@ function build(options, cwd = process.cwd()) {
 function main() {
   try {
     const options = parseArgs(process.argv.slice(2));
-    if (options.help) { process.stdout.write(HELP); return; }
+    if (options.help) {
+      process.stdout.write(HELP);
+      return;
+    }
     const result = build(options);
     console.log('wrote ' + result.document.entries.length + ' changelog entries → ' + result.output);
   } catch (error) {
