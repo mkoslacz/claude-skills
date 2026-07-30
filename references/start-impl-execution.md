@@ -1,6 +1,10 @@
 ## HOW TO IMPLEMENT A CARD
 
-These rules apply to every card, whether executed by you or by a sub-agent.
+These rules govern every card, whether executed by you or by a sub-agent. A
+worker never receives this phase document: the compiler carries its executable
+parts in cards, `exact_base.verification`, `quality_ladder`, the closed
+`output_contract`, and immutable safeguards. Do not append this document to a
+worker brief.
 
 ### Step 1: Diagnose the root cause
 
@@ -35,8 +39,9 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 3. **If inline fix (1-2 occurrences):** implement directly.
 4. **Handle edge cases** listed in the card.
 5. **Write tests** — match project conventions. For shared mechanisms: test the mechanism AND at least one consumer.
-6. **Run tests** — all must pass (not just new ones).
-7. **Run linter** if the project has one.
+6. **Run only the `quality_ladder.card` commands** — they are the targeted gates
+   selected before launch. The merged and final rungs belong to the orchestrator.
+7. **Run the project's linter** only when it appears in that card rung.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
    A criterion marked `**(orchestrator-only)**` or `**(orchestrator-confirms)**` is not
    yours to close and is not a criterion you failed: report it as orchestrator-owned and
@@ -54,17 +59,23 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 
 ### Step 5: Quality feedback loop
 
-**The quality tier line is in your prompt.** It was detected once for this
-project and is not yours to re-detect, raise, or fill in. Run the gates it names,
-skip the ones it marks `none`, and install nothing.
+**The `quality_ladder.card` rung is in your brief.** It was derived once for this
+project and is not yours to re-detect, raise, or fill in. Run only its commands;
+the `after_merged_workstream` and `finalization_or_cross_cutting_boundary` rungs
+belong to the orchestrator. Install nothing.
 
 Follow `references/quality-feedback-loop.md` — Fallback Hierarchy and How to Synthesize Feedback for LLM.
 
-This is the **fast tier** run — unit tests, plus coverage on changed files where the tier line names a coverage command. Target: <30s. Mutation testing runs only in the final check (full tier), and only at tier 3.
+This is the **card rung** — targeted tests, plus coverage on changed files only
+when the compiled command names it. Target: <30s. Mutation testing is an
+orchestrator finalization gate, never a worker card gate.
 
-1. **Read the tier line from your prompt** — it already answers "what's available". The Fallback Hierarchy is what produced it, not something to re-run here.
-2. **Run fast test suite** (unit tests — no I/O, no network). If >1 min, profile slowest tests and optimize (max 2 iterations).
-3. **Run coverage** scoped to changed files — only if the tier line names a coverage command. At tier 1 skip this step and step 5, report `Coverage: N/A (tier 1)`, and treat that as a complete run rather than a gap.
+1. **Read the card rung from your brief** — it already answers what is available.
+   The Fallback Hierarchy is what produced it, not something to re-run here.
+2. **Run the targeted commands** and return their actual output. If a command is
+   unexpectedly slow, report it rather than widening the scope.
+3. **Run coverage** only when the card rung names a coverage command. Its absence
+   is a complete fact, not a task to install coverage.
 4. **Synthesize** into structured summary (use the format from the reference, not raw logs).
 5. **Fix gaps** — missing branches on code *you just wrote*. Max 2 retries.
 6. **Stop** — if after 2 retries gaps remain, note them in the workstream report and move on.
@@ -84,16 +95,20 @@ If multiple cards were merged because of shared root cause — reference all of 
 After committing:
 1. Run `git status` — confirm working tree is clean. If not, fix and recommit.
 2. Run `git rev-parse HEAD` — note the commit hash.
-3. **Tag the commit** to protect it from worktree cleanup: `git tag -f impl-save/{workstream-letter} HEAD` (e.g., `git tag -f impl-save/A HEAD`). This is critical — worktree cleanup deletes branches but NOT tags. `-f` overwrites a tag left by an interrupted earlier run instead of failing.
-4. Include the **commit hash** in your workstream report under `Commit:`. This allows the orchestrator to cherry-pick your work.
+3. **Tag the commit without overwriting any existing tag**: `git tag "impl-save/{workstream-letter}-$(git rev-parse HEAD)" HEAD` (e.g., `git tag "impl-save/A-$(git rev-parse HEAD)" HEAD`). If the derived tag exists, compare it with `HEAD`: reuse it only when equal; otherwise stop and report the collision. Never use `git tag -f`.
+4. Include the **commit hash** and **protection tag** in your workstream report. This allows the orchestrator to cherry-pick your work.
 
 ### Step 7: If the root cause is massive
 
-If fixing the root cause means rewriting an entire layer (error handling across 20+ files, introducing a new architectural pattern) — ask the user before proceeding. The card was scoped small; you discovered something big. Let them decide scope.
+If fixing the root cause means rewriting an entire layer (error handling across
+20+ files, introducing a new architectural pattern) — stop and ask the user
+before proceeding. The compiler emits this as an immutable safeguard. The card
+was scoped small; you discovered something big. Let them decide scope.
 
 ### When you're stuck
 
-- Card is unclear → read the source report referenced in the card for original context.
+- Card is unclear → report it as blocked and ask the orchestrator; do not request
+  a source report or phase document that is outside the bounded brief.
 - Card conflicts with code → trust the code. The card was written before implementation. Note the deviation.
 - Card is impossible (dependency missing, API doesn't exist) → mark ❌, explain why, move on.
 

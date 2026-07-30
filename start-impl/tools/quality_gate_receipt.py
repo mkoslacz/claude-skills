@@ -13,8 +13,8 @@ from execution_contract import (
     compare_quality_receipts,
     compile_quality_receipt,
     load_json,
-    require_outside_repository,
-    write_json,
+    prepare_external_output,
+    write_prepared_json,
 )
 
 
@@ -41,10 +41,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise ContractError("--candidate is valid only with --expected")
             if args.output is None:
                 raise ContractError("--request requires --output")
-            output = require_outside_repository(Path(args.root), args.output)
             receipt = compile_quality_receipt(load_json(args.request))
-            write_json(output, receipt)
-            print(json.dumps({"status": "recorded", "receipt": str(output)}))
+            output = prepare_external_output(Path(args.root), args.output)
+            write_prepared_json(output, receipt)
+            print(json.dumps({"status": "recorded", "receipt": str(output.path)}))
             return 0
         if args.candidate is None:
             raise ContractError("--expected requires --candidate")

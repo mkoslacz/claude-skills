@@ -11,10 +11,11 @@ from typing import Any
 
 from execution_contract import (
     ContractError,
+    canonical_json,
     compile_worker_brief,
     load_json,
-    worker_brief_bytes,
-    write_json,
+    prepare_external_output,
+    write_prepared_json,
 )
 
 
@@ -22,6 +23,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse a compile request and an optional explicit output."""
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--format", choices=("json", "markdown"), default="json")
@@ -29,31 +31,116 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def render_markdown(brief: dict[str, Any]) -> str:
-    """Render the same structured payload without importing a full guide."""
+    """Render every field of the minimal payload for human inspection.
 
+    Canonical JSON is the standard dispatched representation because its byte
+    sequence is the one measured by the payload gate. Markdown is an optional,
+    faithful inspection view; it must never silently discard safeguards.
+    """
+
+    schema = brief["schema"]
     attempt = brief["attempt"]
     cards = brief["cards"]
     exact_base = brief["exact_base"]
+    ownership = brief["ownership"]
+    quality = brief["quality_ladder"]
+    ledger = brief["ledger_prohibition"]
+    evidence = brief["relevant_evidence"]
     output = brief["output_contract"]
-    assert isinstance(attempt, dict)
+    safeguards = brief["safeguards"]
+    branch = brief["execution_branch"]
+    assert isinstance(schema, str)
+    assert attempt is None or isinstance(attempt, dict)
     assert isinstance(cards, list)
     assert isinstance(exact_base, dict)
+    assert isinstance(ownership, list)
+    assert isinstance(quality, dict)
+    assert isinstance(ledger, dict)
+    assert isinstance(evidence, list)
     assert isinstance(output, dict)
-    lines = [
-        "# Worker brief",
-        "",
-        f"- Attempt: {attempt['attempt_id']}",
-        f"- Cases: {', '.join(str(item) for item in attempt['case_ids'])}",
-        f"- Exact base: {exact_base['git_commit']}",
-        "",
-        "## Cards",
-    ]
+    assert isinstance(safeguards, list)
+    assert isinstance(branch, dict)
+    lines = ["# Worker brief", "", f"- Schema: {schema}", "", "## Attempt"]
+    if attempt is None:
+        lines.append("- Graphless: no attempt or lineage event exists.")
+    else:
+        lines.extend(
+            [
+                f"- Attempt: {attempt['attempt_id']}",
+                f"- Cases: {', '.join(str(item) for item in attempt['case_ids'])}",
+                f"- Hypothesis: {attempt['hypothesis_id']} ({attempt['hypothesis_digest']})",
+                f"- Approach: {attempt['approach_digest']}",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "## Exact base",
+            f"- Git commit: {exact_base['git_commit']}",
+            f"- Ref-set digest: {exact_base['ref_set_digest']}",
+            "```json",
+            canonical_json(exact_base),
+            "```",
+            "",
+            "## Ownership",
+        ]
+    )
+    lines.extend(f"- {item}" for item in ownership)
+    lines.extend(["", "## Cards"])
     for card in cards:
         assert isinstance(card, dict)
-        lines.append(f"- {card['id']} — {card['title']}")
-    lines.extend(["", "## Required output"])
-    lines.extend(f"- {item}" for item in output["required"])
-    lines.extend(["", f"Compiled dispatch bytes: {worker_brief_bytes(brief)}"])
+        lines.append(f"### {card['id']} — {card['title']}")
+        lines.extend(f"- {item}" for item in card["instructions"])
+    lines.extend(["", "## Quality ladder"])
+    for label in (
+        "card",
+        "after_merged_workstream",
+        "finalization_or_cross_cutting_boundary",
+    ):
+        commands = quality[label]
+        assert isinstance(commands, list)
+        lines.append(f"### {label}")
+        lines.extend(f"- {item}" for item in commands)
+    worker_runnable = quality["worker_runnable_rungs"]
+    orchestrator_only = quality["orchestrator_only_rungs"]
+    assert isinstance(worker_runnable, list)
+    assert isinstance(orchestrator_only, list)
+    lines.append(f"- worker_runnable_rungs: {', '.join(worker_runnable)}")
+    lines.append(f"- orchestrator_only_rungs: {', '.join(orchestrator_only)}")
+    lines.extend(
+        [
+            "",
+            "## Ledger prohibition",
+            f"- may_write: {ledger['may_write']}",
+            f"- {ledger['rule']}",
+            "",
+            "## Relevant evidence",
+        ]
+    )
+    for item in evidence:
+        assert isinstance(item, dict)
+        lines.append(f"- {item['kind']}: {item['value']}")
+    lines.extend(["", "## Safeguards"])
+    lines.extend(f"- {item}" for item in safeguards)
+    lines.extend(["", "## Execution branch"])
+    lines.extend(f"- {key}: {branch[key]}" for key in sorted(branch) if key != "notes")
+    notes = branch["notes"]
+    assert isinstance(notes, list)
+    lines.extend(f"- note: {item}" for item in notes)
+    commit_protocol = output["commit"]
+    assert isinstance(commit_protocol, dict)
+    tag_command = commit_protocol["tag_command"]
+    assert isinstance(tag_command, str)
+    lines.extend(
+        [
+            "",
+            "## Required output",
+            f"- Tag command: {tag_command}",
+            "```json",
+            canonical_json(output),
+            "```",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -64,11 +151,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         brief = compile_worker_brief(load_json(args.request))
         if args.output is not None:
-            write_json(args.output, brief)
+            output = prepare_external_output(Path(args.root), args.output)
+            write_prepared_json(output, brief)
         if args.format == "markdown":
             print(render_markdown(brief))
         else:
-            print(json.dumps(brief, ensure_ascii=False, sort_keys=True))
+            print(canonical_json(brief))
         return 0
     except ContractError as error:
         print(json.dumps({"status": "refused", "reason": str(error)}))

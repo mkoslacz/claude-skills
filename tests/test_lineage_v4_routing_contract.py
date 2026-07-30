@@ -40,11 +40,35 @@ from lineage.model import GraphError, canonical_json, load_graph, sha256
 from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
-from tests.start_impl_test_support import read_start_impl_bundle
+from tests.start_impl_test_support import (
+    PHASE_PATHS as START_IMPL_PHASE_PATHS,
+    compile_start_impl_worker_brief,
+    read_start_impl_phase,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = "references/lineage-v4.md"
+START_IMPL_ROUTING_PATH = START_IMPL_PHASE_PATHS["routing"]
+START_IMPL_DISPATCH_PATH = START_IMPL_PHASE_PATHS["dispatch"]
+START_IMPL_EXECUTION_PATH = START_IMPL_PHASE_PATHS["execution"]
+START_IMPL_FINALIZATION_PATH = START_IMPL_PHASE_PATHS["finalization"]
+
+
+def read_start_impl(phase: str) -> str:
+    """Read exactly the phase whose contract a test pins."""
+
+    return read_start_impl_phase(REPOSITORY_ROOT, phase)
+
+
+def routing_contract_source(skill: str) -> tuple[str, str]:
+    """Return the concrete source carrying a graph skill's routing contract."""
+
+    if skill == "start-impl":
+        return START_IMPL_ROUTING_PATH, normalized(read_start_impl("routing"))
+    path = skill_path(skill)
+    return path, normalized(read_repository_file(path))
+
 
 # Named one by one on purpose.  A glob over `*/SKILL.md` would keep passing
 # after a skill is renamed or dropped, which is the exact regression this file
@@ -208,8 +232,6 @@ def normalized(text: str) -> str:
 
 
 def read_repository_file(relative_path: str) -> str:
-    if relative_path == "start-impl/SKILL.md":
-        return read_start_impl_bundle(REPOSITORY_ROOT)
     return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
 
@@ -550,9 +572,10 @@ class SkillInvocationContractTests(ContractTextAssertions):
     ) -> None:
         for skill in GRAPH_TOUCHING_SKILLS:
             with self.subTest(skill=skill):
+                source, text = routing_contract_source(skill)
                 self.assert_states(
-                    skill_path(skill),
-                    normalized(read_repository_file(skill_path(skill))),
+                    source,
+                    text,
                     "`## Routing preflight`",
                     "no longer invokes the routing preflight by name",
                 )
@@ -562,9 +585,10 @@ class SkillInvocationContractTests(ContractTextAssertions):
     ) -> None:
         for skill in GRAPH_TOUCHING_SKILLS:
             with self.subTest(skill=skill):
+                source, text = routing_contract_source(skill)
                 self.assert_states(
-                    skill_path(skill),
-                    normalized(read_repository_file(skill_path(skill))),
+                    source,
+                    text,
                     CARVE_OUT_BY_SKILL[skill],
                     "dropped its STALE_CODE_HEAD carve-out",
                 )
@@ -572,9 +596,10 @@ class SkillInvocationContractTests(ContractTextAssertions):
     def test_every_carve_out_routes_to_the_movement_section_by_name(self) -> None:
         for skill in GRAPH_TOUCHING_SKILLS:
             with self.subTest(skill=skill):
+                source, text = routing_contract_source(skill)
                 self.assert_states(
-                    skill_path(skill),
-                    normalized(read_repository_file(skill_path(skill))),
+                    source,
+                    text,
                     "`## Out-of-pipeline code movement` in `references/lineage-v4.md`",
                     "names no movement section to route its carve-out to",
                 )
@@ -584,9 +609,10 @@ class SkillInvocationContractTests(ContractTextAssertions):
     ) -> None:
         for skill in GRAPH_TOUCHING_SKILLS:
             with self.subTest(skill=skill):
+                source, text = routing_contract_source(skill)
                 self.assert_states(
-                    skill_path(skill),
-                    normalized(read_repository_file(skill_path(skill))),
+                    source,
+                    text,
                     PARTIAL_ROOT_RECOMMENDATION,
                     "no longer surfaces the partial-root recommendation to the operator",
                 )
@@ -1375,10 +1401,10 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
         # Positional, not an `in` over the whole file: `## Findings` is also the
         # section the carry paragraph *names*, so an unscoped check would stay
         # green with the table deleted and only the pointer left behind.
-        raw = read_repository_file(START_IMPL_PATH)
+        raw = read_start_impl("finalization")
         template = start_impl_report_template(raw)
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_FINALIZATION_PATH,
             normalized(template),
             "## Findings | # | Type | Severity | Location | Problem | Recommendation |",
             "the implementation report template has no findings table to carry a "
@@ -1387,26 +1413,26 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
         self.assertLess(
             template.index("## Findings"),
             template.index("## Suggested Memory Updates"),
-            f"{START_IMPL_PATH}: the findings table left its place in the template",
+            f"{START_IMPL_FINALIZATION_PATH}: the findings table left its place in the template",
         )
 
     def test_start_impl_points_at_the_rule_rather_than_restating_it(self) -> None:
-        skill = normalized(read_repository_file(START_IMPL_PATH))
+        skill = normalized(read_start_impl("finalization"))
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_FINALIZATION_PATH,
             skill,
             "Every finding this run wants to reach the graph belongs in "
             "`## Findings` and nowhere else.",
             "no longer tells the report where a carried finding must land",
         )
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_FINALIZATION_PATH,
             skill,
             "`### Partial-bootstrap ingress` (`references/lineage-v4.md`)",
             "no longer names the contract section that owns the rule",
         )
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_FINALIZATION_PATH,
             skill,
             "`## Warnings`, `## Deviations from plan` and `## Continuation facts` "
             "state no finding of their own.",
@@ -1416,9 +1442,9 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
     def test_the_rule_stays_out_of_the_start_impl_template(self) -> None:
         # Same reason as impl-verify's: the fence is copied verbatim into every
         # implementation report, so the instruction belongs beside it.
-        raw = read_repository_file(START_IMPL_PATH)
+        raw = read_start_impl("finalization")
         self.assert_silent_on(
-            START_IMPL_PATH,
+            START_IMPL_FINALIZATION_PATH,
             normalized(start_impl_report_template(raw)),
             "Carrying a finding forward means writing it as a row",
             "states the carry rule inside the template instead of beside it",
@@ -1614,16 +1640,16 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
         # The contract owns the rule; the skill is where a run actually writes
         # the receipt, so the sentence has to be at that step and not merely
         # somewhere in the file.  Scoped to the round's post-merge procedure.
-        raw = read_repository_file(START_IMPL_PATH)
+        raw = read_start_impl("dispatch")
         _, marker, procedure = raw.partition("**After merging all agents in a round:**")
         self.assertTrue(
-            marker, f"{START_IMPL_PATH}: the round procedure lost its heading"
+            marker, f"{START_IMPL_DISPATCH_PATH}: the round procedure lost its heading"
         )
         procedure = normalized(
             procedure.partition("\n### Worktree loss incident reporting")[0]
         )
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_DISPATCH_PATH,
             procedure,
             "Compute that union before you write anything: `case_ids` must equal "
             "it exactly — not a subset, not a superset "
@@ -1631,13 +1657,13 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
             "the integration step no longer orders the union before the receipt",
         )
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_DISPATCH_PATH,
             procedure,
             "`case_ids` equal to the exact union of the attached attempts' case scopes",
             "the integration event's own field list no longer states the union rule",
         )
         self.assert_silent_on(
-            START_IMPL_PATH,
+            START_IMPL_DISPATCH_PATH,
             procedure,
             "all affected `case_ids`",
             "the superseded wording is back — 'all affected' is not the union",
@@ -1757,28 +1783,30 @@ class AttemptUnitContractTests(ContractTextAssertions):
     )
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
-        self.text = normalized(self.raw)
+        self.routing = read_start_impl("routing")
+        self.dispatch = read_start_impl("dispatch")
+        self.finalization = read_start_impl("finalization")
+        self.routing_text = normalized(self.routing)
 
     def test_the_definition_is_stated_exactly_once(self) -> None:
         # Once, so there is no second place to drift.  The count is over the
         # sentence itself; references to the section by name are not copies.
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            self.routing_text,
             self.DEFINITION,
             "no longer states what an attempt is a unit of",
         )
         self.assertEqual(
             1,
-            self.text.count("An attempt is one coherent repair strategy"),
-            f"{START_IMPL_PATH}: the definition is restated instead of referenced",
+            self.routing_text.count("An attempt is one coherent repair strategy"),
+            f"{START_IMPL_ROUTING_PATH}: the definition is restated instead of referenced",
         )
 
     def test_the_definition_defers_to_the_contract_for_the_digest_inputs(self) -> None:
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            self.routing_text,
             "`references/lineage-v4.md` > `## Case-scoped attempts, integration "
             "proof, and partial verification` owns this definition and the exact "
             "bytes each attempt's hypothesis, strategy, and evidence digests cover.",
@@ -1786,30 +1814,38 @@ class AttemptUnitContractTests(ContractTextAssertions):
         )
 
     def test_the_preflight_and_the_append_steps_refer_to_it(self) -> None:
-        for step, fragment in (
+        for step, path, source, fragment in (
             (
                 "1 — the IDs",
+                START_IMPL_ROUTING_PATH,
+                self.routing_text,
                 "Collect these once **per attempt** (`#### The unit of an "
                 "attempt`), not once per run",
             ),
             (
                 "4 — the append",
+                START_IMPL_ROUTING_PATH,
+                self.routing_text,
                 "Append **one `attempt_started` per attempt** (`#### The unit of "
                 "an attempt`)",
             ),
             (
                 "5 — the progress append",
+                START_IMPL_ROUTING_PATH,
+                self.routing_text,
                 "Every `attempt_progressed` event names one attempt",
             ),
             (
                 "the round procedure",
-                "**Open one attempt per workstream**",
+                START_IMPL_DISPATCH_PATH,
+                normalized(self.dispatch),
+                "**Open one attempt per workstream in the ready layer**",
             ),
         ):
             with self.subTest(step=step):
                 self.assert_states(
-                    START_IMPL_PATH,
-                    self.text,
+                    path,
+                    source,
                     fragment,
                     "no longer refers to the attempt unit where it opens an attempt",
                 )
@@ -1824,8 +1860,8 @@ class AttemptUnitContractTests(ContractTextAssertions):
         ):
             with self.subTest(fragment=fragment[:40]):
                 self.assert_states(
-                    START_IMPL_PATH,
-                    self.text,
+                    START_IMPL_FINALIZATION_PATH,
+                    normalized(self.finalization),
                     fragment,
                     "the report template cannot express more than one attempt",
                 )
@@ -1836,8 +1872,8 @@ class AttemptUnitContractTests(ContractTextAssertions):
         # line moved inside the per-attempt entry; the label must not move with
         # it, or that instruction points at nothing.
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_FINALIZATION_PATH,
+            normalized(self.finalization),
             "**Base / expected / result refs:**",
             "dropped the ref-triple label impl-verify scopes from",
         )
@@ -1928,7 +1964,7 @@ class CrossFileDeferralContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
         self.text = normalized(self.raw)
 
     def test_the_deferral_attempt_is_a_named_step_with_its_scoping_rule(self) -> None:
@@ -2093,7 +2129,7 @@ class RoundAttemptLifecycleContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
         self.text = normalized(self.raw)
 
     def test_the_round_procedure_names_when_attempts_open(self) -> None:
@@ -2256,7 +2292,8 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
     )
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("finalization")
+        self.dispatch = read_start_impl("dispatch")
         self.text = normalized(self.raw)
 
     def test_the_rule_is_one_named_section(self) -> None:
@@ -2322,8 +2359,8 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
         # Without this the rule is stated in a section the merge protocol never
         # reaches, which is exactly the defect: correct prose, wrong order.
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_DISPATCH_PATH,
+            normalized(self.dispatch),
             "**If this is the run's last round, do `## AFTER ALL CARDS`'s "
             "in-scope writes before this commit**",
             "the merge protocol no longer pulls the mandatory writes forward",
@@ -2495,7 +2532,7 @@ class WorktreeTeardownContractTests(ContractTextAssertions):
     """IMPL-13 — the round procedure removes the worktrees it created."""
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
         self.text = normalized(self.raw)
 
     def test_the_round_procedure_removes_worktrees(self) -> None:
@@ -2549,11 +2586,11 @@ class MergePreconditionContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
         self.text = normalized(self.raw)
 
     def test_the_precondition_is_a_named_section_in_before_you_start(self) -> None:
-        self.assertIn("\n### The tree the agents branch from\n", self.raw)
+        self.assertIn("### The tree the agents branch from\n", self.raw)
         before, _, after = self.raw.partition("\n## PARALLEL EXECUTION\n")
         self.assertIn("### The tree the agents branch from", before)
         self.assertNotIn("### The tree the agents branch from", after)
@@ -2590,16 +2627,21 @@ class MergePreconditionContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "including, routinely, the impl-guide and the source report this run "
-            "was launched on",
-            "no longer names the inputs this actually happens to",
+            "Compile the worker brief in the main checkout before launch; never "
+            "work around an unavailable guide or source report by passing its "
+            "path to a worker.",
+            "no longer keeps guide and source-report paths out of a worker",
         )
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "`git ls-files --error-unmatch {path}` fails loudly",
-            "the check for an untracked prompt input is gone",
-        )
+        brief = compile_start_impl_worker_brief(REPOSITORY_ROOT)
+        rendered = json.dumps(brief, sort_keys=True, separators=(",", ":"))
+        for forbidden in ("guide_path", "source_report", "phase_document"):
+            with self.subTest(field=forbidden):
+                self.assert_silent_on(
+                    "compiled start-impl worker JSON",
+                    rendered,
+                    forbidden,
+                    "an unavailable orchestration input leaked into a worker brief",
+                )
 
     def test_the_fallback_carries_its_loss_warning_at_the_point_of_use(self) -> None:
         # Point of use, not a general caveat elsewhere: the paragraph must
@@ -2633,45 +2675,69 @@ class AgentBaseVerificationContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
+        self.routing = read_start_impl("routing")
         self.text = normalized(self.raw)
+        self.brief = compile_start_impl_worker_brief(REPOSITORY_ROOT)
 
     def test_the_agent_briefing_block_is_a_named_section(self) -> None:
-        self.assertIn("\n### The expected base in the agent briefing\n", self.raw)
+        self.assertIn("\n### The expected base in the compiler input\n", self.raw)
 
     def test_the_agent_prompt_list_carries_the_block(self) -> None:
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "The **expected base commit** block, with this round's base filled in",
-            "the agent prompt no longer carries the expected base",
+        exact_base = self.brief["exact_base"]
+        self.assertIsInstance(exact_base, dict)
+        assert isinstance(exact_base, dict)
+        verification = exact_base["verification"]
+        self.assertIsInstance(verification, dict)
+        assert isinstance(verification, dict)
+        self.assertEqual("a798670", exact_base["git_commit"])
+        self.assertEqual(
+            "Started from base: {the commit the agent verified BASE_OK against}",
+            verification["report_field"],
+            "the compiled worker JSON no longer carries the expected-base report field",
         )
 
     def test_the_agent_verifies_before_writing(self) -> None:
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "git merge-base --is-ancestor {base} HEAD && echo BASE_OK || echo BASE_STALE",
-            "the agent's own verification command is gone",
+        exact_base = self.brief["exact_base"]
+        self.assertIsInstance(exact_base, dict)
+        assert isinstance(exact_base, dict)
+        verification = exact_base["verification"]
+        self.assertIsInstance(verification, dict)
+        assert isinstance(verification, dict)
+        self.assertEqual(
+            [
+                "git rev-parse HEAD",
+                'test -z "$(git status --porcelain)" || { echo BASE_DIRTY; exit 1; }',
+                "git merge-base --is-ancestor a798670 HEAD && echo BASE_OK || { echo BASE_STALE; exit 1; }",
+            ],
+            verification["before_writing_commands"],
+            "the compiled worker JSON no longer carries its base verification",
+        )
+        self.assertEqual(
+            "Proceed only when git status --porcelain is empty; any output is "
+            "BASE_DIRTY and must stop the worker before it writes.",
+            verification["clean_worktree_rule"],
+            "the compiled worker JSON no longer refuses a dirty base",
         )
 
     def test_the_non_destructive_recovery_comes_first(self) -> None:
         # Measured: `git reset --hard` is denied in this harness, and both
         # recoveries that worked were non-destructive.  Order is the contract.
-        block = self.text.split("If BASE_STALE and you have no commits of your own", 1)[
-            1
-        ]
-        ff = block.index("git merge --ff-only {base}")
-        checkout = block.index("git checkout {base}")
-        hard = block.index("git reset --hard")
-        self.assertLess(ff, checkout)
-        self.assertLess(checkout, hard)
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "Do not use `git reset --hard`: it discards work silently, and a "
-            "sandboxed agent may have it denied outright.",
-            "the destructive recovery is no longer refused",
+        exact_base = self.brief["exact_base"]
+        self.assertIsInstance(exact_base, dict)
+        assert isinstance(exact_base, dict)
+        verification = exact_base["verification"]
+        self.assertIsInstance(verification, dict)
+        assert isinstance(verification, dict)
+        self.assertEqual(
+            ["git merge --ff-only a798670", "git checkout a798670"],
+            verification["if_stale_without_own_commits"],
+            "the compiled worker JSON no longer orders non-destructive recovery",
+        )
+        self.assertEqual(
+            "Do not use git reset --hard; it discards work silently.",
+            verification["prohibition"],
+            "the compiled worker JSON no longer refuses destructive recovery",
         )
 
     def test_the_measured_failure_rate_is_kept(self) -> None:
@@ -2719,36 +2785,37 @@ class AgentBaseVerificationContractTests(ContractTextAssertions):
         # The unplanned occurrence: `git cherry-pick` mints new hashes, so the
         # ancestry test cannot answer the sweep's question at all.
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            normalized(self.routing),
             "**Do not test this with `git merge-base --is-ancestor {tag} main`.**",
             "the sweep's ancestry test was reintroduced",
         )
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            normalized(self.routing),
             "which mints a **new commit hash** for every commit it replays",
             "no longer says why the ancestry test cannot work there",
         )
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            normalized(self.routing),
             "git cherry main {tag}",
             "the sweep lost the command that actually answers its question",
         )
 
     def test_the_two_ancestry_uses_are_told_apart(self) -> None:
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_DISPATCH_PATH,
             self.text,
-            "That is what makes it sound here and unsound in the stale-tag sweep",
+            "That is what makes it sound here and unsuitable for the patch-identity "
+            "inventory",
             "the correct and incorrect uses of the same command are no longer distinguished",
         )
 
     def test_the_conservative_false_alarm_is_disclosed(self) -> None:
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            normalized(self.routing),
             "a commit whose content was edited during conflict resolution has a "
             "different patch id and reports `+`",
             "the replacement is presented as exact when it is conservative",
@@ -2760,8 +2827,8 @@ class AgentBaseVerificationContractTests(ContractTextAssertions):
     def briefing(self) -> str:
         return section(
             self.raw,
-            "### The expected base in the agent briefing",
-            "### The ledger in the agent briefing",
+            "### The expected base in the compiler input",
+            "### The ledger rule in the compiler input",
         )
 
     def test_the_block_is_a_condition_of_a_correct_round(self) -> None:
@@ -2938,8 +3005,9 @@ class PriorAttemptHistoryContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
-        self.text = normalized(self.raw)
+        self.raw = read_start_impl("routing")
+        self.dispatch = read_start_impl("dispatch")
+        self.text = normalized(self.dispatch)
         _, marker, step = self.raw.partition(
             "8. **Collect prior attempt history for the scoped cases.**"
         )
@@ -3050,7 +3118,7 @@ class PriorAttemptHistoryContractTests(ContractTextAssertions):
         case = projected["cases"][0]
         attempt = case["attempts"][0]
 
-        _, _, block = self.raw.partition("Known dead ends — {case_id}:")
+        _, _, block = self.dispatch.partition("Known dead ends — {case_id}:")
         block = block.partition("\n```\n")[0]
         for field in (
             "attempt_id",
@@ -3100,10 +3168,10 @@ class PriorAttemptHistoryContractTests(ContractTextAssertions):
         self.assertIn(NO_ATTEMPT_RECORDED, case["absent"])
 
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_DISPATCH_PATH,
             self.text,
-            "For a case with no prior attempts, say nothing — no empty block, no "
-            "note that the history is missing.",
+            "For a case with no prior attempts, emit no `prior_attempt` entry — "
+            "no empty block, no note that history is missing.",
             "the skill no longer stays silent on a fresh case",
         )
 
@@ -3119,7 +3187,7 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("finalization")
         self.text = normalized(self.raw)
         self.block = normalized(start_impl_lineage_block(self.raw))
 
@@ -3272,28 +3340,32 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
+        self.execution = read_start_impl("execution")
+        self.routing = read_start_impl("routing")
         self.text = normalized(self.raw)
+        self.brief = compile_start_impl_worker_brief(REPOSITORY_ROOT)
 
-    def agent_copied_section(self) -> str:
-        # "The full 'How to implement a card' section below (copy it into the
-        # agent prompt)" — this is literally what every agent receives.
-        _, marker, section = self.raw.partition("\n## HOW TO IMPLEMENT A CARD\n")
-        self.assertTrue(
-            marker, f"{START_IMPL_PATH}: the agent-copied section lost its heading"
-        )
-        return section.partition("\n## PROGRESS TRACKING\n")[0]
+    def worker_json(self) -> str:
+        """The canonical payload, not a phase document, is worker-facing."""
+
+        return json.dumps(self.brief, sort_keys=True, separators=(",", ":"))
 
     def test_the_block_is_a_named_section(self) -> None:
-        self.assertIn("\n### The ledger in the agent briefing\n", self.raw)
+        self.assertIn("\n### The ledger rule in the compiler input\n", self.raw)
 
     def test_the_agent_prompt_list_carries_the_block(self) -> None:
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "The **lineage ledger** block (`### The ledger in the agent "
-            "briefing`) — verbatim, in every prompt",
-            "the agent prompt no longer carries the ledger block",
+        ledger = self.brief["ledger_prohibition"]
+        self.assertIsInstance(ledger, dict)
+        assert isinstance(ledger, dict)
+        self.assertFalse(
+            ledger["may_write"],
+            "the compiled worker JSON lets a worktree mutate the ledger",
+        )
+        self.assertEqual(
+            "Workers do not write .review-lineage.",
+            ledger["rule"],
+            "the compiled worker JSON dropped the ledger rule",
         )
 
     def test_the_pasted_block_refuses_the_graph_commands(self) -> None:
@@ -3324,7 +3396,6 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
         )
 
     def test_no_agent_facing_instruction_runs_the_lineage_lint(self) -> None:
-        section = self.agent_copied_section()
         for command in (
             "lineage-v4.py lint",
             "lineage-v4.py resolve",
@@ -3332,19 +3403,19 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
         ):
             with self.subTest(command=command):
                 self.assert_silent_on(
-                    START_IMPL_PATH,
-                    normalized(section),
+                    "compiled start-impl worker JSON",
+                    self.worker_json(),
                     command,
-                    "the section copied into every agent prompt runs a graph command",
+                    "the actual worker payload runs a graph command",
                 )
 
     def test_the_project_linter_is_told_apart_from_the_graph_lint(self) -> None:
-        # The agent-copied section does say "Run linter"; that is the project's
-        # and must stay.  The disambiguation is what stops it reading as this one.
+        # The worker is told to run only its card rung; this source phase explains
+        # why that is the project linter rather than a worktree graph command.
         self.assert_states(
-            START_IMPL_PATH,
-            normalized(self.agent_copied_section()),
-            "**Run linter** if the project has one.",
+            START_IMPL_EXECUTION_PATH,
+            normalized(self.execution),
+            "**Run the project's linter** only when it appears in that card rung.",
             "the project linter instruction was removed instead of disambiguated",
         )
         self.assert_states(
@@ -3364,8 +3435,8 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
         )
         # And it really is still there.
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_ROUTING_PATH,
+            normalized(self.routing),
             "then run the shared `lint`. Continue only on `complete`.",
             "the orchestrator's preflight lint was removed with the agents'",
         )
@@ -3390,34 +3461,37 @@ class QualityTierDetectionContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
-        self.text = normalized(self.raw)
-        self.before_you_start, marker, self.rest = self.raw.partition(
-            "\n## PARALLEL EXECUTION\n"
-        )
-        self.assertTrue(
-            marker, f"{START_IMPL_PATH}: BEFORE YOU START lost its boundary"
-        )
+        self.routing = read_start_impl("routing")
+        self.execution = read_start_impl("execution")
+        self.finalization = read_start_impl("finalization")
+        self.text = normalized(self.routing)
+        self.brief = compile_start_impl_worker_brief(REPOSITORY_ROOT)
 
     def test_the_tier_is_detected_in_before_you_start(self) -> None:
         self.assert_states(
-            START_IMPL_PATH,
-            normalized(self.before_you_start),
+            START_IMPL_ROUTING_PATH,
+            self.text,
             "**Run existing tests and detect the quality tier — once, here.**",
             "the tier is no longer detected before the first agent launches",
         )
-        self.assert_silent_on(
-            START_IMPL_PATH,
-            normalized(self.rest),
-            "**Run existing tests and detect the quality tier — once, here.**",
-            "the detection moved out of, or was duplicated after, BEFORE YOU START",
-        )
+        for path, phase in (
+            (START_IMPL_DISPATCH_PATH, read_start_impl("dispatch")),
+            (START_IMPL_EXECUTION_PATH, self.execution),
+            (START_IMPL_FINALIZATION_PATH, self.finalization),
+        ):
+            with self.subTest(phase=path):
+                self.assert_silent_on(
+                    path,
+                    normalized(phase),
+                    "**Run existing tests and detect the quality tier — once, here.**",
+                    "the detection was duplicated outside routing",
+                )
 
     def test_the_detection_defers_to_the_shared_reference(self) -> None:
         # `references/quality-feedback-loop.md` owns the detection procedure;
         # copying it here is the duplication this repo's convention forbids.
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_ROUTING_PATH,
             self.text,
             "following `## How to Detect Quality Scripts` in "
             "`references/quality-feedback-loop.md`",
@@ -3428,7 +3502,7 @@ class QualityTierDetectionContractTests(ContractTextAssertions):
         for gate in ("tests:", "lint:", "coverage:", "mutation:"):
             with self.subTest(gate=gate):
                 self.assert_states(
-                    START_IMPL_PATH,
+                    START_IMPL_ROUTING_PATH,
                     self.text,
                     f"{gate} {{exact command, or `none`}}",
                     "a gate has no slot, so its absence cannot be stated",
@@ -3442,45 +3516,57 @@ class QualityTierDetectionContractTests(ContractTextAssertions):
         )
 
     def test_the_prompt_template_interpolates_the_line(self) -> None:
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "The **quality tier** line detected in step 6 of `### Read the plan "
-            "and establish a baseline`, pasted verbatim",
-            "the agent prompt no longer carries the detected tier",
+        ladder = self.brief["quality_ladder"]
+        self.assertIsInstance(ladder, dict)
+        assert isinstance(ladder, dict)
+        self.assertEqual(
+            ["python3 -m unittest tests.test_fixture"],
+            ladder["card"],
+            "the compiled worker JSON no longer carries the targeted quality rung",
+        )
+        self.assertEqual(
+            ["card"],
+            ladder["worker_runnable_rungs"],
+            "a worker can again mistake a merged or final gate for a card gate",
+        )
+        self.assertEqual(
+            ["after_merged_workstream", "finalization_or_cross_cutting_boundary"],
+            ladder["orchestrator_only_rungs"],
+            "merged and final gates are no longer explicitly orchestrator-only",
         )
 
     def test_the_agent_copied_step_reads_the_line_instead_of_re_detecting(self) -> None:
-        _, marker, section = self.raw.partition("\n### Step 5: Quality feedback loop\n")
-        self.assertTrue(marker, f"{START_IMPL_PATH}: the quality step lost its heading")
-        section = normalized(section.partition("\n### Step 6: Commit\n")[0])
+        quality_step = section(
+            self.execution,
+            "### Step 5: Quality feedback loop",
+            "### Step 6: Commit",
+        )
         self.assert_states(
-            START_IMPL_PATH,
-            section,
-            "**The quality tier line is in your prompt.** It was detected once "
-            "for this project and is not yours to re-detect, raise, or fill in.",
+            START_IMPL_EXECUTION_PATH,
+            quality_step,
+            "**The `quality_ladder.card` rung is in your brief.** It was derived "
+            "once for this project and is not yours to re-detect, raise, or fill in.",
             "the per-card step detects the tier again",
         )
         self.assert_silent_on(
-            START_IMPL_PATH,
-            section,
+            START_IMPL_EXECUTION_PATH,
+            quality_step,
             "**Determine what's available** — follow Fallback Hierarchy",
             "the per-card step still re-runs the detection that already happened",
         )
 
     def test_a_tier_one_project_needs_no_hand_written_exception(self) -> None:
-        # The card's own DoD.  Both consumers must state the tier-1 answer, or
-        # the orchestrator writes it into every prompt by hand again.
+        # The card rung carries only actual commands; an absent gate stays absent
+        # rather than turning into work a worker must invent.
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "At tier 1 skip this step and step 5, report `Coverage: N/A (tier 1)`, "
-            "and treat that as a complete run rather than a gap.",
-            "tier 1 has no stated answer in the per-card quality step",
+            START_IMPL_EXECUTION_PATH,
+            normalized(self.execution),
+            "Its absence is a complete fact, not a task to install coverage.",
+            "the per-card quality rung turns an absent gate into new work",
         )
         self.assert_states(
-            START_IMPL_PATH,
-            self.text,
+            START_IMPL_FINALIZATION_PATH,
+            normalized(self.finalization),
             "At tier 1 that is the test suite and nothing else, and that is a "
             "complete final check rather than a degraded one.",
             "tier 1 has no stated answer in the final check",
@@ -3488,9 +3574,9 @@ class QualityTierDetectionContractTests(ContractTextAssertions):
 
     def test_the_hand_written_cost_is_kept_as_the_reason(self) -> None:
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_ROUTING_PATH,
             self.text,
-            "the exception was written by hand into all seven agent prompts of a "
+            "the exception was written by hand into all seven worker briefs of a "
             "single round",
             "the measurement that justifies detecting once was dropped",
         )
@@ -3512,7 +3598,7 @@ class QualityTierDetectionContractTests(ContractTextAssertions):
             with self.subTest(tier=heading[:12]):
                 self.assertIn(heading, reference)
         self.assert_states(
-            START_IMPL_PATH,
+            START_IMPL_ROUTING_PATH,
             self.text,
             "tier 1 is tests, lint and build; tier 2 adds coverage; tier 3 adds "
             "mutation",
@@ -3531,7 +3617,7 @@ class ProcessFindingCollectionContractTests(ContractTextAssertions):
     SECTION = "\n### Collect the process findings before you finalize\n"
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("finalization")
         self.text = normalized(self.raw)
 
     def test_the_step_exists_and_precedes_finalization(self) -> None:
@@ -3686,7 +3772,8 @@ class StartImplPostflightWindowContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
+        self.finalization = read_start_impl("finalization")
         self.contract = section(
             read_repository_file(CONTRACT_PATH),
             "## Required preflight and postflight",
@@ -3792,7 +3879,7 @@ class StartImplPostflightWindowContractTests(ContractTextAssertions):
         self,
     ) -> None:
         finalization = section(
-            self.raw,
+            self.finalization,
             "### Implementation report and lineage postflight",
             "```markdown\n# Lineage\n",
         )
@@ -3863,7 +3950,7 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
             "## CAS, worktrees, and manual changes",
         )
         self.skill = section(
-            read_repository_file(START_IMPL_PATH),
+            read_start_impl("finalization"),
             "### Collect the process findings before you finalize",
             "### Implementation report and lineage postflight",
         )
@@ -3959,7 +4046,8 @@ class OrchestratorOwnedDoDContractTests(ContractTextAssertions):
 
     def setUp(self) -> None:
         self.guide_raw = read_repository_file(IMPL_GUIDE_PATH)
-        self.impl_raw = read_repository_file(START_IMPL_PATH)
+        self.dispatch = read_start_impl("dispatch")
+        self.execution = read_start_impl("execution")
 
     def card_format(self) -> str:
         return section(
@@ -3970,21 +4058,21 @@ class OrchestratorOwnedDoDContractTests(ContractTextAssertions):
 
     def ledger_briefing(self) -> str:
         return section(
-            self.impl_raw,
-            "### The ledger in the agent briefing",
+            self.dispatch,
+            "### The ledger rule in the compiler input",
             "### Worktree merge protocol",
         )
 
     def merge_procedure(self) -> str:
         return section(
-            self.impl_raw,
+            self.dispatch,
             "**After merging all agents in a round:**",
             "### Worktree loss incident reporting",
         )
 
     def implement_step(self) -> str:
         return section(
-            self.impl_raw,
+            self.execution,
             "### Step 4: Implement",
             "### Step 5: Quality feedback loop",
         )
@@ -4145,8 +4233,8 @@ class OrchestratorOwnedDoDContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.ledger_briefing(),
-            "**When a guide hands you an unmarked item of this class, mark it in "
-            "the agent prompt yourself before launching**",
+            "**When a guide hands you an unmarked item of this class, add the "
+            "marker to that card's bounded compiler instruction before launch**",
             "an unmarked item still reaches the agent with nothing to do about it",
         )
 
@@ -4155,12 +4243,17 @@ class OrchestratorOwnedDoDContractTests(ContractTextAssertions):
     ) -> None:
         # The shape this repository requires past plain anchoring: each slice
         # cites the other, so a pin that a citation could satisfy pins nothing.
-        self.assert_silent_on(
-            START_IMPL_PATH,
-            normalized(self.impl_raw),
-            "**Mark a DoD item orchestrator-owned when satisfying it reads state",
-            "start-impl restates the criterion impl-guide owns",
-        )
+        for path, phase in (
+            (START_IMPL_DISPATCH_PATH, self.dispatch),
+            (START_IMPL_EXECUTION_PATH, self.execution),
+        ):
+            with self.subTest(phase=path):
+                self.assert_silent_on(
+                    path,
+                    normalized(phase),
+                    "**Mark a DoD item orchestrator-owned when satisfying it reads state",
+                    "start-impl restates the criterion impl-guide owns",
+                )
         self.assert_silent_on(
             IMPL_GUIDE_PATH,
             normalized(self.guide_raw),
@@ -4185,14 +4278,15 @@ class BreakingChangeOwnershipContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("dispatch")
         self.text = normalized(self.raw)
+        self.brief = compile_start_impl_worker_brief(REPOSITORY_ROOT)
 
     def deferral(self) -> str:
         return section(
             self.raw,
             "#### Cross-file work an agent could not apply",
-            "### Known dead ends in the agent briefing",
+            "### Known dead ends in compiler evidence",
         )
 
     def report_format(self) -> str:
@@ -4348,23 +4442,30 @@ class BreakingChangeOwnershipContractTests(ContractTextAssertions):
         )
 
     def test_the_agent_prompt_carries_the_exception_with_the_rule(self) -> None:
-        # The rule is only reachable if the launching bullet mentions it: the
-        # agent never reads this section, it reads its prompt.
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "and the one exception to it, **an edit that restores a build or an "
-            "import the workstream's own change broke**",
-            "the exception exists but never reaches an agent prompt",
+        # Workers receive the compiled JSON, not this orchestration phase.
+        safeguards = self.brief["safeguards"]
+        self.assertIsInstance(safeguards, list)
+        assert isinstance(safeguards, list)
+        worker_exception = (
+            "Edit only owned paths; the sole exception is a minimal build/import "
+            "restoration that your change broke, reported as Ownership collision."
+        )
+        self.assertIn(
+            worker_exception,
+            safeguards,
+            "the actual worker JSON no longer carries the ownership exception",
         )
 
     def test_the_prompt_bullet_does_not_satisfy_the_sections_own_pins(self) -> None:
+        worker_exception = (
+            "Edit only owned paths; the sole exception is a minimal build/import "
+            "restoration that your change broke, reported as Ownership collision."
+        )
         self.assert_silent_on(
-            START_IMPL_PATH,
+            START_IMPL_DISPATCH_PATH,
             self.deferral(),
-            "and the one exception to it, **an edit that restores a build or an "
-            "import the workstream's own change broke**",
-            "the launching bullet sits inside the slice that pins the rule",
+            worker_exception,
+            "the worker safeguard sits inside the orchestration rule it summarizes",
         )
 
 
@@ -4378,13 +4479,13 @@ class BaselineOutputCaptureContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.routing = read_start_impl("routing")
+        self.finalization = read_start_impl("finalization")
+        self.execution = read_start_impl("execution")
 
     def baseline(self) -> str:
-        return section(
-            self.raw,
-            "### Read the plan and establish a baseline",
-            "### The tree the agents branch from",
+        return normalized(
+            self.routing.partition("### Read the plan and establish a baseline\n")[2]
         )
 
     def test_the_step_requires_full_output_rather_than_a_summary(self) -> None:
@@ -4493,7 +4594,11 @@ class BaselineOutputCaptureContractTests(ContractTextAssertions):
         # loses the same identity — the under-counted-sites trap this repository
         # has hit four times.  It points rather than restates, so the pins above
         # stay the only statement of the rule.
-        final = section(self.raw, "### Final check", "### Update CLAUDE.md (mandatory)")
+        final = section(
+            self.finalization,
+            "### Final check",
+            "### Update CLAUDE.md (mandatory)",
+        )
         self.assert_states(
             START_IMPL_PATH,
             final,
@@ -4518,7 +4623,7 @@ class BaselineOutputCaptureContractTests(ContractTextAssertions):
         # The sibling that would make this wrong: step 5 runs inside a worktree,
         # where a capture is deleted with the worktree it was written from.
         per_card = section(
-            self.raw,
+            self.execution,
             "### Step 5: Quality feedback loop",
             "### Step 6: Commit",
         )
@@ -4543,7 +4648,7 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(START_IMPL_PATH)
+        self.raw = read_start_impl("finalization")
 
     def diff_rule(self) -> str:
         return section(
@@ -4594,7 +4699,7 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
             START_IMPL_PATH,
             self.diff_rule(),
             "`{base}` is the commit this run's first round filled into `### "
-            "The expected base in the agent briefing`, and `{result}` is "
+            "The expected base in the compiler input`, and `{result}` is "
             "`git rev-parse HEAD` on the main checkout at the moment this "
             "report is written",
             "the base/result commits are no longer derived from the run's own bookkeeping",
@@ -4647,7 +4752,7 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
         # Positional: `## Results` also appears in the prose rule above the
         # fence, so an unscoped `in` would stay green with the template's own
         # line deleted.
-        raw = read_repository_file(START_IMPL_PATH)
+        raw = read_start_impl("finalization")
         template = start_impl_report_template(raw)
         self.assert_states(
             START_IMPL_PATH,
@@ -4681,7 +4786,7 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
         # Same reason as the findings-carry rule beside it: the fence ships
         # verbatim as the report body, so an instruction inside it reaches the
         # reader as noise rather than governing the writer.
-        raw = read_repository_file(START_IMPL_PATH)
+        raw = read_start_impl("finalization")
         self.assert_silent_on(
             START_IMPL_PATH,
             normalized(start_impl_report_template(raw)),
@@ -4690,7 +4795,7 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
         )
 
     def test_the_diff_derivation_rule_stays_out_of_the_report_template(self) -> None:
-        raw = read_repository_file(START_IMPL_PATH)
+        raw = read_start_impl("finalization")
         self.assert_silent_on(
             START_IMPL_PATH,
             normalized(start_impl_report_template(raw)),
@@ -4715,7 +4820,8 @@ class RecordRequiredDoDContractTests(ContractTextAssertions):
 
     def setUp(self) -> None:
         self.guide_raw = read_repository_file(IMPL_GUIDE_PATH)
-        self.impl_raw = read_repository_file(START_IMPL_PATH)
+        self.dispatch = read_start_impl("dispatch")
+        self.execution = read_start_impl("execution")
 
     def card_format(self) -> str:
         return section(
@@ -4726,14 +4832,14 @@ class RecordRequiredDoDContractTests(ContractTextAssertions):
 
     def implement_step(self) -> str:
         return section(
-            self.impl_raw,
+            self.execution,
             "### Step 4: Implement",
             "### Step 5: Quality feedback loop",
         )
 
     def merge_procedure(self) -> str:
         return section(
-            self.impl_raw,
+            self.dispatch,
             "**After merging all agents in a round:**",
             "### Worktree loss incident reporting",
         )
@@ -4896,13 +5002,18 @@ class RecordRequiredDoDContractTests(ContractTextAssertions):
         # Mirrors `OrchestratorOwnedDoDContractTests`: each file names the
         # marker but neither restates the other's defining sentence, so a
         # pointer cannot satisfy the pin that belongs to the other file.
-        self.assert_silent_on(
-            START_IMPL_PATH,
-            normalized(self.impl_raw),
-            "**Mark a DoD item `**(record-required)**` when its deliverable "
-            "is a record, not a change**",
-            "start-impl restates the criterion impl-guide owns",
-        )
+        for path, phase in (
+            (START_IMPL_DISPATCH_PATH, self.dispatch),
+            (START_IMPL_EXECUTION_PATH, self.execution),
+        ):
+            with self.subTest(phase=path):
+                self.assert_silent_on(
+                    path,
+                    normalized(phase),
+                    "**Mark a DoD item `**(record-required)**` when its deliverable "
+                    "is a record, not a change**",
+                    "start-impl restates the criterion impl-guide owns",
+                )
         self.assert_silent_on(
             IMPL_GUIDE_PATH,
             normalized(self.guide_raw),

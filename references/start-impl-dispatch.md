@@ -17,13 +17,10 @@ acceptable is proceeding quietly and discovering it at merge time, when the only
 remaining route is the lossy fallback.
 
 **Untracked files are invisible inside a worktree.** A new worktree materializes
-the committed tree and nothing else, so an untracked file simply does not exist
-for the agent — including, routinely, the impl-guide and the source report this
-run was launched on, both freshly written and neither necessarily committed. An
-agent told to read a guide its worktree does not contain cannot recover on its
-own. Before launching, confirm every path you are about to put in an agent prompt
-is committed; `git ls-files --error-unmatch {path}` fails loudly on the ones that
-are not.
+the committed tree and nothing else. Compile the worker brief in the main
+checkout before launch; never work around an unavailable guide or source report
+by passing its path to a worker. The brief carries only the bounded card facts
+that the worker needs, and the orchestrator retains the source material.
 
 These two are one check in practice — list what is uncommitted, ask about
 anything that is not this run's own input, and commit this run's inputs before
@@ -34,44 +31,73 @@ one is recoverable once it has happened.
 
 **Follow the execution plan from the impl-guide.** If it says Round 1 has 3 parallel workstreams — launch 3 agents in parallel.
 
+This entire reference is orchestration procedure. A worker receives only the
+compiled brief described below, never this phase document or another phase.
+
 ### How to launch a round
 
 For each round in the execution plan:
 
-1. Identify the workstreams in that round.
-2. **Open one attempt per workstream** — run steps 1–3 of `### Lineage preflight
+1. Build the complete guide DAG into a JSON request and compile it outside the
+   repository:
+
+   ```text
+   python3 start-impl/tools/round_manifest.py --root . \
+     --request /private/tmp/round-request.json \
+     --output /private/tmp/round-manifest.json
+   ```
+
+   The request names every guide workstream and its dependencies, an
+   orchestrator-asserted base, and caller-asserted `completed_workstreams` that
+   routing preflight has already proved integrated. Launch only the compiled
+   `ready_layer`; it is compiler-derived from supplied planning inputs, not an
+   attempt, lineage integration, graph write, host dispatch, queue, or wait fact.
+2. **Open one attempt per workstream in the ready layer** — run steps 1–3 of `### Lineage preflight
    — mandatory for every continued flow` and append `attempt_started` once for
    each (step 4), before any agent launches. See `#### The unit of an attempt`
    for why a workstream is the unit, and `#### When attempts come into existence`
    below for why this step cannot be moved earlier or later.
-3. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Set the `model` parameter from the card's `Model` field (`opus` or `sonnet`). If a workstream has mixed models across cards, use the highest (opus > sonnet). If no `Model` field exists on a card, default to `opus`. Each agent gets:
-   - Path to the impl-guide file
-   - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
-   - Any card merges you identified in the shared-root-cause scan ("Before you start")
-   - Path to CLAUDE.md for project conventions
-   - Path to the source report for original context
-   - The full "How to implement a card" section below (copy it into the agent prompt)
-   - The **quality tier** line detected in step 6 of `### Read the plan and establish a baseline`, pasted verbatim — plus the path to `references/quality-feedback-loop.md` for the synthesis format when that line is tier 2 or higher
-   - The files the workstream owns, from the guide's workstream scope, plus the instruction to **report the exact required text for any file it does not own instead of editing it** — that report is what the merge applies — and the one exception to it, **an edit that restores a build or an import the workstream's own change broke** (both in `#### Cross-file work an agent could not apply`)
-   - The **expected base commit** block, with this round's base filled in (`### The expected base in the agent briefing`) — never omitted, and never left as a placeholder
-   - The **lineage ledger** block (`### The ledger in the agent briefing`) — verbatim, in every prompt, with no per-round substitution
-   - The **known dead ends** block for its cases (format below) — omit it entirely when those cases carry no prior attempts
-   - The applicable `feedback` anti-pattern memories, pasted inline as text (see below)
-   - Instruction to return a **workstream report** when done (format below)
-4. Agents in the same round run **in parallel**.
-5. Wait for ALL agents in the round to complete.
-6. **Merge worktree results** (see Worktree merge protocol below). That protocol
+3. For each started attempt, compile one bounded worker request and send the
+   **exact canonical JSON stdout** as the worker's implementation prompt:
+
+   ```text
+   python3 start-impl/tools/worker_brief.py --root . \
+     --request /private/tmp/worker-request-{attempt_id}.json \
+     --output /private/tmp/worker-brief-{attempt_id}.json --format json
+   ```
+
+   The request is the only worker context: workstream identifier, attempt header,
+   selected cards and instructions, exclusive ownership, an orchestrator-asserted
+   Git/snapshot base, quality ladder, ledger prohibition, bounded relevant
+   evidence, a compiler-owned output contract, and execution branch. The compiler
+   validates base shape and emits worker-local Git checks; routing preflight owns
+   lineage/snapshot authority. Refuse a brief whose `launch_permitted` is false.
+   Do **not** append a
+   guide path, source report, full phase section, feedback archive, or another
+   prompt wrapper; those are orchestrator inputs, not worker payload.
+4. **Launch one agent per ready workstream** using the Agent tool with
+   `isolation: "worktree"`. Set the `model` parameter from the card's `Model`
+   field (`opus` or `sonnet`), using the highest card model if mixed. The tool
+   metadata selects model and worktree; the compiled brief is the complete
+   implementation instruction.
+5. Agents in the same ready layer run **in parallel**.
+6. Wait for ALL agents in the layer to complete.
+7. **Merge worktree results** (see Worktree merge protocol below). That protocol
    applies the round's cross-file deferrals, commits, appends one
    `attempt_progressed` per attempt, runs this flow's postflight `resolve` in the
    one window that returns `complete`, and then appends one
    `integration_recorded` for the round — in that order, for the reasons it
    gives.
-7. **Reconcile agent results:**
+8. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before next round: keep the better abstraction, remove the duplicate
-   - Run the full test suite to catch cross-workstream issues
-8. Start the next round.
+   - Run one affected-surface gate for the merged layer, save its log outside the
+     repository, and create or exact-match-reuse its quality receipt with
+     `start-impl/tools/quality_gate_receipt.py`. Do not run the global suite per
+     layer; it belongs to finalization unless this receipt names a concrete
+     cross-cutting reason.
+9. Start the next round with this layer added to `completed_workstreams`.
 
 #### When attempts come into existence
 
@@ -177,15 +203,17 @@ hypothesis, no case scope, no DoD claim. Where such a record carried a repair,
 the honest ledger is that event **plus** a real attempt over the same cases
 afterwards.
 
-### Known dead ends in the agent briefing
+### Known dead ends in compiler evidence
 
-An agent that is not told what already failed proposes it again and is refused at
-the graph boundary. Paste this block into the prompt of every workstream whose
-cases already carry attempts, filling every field from the `project-cases`
-response collected in step 8 of "Read the plan and establish a baseline" — that
-response is the block's only source. Cap it at the three most recent entries of
-each case's `attempts` list plus its `attempt_count` — the agent needs the shape
-of what failed, not the archive.
+A worker that is not told what already failed proposes it again and is refused at
+the graph boundary. Encode this bounded data as `prior_attempt` entries in the
+compiled brief's `relevant_evidence`, filling every field from the
+`project-cases` response collected in step 8 of "Read the plan and establish a
+baseline" — that response is the block's only source. Cap it at the three most
+recent entries of each case's `attempts` list plus its `attempt_count` — the
+worker needs the shape of what failed, not the archive. The compiler refuses a
+`failed` or `reworked` execution branch without at least one such entry and
+emits the non-retry safeguard itself.
 
 ```
 Known dead ends — {case_id}: {attempt_count} prior attempts, yours is attempt {attempt_count + 1}
@@ -206,10 +234,11 @@ strategy statement clears the guard; a newer code head or a narrower case scope
 does not.
 ```
 
-For a case with no prior attempts, say nothing — no empty block, no note that the
-history is missing. Round 1 of a fresh case is silent by design.
+For a case with no prior attempts, emit no `prior_attempt` entry — no empty
+block, no note that history is missing. Round 1 of a fresh case is silent by
+design.
 
-### The expected base in the agent briefing
+### The expected base in the compiler input
 
 **A round in which any agent was not given and did not verify its expected base
 is not a correct round.** This is a condition, not a recommendation: a stale
@@ -243,17 +272,24 @@ read it back. What follows is the **mitigation**, and it is stated as one becaus
 it is one — do not read it as the problem being solved.
 
 Resolve the base once per round, after the previous round's integration has
-advanced the head (`#### When attempts come into existence`), and paste this
-block into every agent prompt of that round with `{base}` filled in:
+advanced the head (`#### When attempts come into existence`), and bind its
+commit and ref set through routing preflight before placing the assertion in each
+compiled brief's `exact_base` field. The compiler validates that assertion's
+shape and derives mandatory worker-local `verification` commands and report
+field; it does not itself resolve lineage or snapshot authority. The worker sees
+those facts, not this reference section. The following check is the field's
+source contract with `{base}` filled in:
 
 ```
 ## Expected base commit — verify before writing anything
 Your worktree MUST be based on {base}:
 
     git rev-parse HEAD
-    git merge-base --is-ancestor {base} HEAD && echo BASE_OK || echo BASE_STALE
+    test -z "$(git status --porcelain)" || { echo BASE_DIRTY; exit 1; }
+    git merge-base --is-ancestor {base} HEAD && echo BASE_OK || { echo BASE_STALE; exit 1; }
 
-If BASE_STALE and you have no commits of your own, move to the base
+Any `BASE_DIRTY` output stops the worker before it writes. If `BASE_STALE` and
+you have no commits of your own, move to the base
 non-destructively:
 
     git merge --ff-only {base}    # preferred — fails loudly instead of discarding
@@ -279,10 +315,11 @@ like a failed ancestry test.
 keys the memory directory to the project path, and a worktree agent runs under a
 different absolute path, so it resolves an empty directory and never sees the
 anti-pattern that would have stopped it. Read the `feedback` memories yourself in
-step 4 of "Before you start" and paste the applicable ones into each agent prompt
-as text. Never hand an agent a memory path instead.
+step 4 of "Before you start" and distil only the card-relevant, bounded facts
+into the compiler's `relevant_evidence`; never hand an agent a memory path,
+archive, or raw feedback text.
 
-### The ledger in the agent briefing
+### The ledger rule in the compiler input
 
 The ledger does not follow an agent into a worktree either, and this one fails
 quietly rather than emptily. A worktree materializes the committed tree, so
@@ -294,7 +331,9 @@ true about the file the agent read and worth nothing as evidence about the
 graph, which is the failure mode where a check reports success and has verified
 nothing.
 
-Paste this block into every agent prompt, unchanged:
+Use the following rule as `ledger_prohibition.rule` in every compiled brief;
+the compiler rejects `may_write: true`. This is source policy, not an additional
+prompt wrapper:
 
 ```
 ## The lineage ledger is not yours
@@ -321,9 +360,9 @@ unmarked one reaches the agent regardless of what this block forbids, and the
 agent's only remaining moves are to invent an equivalent or to ignore the card:
 both happened in the v5 remediation round, and both passed only because the
 orchestrator had been told to expect them. **When a guide hands you an unmarked
-item of this class, mark it in the agent prompt yourself before launching** —
-the guide is immutable, the prompt is not, and a marker added there reaches the
-agent and the merge step alike.
+item of this class, add the marker to that card's bounded compiler instruction
+before launch** — the guide is immutable, the worker brief is derived, and the
+marker then reaches the agent and merge step alike.
 
 **The "linter" of `## HOW TO IMPLEMENT A CARD` is the project's code linter, not
 this one.** Both instructions reach the agent in the same prompt and the words
@@ -334,7 +373,10 @@ the project has one.
 
 Each agent runs in an isolated worktree (`isolation: "worktree"`). To merge results back:
 
-**CRITICAL: Agent commit rule.** Every agent prompt MUST include this instruction:
+**CRITICAL: Worker commit rule.** `output_contract` is compiler-owned and
+closed: a request supplies `workstream_id` plus only bounded
+`additional_required` facts. The compiler emits the requirements below; do not
+append this reference section as a second prompt or let a caller omit them:
 
 > **IMPORTANT — Worktree commit rule:** You are running in an isolated git worktree.
 > When you are DONE with all your work, you MUST commit all your changes with a
@@ -343,21 +385,22 @@ Each agent runs in an isolated worktree (`isolation: "worktree"`). To merge resu
 > After committing:
 > 1. Run `git status` — confirm working tree is clean. If commit failed (pre-commit hook), fix and retry.
 > 2. Run `git rev-parse HEAD` — note the commit hash.
-> 3. **Create a tag to protect the commit from cleanup:**
->    `git tag -f impl-save/{workstream-letter} HEAD`
->    (e.g., `git tag -f impl-save/A HEAD`)
->    `-f` is mandatory: a leftover tag from an interrupted run would otherwise make
->    this command fail silently and leave the previous run's commit under your name.
-> 4. Include the commit hash in your workstream report under `Commit:`.
+> 3. **Create a non-overwriting tag to protect the commit from cleanup:**
+>    `git tag "impl-save/{workstream-letter}-$(git rev-parse HEAD)" HEAD`
+>    (e.g., `git tag "impl-save/A-$(git rev-parse HEAD)" HEAD`). If that derived
+>    tag already exists, compare its commit with `HEAD`; reuse it only when equal,
+>    otherwise stop and report the collision. Never use `git tag -f`.
+> 4. Include the commit hash and protection tag in your workstream report.
 > Do NOT report a commit hash if `git status` shows uncommitted changes.
 
 **Why tags are critical:** Worktree auto-cleanup removes the worktree **and its branch**
 even when the branch has commits ahead of main. This makes the commit a dangling object
 that `git gc` will eventually delete. A lightweight tag anchors the commit — tags are
-NOT removed by worktree cleanup — so the orchestrator can always cherry-pick it.
+NOT removed by worktree cleanup or automatic round cleanup — so the orchestrator can
+always cherry-pick it.
 
 **Orchestrator validation — before merge:** When an agent completes, immediately check its workstream report for a `Commit:` line. Recovery priority order:
-1. **Tag** — `git tag -l "impl-save/*"` — most reliable, survives worktree cleanup. Trustworthy only when the stale-tag sweep ran at run start; a tag is a locator, never authority (`references/lineage-v4.md`, graph identity). Without that sweep, confirm the tagged commit's date and parentage belong to this run before cherry-picking it.
+1. **Reported protection tag** — most reliable and survives worktree cleanup. A tag is a locator, never authority (`references/lineage-v4.md`, graph identity); confirm the tagged commit's date and parentage belong to this run before cherry-picking it.
 2. **Commit hash** from report — `git cat-file -t <hash>` to verify it still exists.
 3. **worktreeBranch** from agent result — may already be deleted by cleanup.
 4. **worktreePath** from agent result — copy files if worktree dir still exists.
@@ -371,8 +414,8 @@ NOT removed by worktree cleanup — so the orchestrator can always cherry-pick i
 **How to merge after agents complete:**
 
 **Before each pick, verify the commit's base.** This is the orchestrator's half
-of the round-correctness condition stated in `### The expected base in the agent
-briefing`; the agent's half is the mandatory `Started from base` field, and a
+of the round-correctness condition stated in `### The expected base in the compiler
+input`; the worker's half is the mandatory `Started from base` field, and a
 report missing it fails this step as surely as a nonzero exit status. For every
 agent commit, in the order you intend to pick them:
 
@@ -392,14 +435,13 @@ afterwards.
 
 This test reads forwards — *is this commit a descendant of that base* — and the
 agent commit has not been replayed yet, so its hash is still the one the agent
-wrote. That is what makes it sound here and unsound in the stale-tag sweep, where
-the same command would be asked about commits `git cherry-pick` has already
-rewritten (`### Read the plan and establish a baseline`, step 7).
+wrote. That is what makes it sound here and unsuitable for the patch-identity
+inventory in `### Read the plan and establish a baseline`, step 7.
 
 Primary path — cherry-pick from tag or commit hash:
 ```bash
-# From tag (most reliable):
-git cherry-pick impl-save/A
+# From the reported protection tag (most reliable):
+git cherry-pick <reported-protection-tag>
 # From raw commit hash:
 git cherry-pick <commit-hash>
 # From branch (if it survived cleanup):
@@ -442,7 +484,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    items marked `**(orchestrator-only)**` or `**(orchestrator-confirms)**` and
    run each here, in the main checkout, against the real state. This is a step of
    yours rather than a line you read out of the workstream reports, because the
-   agent was forbidden to run them (`### The ledger in the agent briefing`) and no
+   worker was forbidden to run them (`### The ledger rule in the compiler input`) and no
    report can carry a result nobody produced. For an `**(orchestrator-confirms)**`
    item the agent's in-process half is in its report and is not the item; run the
    real check anyway. Record per card which marked items you ran and what each
@@ -463,7 +505,10 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    before counting the item met — do not accept a bare conclusion. A negative
    ("scanned X, found none") is output and satisfies this; a restated
    conclusion with no scan shown does not.
-4. Run the full test suite to catch cross-workstream conflicts.
+4. Run the one affected-surface gate selected by the quality ladder, save its
+   complete log outside the repository, and create or exact-match-reuse the
+   corresponding quality receipt. The full cross-runtime suite is finalization
+   work unless this receipt names a concrete cross-cutting reason.
 5. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
    **If this is the run's last round, do `## AFTER ALL CARDS`'s in-scope writes
    before this commit** — the final check, the mandatory CLAUDE.md update, and
@@ -471,13 +516,15 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    the tree the integration pins. `### The last snapshot follows the last
    in-scope write` says which files those are and how to derive the list in
    another repository.
-6. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
+6. Retain every `impl-save/*` tag. It is a recovery anchor, even when its patch
+   is already on `main`; deletion requires an explicit user decision after
+   inspecting the inventory.
 7. **Remove the round's worktrees.** For each path under `.claude/worktrees`, run
    `git worktree remove --force {path}`, then `git worktree prune` once. Do this
-   only here, after the picks landed and the tags were cleared: removing a
+   only here, after the picks landed and their tags are retained: removing a
    worktree deletes its branch too, so a worktree removed before its commit is
-   recovered leaves the tag as the only anchor, and the tag cleanup above has just
-   deleted the tags. `.claude/worktrees` is in `DEFAULT_EXCLUSIONS`, so a
+   recovered leaves the tag as the only anchor. `.claude/worktrees` is in
+   `DEFAULT_EXCLUSIONS`, so a
    surviving worktree no longer poisons the snapshot — this step exists because
    worktrees otherwise accumulate across rounds, and that exclusion stays where it
    is as defence in depth.
@@ -586,6 +633,7 @@ A workstream report is a collection of per-card entries (same format as Progress
 ```
 Workstream {letter}: {name} — {status}
 Commit: {git rev-parse HEAD hash}
+Protection tag: {derived tag name, or an equal existing tag}
 Started from base: {the commit the agent verified BASE_OK against}
 
 {per-card entries — see PROGRESS TRACKING format}
@@ -609,8 +657,8 @@ A collision line that names no build or import failure is an ownership violation
 wearing the exception's name, and the merge treats it as one.
 
 `Started from base` is mandatory for the same kind of reason: it is the agent's
-half of the round-correctness condition in `### The expected base in the agent
-briefing`, and the orchestrator's ancestry check is the other half.
+half of the round-correctness condition in `### The expected base in the compiler
+input`, and the orchestrator's ancestry check is the other half.
 
 ### Single-workstream fallback
 

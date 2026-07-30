@@ -76,7 +76,8 @@ Use the executable contracts rather than recreating their schemas:
   equality.
 - `references/start-impl-round-manifest.md` and
   `start-impl/tools/round_manifest.py` compile a planned DAG. Its readiness
-  is repository-derived planning data; it is never host dispatch telemetry.
+  is compiler-derived from caller-asserted planning data; it is neither a
+  lineage integration fact nor host dispatch telemetry.
 - `references/start-impl-worker-brief.md` and
   `start-impl/tools/worker_brief.py` compile the minimal structured worker
   brief. Do not paste an entire guide, report, or unrelated phase into a

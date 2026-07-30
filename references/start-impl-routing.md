@@ -158,8 +158,8 @@ repository's real cases untouched — state which applies before starting.
    `## How to Detect Quality Scripts` in `references/quality-feedback-loop.md`
    (relative to this skill): tier 1 is tests, lint and build; tier 2 adds
    coverage; tier 3 adds mutation. Write the answer once, in this shape, and
-   reuse it verbatim everywhere below — the agent prompts, `### Step 5: Quality
-   feedback loop` and `### Final check` all read this line, and none of them
+   reuse it verbatim in the compiled worker `quality_plan`, `### Step 5: Quality
+   feedback loop` and `### Final check`; none of them
    detects anything for itself:
 
    ```
@@ -175,11 +175,11 @@ repository's real cases untouched — state which applies before starting.
    That last sentence is the part that costs something when it is missing. Step 5
    and the final check are both written for a project that has all three gates,
    so an orchestrator that skips this detection either hand-writes the exception
-   into every agent prompt or gets agents standing up a coverage setup nobody
+   into every worker brief or gets workers standing up a coverage setup nobody
    asked for. Measured on this toolkit's own repository — no `package.json`,
    `pyproject.toml`, `Makefile`, `.coveragerc` or `pytest.ini`, and one gate,
    `python3 -m unittest discover -s tests -t .` — the exception was written by
-   hand into all seven agent prompts of a single round.
+   hand into all seven worker briefs of a single round.
 
    **Capture every baseline run whole, into a file outside the audited tree.**
    Not the summary line: `unittest`'s tail reads `FAILED (errors=1)` and names no
@@ -216,21 +216,20 @@ repository's real cases untouched — state which applies before starting.
    paths, and the load the run was under, and carry it as a row in the
    implementation report's `## Findings` table (`### Collect the process findings
    before you finalize`).
-7. **Sweep stale `impl-save/*` tags.** Run `git tag -l "impl-save/*"`. Worktree
-   cleanup never removes tags, so anything listed here survived an earlier run
-   that ended before its round-level tag cleanup (Worktree merge protocol,
-   "After merging all agents in a round"). For each survivor, read
+7. **Inventory preserved `impl-save/*` tags.** Run `git tag -l "impl-save/*"`.
+   Worktree cleanup never removes tags, so each one remains a recovery anchor
+   until an operator explicitly decides otherwise. For each tag, read
    `git log -1 --format='%H %ci %s' {tag}` for its date and subject, then ask
-   whether its work **landed**:
+   whether its patch **landed**:
 
    ```bash
    git cherry main {tag}
    ```
 
    Each line is one commit: `-` means its patch is already on `main`, `+` means
-   it is not. No `+` lines at all means the work landed — delete the tag with
-   `git tag -d {tag}` and report every tag you cleared. Any `+` line means
-   unrecovered work from a crashed run — report it and ask before deleting.
+   it is not. Record both facts, retain every tag, and ask the user before any
+   deletion. A `+` line is unrecovered work from a crashed run and requires
+   recovery rather than cleanup.
 
    **Do not test this with `git merge-base --is-ancestor {tag} main`.** The merge
    protocol applies work with `git cherry-pick`, which mints a **new commit hash**
@@ -241,16 +240,16 @@ repository's real cases untouched — state which applies before starting.
    this work land", and only patch identity answers that. `git cherry` stays
    correct for a tag merged by fast-forward or by a true merge commit too, so it
    replaces the ancestry test here rather than supplementing it. The consequence
-   of getting this backwards is not abstract: a run that ends before its own tag
-   cleanup makes the *next* run stop and ask about work that is already merged.
+   of getting this backwards is not abstract: a tag can protect a commit whose
+   patch is already on `main` even though its commit is not an ancestor.
 
    One residual, worth knowing rather than working around: a commit whose content
    was edited during conflict resolution has a different patch id and reports `+`.
-   That is a false alarm in the safe direction — it asks instead of deleting — and
+   That is a false alarm in the safe direction — it asks for recovery review — and
    the date and subject you just read are what settle it.
 
-   Do this before launching any agent; the recovery order below trusts tags only
-   after this sweep.
+   Do this before launching any agent; the recovery order below treats tags as
+   locators only after this inventory.
 8. **Collect prior attempt history for the scoped cases.** The graph records what
    already failed; nothing shows it to anyone. Ask the graph for it:
 
@@ -275,11 +274,11 @@ repository's real cases untouched — state which applies before starting.
    Three of its answers are **not** attempt history and must not be read as one:
 
    - `attempt_count: 0` with `NO_ATTEMPT_RECORDED` in `absent` is a real answer:
-     nobody has attempted this case. Emit no block for it (`### Known dead ends
-     in the agent briefing`).
+     nobody has attempted this case. Emit no `prior_attempt` evidence for it
+     (`### Known dead ends in compiler evidence`).
    - `unavailable` with `MISSING_REF:case:{id}` means the ID is wrong, not that
      the case is fresh. Fix the ID before launching — the two are indistinguishable
-     in an agent prompt, and the wrong one launches an agent blind into a case
+     in a worker brief, and the wrong one launches a worker blind into a case
      that already has three dead ends.
    - `unavailable` from a missing ledger is the graphless root: skip this step
      and launch without the block, silently.

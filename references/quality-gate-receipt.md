@@ -31,7 +31,17 @@ toolchain/environment fingerprint, exit state, log digest, duration, changed
 surface, and cross-cutting reason. A receipt is reusable only when every
 identity field matches exactly.
 
-Create a receipt only at an absolute path outside the repository:
+Every input JSON file is capped at 64 KiB. The identity carries at most 32 ref
+components, 32 argv tokens (1,000 bytes each and 8 KiB total), 32
+toolchain/environment entries (8 KiB per map), 128 changed paths (16 KiB total),
+a 2 KiB cross-cutting reason, and a duration no longer than 31 days. These are
+receipt facts, not a transport for logs or reports.
+
+Create a receipt only at a **new**, absolute path outside the repository whose
+parent directory already exists. The compiler never overwrites an existing file,
+including one reached through a hard link, and refuses a directory that changes
+after the external-output preflight, so generate a fresh receipt name for every
+command:
 
     python3 start-impl/tools/quality_gate_receipt.py --root . \
       --request /private/tmp/quality-request.json \
