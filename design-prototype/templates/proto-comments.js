@@ -2,8 +2,9 @@
    Prototype · stakeholder comments
    ------------------------------------------------------------
    This is deliberately a second, opt-in IIFE beside proto-tools.
-   Load comments.config.js, proto-tools.js, then this file after
-   protoTools.init(...). A prototype with no config keeps behaving
+   Publish comments.config.json and comments.config.schema.json, then load
+   proto-tools.js and this file after protoTools.init(...). A prototype with no
+   config keeps behaving
    as a plain, file://-openable static page.
 
    The browser store deliberately exposes only five operations:
@@ -16,6 +17,10 @@
   const qp = new URLSearchParams(location.search);
   const EXPORT = qp.has('nopanel');
   const FIREBASE_CDN = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  const COMMENTS_CONFIG_FILE = 'comments.config.json';
+  const COMMENTS_CONFIG_SCHEMA_FILE = 'comments.config.schema.json';
+  const THREAD_PAGE_SIZE = 50;
+  const DETAIL_CONCURRENCY = 4;
   const STORE_PRIVATE = new WeakMap();
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -44,12 +49,132 @@
 
   function optionBag(input) {
     if (!input) return {};
-    if (input.config || input.store || input.user || input.signIn) return input;
+    if (input.config || input.schema || input.store || input.user || input.signIn || input.fetchConfig || input.configUrl || input.schemaUrl || input.createFirebaseClient) return input;
     return { config: input };
   }
 
-  function commentsConfig(options) {
-    return options.config || global.protoCommentsConfig || global.PROTO_COMMENTS_CONFIG || null;
+  function configError(detail) {
+    throw new Error('COMMENTS_CONFIG_INVALID: ' + detail);
+  }
+
+  function schemaError(detail) {
+    throw new Error('COMMENTS_CONFIG_SCHEMA_INVALID: ' + detail);
+  }
+
+  function plainObject(value) {
+    return value && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function schemaObject(schema, label) {
+    if (!plainObject(schema)) schemaError(label + ' must be an object.');
+    return schema;
+  }
+
+  function schemaProperties(schema, label) {
+    const objectSchema = schemaObject(schema, label);
+    if (objectSchema.type !== 'object' || !plainObject(objectSchema.properties)) {
+      schemaError(label + ' must declare an object with properties.');
+    }
+    if (objectSchema.additionalProperties !== false) schemaError(label + ' must reject additional properties.');
+    if (objectSchema.required != null && !Array.isArray(objectSchema.required)) schemaError(label + '.required must be an array.');
+    return objectSchema;
+  }
+
+  function validateConfigValue(value, schema, label) {
+    const rule = schemaObject(schema, label + ' schema');
+    if (rule.type === 'string') {
+      if (typeof value !== 'string') configError(label + ' must be a string.');
+      const normalized = value.trim();
+      if (rule.minLength && normalized.length < rule.minLength) configError(label + ' must be a non-empty string.');
+      if (rule.format === 'http-url-without-credentials') {
+        try {
+          const parsed = new URL(normalized);
+          if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+            configError(label + ' must be an http(s) URL without credentials.');
+          }
+        } catch (error) {
+          configError(label + ' must be an http(s) URL without credentials.');
+        }
+      }
+      return normalized;
+    }
+
+    if (rule.type === 'array') {
+      if (!Array.isArray(value)) configError(label + ' must be an array.');
+      if (rule.minItems && value.length < rule.minItems) configError(label + ' must not be empty.');
+      const items = value.map((item, index) => validateConfigValue(item, rule.items, label + '[' + index + ']'));
+      if (rule.uniqueItems && new Set(items.map(item => JSON.stringify(item))).size !== items.length) {
+        configError(label + ' must not contain duplicates.');
+      }
+      return items;
+    }
+
+    if (rule.type === 'object') {
+      const objectSchema = schemaProperties(rule, label + ' schema');
+      if (!plainObject(value)) configError(label + ' must be an object.');
+      const properties = objectSchema.properties;
+      Object.keys(value).forEach(key => {
+        if (!Object.prototype.hasOwnProperty.call(properties, key)) configError(label + '.' + key + ' is not allowed.');
+      });
+      const required = new Set(objectSchema.required || []);
+      required.forEach(key => {
+        if (!Object.prototype.hasOwnProperty.call(properties, key)) schemaError(label + ' schema requires undeclared ' + key + '.');
+      });
+      const result = {};
+      Object.entries(properties).forEach(([key, propertySchema]) => {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          result[key] = validateConfigValue(value[key], propertySchema, label + '.' + key);
+        } else if (required.has(key)) {
+          result[key] = validateConfigValue(undefined, propertySchema, label + '.' + key);
+        }
+      });
+      return result;
+    }
+
+    schemaError(label + ' schema has unsupported type ' + String(rule.type) + '.');
+  }
+
+  function validateCommentsConfig(value, schema) {
+    return validateConfigValue(value, schema, 'comments config');
+  }
+
+  async function loadCommentsConfigSchema(options, fetchConfig) {
+    if (options.schema != null) return options.schema;
+    let response;
+    try {
+      response = await fetchConfig(options.schemaUrl || COMMENTS_CONFIG_SCHEMA_FILE, { cache: 'no-store' });
+    } catch (error) {
+      throw new Error('COMMENTS_CONFIG_SCHEMA_UNAVAILABLE: ' + (error && error.message || String(error)));
+    }
+    if (!response || !response.ok) {
+      throw new Error('COMMENTS_CONFIG_SCHEMA_UNAVAILABLE: unable to load ' + COMMENTS_CONFIG_SCHEMA_FILE + '.');
+    }
+    try {
+      return await response.json();
+    } catch (error) {
+      throw new Error('COMMENTS_CONFIG_SCHEMA_INVALID: ' + (error && error.message || String(error)));
+    }
+  }
+
+  async function loadCommentsConfig(options) {
+    const fetchConfig = options.fetchConfig || global.fetch;
+    if (typeof fetchConfig !== 'function') throw new Error('COMMENTS_CONFIG_UNAVAILABLE: fetch is unavailable.');
+    if (options.config != null) return validateCommentsConfig(options.config, await loadCommentsConfigSchema(options, fetchConfig));
+    let response;
+    try {
+      response = await fetchConfig(options.configUrl || COMMENTS_CONFIG_FILE, { cache: 'no-store' });
+    } catch (error) {
+      throw new Error('COMMENTS_CONFIG_UNAVAILABLE: ' + (error && error.message || String(error)));
+    }
+    if (response && response.status === 404) return null;
+    if (!response || !response.ok) throw new Error('COMMENTS_CONFIG_UNAVAILABLE: unable to load ' + COMMENTS_CONFIG_FILE + '.');
+    let config;
+    try {
+      config = await response.json();
+    } catch (error) {
+      throw new Error('COMMENTS_CONFIG_INVALID_JSON: ' + (error && error.message || String(error)));
+    }
+    return validateCommentsConfig(config, await loadCommentsConfigSchema(options, fetchConfig));
   }
 
   function escapeCss(value) {
@@ -159,12 +284,50 @@
     };
   }
 
-  async function createFirebaseClient(config) {
-    const appApi = await import(FIREBASE_CDN + 'firebase-app.js');
-    const authApi = await import(FIREBASE_CDN + 'firebase-auth.js');
-    const dbApi = await import(FIREBASE_CDN + 'firebase-firestore.js');
-    const firebaseConfig = config.firebase || config.firebaseConfig;
-    if (!firebaseConfig || !firebaseConfig.projectId) throw new Error('comments config has no Firebase project');
+  function compareByTimestampThenId(left, right) {
+    return String(iso(left.createdAt) || '').localeCompare(String(iso(right.createdAt) || ''))
+      || String(left.id || '').localeCompare(String(right.id || ''));
+  }
+
+  function threadSummary(snapshot) {
+    const data = snapshot.data();
+    return Object.assign({ id: snapshot.id }, data, {
+      createdAt: iso(data.createdAt),
+      resolvedAt: data.resolvedAt ? iso(data.resolvedAt) : null,
+    });
+  }
+
+  function cursorFor(snapshot) {
+    const data = snapshot.data();
+    if (!data || data.createdAt == null) throw new Error('COMMENTS_THREAD_MISSING_CREATED_AT');
+    return { createdAt: data.createdAt, id: snapshot.id };
+  }
+
+  function concurrencyLimiter(limit) {
+    let active = 0;
+    const waiting = [];
+    function schedule() {
+      if (active >= limit || !waiting.length) return;
+      active += 1;
+      const next = waiting.shift();
+      Promise.resolve().then(next.task).then(next.resolve, next.reject).finally(() => {
+        active -= 1;
+        schedule();
+      });
+    }
+    return task => new Promise((resolve, reject) => {
+      waiting.push({ task, resolve, reject });
+      schedule();
+    });
+  }
+
+  async function createFirebaseClient(config, dependencies) {
+    const options = dependencies || {};
+    const loadModule = options.loadModule || (url => import(url));
+    const appApi = await loadModule(FIREBASE_CDN + 'firebase-app.js');
+    const authApi = await loadModule(FIREBASE_CDN + 'firebase-auth.js');
+    const dbApi = await loadModule(FIREBASE_CDN + 'firebase-firestore.js');
+    const firebaseConfig = config.firebase;
 
     const app = appApi.getApps().find(candidate => candidate.options.projectId === firebaseConfig.projectId)
       || appApi.initializeApp(firebaseConfig);
@@ -172,25 +335,59 @@
     const db = dbApi.getFirestore(app);
     const threads = dbApi.collection(db, 'prototypes', config.prototypeId, 'threads');
 
+    function pageQuery(cursor) {
+      const constraints = [
+        dbApi.orderBy('createdAt'),
+        dbApi.orderBy(dbApi.documentId()),
+        dbApi.limit(THREAD_PAGE_SIZE),
+      ];
+      if (cursor) constraints.push(dbApi.startAfter(cursor.createdAt, cursor.id));
+      return dbApi.query(threads, ...constraints);
+    }
+
     async function readThread(snapshot) {
-      const messages = await dbApi.getDocs(dbApi.collection(snapshot.ref, 'messages'));
+      const messages = await dbApi.getDocs(
+        dbApi.query(
+          dbApi.collection(snapshot.ref, 'messages'),
+          dbApi.orderBy('createdAt'),
+          dbApi.orderBy(dbApi.documentId())
+        )
+      );
       return Object.assign({ id: snapshot.id }, snapshot.data(), {
         createdAt: iso(snapshot.data().createdAt),
         resolvedAt: snapshot.data().resolvedAt ? iso(snapshot.data().resolvedAt) : null,
         messages: messages.docs.map(item => messageData(Object.assign({ id: item.id }, item.data())))
-          .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt))),
+          .sort(compareByTimestampThenId),
       });
     }
 
+    async function loadSummaryPage(cursor) {
+      const snapshot = await dbApi.getDocs(pageQuery(cursor));
+      const docs = snapshot.docs || [];
+      return {
+        threads: docs.map(threadSummary).sort(compareByTimestampThenId),
+        nextCursor: docs.length === THREAD_PAGE_SIZE ? cursorFor(docs[docs.length - 1]) : null,
+      };
+    }
+
+    const limitDetails = concurrencyLimiter(DETAIL_CONCURRENCY);
+    let nextCursor = null;
+    let loadedBeyondFirstPage = false;
+
     const commentsStore = {
       list: async function list() {
-        const snapshot = await dbApi.getDocs(threads);
-        return Promise.all(snapshot.docs.map(readThread));
+        const page = await loadSummaryPage(null);
+        nextCursor = page.nextCursor;
+        loadedBeyondFirstPage = false;
+        return page.threads;
       },
       subscribe: function subscribe(onChange, onError) {
-        return dbApi.onSnapshot(threads, async snapshot => {
+        return dbApi.onSnapshot(pageQuery(null), async snapshot => {
           try {
-            onChange(await Promise.all(snapshot.docs.map(readThread)));
+            const docs = snapshot.docs || [];
+            const firstPageCursor = docs.length === THREAD_PAGE_SIZE ? cursorFor(docs[docs.length - 1]) : null;
+            if (!loadedBeyondFirstPage) nextCursor = firstPageCursor;
+            onChange(docs.map(threadSummary).sort(compareByTimestampThenId));
           } catch (error) {
             if (onError) onError(error);
           }
@@ -247,6 +444,18 @@
     // The five-method adapter stays public. This private detail persists the
     // layer-owned orphan marker without making a sixth backend contract method.
     STORE_PRIVATE.set(commentsStore, {
+      hasNextPage: () => nextCursor !== null,
+      loadNextPage: async () => {
+        if (!nextCursor) return [];
+        const page = await loadSummaryPage(nextCursor);
+        nextCursor = page.nextCursor;
+        loadedBeyondFirstPage = true;
+        return page.threads;
+      },
+      loadThreadDetail: threadId => limitDetails(async () => {
+        const snapshot = await dbApi.getDoc(dbApi.doc(threads, threadId));
+        return snapshot.exists() ? readThread(snapshot) : null;
+      }),
       setOrphaned: (threadId, orphaned) => dbApi.updateDoc(dbApi.doc(threads, threadId), {
         orphaned: Boolean(orphaned),
         updatedAt: new Date().toISOString(),
@@ -277,6 +486,21 @@
     return details ? details.setOrphaned(threadId, orphaned) : Promise.resolve();
   }
 
+  function privateHasNextPage(store) {
+    const details = STORE_PRIVATE.get(store);
+    return Boolean(details && details.hasNextPage());
+  }
+
+  function privateLoadNextPage(store) {
+    const details = STORE_PRIVATE.get(store);
+    return details ? details.loadNextPage() : Promise.resolve([]);
+  }
+
+  function privateLoadThreadDetail(store, threadId) {
+    const details = STORE_PRIVATE.get(store);
+    return details ? details.loadThreadDetail(threadId) : Promise.resolve(null);
+  }
+
   class CommentLayer {
     constructor(config, options) {
       this.config = config;
@@ -285,6 +509,7 @@
       this.client = null;
       this.user = options.user || null;
       this.threads = [];
+      this.hasNextPage = false;
       this.showResolved = false;
       this.activeThread = null;
       this.unsubscribe = null;
@@ -298,7 +523,7 @@
     async start() {
       this.buildShell();
       if (!this.store) {
-        this.client = await createFirebaseClient(this.config);
+        this.client = await (this.options.createFirebaseClient || createFirebaseClient)(this.config);
         this.store = this.client.store;
         this.client.observeUser(user => this.setUser(user));
       } else {
@@ -314,6 +539,7 @@
       this.toolbar.setAttribute('aria-label', 'Prototype comments');
       this.toolbar.innerHTML = '<button type="button" class="pc-signin">Sign in to comment</button>'
         + '<button type="button" class="pc-add" disabled>Add comment</button>'
+        + '<button type="button" class="pc-more" hidden>Load older comments</button>'
         + '<label class="pc-filter"><input type="checkbox"> Show resolved</label>';
       this.tray = document.createElement('aside');
       this.tray.className = 'proto-comments-tray';
@@ -324,6 +550,7 @@
       document.body.append(this.toolbar, this.tray, this.popover);
       $('.pc-signin', this.toolbar).onclick = () => this.signIn();
       $('.pc-add', this.toolbar).onclick = () => this.beginSelection();
+      $('.pc-more', this.toolbar).onclick = () => this.loadOlderThreads();
       $('input', this.toolbar).onchange = event => {
         this.showResolved = event.target.checked;
         this.renderThreads();
@@ -350,17 +577,54 @@
     async loadThreads() {
       try {
         this.setThreads(await this.store.list());
+        this.hasNextPage = privateHasNextPage(this.store);
+        this.updateLoadMoreControl();
         if (this.unsubscribe) this.unsubscribe();
-        this.unsubscribe = this.store.subscribe(threads => this.setThreads(threads), error => this.showError(error.message));
+        this.unsubscribe = this.store.subscribe(threads => {
+          this.setThreads(threads, true);
+          this.hasNextPage = privateHasNextPage(this.store);
+          this.updateLoadMoreControl();
+        }, error => this.showError(error.message));
       } catch (error) {
         this.showError('Comments are unavailable. Confirm that this account is allowed to review this prototype.');
       }
     }
 
-    setThreads(threads) {
-      this.threads = (threads || []).slice().sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)));
+    updateLoadMoreControl() {
+      const more = this.toolbar && $('.pc-more', this.toolbar);
+      if (more) more.hidden = !this.hasNextPage;
+    }
+
+    setThreads(threads, merge) {
+      const incoming = (threads || []).slice();
+      if (merge) {
+        const byId = new Map(this.threads.map(thread => [thread.id, thread]));
+        incoming.forEach(thread => {
+          const current = byId.get(thread.id);
+          if (current && Array.isArray(current.messages) && current.updatedAt === thread.updatedAt) {
+            byId.set(thread.id, Object.assign({}, thread, { messages: current.messages }));
+          } else {
+            byId.set(thread.id, thread);
+          }
+        });
+        this.threads = [...byId.values()];
+      } else {
+        this.threads = incoming;
+      }
+      this.threads.sort(compareByTimestampThenId);
       this.renderThreads();
       if (!this.deepLinkHandled) this.openHashThread();
+    }
+
+    async loadOlderThreads() {
+      try {
+        const older = await privateLoadNextPage(this.store);
+        this.setThreads(older, true);
+        this.hasNextPage = privateHasNextPage(this.store);
+        this.updateLoadMoreControl();
+      } catch (error) {
+        this.showError('Older comments could not be loaded. Try again.');
+      }
     }
 
     renderThreads() {
@@ -381,7 +645,7 @@
         pin.dataset.threadId = thread.id;
         pin.setAttribute('aria-label', 'Open comment: ' + (thread.anchor && thread.anchor.label || 'comment'));
         pin.textContent = thread.status === 'resolved' ? '✓' : '●';
-        pin.onclick = () => this.openThread(thread);
+        pin.onclick = () => this.openThread(thread).catch(() => this.showError('This comment could not be opened.'));
         document.body.appendChild(pin);
         this.positionPin(pin, target, thread.anchor);
       });
@@ -418,7 +682,7 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = (thread.anchor && thread.anchor.label) || thread.id;
-        button.onclick = () => this.openThread(thread);
+        button.onclick = () => this.openThread(thread).catch(() => this.showError('This comment could not be opened.'));
         item.appendChild(button);
         list.appendChild(item);
       });
@@ -556,7 +820,7 @@
         || Boolean(anchor.viewport && qp.get('viewport') !== anchor.viewport);
     }
 
-    openThread(thread) {
+    async openThread(thread) {
       if (this.needsRestore(thread)) {
         location.assign(this.deepLink(thread).href);
         return;
@@ -568,7 +832,9 @@
         target.classList.add('proto-comment-target');
         global.setTimeout(() => target.classList.remove('proto-comment-target'), 1600);
       }
-      this.showComposer(thread);
+      const detail = (await privateLoadThreadDetail(this.store, thread.id)) || thread;
+      if (detail !== thread) this.setThreads([detail], true);
+      this.showComposer(detail);
     }
 
     openHashThread() {
@@ -578,7 +844,7 @@
       const thread = this.threads.find(item => item.id === id);
       if (!thread) return;
       this.deepLinkHandled = true;
-      this.openThread(thread);
+      this.openThread(thread).catch(() => this.showError('This comment could not be opened.'));
     }
 
     showError(message) {
@@ -600,12 +866,12 @@
       return null;
     }
     const options = optionBag(input);
-    const config = commentsConfig(options);
-    if (!config || !config.prototypeId) {
-      note('no comments.config.js; comment layer not started.');
-      return null;
-    }
     try {
+      const config = await loadCommentsConfig(options);
+      if (!config) {
+        note('no comments.config.json; comment layer not started.');
+        return null;
+      }
       const layer = new CommentLayer(config, options);
       await layer.start();
       return layer;
@@ -615,5 +881,20 @@
     }
   }
 
-  global.protoComments = { init: init };
+  const api = { init: init };
+  if (global.__PROTO_COMMENTS_TESTING__) {
+    api.__test = {
+      COMMENTS_CONFIG_FILE,
+      COMMENTS_CONFIG_SCHEMA_FILE,
+      DETAIL_CONCURRENCY,
+      THREAD_PAGE_SIZE,
+      createFirebaseClient,
+      hasNextPage: privateHasNextPage,
+      loadCommentsConfig,
+      loadNextPage: privateLoadNextPage,
+      loadThreadDetail: privateLoadThreadDetail,
+      validateCommentsConfig,
+    };
+  }
+  global.protoComments = api;
 })(window);

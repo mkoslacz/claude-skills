@@ -7,6 +7,7 @@ phase so a later cross-reference cannot satisfy a deleted instruction.
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -19,7 +20,10 @@ COMMENTS_LAYER = (
 )
 COMMENTS_RULES = REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.rules"
 COMMENTS_CONFIG = (
-    REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.config.example.js"
+    REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.config.example.json"
+)
+COMMENTS_CONFIG_SCHEMA = (
+    REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.config.schema.json"
 )
 COMMENTS_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "comments.js"
 CHANGELOG_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-changelog.js"
@@ -69,6 +73,9 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.comments_layer = COMMENTS_LAYER.read_text(encoding="utf-8")
         self.comments_rules = COMMENTS_RULES.read_text(encoding="utf-8")
         self.comments_config = COMMENTS_CONFIG.read_text(encoding="utf-8")
+        self.comments_schema = json.loads(
+            COMMENTS_CONFIG_SCHEMA.read_text(encoding="utf-8")
+        )
         self.comments_tool = COMMENTS_TOOL.read_text(encoding="utf-8")
         self.changelog_tool = CHANGELOG_TOOL.read_text(encoding="utf-8")
         self.panel = PANEL_TEMPLATE.read_text(encoding="utf-8")
@@ -98,7 +105,7 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             "returns before building a pin, detached tray or sign-in control", phase
         )
         self.assertIn(
-            "Missing `comments.config.js` and `file://` are intentional quiet no-ops",
+            "Missing `comments.config.json` and `file://` are intentional quiet no-ops",
             phase,
         )
 
@@ -136,9 +143,29 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         )
         self.assertIn("allow read: if reviewer();", thread_rules)
         self.assertIn("allow read, write: if false;", self.comments_rules)
-        self.assertIn("projectId: 'replace-with-project-id'", self.comments_config)
+        self.assertIn('"projectId": "replace-with-project-id"', self.comments_config)
         self.assertNotRegex(
-            self.comments_config, r"projectId:\s*'(?!replace-with-project-id')[^']+'"
+            self.comments_config,
+            r'"projectId"\s*:\s*"(?!replace-with-project-id")[^"]+"',
+        )
+
+    def test_comments_configuration_is_inert_json_without_global_fallbacks(
+        self,
+    ) -> None:
+        config_fields = set(json.loads(self.comments_config))
+        self.assertTrue(config_fields <= set(self.comments_schema["properties"]))
+        self.assertFalse(self.comments_schema["additionalProperties"])
+        self.assertFalse(
+            self.comments_schema["properties"]["firebase"]["additionalProperties"]
+        )
+        self.assertIn("comments.config.schema.json", self.comments_layer)
+        self.assertIn("comments.config.schema.json", self.comments_tool)
+        self.assertNotIn("protoCommentsConfig", self.comments_layer)
+        self.assertNotIn("PROTO_COMMENTS_CONFIG", self.comments_layer)
+        self.assertIn("comments.config.json", self.phase_eleven)
+        self.assertIn(
+            'Remove every old `<script src="comments.config.js">` tag',
+            self.phase_eleven,
         )
 
     def test_publishing_instructions_disclose_comment_privacy(self) -> None:

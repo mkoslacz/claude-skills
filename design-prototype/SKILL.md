@@ -432,23 +432,32 @@ without this configuration remains an ordinary `file://`-openable artifact.
    provider, deploy `templates/comments.rules`, and add the Pages domain to the
    provider's authorized domains. The last step is essential: an unlisted
    domain looks like an OAuth popup that simply closes.
-2. Copy `templates/comments.config.example.js` to `comments.config.js`, set a
-   distinct `prototypeId`, Firebase's public web config and the allowed review
-   domains. The web config is public; the Firestore rules and allowlist protect
-   the threads.
+2. Copy `templates/comments.config.example.json` to `comments.config.json` and
+   `templates/comments.config.schema.json` beside it. The committed schema is
+   the one declarative contract for both browser and CLI: do not edit it per
+   prototype. Set a distinct `prototypeId`, Firebase's public web config and
+   the allowed review domains in the config. The web config is public; the
+   Firestore rules and allowlist protect the threads. The configuration accepts
+   only the schema's JSON fields; it must never contain a service account,
+   private key, credential path or custom JavaScript.
 3. Copy `templates/proto-comments.js` and `templates/proto-comments.css`.
-   Load `comments.config.js`, initialize `protoTools`, then load the comment
-   layer and call `protoComments.init(...)` **after** the panel has populated
-   `body.dataset`. The layer is a drop-in beside the panel, not an application
-   dependency.
+   Remove every old `<script src="comments.config.js">` tag and every
+   `protoCommentsConfig` / `PROTO_COMMENTS_CONFIG` assignment. Publish the JSON
+   beside the prototype, initialize `protoTools`, then load the comment layer
+   and call `protoComments.init(...)` **after** the panel has populated
+   `body.dataset`; it fetches and validates `comments.config.json` against the
+   paired schema as data. The layer is a drop-in beside the panel, not an
+   application dependency.
 4. A reviewer signs in, enters comment mode, clicks the relevant element,
    writes the thread, replies in the pin popover, and resolves it when the
    answer is accepted. The layer subscribes to the store, so workshop pins
    update for everyone in the room.
 
 `?nopanel=1` is export mode for this layer too: it returns before building a
-pin, detached tray or sign-in control. Missing `comments.config.js` and
-`file://` are intentional quiet no-ops; use the published URL for OAuth.
+pin, detached tray or sign-in control. Missing `comments.config.json` and
+`file://` are intentional quiet no-ops; malformed or unknown configuration is
+rejected before Firebase starts. A present config also requires its paired
+`comments.config.schema.json`; use the published URL for OAuth.
 
 #### Anchor contract
 
@@ -570,7 +579,7 @@ Most of the value arrives in rounds 3 through 9, live with stakeholders. Rules t
 | Text re-wraps in Figma | Auto-resize left to Figma | Single-line text exported `WIDTH_AND_HEIGHT` (the generator does this) |
 | Push rejected, file too large | Source `.fig` committed | Keep source exports out of git |
 | A pin appears in a Figma frame | Comment layer ignored export mode | Keep the early `?nopanel=1` return before every comment UI effect |
-| Comment controls silently do nothing | Config is absent or the page is opened from `file://` | Treat both as intentional no-ops; use the published URL with `comments.config.js` |
+| Comment controls silently do nothing | Config is absent or the page is opened from `file://` | Treat both as intentional no-ops; use the published URL with `comments.config.json` and `comments.config.schema.json` |
 | Google popup closes with no useful error | Pages domain is not authorized for OAuth | Add the published domain to the Google provider's authorized-domain list |
 | Refresh fails before it publishes | A state option has no `doc`, or no use case covers it | Complete `usecases.json`; the validation is the handoff guard |
 | A use-case capture contains the panel | `nopanel=1` was dropped from its deep link | Preserve export mode while generating captures |
