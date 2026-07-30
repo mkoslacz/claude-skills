@@ -79,14 +79,18 @@ def skill_md_paths(root: Path = REPOSITORY_ROOT) -> list[Path]:
 def current_state_skill_count() -> int:
     """The one remaining count, scoped to its Current State bullet."""
 
-    current_state = claude_md_text().split("## Current State\n", 1)[1].split("\n## ", 1)[0]
+    current_state = (
+        claude_md_text().split("## Current State\n", 1)[1].split("\n## ", 1)[0]
+    )
     match = re.search(
         r"^- (\d+) skills with bidirectional context management$",
         current_state,
         flags=re.MULTILINE,
     )
     if match is None:
-        raise AssertionError("CLAUDE.md's Current State has no scoped skill-count bullet")
+        raise AssertionError(
+            "CLAUDE.md's Current State has no scoped skill-count bullet"
+        )
     return int(match.group(1))
 
 
@@ -167,7 +171,9 @@ def no_v_tags_reason(tags: list[str] | None) -> str | None:
     if tags is None:
         return "git tag listing failed against this checkout; not a git repository, or git is unavailable"
     if not tags:
-        return "this checkout carries no v* tags at all (shallow clone or fresh worktree)"
+        return (
+            "this checkout carries no v* tags at all (shallow clone or fresh worktree)"
+        )
     return None
 
 
@@ -221,7 +227,9 @@ class LineageModuleEnumerationTests(unittest.TestCase):
         entry_points = package_entry_points(on_disk)
         # Guard the derivation: if the package ever holds no dunder file, the
         # exclusion above becomes a no-op and this file stops asserting anything.
-        self.assertEqual(2, len(entry_points), f"unexpected entry-point set: {entry_points}")
+        self.assertEqual(
+            2, len(entry_points), f"unexpected entry-point set: {entry_points}"
+        )
         for name in sorted(entry_points):
             with self.subTest(entry_point=name):
                 self.assertNotIn(
@@ -239,7 +247,9 @@ class LineageModuleEnumerationTests(unittest.TestCase):
     def test_the_stated_file_count_matches_the_package(self) -> None:
         bullet = layering_bullet()
         match = re.search(r"that is (\d+) files", bullet)
-        self.assertIsNotNone(match, "the `lineage/` bullet states no file count to check")
+        self.assertIsNotNone(
+            match, "the `lineage/` bullet states no file count to check"
+        )
         assert match is not None  # for mypy; the assertion above is the real check
         self.assertEqual(
             len(modules_on_disk()),
@@ -272,7 +282,9 @@ class SkillDirectoryEnumerationTests(unittest.TestCase):
             before = len(skill_md_paths(fixture_root))
             fixture_skill = fixture_root / "temporary-skill"
             fixture_skill.mkdir()
-            fixture_skill.joinpath("SKILL.md").write_text("---\nname: temporary-skill\n---\n", encoding="utf-8")
+            fixture_skill.joinpath("SKILL.md").write_text(
+                "---\nname: temporary-skill\n---\n", encoding="utf-8"
+            )
             self.assertEqual(
                 before + 1,
                 len(skill_md_paths(fixture_root)),
@@ -313,14 +325,19 @@ class ClaudeMdBudgetTests(unittest.TestCase):
 class KnownIssuesDerivationTests(unittest.TestCase):
     """That the re-derivation step is written down — not what it currently finds."""
 
-    def test_the_known_issues_preamble_states_how_the_section_is_re_derived(self) -> None:
+    def test_the_known_issues_preamble_states_how_the_section_is_re_derived(
+        self,
+    ) -> None:
         # Raw for the two commands, because a line break inside a shell command
         # is a different command; normalized for the prose, because a re-wrap is
         # not a contract change.
         raw = known_issues_preamble()
         prose = " ".join(raw.split())
         for fragment, text in (
-            ("python3 references/lineage-v4.py project-cases --root . --case-id {case_id}\n", raw),
+            (
+                "python3 references/lineage-v4.py project-cases --root . --case-id {case_id}\n",
+                raw,
+            ),
             # Not a prefix collision with the line above: this one ends at the
             # newline where that one continues into `--case-id`.
             ("python3 references/lineage-v4.py project-cases --root .\n", raw),
@@ -376,20 +393,26 @@ class ReleaseTagContractTests(unittest.TestCase):
     accepted cost of a check that cannot be silently skipped.
     """
 
-    def test_version_txt_matches_the_newest_annotated_tag_on_this_repository(self) -> None:
+    def test_version_txt_matches_the_newest_annotated_tag_on_this_repository(
+        self,
+    ) -> None:
         tags = sorted_v_tags(REPOSITORY_ROOT)
         reason = no_v_tags_reason(tags)
         if reason:
             self.skipTest(reason)
         assert tags  # no_v_tags_reason already ruled out None and empty above
         newest = tags[0]
-        gap = release_tag_gap(version_txt_value(), newest, tag_object_type(newest, REPOSITORY_ROOT))
+        gap = release_tag_gap(
+            version_txt_value(), newest, tag_object_type(newest, REPOSITORY_ROOT)
+        )
         self.assertIsNone(gap, gap)
 
     def test_a_disagreeing_fixture_fails_naming_both_values(self) -> None:
         gap = release_tag_gap("9.9.9", "v9.9.8", "tag")
         self.assertIsNotNone(gap)
-        assert gap is not None  # for mypy-shaped readers; the assertion above is the real check
+        assert (
+            gap is not None
+        )  # for mypy-shaped readers; the assertion above is the real check
         self.assertIn("9.9.9", gap)
         self.assertIn("v9.9.8", gap)
 
@@ -409,7 +432,9 @@ class ReleaseTagContractTests(unittest.TestCase):
             "string and the gate accepted it anyway — this is the exact failure "
             "CLAUDE.md's release step calls out by name",
         )
-        assert gap is not None  # for mypy-shaped readers; the assertion above is the real check
+        assert (
+            gap is not None
+        )  # for mypy-shaped readers; the assertion above is the real check
         self.assertIn("lightweight", gap)
 
     def test_a_checkout_with_no_v_tags_is_a_skip_condition_not_a_failure(self) -> None:

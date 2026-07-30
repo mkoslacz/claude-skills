@@ -42,7 +42,9 @@ class ProposalIngressTests(unittest.TestCase):
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "service.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
         documents = base / "artifacts"
         documents.mkdir()
         return temporary, root, documents
@@ -55,12 +57,16 @@ class ProposalIngressTests(unittest.TestCase):
             component=self.component,
         )
 
-    def proposal_document(self, documents: Path, body: str = "Export bookings to CSV.\n") -> Path:
+    def proposal_document(
+        self, documents: Path, body: str = "Export bookings to CSV.\n"
+    ) -> Path:
         path = documents / "proposal.md"
         path.write_text(f"# What to build\n\n{body}", encoding="utf-8")
         return path
 
-    def ingest(self, root: Path, document: Path, manifest: dict, *, items, heads="GENESIS"):
+    def ingest(
+        self, root: Path, document: Path, manifest: dict, *, items, heads="GENESIS"
+    ):
         return ingest_proposal(
             root,
             snapshot_manifest=manifest,
@@ -95,7 +101,9 @@ class ProposalIngressTests(unittest.TestCase):
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        result = self.ingest(root, self.proposal_document(documents), manifest, items=self.one_item())
+        result = self.ingest(
+            root, self.proposal_document(documents), manifest, items=self.one_item()
+        )
 
         self.assertEqual("complete", result["status"])
         self.assertTrue(result["appended"])
@@ -114,7 +122,9 @@ class ProposalIngressTests(unittest.TestCase):
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        result = self.ingest(root, self.proposal_document(documents), manifest, items=self.one_item())
+        result = self.ingest(
+            root, self.proposal_document(documents), manifest, items=self.one_item()
+        )
         case_id = result["case_mapping"][0]["case_id"]
 
         # Admission without plannability would be a case nobody can act on —
@@ -135,7 +145,9 @@ class ProposalIngressTests(unittest.TestCase):
         )
         self.assertEqual("complete", outcome["status"], outcome.get("reasons"))
 
-    def test_bytes_are_still_bound_so_a_dictated_case_is_not_a_caseless_case(self) -> None:
+    def test_bytes_are_still_bound_so_a_dictated_case_is_not_a_caseless_case(
+        self,
+    ) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -145,7 +157,9 @@ class ProposalIngressTests(unittest.TestCase):
 
         # Editing the proposal after ingest must be detectable, or "the operator
         # said so" would be unfalsifiable and the artifact requirement cosmetic.
-        document.write_text("# What to build\n\nSomething else entirely.\n", encoding="utf-8")
+        document.write_text(
+            "# What to build\n\nSomething else entirely.\n", encoding="utf-8"
+        )
         from lineage.snapshot import file_digest
 
         self.assertNotEqual(recorded, file_digest(document))
@@ -155,7 +169,9 @@ class ProposalIngressTests(unittest.TestCase):
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        self.ingest(root, self.proposal_document(documents), manifest, items=self.one_item())
+        self.ingest(
+            root, self.proposal_document(documents), manifest, items=self.one_item()
+        )
 
         second = documents / "proposal-2.md"
         second.write_text("# What to build\n\nAdd a second thing.\n", encoding="utf-8")
@@ -183,7 +199,9 @@ class ProposalIngressTests(unittest.TestCase):
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        self.ingest(root, self.proposal_document(documents), manifest, items=self.one_item())
+        self.ingest(
+            root, self.proposal_document(documents), manifest, items=self.one_item()
+        )
 
         report = documents / "review.md"
         report.write_text("# Review\n\nA real defect.\n", encoding="utf-8")
@@ -201,7 +219,9 @@ class ProposalIngressTests(unittest.TestCase):
             findings=[
                 {
                     "producer_key": "CR-A01-abc",
-                    "fingerprint": review_case_fingerprint("extended-code-review", {"area": 1}),
+                    "fingerprint": review_case_fingerprint(
+                        "extended-code-review", {"area": 1}
+                    ),
                     "title": "A real defect",
                 }
             ],
@@ -215,7 +235,9 @@ class ProposalIngressTests(unittest.TestCase):
             {artifact["artifact_type"] for artifact in graph.artifacts.values()},
         )
 
-    def test_a_mismatched_artifact_and_run_kind_is_refused_before_any_append(self) -> None:
+    def test_a_mismatched_artifact_and_run_kind_is_refused_before_any_append(
+        self,
+    ) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -239,7 +261,9 @@ class ProposalIngressTests(unittest.TestCase):
         # called an audit afterwards, which is the one confusion this pairing
         # exists to prevent.
         self.assertEqual("invalid", outcome["status"])
-        self.assertEqual(["INVALID_INGRESS_SOURCE_KIND:proposal/review"], outcome["reasons"])
+        self.assertEqual(
+            ["INVALID_INGRESS_SOURCE_KIND:proposal/review"], outcome["reasons"]
+        )
         self.assertFalse(outcome["appended"])
         self.assertEqual(("GENESIS",), tuple(graph_heads(root)))
 

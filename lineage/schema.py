@@ -20,7 +20,9 @@ SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 GIT_PATTERN = re.compile(r"^git:[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 GIT_TREE_PATTERN = re.compile(r"^git-tree:[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 TREE_PATTERN = re.compile(r"^tree:sha256:[0-9a-f]{64}$")
-RFC3339_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$")
+RFC3339_PATTERN = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$"
+)
 DOCUMENT_REF_PATTERN = re.compile(
     r"^repo:[A-Za-z0-9._/-]+@(?:git:[0-9a-f]{40}(?:[0-9a-f]{24})?|sha256:[0-9a-f]{64}):[A-Za-z0-9._/-]+$"
 )
@@ -28,9 +30,15 @@ DOCUMENT_REF_PATTERN = re.compile(
 # Keep the evidence axis closed.  A human-facing word such as "unresolved"
 # describes a case result, not the evidence that established it; persisting it
 # as an evidence state made consumers handle an open-ended schema.
-EVIDENCE_STATES = frozenset({"unverified", "verified", "failed", "flaky", "environmental", "inconclusive"})
-ATTEMPT_WORK_STATES = frozenset({"planned", "in_progress", "implemented", "blocked", "abandoned"})
-VERIFY_OUTCOMES = frozenset({"passed", "partial", "failed", "flaky", "environmental", "inconclusive"})
+EVIDENCE_STATES = frozenset(
+    {"unverified", "verified", "failed", "flaky", "environmental", "inconclusive"}
+)
+ATTEMPT_WORK_STATES = frozenset(
+    {"planned", "in_progress", "implemented", "blocked", "abandoned"}
+)
+VERIFY_OUTCOMES = frozenset(
+    {"passed", "partial", "failed", "flaky", "environmental", "inconclusive"}
+)
 
 # A root admitted from something narrower than a review of the code.  The set is
 # closed on purpose: each member is an artifact type that records observations a
@@ -53,7 +61,13 @@ VERIFY_OUTCOMES = frozenset({"passed", "partial", "failed", "flaky", "environmen
 # would cost a second resolver/linter branch for a distinction the value
 # already carries.
 ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
-    {"verification_report", "implementation_report", "delta_review", "session_note", "proposal"}
+    {
+        "verification_report",
+        "implementation_report",
+        "delta_review",
+        "session_note",
+        "proposal",
+    }
 )
 
 # Operations that carry earlier work forward. `revert` and `rollback` exist to
@@ -128,7 +142,9 @@ GUIDE_SOURCE_ARTIFACT_TYPES = frozenset(
 # `findings_observed` event from an implementation run passed its own check and
 # was then refused by `_apply_observation`, so an implementation report could
 # never open a case despite being admitted by every other rule.
-OBSERVING_RUN_TYPES = frozenset({"review", "verification", "implementation", "proposal"})
+OBSERVING_RUN_TYPES = frozenset(
+    {"review", "verification", "implementation", "proposal"}
+)
 
 # What a case *is*, which decides what closing it means.  `defect` is something
 # wrong: it has a root cause and it closes when the fault is gone.  `capability`
@@ -145,7 +161,10 @@ CASE_KINDS = frozenset({"defect", "capability"})
 
 # The terminal outcome of a successful verification, per kind.  Both are
 # verified and both close the case; they differ in what they claim happened.
-VERIFIED_OUTCOME_BY_KIND = {"defect": "verified_resolved", "capability": "verified_delivered"}
+VERIFIED_OUTCOME_BY_KIND = {
+    "defect": "verified_resolved",
+    "capability": "verified_delivered",
+}
 VERIFIED_OUTCOMES = frozenset(VERIFIED_OUTCOME_BY_KIND.values())
 
 # Outcomes that take a case out of active work, whatever its kind.
@@ -230,7 +249,18 @@ def require_string(value: Any, label: str) -> str:
 
 def reject_dynamic(value: str, label: str) -> None:
     lowered = value.lower()
-    if any(token in lowered for token in ("latest", "@head", " head", "/head", "branch:", "ref:main", "ref:master")):
+    if any(
+        token in lowered
+        for token in (
+            "latest",
+            "@head",
+            " head",
+            "/head",
+            "branch:",
+            "ref:main",
+            "ref:master",
+        )
+    ):
         raise _error(f"DYNAMIC_REF:{label}")
     if value in {"HEAD", "main", "master"}:
         raise _error(f"DYNAMIC_REF:{label}")
@@ -253,7 +283,9 @@ def revision_key(revision: dict[str, Any]) -> tuple[str, str]:
     return (revision["repo_id"], revision["component"])
 
 
-def revision_signature(ref_set: list[dict[str, Any]]) -> tuple[tuple[str, str, str, str, str], ...]:
+def revision_signature(
+    ref_set: list[dict[str, Any]],
+) -> tuple[tuple[str, str, str, str, str], ...]:
     return tuple(
         sorted(
             (
@@ -278,15 +310,25 @@ def validate_ref_set(value: Any, label: str) -> list[dict[str, Any]]:
             raise _error(f"MISSING_REF:{label}[{index}]")
         repo_id = require_id(raw.get("repo_id"), f"{label}[{index}].repo_id")
         component = require_string(raw.get("component"), f"{label}[{index}].component")
-        if component in {".", ".."} or component.startswith("/") or ".." in component.split("/"):
+        if (
+            component in {".", ".."}
+            or component.startswith("/")
+            or ".." in component.split("/")
+        ):
             raise _error(f"INVALID_COMPONENT:{label}[{index}].component")
         ref = {
             "repo_id": repo_id,
             "component": component,
-            "head": require_immutable_ref(raw.get("head"), f"{label}[{index}].head", kind="head"),
-            "tree": require_immutable_ref(raw.get("tree"), f"{label}[{index}].tree", kind="tree"),
+            "head": require_immutable_ref(
+                raw.get("head"), f"{label}[{index}].head", kind="head"
+            ),
+            "tree": require_immutable_ref(
+                raw.get("tree"), f"{label}[{index}].tree", kind="tree"
+            ),
             "content_digest": require_immutable_ref(
-                raw.get("content_digest"), f"{label}[{index}].content_digest", kind="content"
+                raw.get("content_digest"),
+                f"{label}[{index}].content_digest",
+                kind="content",
             ),
         }
         key = revision_key(ref)
@@ -301,10 +343,14 @@ def ref_sets_equal(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> b
     return revision_signature(left) == revision_signature(right)
 
 
-def ref_set_matches_current(ref_set: list[dict[str, Any]], current: dict[tuple[str, str], dict[str, Any]]) -> bool:
+def ref_set_matches_current(
+    ref_set: list[dict[str, Any]], current: dict[tuple[str, str], dict[str, Any]]
+) -> bool:
     for ref in ref_set:
         existing = current.get(revision_key(ref))
-        if existing is None or revision_signature([existing]) != revision_signature([ref]):
+        if existing is None or revision_signature([existing]) != revision_signature(
+            [ref]
+        ):
             return False
     return True
 
@@ -350,7 +396,9 @@ def ref_set_is_current_or_carried_forward(
     )
 
 
-def ref_snapshot_signature(current: dict[tuple[str, str], dict[str, Any]]) -> tuple[tuple[str, str, str, str, str], ...]:
+def ref_snapshot_signature(
+    current: dict[tuple[str, str], dict[str, Any]],
+) -> tuple[tuple[str, str, str, str, str], ...]:
     """Return a deterministic signature for one causal code-head snapshot."""
 
     return revision_signature(list(current.values()))

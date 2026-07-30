@@ -61,7 +61,9 @@ class UniversalPreflightCoverageTests(unittest.TestCase):
             "the stated-reason matcher found no skill; its marker is wrong or unused",
         )
 
-    def test_every_skill_cites_the_preflight_or_states_why_it_does_not_run_it(self) -> None:
+    def test_every_skill_cites_the_preflight_or_states_why_it_does_not_run_it(
+        self,
+    ) -> None:
         """Classify every ``*/SKILL.md`` on disk instead of naming edited sites."""
 
         files = skill_files()
@@ -95,7 +97,9 @@ class UniversalPreflightCoverageTests(unittest.TestCase):
 class StatedReasonNoLedgerIntegrationTests(unittest.TestCase):
     """A stated exception stays usable when there is no graph to inspect."""
 
-    def test_brain_memory_invocation_without_a_ledger_keeps_its_stated_boundary(self) -> None:
+    def test_brain_memory_invocation_without_a_ledger_keeps_its_stated_boundary(
+        self,
+    ) -> None:
         """`brain-memory` works on its configured vault, not the current repository."""
 
         skill = (REPOSITORY_ROOT / "brain-memory" / "SKILL.md").read_text(

@@ -186,11 +186,15 @@ class FunctionLengthCriterionMechanismTests(unittest.TestCase):
         )
         offenders = unjustified_functions(package)
         self.assertIn("scratch.py:grown", offenders)
-        self.assertGreaterEqual(offenders["scratch.py:grown"], FUNCTION_LENGTH_THRESHOLD)
+        self.assertGreaterEqual(
+            offenders["scratch.py:grown"], FUNCTION_LENGTH_THRESHOLD
+        )
 
     def test_the_same_function_passes_once_it_records_the_decision(self) -> None:
         package = self._package(
-            self._long_function(f"{STAYS_WHOLE_MARKER}. It is one flat table.", body_lines=200)
+            self._long_function(
+                f"{STAYS_WHOLE_MARKER}. It is one flat table.", body_lines=200
+            )
         )
         self.assertIn("scratch.py:grown", over_threshold_functions(package))
         self.assertEqual(unjustified_functions(package), {})
@@ -200,7 +204,9 @@ class FunctionLengthCriterionMechanismTests(unittest.TestCase):
         self.assertEqual(over_threshold_functions(package), {})
         self.assertEqual(unjustified_functions(package), {})
 
-    def test_quoting_the_marker_in_the_body_does_not_count_as_declaring_it(self) -> None:
+    def test_quoting_the_marker_in_the_body_does_not_count_as_declaring_it(
+        self,
+    ) -> None:
         """The defect the mutation probe found, pinned so it cannot come back.
 
         A function that only *discusses* the rule — as `cli.parser`'s docstring

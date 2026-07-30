@@ -31,7 +31,9 @@ TEST_LINEAR_EVENT_COUNT = 32
 
 
 class ProfileRegistryTests(unittest.TestCase):
-    def test_dispatcher_partition_is_complete_and_names_all_recovery_exclusions(self) -> None:
+    def test_dispatcher_partition_is_complete_and_names_all_recovery_exclusions(
+        self,
+    ) -> None:
         partition = dispatcher_partition()
 
         self.assertEqual(set(SUBCOMMAND_HANDLERS), set(COMMAND_CLASSIFICATIONS))
@@ -72,14 +74,22 @@ class ProfileRegistryTests(unittest.TestCase):
     def test_registry_has_a_real_public_row_for_every_routine_handler(self) -> None:
         validate_registry()
         routine = {item.command for item in dispatcher_partition()["routine"]}
-        covered = {item.command for item in ROUTINE_OPERATIONS if item.command is not None}
+        covered = {
+            item.command for item in ROUTINE_OPERATIONS if item.command is not None
+        }
 
         self.assertTrue(routine <= covered)
-        self.assertTrue(all(item.public_api.startswith("lineage.") for item in ROUTINE_OPERATIONS))
+        self.assertTrue(
+            all(item.public_api.startswith("lineage.") for item in ROUTINE_OPERATIONS)
+        )
         self.assertTrue(all(item.stages for item in ROUTINE_OPERATIONS))
 
     def test_active_planning_operation_is_a_zero_write_public_read(self) -> None:
-        operation = next(item for item in ROUTINE_OPERATIONS if item.operation_id == "active-planning-set")
+        operation = next(
+            item
+            for item in ROUTINE_OPERATIONS
+            if item.operation_id == "active-planning-set"
+        )
 
         self.assertEqual("active-planning-set", operation.command)
         self.assertEqual("read", operation.kind)
@@ -87,31 +97,42 @@ class ProfileRegistryTests(unittest.TestCase):
         self.assertEqual("complete", operation.expected_status)
         self.assertEqual(0, operation.event_delta)
         self.assertEqual(READ_STAGES, operation.stages)
-        self.assertEqual("lineage.active_planning.project_active_planning_set", operation.public_api)
+        self.assertEqual(
+            "lineage.active_planning.project_active_planning_set", operation.public_api
+        )
 
     def test_missing_dispatcher_classification_fails_closed(self) -> None:
         classifications = dict(COMMAND_CLASSIFICATIONS)
         classifications.pop("lint")
 
-        with self.assertRaisesRegex(ValueError, "UNCLASSIFIED_DISPATCHER_COMMANDS:lint"):
+        with self.assertRaisesRegex(
+            ValueError, "UNCLASSIFIED_DISPATCHER_COMMANDS:lint"
+        ):
             dispatcher_partition(classifications=classifications)
 
     def test_recovery_row_cannot_sneak_into_routine_suite(self) -> None:
-        mutated = (*ROUTINE_OPERATIONS, ROUTINE_OPERATIONS[2].__class__(
-            operation_id="forbidden-recovery-row",
-            command="init",
-            kind="write",
-            scenario="forbidden",
-            expected_status="complete",
-            event_delta=2,
-            stages=("writer.lock_wait",),
-            public_api="lineage.cli.run_init",
-        ))
+        mutated = (
+            *ROUTINE_OPERATIONS,
+            ROUTINE_OPERATIONS[2].__class__(
+                operation_id="forbidden-recovery-row",
+                command="init",
+                kind="write",
+                scenario="forbidden",
+                expected_status="complete",
+                event_delta=2,
+                stages=("writer.lock_wait",),
+                public_api="lineage.cli.run_init",
+            ),
+        )
 
-        with self.assertRaisesRegex(ValueError, "RECOVERY_COMMAND_IN_ROUTINE_SUITE:init"):
+        with self.assertRaisesRegex(
+            ValueError, "RECOVERY_COMMAND_IN_ROUTINE_SUITE:init"
+        ):
             validate_registry(operations=mutated)
 
-    def test_skill_site_scan_and_census_are_derived_from_real_skill_documents(self) -> None:
+    def test_skill_site_scan_and_census_are_derived_from_real_skill_documents(
+        self,
+    ) -> None:
         root = REPOSITORY_ROOT
         sites = scan_skill_command_sites(root)
         census = profile_census(root)
@@ -127,34 +148,54 @@ class ProfileRegistryTests(unittest.TestCase):
             root = Path(directory)
             skill = root / "example" / "SKILL.md"
             skill.parent.mkdir()
-            skill.write_text("python3 references/lineage-v4.py imaginary-command --root .\n", encoding="utf-8")
+            skill.write_text(
+                "python3 references/lineage-v4.py imaginary-command --root .\n",
+                encoding="utf-8",
+            )
 
-            with self.assertRaisesRegex(ValueError, "UNKNOWN_SKILL_COMMAND_SITE:imaginary-command"):
+            with self.assertRaisesRegex(
+                ValueError, "UNKNOWN_SKILL_COMMAND_SITE:imaginary-command"
+            ):
                 profile_census(root)
 
 
 class ProfileTemplateTests(unittest.TestCase):
-    def test_templates_are_deterministic_and_include_ledger_and_document_bytes(self) -> None:
+    def test_templates_are_deterministic_and_include_ledger_and_document_bytes(
+        self,
+    ) -> None:
         with (
             ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as first,
             ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as second,
         ):
-            first_manifests = {name: template.manifest for name, template in first.templates.items()}
-            second_manifests = {name: template.manifest for name, template in second.templates.items()}
+            first_manifests = {
+                name: template.manifest for name, template in first.templates.items()
+            }
+            second_manifests = {
+                name: template.manifest for name, template in second.templates.items()
+            }
 
             self.assertEqual(first_manifests, second_manifests)
             for template in first.templates.values():
                 paths = {entry["path"] for entry in template.manifest["entries"]}
-                self.assertTrue(any(path.startswith(".review-lineage/") for path in paths), template.name)
-                self.assertTrue(any(path.startswith("docs/") for path in paths), template.name)
+                self.assertTrue(
+                    any(path.startswith(".review-lineage/") for path in paths),
+                    template.name,
+                )
+                self.assertTrue(
+                    any(path.startswith("docs/") for path in paths), template.name
+                )
             multirepo = first.templates["multirepo"]
             self.assertEqual(2, multirepo.metadata["repository_count"])
             self.assertEqual(2, len(load_graph(multirepo.root).repositories))
             linear = first.templates["linear"]
-            self.assertEqual(TEST_LINEAR_EVENT_COUNT, linear.metadata["linear_event_count"])
+            self.assertEqual(
+                TEST_LINEAR_EVENT_COUNT, linear.metadata["linear_event_count"]
+            )
             self.assertEqual(TEST_LINEAR_EVENT_COUNT, linear.counts["events"])
 
-    def test_branch_fixture_proves_ambiguity_reconciliation_and_clone_boundary(self) -> None:
+    def test_branch_fixture_proves_ambiguity_reconciliation_and_clone_boundary(
+        self,
+    ) -> None:
         with ProfileTemplates(linear_event_count=TEST_LINEAR_EVENT_COUNT) as templates:
             branch = templates.templates["branch-reconcile"]
             linear = templates.templates["linear"]
@@ -180,7 +221,9 @@ class ProfileRunnerTests(unittest.TestCase):
             "append-conflict",
             "ingest-findings-document",
         }
-        selected = tuple(spec for spec in ROUTINE_OPERATIONS if spec.operation_id in selected_ids)
+        selected = tuple(
+            spec for spec in ROUTINE_OPERATIONS if spec.operation_id in selected_ids
+        )
 
         report = ProfileHarness(
             REPOSITORY_ROOT,
@@ -191,26 +234,50 @@ class ProfileRunnerTests(unittest.TestCase):
 
         validate_profile_report(report)
         self.assertEqual(5, report["measurement"]["samples_per_operation"])
-        self.assertEqual(TEST_LINEAR_EVENT_COUNT, report["measurement"]["linear_event_count"])
-        operations = {operation["operation_id"]: operation for operation in report["operations"]}
+        self.assertEqual(
+            TEST_LINEAR_EVENT_COUNT, report["measurement"]["linear_event_count"]
+        )
+        operations = {
+            operation["operation_id"]: operation for operation in report["operations"]
+        }
         self.assertEqual(selected_ids, set(operations))
-        self.assertTrue(all(len(operation["samples"]) == 5 for operation in operations.values()))
+        self.assertTrue(
+            all(len(operation["samples"]) == 5 for operation in operations.values())
+        )
         conflict = operations["append-conflict"]
-        self.assertTrue(all(sample["status"] == "stale" for sample in conflict["samples"]))
-        self.assertTrue(all(sample["isolation"]["event_delta"] == 1 for sample in conflict["samples"]))
+        self.assertTrue(
+            all(sample["status"] == "stale" for sample in conflict["samples"])
+        )
+        self.assertTrue(
+            all(
+                sample["isolation"]["event_delta"] == 1
+                for sample in conflict["samples"]
+            )
+        )
         branch = operations["load-graph-branch-reconcile"]
         self.assertTrue(
-            any(counter["stage"] == "graph.clone" for counter in branch["samples"][0]["counters"])
+            any(
+                counter["stage"] == "graph.clone"
+                for counter in branch["samples"][0]["counters"]
+            )
         )
-        function_names = {row["function"] for row in branch["function_profile"]["function_rows"]}
+        function_names = {
+            row["function"] for row in branch["function_profile"]["function_rows"]
+        }
         self.assertIn("lineage.model._clone_projection", function_names)
 
     def test_runner_requires_five_samples(self) -> None:
-        with self.assertRaisesRegex(ValueError, "PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES"):
+        with self.assertRaisesRegex(
+            ValueError, "PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES"
+        ):
             ProfileHarness(REPOSITORY_ROOT, samples=4)
 
     def test_active_planning_profile_sample_remains_read_only(self) -> None:
-        operation = next(item for item in ROUTINE_OPERATIONS if item.operation_id == "active-planning-set")
+        operation = next(
+            item
+            for item in ROUTINE_OPERATIONS
+            if item.operation_id == "active-planning-set"
+        )
         report = ProfileHarness(
             REPOSITORY_ROOT,
             samples=5,
@@ -220,11 +287,21 @@ class ProfileRunnerTests(unittest.TestCase):
 
         measured = report["operations"][0]
         self.assertEqual("active-planning-set", measured["operation_id"])
-        self.assertTrue(all(sample["status"] == "complete" for sample in measured["samples"]))
-        self.assertTrue(all(sample["isolation"]["event_delta"] == 0 for sample in measured["samples"]))
+        self.assertTrue(
+            all(sample["status"] == "complete" for sample in measured["samples"])
+        )
+        self.assertTrue(
+            all(
+                sample["isolation"]["event_delta"] == 0
+                for sample in measured["samples"]
+            )
+        )
 
     def test_linear_history_scale_is_explicit_and_has_a_512_event_default(self) -> None:
-        self.assertEqual(DEFAULT_LINEAR_EVENT_COUNT, ProfileHarness(REPOSITORY_ROOT).linear_event_count)
+        self.assertEqual(
+            DEFAULT_LINEAR_EVENT_COUNT,
+            ProfileHarness(REPOSITORY_ROOT).linear_event_count,
+        )
         with self.assertRaisesRegex(ValueError, "PROFILE_LINEAR_EVENT_COUNT_MINIMUM:6"):
             ProfileHarness(REPOSITORY_ROOT, linear_event_count=5)
 

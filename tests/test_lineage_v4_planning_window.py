@@ -40,7 +40,15 @@ class PlanningWindowTests(unittest.TestCase):
         self.addCleanup(result.close)
         return result
 
-    def move_head(self, h: LedgerHarness, prefix: str, expected, result, *, operation: str = "manual_hotfix") -> None:
+    def move_head(
+        self,
+        h: LedgerHarness,
+        prefix: str,
+        expected,
+        result,
+        *,
+        operation: str = "manual_hotfix",
+    ) -> None:
         h.integrate(
             prefix,
             operation=operation,
@@ -49,7 +57,9 @@ class PlanningWindowTests(unittest.TestCase):
             reason=f"{operation} for {prefix}",
         )
 
-    def source_with_one_case(self, h: LedgerHarness, prefix: str, *, artifact_type: str = "review") -> tuple[str, str]:
+    def source_with_one_case(
+        self, h: LedgerHarness, prefix: str, *, artifact_type: str = "review"
+    ) -> tuple[str, str]:
         """A registered source artifact at `h.base_refs` with one open case."""
 
         case_id = f"case-{prefix}"
@@ -89,13 +99,17 @@ class PlanningWindowTests(unittest.TestCase):
             ),
         )
 
-    def test_a_source_the_head_chain_carries_forward_can_still_be_planned_from(self) -> None:
+    def test_a_source_the_head_chain_carries_forward_can_still_be_planned_from(
+        self,
+    ) -> None:
         # The defect in one test. The report is registered, the head then moves
         # for reasons that have nothing to do with it, and planning used to
         # become permanently impossible while admission had already succeeded.
         h = self.harness()
         case_id, artifact_id = self.source_with_one_case(h, "carried-source")
-        moved = ref_set(h.primary_repo_id, h.primary_component, "planning-carried-forward")
+        moved = ref_set(
+            h.primary_repo_id, h.primary_component, "planning-carried-forward"
+        )
         self.move_head(h, "plan-carry-1", h.base_refs, moved)
 
         result = self.plan(h, case_id, artifact_id)
@@ -124,7 +138,9 @@ class PlanningWindowTests(unittest.TestCase):
         h = self.harness()
         case_id, artifact_id = self.source_with_one_case(h, "reverted-source")
         undone = ref_set(h.primary_repo_id, h.primary_component, "planning-undone")
-        after_revert = ref_set(h.primary_repo_id, h.primary_component, "planning-after-revert")
+        after_revert = ref_set(
+            h.primary_repo_id, h.primary_component, "planning-after-revert"
+        )
         self.move_head(h, "plan-revert-forward", h.base_refs, undone)
         self.move_head(h, "plan-revert-back", undone, after_revert, operation="revert")
 
@@ -141,7 +157,9 @@ class PlanningWindowTests(unittest.TestCase):
         h = self.harness()
         case_id, artifact_id = self.source_with_one_case(h, "refusal-fields")
         undone = ref_set(h.primary_repo_id, h.primary_component, "fields-undone")
-        after_revert = ref_set(h.primary_repo_id, h.primary_component, "fields-after-revert")
+        after_revert = ref_set(
+            h.primary_repo_id, h.primary_component, "fields-after-revert"
+        )
         self.move_head(h, "plan-fields-forward", h.base_refs, undone)
         self.move_head(h, "plan-fields-back", undone, after_revert, operation="revert")
 
@@ -207,16 +225,25 @@ class PlanningWindowTests(unittest.TestCase):
         # accepts. `merged_review` is excluded because its own ingress owns it
         # (`MERGED_REVIEW_REQUIRES_INGRESS`) and `legacy` because it registers
         # with no run.
-        for artifact_type in sorted(GUIDE_SOURCE_ARTIFACT_TYPES - {"merged_review", "legacy"}):
+        for artifact_type in sorted(
+            GUIDE_SOURCE_ARTIFACT_TYPES - {"merged_review", "legacy"}
+        ):
             with self.subTest(artifact_type=artifact_type):
                 h = self.harness()
                 case_id, artifact_id = self.source_with_one_case(
                     h, f"write-path-{artifact_type}", artifact_type=artifact_type
                 )
 
-                self.assertEqual("complete", self.plan(h, case_id, artifact_id)["status"])
+                self.assertEqual(
+                    "complete", self.plan(h, case_id, artifact_id)["status"]
+                )
                 # The assertion: this is the call that used to raise.
-                h.guide(f"plan-{artifact_type}", h.base_refs, inputs=[artifact_id], case_ids=[case_id])
+                h.guide(
+                    f"plan-{artifact_type}",
+                    h.base_refs,
+                    inputs=[artifact_id],
+                    case_ids=[case_id],
+                )
                 self.assertEqual("complete", lint(h.root)["status"])
 
 

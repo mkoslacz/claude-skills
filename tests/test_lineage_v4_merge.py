@@ -19,6 +19,7 @@ from lineage import (
     review_case_fingerprint,
     verify_finalized_artifact,
 )
+
 # `append_event` is package-internal: it refuses only the verification closure,
 # so it is reached through `lineage.model` rather than the package surface.
 from lineage.model import append_event, graph_heads
@@ -38,7 +39,9 @@ class MergedReviewTests(unittest.TestCase):
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "service.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
         return temporary, root, artifacts
@@ -113,12 +116,14 @@ class MergedReviewTests(unittest.TestCase):
             # become an accidental source selector.
             for report in reversed(list(reports.values()))
         ]
+
         def row(name: str) -> dict[str, Any]:
             return {
                 "source_artifact_id": reports[name]["result"]["artifact_id"],  # type: ignore[index]
                 "case_id": mappings[name]["case_id"],
                 "observation_id": mappings[name]["observation_id"],
             }
+
         return {
             "flow": "merge-reviews",
             "project_id": self.project_id,
@@ -131,14 +136,24 @@ class MergedReviewTests(unittest.TestCase):
             "source_ref_set": manifest["ref_set"],
             "source_artifacts": source_artifacts,
             "presentation_rows": [
-                {"presentation_key": "MR-01", "source_observations": [row("code"), row("ux")]},
+                {
+                    "presentation_key": "MR-01",
+                    "source_observations": [row("code"), row("ux")],
+                },
                 {"presentation_key": "MR-02", "source_observations": [row("product")]},
-                {"presentation_key": "MR-03", "source_observations": [row("conversion")]},
+                {
+                    "presentation_key": "MR-03",
+                    "source_observations": [row("conversion")],
+                },
             ],
-            "expected_graph_heads": list(graph_heads(reports["code"]["path"].parent.parent / "repository")),
+            "expected_graph_heads": list(
+                graph_heads(reports["code"]["path"].parent.parent / "repository")
+            ),
         }
 
-    def test_four_source_merge_is_atomic_presentation_and_preserves_case_state(self) -> None:
+    def test_four_source_merge_is_atomic_presentation_and_preserves_case_state(
+        self,
+    ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.snapshot(root)
@@ -147,20 +162,28 @@ class MergedReviewTests(unittest.TestCase):
         request["expected_graph_heads"] = list(graph_heads(root))
         merged = artifacts / "merged.md"
         merged.write_text("# Merged review\n\nAll four sources.\n", encoding="utf-8")
-        result = ingest_merged_review(root, artifact_file=merged, **{key: value for key, value in request.items() if key != "flow"})
+        result = ingest_merged_review(
+            root,
+            artifact_file=merged,
+            **{key: value for key, value in request.items() if key != "flow"},
+        )
         self.assertEqual("complete", result["status"])
         self.assertTrue(result["appended"])
 
         graph = load_graph(root)
         self.assertEqual("merge", graph.runs["run-merged-review"]["run_type"])
-        self.assertEqual("merged_review", graph.artifacts["artifact-merged-review"]["artifact_type"])
+        self.assertEqual(
+            "merged_review", graph.artifacts["artifact-merged-review"]["artifact_type"]
+        )
         self.assertEqual(4, len(graph.cases))
         self.assertEqual(4, len(graph.observations))
         self.assertTrue(all(not targets for targets in graph.case_edges.values()))
         self.assertEqual(3, len(graph.merge_projections))
         self.assertEqual(
             2,
-            len(graph.merge_projections[("artifact-merged-review", "MR-01")]["case_ids"]),
+            len(
+                graph.merge_projections[("artifact-merged-review", "MR-01")]["case_ids"]
+            ),
         )
         self.assertTrue(all(case["outcome"] == "open" for case in graph.cases.values()))
         self.assertEqual(
@@ -168,7 +191,10 @@ class MergedReviewTests(unittest.TestCase):
             result["source_artifact_ids"],
         )
 
-        case_ids = [report["result"]["case_mapping"][0]["case_id"] for report in reports.values()]  # type: ignore[index]
+        case_ids = [
+            report["result"]["case_mapping"][0]["case_id"]
+            for report in reports.values()
+        ]  # type: ignore[index]
         guide_request = {
             "flow": "impl-guide",
             "project_id": self.project_id,
@@ -185,7 +211,10 @@ class MergedReviewTests(unittest.TestCase):
         self.assertEqual("complete", gate["status"])
         self.assertEqual(5, len(gate["source_artifact_ids"]))
 
-        missing_source = {**guide_request, "merge_source_artifacts": request["source_artifacts"][:-1]}
+        missing_source = {
+            **guide_request,
+            "merge_source_artifacts": request["source_artifacts"][:-1],
+        }
         self.assertEqual("stale", resolve(root, missing_source)["status"])
 
     def test_guide_artifact_must_carry_merged_and_full_raw_source_set(self) -> None:
@@ -197,9 +226,16 @@ class MergedReviewTests(unittest.TestCase):
         request["expected_graph_heads"] = list(graph_heads(root))
         merged = artifacts / "merged.md"
         merged.write_text("# Merged review\n", encoding="utf-8")
-        result = ingest_merged_review(root, artifact_file=merged, **{key: value for key, value in request.items() if key != "flow"})
+        result = ingest_merged_review(
+            root,
+            artifact_file=merged,
+            **{key: value for key, value in request.items() if key != "flow"},
+        )
         source_ids = [result["artifact_id"], *result["source_artifact_ids"]]
-        case_ids = [report["result"]["case_mapping"][0]["case_id"] for report in reports.values()]  # type: ignore[index]
+        case_ids = [
+            report["result"]["case_mapping"][0]["case_id"]
+            for report in reports.values()
+        ]  # type: ignore[index]
         project = {"project_id": self.project_id, "project_key": self.project_key}
         scope = [{"repo_id": self.repo_id, "component": self.component}]
         append_event(
@@ -272,7 +308,9 @@ class MergedReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(GraphError, "GUIDE_MERGED_SOURCE_SET_MISMATCH"):
             register_finalized_artifact(root, bad_event, graph_heads(root), guide)
 
-    def test_merge_blocks_graphless_or_unavailable_sources_and_detects_tampering(self) -> None:
+    def test_merge_blocks_graphless_or_unavailable_sources_and_detects_tampering(
+        self,
+    ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.snapshot(root)
@@ -302,16 +340,29 @@ class MergedReviewTests(unittest.TestCase):
         unavailable = ingest_merged_review(
             root,
             artifact_file=merged,
-            **{**{key: value for key, value in request.items() if key != "flow"}, "source_available": False},
+            **{
+                **{key: value for key, value in request.items() if key != "flow"},
+                "source_available": False,
+            },
         )
         self.assertEqual("unavailable", unavailable["status"])
         self.assertFalse(unavailable["appended"])
         before = graph_heads(root)
-        result = ingest_merged_review(root, artifact_file=merged, **{key: value for key, value in request.items() if key != "flow"})
+        result = ingest_merged_review(
+            root,
+            artifact_file=merged,
+            **{key: value for key, value in request.items() if key != "flow"},
+        )
         self.assertEqual("complete", result["status"])
-        self.assertEqual("complete", verify_finalized_artifact(root, result["artifact_id"], merged)["status"])
+        self.assertEqual(
+            "complete",
+            verify_finalized_artifact(root, result["artifact_id"], merged)["status"],
+        )
         merged.write_text("# Tampered merged review\n", encoding="utf-8")
-        self.assertEqual("invalid", verify_finalized_artifact(root, result["artifact_id"], merged)["status"])
+        self.assertEqual(
+            "invalid",
+            verify_finalized_artifact(root, result["artifact_id"], merged)["status"],
+        )
         self.assertNotEqual(before, graph_heads(root))
 
     def test_merge_preflight_rejects_wrong_source_digest_without_append(self) -> None:
@@ -415,7 +466,9 @@ class MergeReviewsMatchColumnContractTests(unittest.TestCase):
             with self.subTest(row_ending=row_ending):
                 self.assertIn(row_ending, self.section)
 
-    def test_match_is_carried_unchanged_and_asserts_nothing_about_case_state(self) -> None:
+    def test_match_is_carried_unchanged_and_asserts_nothing_about_case_state(
+        self,
+    ) -> None:
         for fragment in (
             "`Match` carries the row's source observation's ingress verdict unchanged",
             "in the same order as `Canonical case IDs` for a grouped row",
@@ -434,7 +487,9 @@ class MergeReviewsMatchColumnContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.section)
 
-    def test_no_ingress_match_recorded_is_a_reason_never_a_blank_or_a_guess(self) -> None:
+    def test_no_ingress_match_recorded_is_a_reason_never_a_blank_or_a_guess(
+        self,
+    ) -> None:
         self.assertIn("NO_INGRESS_MATCH_RECORDED", self.section)
         self.assertIn(
             'e.g. "Match unpopulated — this source predates the `Match`/`Status` column and `project-cases` returned `NO_INGRESS_MATCH_RECORDED`."',

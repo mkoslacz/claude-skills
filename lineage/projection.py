@@ -165,7 +165,10 @@ def _project_case(
     if observation_ids:
         earliest_id = min(
             observation_ids,
-            key=lambda value: (observation_ranks.get(value, len(graph.topological_order)), value),
+            key=lambda value: (
+                observation_ranks.get(value, len(graph.topological_order)),
+                value,
+            ),
         )
         observation = graph.observations[earliest_id]
         earliest_observation = {
@@ -206,7 +209,9 @@ def _project_case(
     return projected
 
 
-def project_cases(root: Path | str, case_ids: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
+def project_cases(
+    root: Path | str, case_ids: list[str] | tuple[str, ...] | None = None
+) -> dict[str, Any]:
     """Project per-case attempts, first sighting and last ingress verdict.
 
     ``case_ids`` restricts the projection to exactly those cases, so an id that
@@ -234,7 +239,11 @@ def project_cases(root: Path | str, case_ids: list[str] | tuple[str, ...] | None
         except GraphError as exc:
             return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
         if len(set(normalized)) != len(normalized):
-            return {"status": "invalid", "reasons": ["DUPLICATE_CASE_ID"], "warnings": []}
+            return {
+                "status": "invalid",
+                "reasons": ["DUPLICATE_CASE_ID"],
+                "warnings": [],
+            }
         missing = [value for value in normalized if value not in graph.cases]
         if missing:
             return {
@@ -245,7 +254,9 @@ def project_cases(root: Path | str, case_ids: list[str] | tuple[str, ...] | None
         selected = sorted(normalized)
 
     warnings: list[str] = []
-    legacy_cases = sorted(case_id for case_id in selected if graph.cases[case_id]["history_incomplete"])
+    legacy_cases = sorted(
+        case_id for case_id in selected if graph.cases[case_id]["history_incomplete"]
+    )
     if legacy_cases:
         warnings.append("HISTORY_INCOMPLETE:" + ",".join(legacy_cases))
 

@@ -21,7 +21,9 @@ class LoadGraphProjectionCostTests(unittest.TestCase):
         h.open_case("case-linear-two")
         h.open_case("case-linear-three")
 
-        with patch("lineage.model._clone_projection", wraps=model._clone_projection) as clone:
+        with patch(
+            "lineage.model._clone_projection", wraps=model._clone_projection
+        ) as clone:
             graph = load_graph(h.root)
 
         self.assertGreater(len(graph.events), 1)

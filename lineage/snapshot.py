@@ -44,7 +44,9 @@ class SnapshotError(ValueError):
 
 
 def _canonical_json(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
 
 
 def _sha256_bytes(value: bytes) -> str:
@@ -71,7 +73,9 @@ def _normalise_component(component: str) -> str:
     if not isinstance(component, str) or not component or component in {".", ".."}:
         raise SnapshotError("INVALID_COMPONENT")
     candidate = PurePosixPath(component)
-    if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
+    if candidate.is_absolute() or any(
+        part in {"", ".", ".."} for part in candidate.parts
+    ):
         raise SnapshotError("INVALID_COMPONENT")
     return candidate.as_posix()
 
@@ -94,7 +98,9 @@ def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
         if not isinstance(raw, str) or not raw:
             raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
         candidate = PurePosixPath(raw.removesuffix("/"))
-        if candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
+        if candidate.is_absolute() or any(
+            part in {"", ".", ".."} for part in candidate.parts
+        ):
             raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
         normalised.append(candidate.as_posix())
     return sorted(set(normalised))
@@ -133,7 +139,10 @@ def recorded_exclusions(root: Path | str) -> tuple[str, ...]:
         document = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise SnapshotError("INVALID_RECORDED_EXCLUSIONS") from exc
-    if not isinstance(document, dict) or document.get("schema") != RECORDED_EXCLUSIONS_SCHEMA:
+    if (
+        not isinstance(document, dict)
+        or document.get("schema") != RECORDED_EXCLUSIONS_SCHEMA
+    ):
         raise SnapshotError("INVALID_RECORDED_EXCLUSIONS")
     entries = document.get("exclusions")
     if not isinstance(entries, list):
@@ -201,7 +210,12 @@ def _entry(root: Path, relative: PurePosixPath) -> dict[str, str]:
             target = os.readlink(candidate)
         except OSError as exc:
             raise SnapshotError(f"SNAPSHOT_UNREADABLE:{relative.as_posix()}") from exc
-        return {"path": relative.as_posix(), "type": "symlink", "target": target, "mode": "symlink"}
+        return {
+            "path": relative.as_posix(),
+            "type": "symlink",
+            "target": target,
+            "mode": "symlink",
+        }
     if not os.path.isfile(candidate):
         raise SnapshotError(f"SNAPSHOT_UNSUPPORTED_TYPE:{relative.as_posix()}")
     return {
@@ -224,7 +238,11 @@ def _walk_entries(root: Path, exclusions: list[str]) -> list[dict[str, str]]:
     collected: list[dict[str, str]] = []
     for current, directories, files in os.walk(root, topdown=True, followlinks=False):
         current_path = Path(current)
-        relative_current = PurePosixPath(current_path.relative_to(root).as_posix()) if current_path != root else None
+        relative_current = (
+            PurePosixPath(current_path.relative_to(root).as_posix())
+            if current_path != root
+            else None
+        )
         directories[:] = sorted(
             directory
             for directory in directories
@@ -236,20 +254,37 @@ def _walk_entries(root: Path, exclusions: list[str]) -> list[dict[str, str]]:
             )
         )
         for name in sorted(files):
-            relative = PurePosixPath(name) if relative_current is None else relative_current / name
+            relative = (
+                PurePosixPath(name)
+                if relative_current is None
+                else relative_current / name
+            )
             if not _is_excluded(relative, excluded):
                 collected.append(_entry(root, relative))
         # os.walk lists symlinked directories in ``directories``.  They are
         # entries in the snapshot, not recursion targets.
-        symlink_directories = [directory for directory in directories if os.path.islink(current_path / directory)]
+        symlink_directories = [
+            directory
+            for directory in directories
+            if os.path.islink(current_path / directory)
+        ]
         for name in symlink_directories:
             directories.remove(name)
-            relative = PurePosixPath(name) if relative_current is None else relative_current / name
+            relative = (
+                PurePosixPath(name)
+                if relative_current is None
+                else relative_current / name
+            )
             collected.append(_entry(root, relative))
     return sorted(collected, key=lambda item: item["path"])
 
 
-def _core(repository: dict[str, str], component: str, exclusions: list[str], entries: list[dict[str, str]]) -> dict[str, Any]:
+def _core(
+    repository: dict[str, str],
+    component: str,
+    exclusions: list[str],
+    entries: list[dict[str, str]],
+) -> dict[str, Any]:
     return {
         "schema": SNAPSHOT_SCHEMA,
         "repository": repository,
@@ -290,9 +325,16 @@ def create_snapshot(
         raise SnapshotError("INVALID_REPOSITORY_KEY")
     normalised_component = _normalise_component(component)
     recorded = recorded_exclusions(root_path) if apply_recorded_exclusions else ()
-    normalised_exclusions = _normalise_exclusions([*recorded, *(() if exclusions is None else exclusions)])
+    normalised_exclusions = _normalise_exclusions(
+        [*recorded, *(() if exclusions is None else exclusions)]
+    )
     repository = {"repo_id": repo_id, "repo_key": repo_key}
-    core = _core(repository, normalised_component, normalised_exclusions, _entries(root_path, normalised_exclusions))
+    core = _core(
+        repository,
+        normalised_component,
+        normalised_exclusions,
+        _entries(root_path, normalised_exclusions),
+    )
     core_bytes = _canonical_json(core)
     snapshot_digest = _sha256_bytes(core_bytes)
     ref_set = [
@@ -334,30 +376,47 @@ def verify_snapshot(root: Path | str, manifest: dict[str, Any]) -> dict[str, Any
     expected_entries = manifest.get("entries")
     if not isinstance(expected_entries, list):
         raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
-    if manifest.get("snapshot_digest") != _sha256_bytes(_canonical_json(_core(
-        repository,
-        manifest.get("component"),
-        manifest.get("exclusions"),
-        expected_entries,
-    ))):
+    if manifest.get("snapshot_digest") != _sha256_bytes(
+        _canonical_json(
+            _core(
+                repository,
+                manifest.get("component"),
+                manifest.get("exclusions"),
+                expected_entries,
+            )
+        )
+    ):
         raise SnapshotError("SNAPSHOT_MANIFEST_DIGEST_MISMATCH")
-    if manifest.get("ref_set_digest") != _sha256_bytes(_canonical_json(manifest.get("ref_set"))):
+    if manifest.get("ref_set_digest") != _sha256_bytes(
+        _canonical_json(manifest.get("ref_set"))
+    ):
         raise SnapshotError("SNAPSHOT_REF_SET_DIGEST_MISMATCH")
-    expected_by_path = {item.get("path"): item for item in expected_entries if isinstance(item, dict)}
+    expected_by_path = {
+        item.get("path"): item for item in expected_entries if isinstance(item, dict)
+    }
     actual_by_path = {item["path"]: item for item in current["entries"]}
     missing = sorted(set(expected_by_path) - set(actual_by_path))
     extra = sorted(set(actual_by_path) - set(expected_by_path))
     changed = sorted(
-        path for path in set(expected_by_path) & set(actual_by_path) if expected_by_path[path] != actual_by_path[path]
+        path
+        for path in set(expected_by_path) & set(actual_by_path)
+        if expected_by_path[path] != actual_by_path[path]
     )
     if missing or extra or changed:
-        return {"status": "invalid", "reasons": [
-            *(f"SNAPSHOT_MISSING:{path}" for path in missing),
-            *(f"SNAPSHOT_EXTRA:{path}" for path in extra),
-            *(f"SNAPSHOT_CHANGED:{path}" for path in changed),
-        ]}
+        return {
+            "status": "invalid",
+            "reasons": [
+                *(f"SNAPSHOT_MISSING:{path}" for path in missing),
+                *(f"SNAPSHOT_EXTRA:{path}" for path in extra),
+                *(f"SNAPSHOT_CHANGED:{path}" for path in changed),
+            ],
+        }
     if current["snapshot_digest"] != manifest.get("snapshot_digest"):
         return {"status": "invalid", "reasons": ["SNAPSHOT_DIGEST_MISMATCH"]}
     if current["ref_set"] != manifest.get("ref_set"):
         return {"status": "invalid", "reasons": ["SNAPSHOT_REF_SET_MISMATCH"]}
-    return {"status": "complete", "snapshot_digest": current["snapshot_digest"], "ref_set": current["ref_set"]}
+    return {
+        "status": "complete",
+        "snapshot_digest": current["snapshot_digest"],
+        "ref_set": current["ref_set"],
+    }

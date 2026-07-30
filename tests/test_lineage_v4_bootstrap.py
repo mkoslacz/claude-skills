@@ -68,7 +68,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         """Return the on-disk event types in parent order."""
 
         graph = load_graph(root)
-        return [graph.events[event_id]["event_type"] for event_id in graph.topological_order]
+        return [
+            graph.events[event_id]["event_type"] for event_id in graph.topological_order
+        ]
 
     def bootstrap_ingest(
         self,
@@ -136,11 +138,19 @@ class LineageV4BootstrapTests(unittest.TestCase):
                 )
             return answer
 
-        with patch("lineage.ingress.root_review_preflight", side_effect=preflight_then_competitor):
+        with patch(
+            "lineage.ingress.root_review_preflight",
+            side_effect=preflight_then_competitor,
+        ):
             result = self.bootstrap_ingest(root, report, manifest=manifest)
-        return {"result": result, "event_ids": {event["event_id"] for event in competitor}}
+        return {
+            "result": result,
+            "event_ids": {event["event_id"] for event in competitor},
+        }
 
-    def genesis_workspace(self) -> tuple[tempfile.TemporaryDirectory[str], Path, Path, dict[str, object]]:
+    def genesis_workspace(
+        self,
+    ) -> tuple[tempfile.TemporaryDirectory[str], Path, Path, dict[str, object]]:
         temporary, root = self.make_repository()
         self.addCleanup(temporary.cleanup)
         # The report is finalized *before* the snapshot, exactly as a real root
@@ -167,7 +177,10 @@ class LineageV4BootstrapTests(unittest.TestCase):
             symlink_manifest = self.snapshot(root)
             (root / "link").unlink()
             (root / "link").symlink_to("src/module.py")
-            self.assertIn("SNAPSHOT_CHANGED:link", verify_snapshot(root, symlink_manifest)["reasons"])
+            self.assertIn(
+                "SNAPSHOT_CHANGED:link",
+                verify_snapshot(root, symlink_manifest)["reasons"],
+            )
             (root / "link").unlink()
         for label in mutations:
             with self.subTest(label=label):
@@ -175,9 +188,13 @@ class LineageV4BootstrapTests(unittest.TestCase):
                 self.addCleanup(fresh_temporary.cleanup)
                 manifest = self.snapshot(fresh_root)
                 if label == "bytes":
-                    (fresh_root / "src" / "module.py").write_text("value = 2\n", encoding="utf-8")
+                    (fresh_root / "src" / "module.py").write_text(
+                        "value = 2\n", encoding="utf-8"
+                    )
                 elif label == "extra":
-                    (fresh_root / "src" / "extra.py").write_text("extra = True\n", encoding="utf-8")
+                    (fresh_root / "src" / "extra.py").write_text(
+                        "extra = True\n", encoding="utf-8"
+                    )
                 else:
                     (fresh_root / "README.md").unlink()
                 result = verify_snapshot(fresh_root, manifest)
@@ -187,7 +204,10 @@ class LineageV4BootstrapTests(unittest.TestCase):
         executable_manifest = self.snapshot(executable_root)
         module = executable_root / "src" / "module.py"
         module.chmod(module.stat().st_mode | 0o111)
-        self.assertIn("SNAPSHOT_CHANGED:src/module.py", verify_snapshot(executable_root, executable_manifest)["reasons"])
+        self.assertIn(
+            "SNAPSHOT_CHANGED:src/module.py",
+            verify_snapshot(executable_root, executable_manifest)["reasons"],
+        )
 
     def test_initialization_is_recoverable_without_genesis_fallback(self) -> None:
         temporary, root = self.make_repository()
@@ -237,7 +257,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         self.assertEqual((repository_event["event_id"],), graph.heads)
         self.assertIn(project_event["event_id"], graph.events)
 
-    def test_artifact_registration_is_bound_to_final_bytes_and_detects_tampering(self) -> None:
+    def test_artifact_registration_is_bound_to_final_bytes_and_detects_tampering(
+        self,
+    ) -> None:
         temporary, root = self.make_repository()
         self.addCleanup(temporary.cleanup)
         snapshot = self.snapshot(root)
@@ -256,7 +278,10 @@ class LineageV4BootstrapTests(unittest.TestCase):
             {
                 "event_id": "evt-run-final-artifact",
                 "event_type": "run_recorded",
-                "project": {"project_id": "project-artifact", "project_key": "example/artifact"},
+                "project": {
+                    "project_id": "project-artifact",
+                    "project_key": "example/artifact",
+                },
                 "scope": [{"repo_id": self.repo_id, "component": self.component}],
                 "payload": {
                     "run_id": "run-final-artifact",
@@ -269,11 +294,16 @@ class LineageV4BootstrapTests(unittest.TestCase):
             graph_heads(root),
         )
         report = root / "final-report.md"
-        report.write_text("# Final report\n\nImmutable review bytes.\n", encoding="utf-8")
+        report.write_text(
+            "# Final report\n\nImmutable review bytes.\n", encoding="utf-8"
+        )
         event = {
             "event_id": "evt-artifact-final-bytes",
             "event_type": "artifact_registered",
-            "project": {"project_id": "project-artifact", "project_key": "example/artifact"},
+            "project": {
+                "project_id": "project-artifact",
+                "project_key": "example/artifact",
+            },
             "scope": [{"repo_id": self.repo_id, "component": self.component}],
             "payload": {
                 "artifact_id": "artifact-final-bytes",
@@ -287,11 +317,25 @@ class LineageV4BootstrapTests(unittest.TestCase):
         }
         register_finalized_artifact(root, event, graph_heads(root), report)
         files_before = len(self.event_files(root))
-        self.assertEqual("complete", verify_finalized_artifact(root, "artifact-final-bytes", report)["status"])
+        self.assertEqual(
+            "complete",
+            verify_finalized_artifact(root, "artifact-final-bytes", report)["status"],
+        )
         report.write_text("# Final report\n\nTampered.\n", encoding="utf-8")
-        self.assertEqual("invalid", verify_finalized_artifact(root, "artifact-final-bytes", report)["status"])
+        self.assertEqual(
+            "invalid",
+            verify_finalized_artifact(root, "artifact-final-bytes", report)["status"],
+        )
 
-        malformed = {**event, "event_id": "evt-artifact-wrong-bytes", "payload": {**event["payload"], "artifact_id": "artifact-wrong-bytes", "content_digest": "sha256:" + "0" * 64}}
+        malformed = {
+            **event,
+            "event_id": "evt-artifact-wrong-bytes",
+            "payload": {
+                **event["payload"],
+                "artifact_id": "artifact-wrong-bytes",
+                "content_digest": "sha256:" + "0" * 64,
+            },
+        }
         before = graph_heads(root)
         with self.assertRaisesRegex(GraphError, "ARTIFACT_DIGEST_BYTES_MISMATCH"):
             register_finalized_artifact(root, malformed, before, report)
@@ -302,7 +346,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         # is refused at the write that would make it authoritative.  The file is
         # restored first so the digest check passes and the locator is provably
         # what refuses these two.
-        report.write_text("# Final report\n\nImmutable review bytes.\n", encoding="utf-8")
+        report.write_text(
+            "# Final report\n\nImmutable review bytes.\n", encoding="utf-8"
+        )
         unadmitted_revision = {
             **event,
             "event_id": "evt-artifact-unadmitted-revision",
@@ -312,7 +358,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
                 "document_ref": f"repo:{self.repo_key}@sha256:{'b' * 64}:docs/audits/final-report.md",
             },
         }
-        with self.assertRaisesRegex(GraphError, "DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"):
+        with self.assertRaisesRegex(
+            GraphError, "DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"
+        ):
             register_finalized_artifact(root, unadmitted_revision, before, report)
         self.assertEqual(before, graph_heads(root))
         self.assertEqual(files_before, len(self.event_files(root)))
@@ -329,7 +377,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
                 ),
             },
         }
-        with self.assertRaisesRegex(GraphError, "DOCUMENT_REF_REPOSITORY_NOT_ADMITTED:document_ref"):
+        with self.assertRaisesRegex(
+            GraphError, "DOCUMENT_REF_REPOSITORY_NOT_ADMITTED:document_ref"
+        ):
             register_finalized_artifact(root, unregistered_repository, before, report)
         self.assertEqual(before, graph_heads(root))
         self.assertEqual(files_before, len(self.event_files(root)))
@@ -357,7 +407,10 @@ class LineageV4BootstrapTests(unittest.TestCase):
             repo_key=self.repo_key,
             initial_ref_set=refs,
         )
-        project = {"project_id": "project-bare-locator", "project_key": "example/bare-locator"}
+        project = {
+            "project_id": "project-bare-locator",
+            "project_key": "example/bare-locator",
+        }
         scope = [{"repo_id": self.repo_id, "component": self.component}]
         append_event(
             root,
@@ -399,7 +452,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         )
         self.assertIn("artifact-bare-locator", load_graph(root).artifacts)
 
-    def test_bootstrap_ingest_commits_genesis_and_its_receipt_as_one_batch(self) -> None:
+    def test_bootstrap_ingest_commits_genesis_and_its_receipt_as_one_batch(
+        self,
+    ) -> None:
         _, root, report, manifest = self.genesis_workspace()
         result = self.bootstrap_ingest(root, report, manifest=manifest)
         self.assertEqual("complete", result["status"])
@@ -412,7 +467,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         self.assertEqual(3, len(self.event_files(root)))
         self.assertFalse(initialization_transaction_path(root).exists())
 
-    def test_a_competitor_winning_the_genesis_race_leaves_no_events_from_this_ingress(self) -> None:
+    def test_a_competitor_winning_the_genesis_race_leaves_no_events_from_this_ingress(
+        self,
+    ) -> None:
         """The gap between genesis and its receipt is where the old defect lived.
 
         A competitor is landed after the preflight has answered `complete` and
@@ -425,15 +482,24 @@ class LineageV4BootstrapTests(unittest.TestCase):
 
         _, root, report, manifest = self.genesis_workspace()
         competitor = self.ingest_losing_to_competitor(
-            root, report, manifest, project_id="project-competitor", project_key="example/competitor"
+            root,
+            report,
+            manifest,
+            project_id="project-competitor",
+            project_key="example/competitor",
         )
         result = competitor["result"]
         self.assertNotEqual("complete", result["status"])
         self.assertFalse(result["appended"])
-        self.assertEqual(competitor["event_ids"], {e["event_id"] for e in load_graph(root).events.values()})
+        self.assertEqual(
+            competitor["event_ids"],
+            {e["event_id"] for e in load_graph(root).events.values()},
+        )
         self.assertNotIn("review_ingested", self.event_types(root))
 
-    def test_a_byte_identical_competing_genesis_does_not_absorb_this_receipt(self) -> None:
+    def test_a_byte_identical_competing_genesis_does_not_absorb_this_receipt(
+        self,
+    ) -> None:
         """The idempotent answer is wrong the moment a receipt rides along.
 
         `init_ledger` returns the existing events when a repeat call carries
@@ -447,12 +513,18 @@ class LineageV4BootstrapTests(unittest.TestCase):
         with patch("lineage.model.utc_now", return_value="2030-01-01T00:00:00Z"):
             _, root, report, manifest = self.genesis_workspace()
             competitor = self.ingest_losing_to_competitor(
-                root, report, manifest, project_id="project-genesis", project_key="example/genesis"
+                root,
+                report,
+                manifest,
+                project_id="project-genesis",
+                project_key="example/genesis",
             )
         self.assertEqual("stale", competitor["result"]["status"])
         self.assertIn("LEDGER_ALREADY_INITIALIZED", competitor["result"]["reasons"])
         self.assertFalse(competitor["result"]["appended"])
-        self.assertEqual(["project_registered", "repository_registered"], self.event_types(root))
+        self.assertEqual(
+            ["project_registered", "repository_registered"], self.event_types(root)
+        )
 
     def test_a_refused_postflight_removes_the_whole_bootstrap_batch(self) -> None:
         """A ledger the postflight will not accept must not survive at all.
@@ -486,7 +558,10 @@ class LineageV4BootstrapTests(unittest.TestCase):
             {
                 "event_id": "evt-genesis-no-parents",
                 "event_type": "project_registered",
-                "project": {"project_id": "project-genesis-clock", "project_key": "example/genesis-clock"},
+                "project": {
+                    "project_id": "project-genesis-clock",
+                    "project_key": "example/genesis-clock",
+                },
                 "scope": [],
                 "payload": {},
                 # Deliberately far in the past: with nothing to compare against,
@@ -497,7 +572,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         )
         self.assertEqual(["project_registered"], self.event_types(root))
 
-    def interrupt_bootstrap_batch(self, root: Path, report: Path, manifest: dict[str, object]) -> None:
+    def interrupt_bootstrap_batch(
+        self, root: Path, report: Path, manifest: dict[str, object]
+    ) -> None:
         """Leave a committed three-event journal that no event file backs yet."""
 
         real_write = model._write_event_file
@@ -516,7 +593,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         ):
             self.bootstrap_ingest(root, report, manifest=manifest)
 
-    def test_a_recovered_batch_must_match_the_shape_and_receipt_the_caller_asked_for(self) -> None:
+    def test_a_recovered_batch_must_match_the_shape_and_receipt_the_caller_asked_for(
+        self,
+    ) -> None:
         """Recovery finishes one exact batch, never a differently-shaped one.
 
         A journal holding a genesis *and* a receipt cannot answer a caller that
@@ -527,7 +606,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
 
         _, root, report, manifest = self.genesis_workspace()
         self.interrupt_bootstrap_batch(root, report, manifest)
-        with self.assertRaisesRegex(GraphError, "INITIALIZATION_RECOVERY_INPUT_MISMATCH"):
+        with self.assertRaisesRegex(
+            GraphError, "INITIALIZATION_RECOVERY_INPUT_MISMATCH"
+        ):
             init_ledger(
                 root,
                 project_id="project-genesis",
@@ -539,7 +620,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
 
         _, other_root, other_report, other_manifest = self.genesis_workspace()
         self.interrupt_bootstrap_batch(other_root, other_report, other_manifest)
-        journal = json.loads(initialization_transaction_path(other_root).read_text(encoding="utf-8"))
+        journal = json.loads(
+            initialization_transaction_path(other_root).read_text(encoding="utf-8")
+        )
         # The same review, re-identified: a valid receipt that is not the one
         # this journal committed to, which is the only difference under test.
         other_receipt = {
@@ -548,7 +631,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
             if key in {"event_type", "project", "scope", "payload"}
         }
         other_receipt["event_id"] = "evt-a-different-receipt"
-        with self.assertRaisesRegex(GraphError, "INITIALIZATION_RECOVERY_INPUT_MISMATCH"):
+        with self.assertRaisesRegex(
+            GraphError, "INITIALIZATION_RECOVERY_INPUT_MISMATCH"
+        ):
             init_ledger_with_receipt(
                 other_root,
                 project_id="project-genesis",
@@ -584,7 +669,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         ):
             self.bootstrap_ingest(root, report, manifest=manifest)
 
-        journal = json.loads(initialization_transaction_path(root).read_text(encoding="utf-8"))
+        journal = json.loads(
+            initialization_transaction_path(root).read_text(encoding="utf-8")
+        )
         self.assertEqual(
             ["project_registered", "repository_registered", "review_ingested"],
             [event["event_type"] for event in journal["events"]],
@@ -620,7 +707,11 @@ class LineageV4BootstrapTests(unittest.TestCase):
     # already exercises for the other four kinds.
 
     def proposal_document(
-        self, root: Path, text: str = "# Proposal\n\nAdd the missing feature.\n", *, name: str = "proposal.md"
+        self,
+        root: Path,
+        text: str = "# Proposal\n\nAdd the missing feature.\n",
+        *,
+        name: str = "proposal.md",
     ) -> Path:
         # Written before any snapshot of `root` is taken: the ingress rebuilds
         # the manifest against the tree at ingest time, so a document added
@@ -674,7 +765,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
             bootstrap=bootstrap,
         )
 
-    def test_a_graph_rooted_only_on_a_proposal_stays_silent_without_a_declared_marker(self) -> None:
+    def test_a_graph_rooted_only_on_a_proposal_stays_silent_without_a_declared_marker(
+        self,
+    ) -> None:
         """Reproduces review row 6 exactly: `bootstrap` is caller-supplied.
 
         Nothing forces a skill emitting a proposal to pass one, so this is the
@@ -709,8 +802,13 @@ class LineageV4BootstrapTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         document = self.proposal_document(root)
         manifest = self.snapshot(root)
-        bootstrap = {"source_kind": "proposal", "reason": "rooted on an operator proposal; no code was observed"}
-        result = self.ingest_proposal_root(root, manifest, document, bootstrap=bootstrap)
+        bootstrap = {
+            "source_kind": "proposal",
+            "reason": "rooted on an operator proposal; no code was observed",
+        }
+        result = self.ingest_proposal_root(
+            root, manifest, document, bootstrap=bootstrap
+        )
 
         self.assertEqual("complete", result["status"], result)
         self.assertTrue(result["appended"])
@@ -720,9 +818,13 @@ class LineageV4BootstrapTests(unittest.TestCase):
 
         integrity = lint(root)
         self.assertEqual("complete", integrity["status"], integrity)
-        self.assertIn("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal", integrity["warnings"])
+        self.assertIn(
+            "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal", integrity["warnings"]
+        )
 
-    def test_the_proposal_warning_text_is_distinguishable_from_every_partial_source_one(self) -> None:
+    def test_the_proposal_warning_text_is_distinguishable_from_every_partial_source_one(
+        self,
+    ) -> None:
         """`proposal` gets its own value in the one shared warning string.
 
         The four pre-existing kinds describe a root that saw *some* code and
@@ -738,16 +840,25 @@ class LineageV4BootstrapTests(unittest.TestCase):
         document = self.proposal_document(root)
         manifest = self.snapshot(root)
         bootstrap = {"source_kind": "proposal", "reason": "no code was observed"}
-        result = self.ingest_proposal_root(root, manifest, document, bootstrap=bootstrap)
+        result = self.ingest_proposal_root(
+            root, manifest, document, bootstrap=bootstrap
+        )
         self.assertEqual("complete", result["status"], result)
 
         proposal_warning = next(
-            warning for warning in lint(root)["warnings"] if warning.startswith("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:")
+            warning
+            for warning in lint(root)["warnings"]
+            if warning.startswith("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:")
         )
-        self.assertEqual("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal", proposal_warning)
+        self.assertEqual(
+            "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal", proposal_warning
+        )
         for other_kind in sorted(ROOT_BOOTSTRAP_SOURCE_KINDS - {"proposal"}):
             with self.subTest(other_kind=other_kind):
-                self.assertNotEqual("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + other_kind, proposal_warning)
+                self.assertNotEqual(
+                    "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + other_kind,
+                    proposal_warning,
+                )
 
     def test_a_proposal_joining_an_existing_graph_carries_no_marker(self) -> None:
         """The marker is about the root, never about a later arrival.
@@ -769,11 +880,17 @@ class LineageV4BootstrapTests(unittest.TestCase):
         temporary, root = self.make_repository()
         self.addCleanup(temporary.cleanup)
         first_document = self.proposal_document(root)
-        second_document = self.proposal_document(root, "# Proposal 2\n\nAdd a second feature.\n", name="proposal-2.md")
-        third_document = self.proposal_document(root, "# Proposal 3\n\nAdd a third feature.\n", name="proposal-3.md")
+        second_document = self.proposal_document(
+            root, "# Proposal 2\n\nAdd a second feature.\n", name="proposal-2.md"
+        )
+        third_document = self.proposal_document(
+            root, "# Proposal 3\n\nAdd a third feature.\n", name="proposal-3.md"
+        )
         manifest = self.snapshot(root)
 
-        first = self.ingest_proposal_root(root, manifest, first_document, bootstrap=None)
+        first = self.ingest_proposal_root(
+            root, manifest, first_document, bootstrap=None
+        )
         self.assertEqual("complete", first["status"], first)
 
         later = self.ingest_proposal_root(
@@ -818,7 +935,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
         document = self.proposal_document(root)
         manifest = self.snapshot(root)
         bootstrap = {"source_kind": "proposal", "reason": "no code was observed"}
-        result = self.ingest_proposal_root(root, manifest, document, bootstrap=bootstrap)
+        result = self.ingest_proposal_root(
+            root, manifest, document, bootstrap=bootstrap
+        )
         self.assertEqual("complete", result["status"], result)
         graph = load_graph(root)
         heads = list(graph.heads)
@@ -833,7 +952,9 @@ class LineageV4BootstrapTests(unittest.TestCase):
                 "project_key": "example/proposal-root",
                 "expected_graph_heads": heads,
                 "source_artifact_id": "artifact-proposal-root",
-                "source_artifact_digest": graph.artifacts["artifact-proposal-root"]["content_digest"],
+                "source_artifact_digest": graph.artifacts["artifact-proposal-root"][
+                    "content_digest"
+                ],
                 "source_run_id": "run-proposal-root",
                 "source_ref_set": manifest["ref_set"],
                 "case_ids": [case_id],

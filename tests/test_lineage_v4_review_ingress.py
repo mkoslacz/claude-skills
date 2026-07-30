@@ -39,7 +39,9 @@ class ReviewIngressTests(unittest.TestCase):
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "service.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
         report_directory = base / "artifacts"
         report_directory.mkdir()
         return temporary, root, report_directory
@@ -77,7 +79,9 @@ class ReviewIngressTests(unittest.TestCase):
             expected_graph_heads=expected_graph_heads,
         )
 
-    def competing_case_event(self, root: Path, *, event_id: str, fingerprint: str) -> None:
+    def competing_case_event(
+        self, root: Path, *, event_id: str, fingerprint: str
+    ) -> None:
         """Append one valid, unrelated event so the caller's frontier is stale."""
 
         append_event(
@@ -85,7 +89,10 @@ class ReviewIngressTests(unittest.TestCase):
             {
                 "event_id": event_id,
                 "event_type": "case_opened",
-                "project": {"project_id": self.project_id, "project_key": self.project_key},
+                "project": {
+                    "project_id": self.project_id,
+                    "project_key": self.project_key,
+                },
                 "scope": [],
                 "payload": {
                     "case_id": "case-" + event_id.replace("evt-", ""),
@@ -97,11 +104,15 @@ class ReviewIngressTests(unittest.TestCase):
             graph_heads(root),
         )
 
-    def test_graphless_root_ingress_materializes_review_source_and_exact_match(self) -> None:
+    def test_graphless_root_ingress_materializes_review_source_and_exact_match(
+        self,
+    ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        fingerprint = review_case_fingerprint("extended-code-review", {"area": 5, "problem": "input validation"})
+        fingerprint = review_case_fingerprint(
+            "extended-code-review", {"area": 5, "problem": "input validation"}
+        )
         report_one = artifacts / "code-review.md"
         report_one.write_text("# Code review\n\nFinding CR-1\n", encoding="utf-8")
         result = ingest_review(
@@ -115,7 +126,13 @@ class ReviewIngressTests(unittest.TestCase):
             review_run_id="run-code-root",
             artifact_id="artifact-code-root",
             document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/code-review.md",
-            findings=[{"producer_key": "CR-1", "fingerprint": fingerprint, "title": "Input validation is absent"}],
+            findings=[
+                {
+                    "producer_key": "CR-1",
+                    "fingerprint": fingerprint,
+                    "title": "Input validation is absent",
+                }
+            ],
             expected_graph_heads="GENESIS",
         )
         self.assertEqual("complete", result["status"])
@@ -127,7 +144,9 @@ class ReviewIngressTests(unittest.TestCase):
         self.assertEqual(1, len(graph.cases))
         self.assertEqual(1, len(graph.observations))
         self.assertEqual("new", result["case_mapping"][0]["match"])
-        self.assertEqual(case_id, graph.review_projections[("artifact-code-root", "CR-1")]["case_id"])
+        self.assertEqual(
+            case_id, graph.review_projections[("artifact-code-root", "CR-1")]["case_id"]
+        )
 
         report_two = artifacts / "code-rerun.md"
         report_two.write_text("# Code review rerun\n\nFinding CR-1\n", encoding="utf-8")
@@ -142,7 +161,13 @@ class ReviewIngressTests(unittest.TestCase):
             review_run_id="run-code-rerun",
             artifact_id="artifact-code-rerun",
             document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/code-rerun.md",
-            findings=[{"producer_key": "CR-1", "fingerprint": fingerprint, "title": "Input validation is still absent"}],
+            findings=[
+                {
+                    "producer_key": "CR-1",
+                    "fingerprint": fingerprint,
+                    "title": "Input validation is still absent",
+                }
+            ],
             expected_graph_heads=graph_heads(root),
         )
         self.assertEqual("complete", rerun["status"])
@@ -181,7 +206,13 @@ class ReviewIngressTests(unittest.TestCase):
             report,
             run="run-product-root",
             artifact="artifact-product-root",
-            findings=[{"producer_key": "PR-1", "fingerprint": fingerprint, "title": "Product gap"}],
+            findings=[
+                {
+                    "producer_key": "PR-1",
+                    "fingerprint": fingerprint,
+                    "title": "Product gap",
+                }
+            ],
         )
         self.assertEqual("complete", first["status"])
         # The ingress itself prevents duplicates.  Simulate malformed historic
@@ -193,7 +224,10 @@ class ReviewIngressTests(unittest.TestCase):
             {
                 "event_id": "evt-duplicate-fingerprint",
                 "event_type": "case_opened",
-                "project": {"project_id": self.project_id, "project_key": self.project_key},
+                "project": {
+                    "project_id": self.project_id,
+                    "project_key": self.project_key,
+                },
                 "scope": [],
                 "payload": {
                     "case_id": "case-duplicate-fingerprint",
@@ -211,7 +245,13 @@ class ReviewIngressTests(unittest.TestCase):
             second_report,
             run="run-product-ambiguous",
             artifact="artifact-product-ambiguous",
-            findings=[{"producer_key": "PR-2", "fingerprint": fingerprint, "title": "Product gap again"}],
+            findings=[
+                {
+                    "producer_key": "PR-2",
+                    "fingerprint": fingerprint,
+                    "title": "Product gap again",
+                }
+            ],
             expected_graph_heads=graph_heads(root),
         )
         self.assertEqual("invalid", ambiguous["status"])
@@ -279,7 +319,9 @@ class ReviewIngressTests(unittest.TestCase):
                 findings=[
                     {
                         "producer_key": "CR-1",
-                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 1}),
+                        "fingerprint": review_case_fingerprint(
+                            "extended-code-review", {"n": 1}
+                        ),
                         "title": "First finding",
                     }
                 ],
@@ -313,7 +355,9 @@ class ReviewIngressTests(unittest.TestCase):
                 findings=[
                     {
                         "producer_key": "CR-2",
-                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 2}),
+                        "fingerprint": review_case_fingerprint(
+                            "extended-code-review", {"n": 2}
+                        ),
                         "title": "Second finding",
                     }
                 ],
@@ -326,7 +370,9 @@ class ReviewIngressTests(unittest.TestCase):
         self.assertFalse(raced["appended"])
         self.assertNotIn("artifact-second", load_graph(root).artifacts)
 
-    def test_graph_initialized_between_preflight_and_genesis_ingest_is_stale(self) -> None:
+    def test_graph_initialized_between_preflight_and_genesis_ingest_is_stale(
+        self,
+    ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -363,7 +409,9 @@ class ReviewIngressTests(unittest.TestCase):
                 findings=[
                     {
                         "producer_key": "CR-1",
-                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 3}),
+                        "fingerprint": review_case_fingerprint(
+                            "extended-code-review", {"n": 3}
+                        ),
                         "title": "Race finding",
                     }
                 ],
@@ -457,7 +505,9 @@ class ReviewIngressTests(unittest.TestCase):
                 findings=[
                     {
                         "producer_key": "CR-1",
-                        "fingerprint": review_case_fingerprint("extended-code-review", {"n": 1}),
+                        "fingerprint": review_case_fingerprint(
+                            "extended-code-review", {"n": 1}
+                        ),
                         "title": "Existing finding",
                     }
                 ],
@@ -472,7 +522,12 @@ class ReviewIngressTests(unittest.TestCase):
             second,
             run="run-broken",
             artifact="artifact-broken",
-            findings=[{"fingerprint": review_case_fingerprint("x", {"n": 2}), "title": "No producer key"}],
+            findings=[
+                {
+                    "fingerprint": review_case_fingerprint("x", {"n": 2}),
+                    "title": "No producer key",
+                }
+            ],
             expected_graph_heads=before_heads,
         )
         self.assertEqual("invalid", result["status"])
@@ -486,7 +541,9 @@ class ReviewIngressTests(unittest.TestCase):
     def test_ingest_entry_points_declare_no_default_frontier(self) -> None:
         for entry_point in (ingest_review, ingest_merged_review):
             with self.subTest(entry_point=entry_point.__name__):
-                parameter = inspect.signature(entry_point).parameters["expected_graph_heads"]
+                parameter = inspect.signature(entry_point).parameters[
+                    "expected_graph_heads"
+                ]
                 self.assertIs(inspect.Parameter.empty, parameter.default)
 
     def test_omitted_frontier_returns_missing_ref_and_writes_nothing(self) -> None:
@@ -511,7 +568,9 @@ class ReviewIngressTests(unittest.TestCase):
 
     # ---- IMPL-4: the locator names an admitted revision ----
 
-    def test_document_locator_must_name_the_admitted_repository_and_revision(self) -> None:
+    def test_document_locator_must_name_the_admitted_repository_and_revision(
+        self,
+    ) -> None:
         temporary, root, _ = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -527,7 +586,9 @@ class ReviewIngressTests(unittest.TestCase):
             "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/locator.md",
             "expected_graph_heads": ["GENESIS"],
         }
-        self.assertEqual("complete", root_review_preflight(root, base_request)["status"])
+        self.assertEqual(
+            "complete", root_review_preflight(root, base_request)["status"]
+        )
 
         rejected = {
             "DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref": (
@@ -542,7 +603,9 @@ class ReviewIngressTests(unittest.TestCase):
         }
         for reason, document_ref in rejected.items():
             with self.subTest(document_ref=document_ref):
-                outcome = root_review_preflight(root, {**base_request, "document_ref": document_ref})
+                outcome = root_review_preflight(
+                    root, {**base_request, "document_ref": document_ref}
+                )
                 self.assertEqual("invalid", outcome["status"])
                 self.assertEqual([reason], outcome["reasons"])
                 self.assertEqual([], event_files(root))
@@ -568,7 +631,9 @@ class ReviewIngressTests(unittest.TestCase):
             expected_graph_heads="GENESIS",
         )
         self.assertEqual("invalid", result["status"])
-        self.assertEqual(["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], result["reasons"])
+        self.assertEqual(
+            ["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], result["reasons"]
+        )
         self.assertFalse(result["appended"])
         self.assertEqual([], event_files(root))
 
@@ -582,24 +647,32 @@ class MergeIngressAdmissionTests(unittest.TestCase):
     repo_key = "github.com/example/merge-admission"
     component = "toolkit"
 
-    def fixture(self) -> tuple[Path, Path, dict[str, Any], dict[str, Path], dict[str, Any]]:
+    def fixture(
+        self,
+    ) -> tuple[Path, Path, dict[str, Any], dict[str, Path], dict[str, Any]]:
         temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-merge-admission-")
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "service.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
-        manifest = create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+        manifest = create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
 
         source_files: dict[str, Path] = {}
         source_artifacts: list[dict[str, Any]] = []
         rows: list[dict[str, Any]] = []
         for index, name in enumerate(("code", "product"), start=1):
             report = artifacts / f"{name}.md"
-            report.write_text(f"# {name.title()} review\n\nFinding {index}\n", encoding="utf-8")
+            report.write_text(
+                f"# {name.title()} review\n\nFinding {index}\n", encoding="utf-8"
+            )
             result = ingest_review(
                 root,
                 snapshot_manifest=manifest,
@@ -666,7 +739,9 @@ class MergeIngressAdmissionTests(unittest.TestCase):
 
     def test_intact_sources_merge_and_a_tampered_source_blocks_the_merge(self) -> None:
         root, merged_file, _, source_files, request = self.fixture()
-        tampered_root, tampered_merged, _, tampered_sources, tampered_request = self.fixture()
+        tampered_root, tampered_merged, _, tampered_sources, tampered_request = (
+            self.fixture()
+        )
 
         intact = ingest_merged_review(root, artifact_file=merged_file, **request)
         self.assertEqual("complete", intact["status"], intact)
@@ -675,10 +750,14 @@ class MergeIngressAdmissionTests(unittest.TestCase):
         target = next(iter(tampered_sources.values()))
         target.write_text("# Edited after registration\n", encoding="utf-8")
         before_files = event_files(tampered_root)
-        blocked = ingest_merged_review(tampered_root, artifact_file=tampered_merged, **tampered_request)
+        blocked = ingest_merged_review(
+            tampered_root, artifact_file=tampered_merged, **tampered_request
+        )
         self.assertEqual("invalid", blocked["status"])
         self.assertFalse(blocked["appended"])
-        self.assertTrue(blocked["reasons"][0].startswith("SOURCE_ARTIFACT_BYTES_MUTATED:"))
+        self.assertTrue(
+            blocked["reasons"][0].startswith("SOURCE_ARTIFACT_BYTES_MUTATED:")
+        )
         self.assertEqual(before_files, event_files(tampered_root))
 
     def test_absent_or_undeclared_source_file_is_unavailable(self) -> None:
@@ -692,9 +771,13 @@ class MergeIngressAdmissionTests(unittest.TestCase):
                 for source in request["source_artifacts"]
             ],
         }
-        missing_field = ingest_merged_review(root, artifact_file=merged_file, **undeclared)
+        missing_field = ingest_merged_review(
+            root, artifact_file=merged_file, **undeclared
+        )
         self.assertEqual("unavailable", missing_field["status"])
-        self.assertEqual(["MISSING_REF:source_artifact.source_file"], missing_field["reasons"])
+        self.assertEqual(
+            ["MISSING_REF:source_artifact.source_file"], missing_field["reasons"]
+        )
         self.assertFalse(missing_field["appended"])
 
         # Decision: a source registered in another checkout is `unavailable`,
@@ -703,7 +786,9 @@ class MergeIngressAdmissionTests(unittest.TestCase):
         next(iter(source_files.values())).unlink()
         absent = ingest_merged_review(root, artifact_file=merged_file, **request)
         self.assertEqual("unavailable", absent["status"])
-        self.assertTrue(absent["reasons"][0].startswith("MISSING_REF:source_artifact_file:"))
+        self.assertTrue(
+            absent["reasons"][0].startswith("MISSING_REF:source_artifact_file:")
+        )
         self.assertFalse(absent["appended"])
         self.assertEqual(before_files, event_files(root))
 
@@ -711,18 +796,25 @@ class MergeIngressAdmissionTests(unittest.TestCase):
         root, merged_file, _, _, request = self.fixture()
         original = ingress_module.merge_review_preflight
 
-        def racing_preflight(preflight_root: Any, preflight_request: dict[str, Any]) -> dict[str, Any]:
+        def racing_preflight(
+            preflight_root: Any, preflight_request: dict[str, Any]
+        ) -> dict[str, Any]:
             outcome = original(preflight_root, preflight_request)
             append_event(
                 root,
                 {
                     "event_id": "evt-race-merge",
                     "event_type": "case_opened",
-                    "project": {"project_id": self.project_id, "project_key": self.project_key},
+                    "project": {
+                        "project_id": self.project_id,
+                        "project_key": self.project_key,
+                    },
                     "scope": [],
                     "payload": {
                         "case_id": "case-race-merge",
-                        "fingerprint": review_case_fingerprint("other-producer", {"n": 42}),
+                        "fingerprint": review_case_fingerprint(
+                            "other-producer", {"n": 42}
+                        ),
                         "title": "Concurrently recorded case",
                         "history_incomplete": False,
                     },
@@ -750,13 +842,17 @@ class MergeIngressAdmissionTests(unittest.TestCase):
         }
         result = ingest_merged_review(root, artifact_file=merged_file, **wrong)
         self.assertEqual("invalid", result["status"])
-        self.assertEqual(["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], result["reasons"])
+        self.assertEqual(
+            ["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], result["reasons"]
+        )
         self.assertFalse(result["appended"])
         self.assertEqual(before_files, event_files(root))
 
         preflight = merge_review_preflight(root, {"flow": "merge-reviews", **wrong})
         self.assertEqual("invalid", preflight["status"])
-        self.assertEqual(["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], preflight["reasons"])
+        self.assertEqual(
+            ["DOCUMENT_REF_REVISION_NOT_ADMITTED:document_ref"], preflight["reasons"]
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

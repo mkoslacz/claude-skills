@@ -24,7 +24,9 @@ DIRECT_RECEIPT_POLICY = (
 class BrainMemoryLocalOnlyTests(unittest.TestCase):
     maxDiff = None
 
-    def run_command(self, command: list[str], *, env: dict[str, str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    def run_command(
+        self, command: list[str], *, env: dict[str, str], input_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             command,
             cwd=REPO_ROOT,
@@ -67,7 +69,7 @@ class BrainMemoryLocalOnlyTests(unittest.TestCase):
             "outcome: done\n"
             "record_type: configuration\n"
             "delivery_state: verified\n"
-            "semantic_summary: \"Local V3 receipt was written without an OpenClaw dependency.\"\n"
+            'semantic_summary: "Local V3 receipt was written without an OpenClaw dependency."\n'
             "retrieval: [local vault, direct receipt, admission independence]\n"
             "artifacts: []\n"
             "source_refs: [repo:test@abc123:brain-memory]\n"
@@ -104,9 +106,7 @@ class BrainMemoryLocalOnlyTests(unittest.TestCase):
             self.make_fake_executable(bin_dir / "codex", "#!/bin/sh\nexit 0\n")
             self.make_fake_executable(bin_dir / "claude", "#!/bin/sh\nexit 0\n")
             network_probe = (
-                "#!/bin/sh\n"
-                ": > \"$BRAIN_MEMORY_TEST_NETWORK_MARKER\"\n"
-                "exit 97\n"
+                '#!/bin/sh\n: > "$BRAIN_MEMORY_TEST_NETWORK_MARKER"\nexit 97\n'
             )
             self.make_fake_executable(bin_dir / "ssh", network_probe)
             self.make_fake_executable(bin_dir / "ssh-keygen", network_probe)
@@ -133,9 +133,15 @@ class BrainMemoryLocalOnlyTests(unittest.TestCase):
                 env=env,
             )
             self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
-            self.assertFalse(marker.exists(), "local-only setup attempted a network command")
+            self.assertFalse(
+                marker.exists(), "local-only setup attempted a network command"
+            )
 
-            config = json.loads((home / ".config" / "brain-memory" / "config.json").read_text(encoding="utf-8"))
+            config = json.loads(
+                (home / ".config" / "brain-memory" / "config.json").read_text(
+                    encoding="utf-8"
+                )
+            )
             resolved_vault = vault.resolve()
             self.assertEqual(config["vault_root"], str(resolved_vault))
             self.assertFalse(config["mcp_configured"])
@@ -145,7 +151,10 @@ class BrainMemoryLocalOnlyTests(unittest.TestCase):
             self.assertIn("slot admission", pointer)
 
             for hook, hook_input in (
-                (home / ".codex" / "hooks" / "brain-memory-codex-session-start.sh", None),
+                (
+                    home / ".codex" / "hooks" / "brain-memory-codex-session-start.sh",
+                    None,
+                ),
                 (
                     home / ".claude" / "hooks" / "brain-memory-claude-session-start.sh",
                     '{"cwd": "/tmp/project"}\n',
@@ -153,7 +162,9 @@ class BrainMemoryLocalOnlyTests(unittest.TestCase):
             ):
                 result = self.run_command([str(hook)], env=env, input_text=hook_input)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+                context = json.loads(result.stdout)["hookSpecificOutput"][
+                    "additionalContext"
+                ]
                 self.assertIn(str(resolved_vault / "AI"), context)
                 self.assertIn("slot admission", context)
             self.assertFalse(marker.exists(), "local hooks attempted a network command")
@@ -172,18 +183,30 @@ class BrainMemoryLocalOnlyTests(unittest.TestCase):
             )
             self.assertEqual(lint.returncode, 0, lint.stdout + lint.stderr)
             self.assertIn("zwalidowano: 1", lint.stdout)
-            self.assertFalse(marker.exists(), "session-quality-only attempted a network command")
+            self.assertFalse(
+                marker.exists(), "session-quality-only attempted a network command"
+            )
 
     def test_wrap_up_contract_explicitly_excludes_openclaw_admission(self) -> None:
         for path in (
             REPO_ROOT / "brain-memory" / "SKILL.md",
             REPO_ROOT / "session-wrap-up" / "SKILL.md",
         ):
-            self.assertIn(DIRECT_RECEIPT_POLICY, path.read_text(encoding="utf-8"), str(path))
+            self.assertIn(
+                DIRECT_RECEIPT_POLICY, path.read_text(encoding="utf-8"), str(path)
+            )
 
         for path in (
-            REPO_ROOT / "brain-memory" / "setup" / "templates" / "codex-session-start.sh",
-            REPO_ROOT / "brain-memory" / "setup" / "templates" / "claude-session-start.sh",
+            REPO_ROOT
+            / "brain-memory"
+            / "setup"
+            / "templates"
+            / "codex-session-start.sh",
+            REPO_ROOT
+            / "brain-memory"
+            / "setup"
+            / "templates"
+            / "claude-session-start.sh",
         ):
             content = path.read_text(encoding="utf-8")
             self.assertIn("bezpośrednio lokalnie", content, str(path))

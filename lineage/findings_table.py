@@ -205,7 +205,9 @@ def parse_findings_table(text: str) -> FindingsTable:
             return table
         if table.state == COLUMNS_UNREADABLE:
             unreadable_seen = True
-    return FindingsTable(state=COLUMNS_UNREADABLE if unreadable_seen else NO_FINDINGS_TABLE)
+    return FindingsTable(
+        state=COLUMNS_UNREADABLE if unreadable_seen else NO_FINDINGS_TABLE
+    )
 
 
 def _read_section_table(lines: list[str], start: int) -> FindingsTable:
@@ -217,7 +219,9 @@ def _read_section_table(lines: list[str], start: int) -> FindingsTable:
             index += 1
             continue
         header = split_table_row(lines[index])
-        if index + 1 >= len(lines) or not _is_separator(split_table_row(lines[index + 1])):
+        if index + 1 >= len(lines) or not _is_separator(
+            split_table_row(lines[index + 1])
+        ):
             # A `|` line that is not a table header — a fenced example, a
             # continuation — is skipped rather than read as data.
             index += 1
@@ -225,7 +229,9 @@ def _read_section_table(lines: list[str], start: int) -> FindingsTable:
         positions = _column_positions(header)
         if positions is None:
             return FindingsTable(state=COLUMNS_UNREADABLE)
-        return FindingsTable(state=PARSED, rows=_read_rows(lines, index + 2, header, positions))
+        return FindingsTable(
+            state=PARSED, rows=_read_rows(lines, index + 2, header, positions)
+        )
     return FindingsTable(state=NO_FINDINGS_TABLE)
 
 
@@ -250,7 +256,10 @@ def _read_rows(
         row_number += 1
         if len(cells) <= max(positions.values()):
             continue
-        normalized = {column: cells[position].strip().lower() for column, position in positions.items()}
+        normalized = {
+            column: cells[position].strip().lower()
+            for column, position in positions.items()
+        }
         if not any(normalized.values()):
             continue
         rows.append(

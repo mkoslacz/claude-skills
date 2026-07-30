@@ -91,7 +91,9 @@ class LineageV4ScenarioTests(unittest.TestCase):
         self.assertEqual(expected["observations"], len(case["observations"]))
         self.assertEqual(expected["attempts"], len(case["attempts"]))
         self.assertEqual(expected["outcome"], case["outcome"])
-        self.assertEqual({case_id}, {item["case_id"] for item in graph.observations.values()})
+        self.assertEqual(
+            {case_id}, {item["case_id"] for item in graph.observations.values()}
+        )
         self.assertEqual("complete", lint(h.root)["status"])
 
     def test_one_verification_artifact_can_record_many_findings(self) -> None:
@@ -118,18 +120,30 @@ class LineageV4ScenarioTests(unittest.TestCase):
             attempt_ids=["attempt-many-verify"],
             refs=refs_b,
             outcome="passed",
-            case_results=[{"case_id": case_id, "result": "resolved"} for case_id in case_ids],
+            case_results=[
+                {"case_id": case_id, "result": "resolved"} for case_id in case_ids
+            ],
         )
         graph = h.graph
         expected = vector["expected"]
         verification_observations = [
-            item for item in graph.observations.values() if item["artifact_id"] == verify_artifact
+            item
+            for item in graph.observations.values()
+            if item["artifact_id"] == verify_artifact
         ]
-        self.assertEqual(expected["verification_observations"], len(verification_observations))
-        self.assertEqual({verify_artifact}, {item["artifact_id"] for item in verification_observations})
-        self.assertEqual({verify_run}, {item["run_id"] for item in verification_observations})
         self.assertEqual(
-            {expected["outcome"]}, {graph.cases[case_id]["outcome"] for case_id in case_ids}
+            expected["verification_observations"], len(verification_observations)
+        )
+        self.assertEqual(
+            {verify_artifact},
+            {item["artifact_id"] for item in verification_observations},
+        )
+        self.assertEqual(
+            {verify_run}, {item["run_id"] for item in verification_observations}
+        )
+        self.assertEqual(
+            {expected["outcome"]},
+            {graph.cases[case_id]["outcome"] for case_id in case_ids},
         )
 
     def test_one_attempt_can_address_many_findings(self) -> None:
@@ -192,12 +206,16 @@ class LineageV4ScenarioTests(unittest.TestCase):
         self.assertEqual(expected["evidence_state"], case["evidence_state"])
         self.assertEqual(expected["integration_state"], case["integration_state"])
 
-    def test_work_evidence_integration_and_release_states_are_not_synonyms(self) -> None:
+    def test_work_evidence_integration_and_release_states_are_not_synonyms(
+        self,
+    ) -> None:
         vector = fixture("state-separation.json")
         h = self.harness()
         case_id = vector["case_id"]
         refs_a = h.base_refs
-        refs_b = ref_set(h.primary_repo_id, h.primary_component, "state-separation-result")
+        refs_b = ref_set(
+            h.primary_repo_id, h.primary_component, "state-separation-result"
+        )
         h.open_case(case_id)
         guide = h.guide("guide-state", refs_a, case_ids=[case_id])
         h.start_attempt("attempt-state", guide, [case_id], refs_a)
@@ -256,7 +274,9 @@ class LineageV4ScenarioTests(unittest.TestCase):
         for key, value in expected.items():
             self.assertEqual(value, case[key])
 
-    def test_flaky_verification_requires_a_new_hypothesis_or_rca_before_retry(self) -> None:
+    def test_flaky_verification_requires_a_new_hypothesis_or_rca_before_retry(
+        self,
+    ) -> None:
         vector = fixture("flaky-retry.json")
         h = self.harness()
         case_id = vector["case_id"]
@@ -285,10 +305,14 @@ class LineageV4ScenarioTests(unittest.TestCase):
         )
         graph = h.graph
         expected = vector["expected"]
-        self.assertEqual(expected["evidence_state"], graph.cases[case_id]["evidence_state"])
+        self.assertEqual(
+            expected["evidence_state"], graph.cases[case_id]["evidence_state"]
+        )
         self.assertEqual(expected["attempts"], len(graph.attempts))
 
-    def test_flaky_environmental_and_inconclusive_verifies_do_not_close_cases(self) -> None:
+    def test_flaky_environmental_and_inconclusive_verifies_do_not_close_cases(
+        self,
+    ) -> None:
         vector = fixture("nonconclusive-verifies.json")
         h = self.harness()
         refs = h.base_refs
@@ -315,7 +339,9 @@ class LineageV4ScenarioTests(unittest.TestCase):
             observed_states.append(case["evidence_state"])
         self.assertEqual(expected["evidence_states"], observed_states)
 
-    def test_accepted_risk_deferred_and_regressed_are_distinct_case_outcomes(self) -> None:
+    def test_accepted_risk_deferred_and_regressed_are_distinct_case_outcomes(
+        self,
+    ) -> None:
         vector = fixture("case-outcomes.json")
         h = self.harness()
         accepted = "case-accepted-risk"
@@ -349,7 +375,9 @@ class LineageV4ScenarioTests(unittest.TestCase):
         self.assertEqual(expected["accepted"], graph.cases[accepted]["outcome"])
         self.assertEqual(expected["deferred"], graph.cases[deferred]["outcome"])
         self.assertEqual(expected["regressed"], graph.cases[regressed]["outcome"])
-        self.assertEqual(expected["regressed_evidence"], graph.cases[regressed]["evidence_state"])
+        self.assertEqual(
+            expected["regressed_evidence"], graph.cases[regressed]["evidence_state"]
+        )
         accepted_gate = resolve(h.root, h.request("impl-guide", [accepted]))
         deferred_gate = resolve(h.root, h.request("impl-guide", [deferred]))
         self.assertEqual("ambiguous", accepted_gate["status"])
@@ -380,9 +408,16 @@ class LineageV4ScenarioTests(unittest.TestCase):
         expected = vector["expected"]
         self.assertEqual("complete", result["status"])
         self.assertIn("HISTORY_INCOMPLETE:" + case_id, result["warnings"])
-        self.assertEqual(expected["history_incomplete"], h.graph.cases[case_id]["history_incomplete"])
+        self.assertEqual(
+            expected["history_incomplete"], h.graph.cases[case_id]["history_incomplete"]
+        )
         self.assertEqual(expected["lint_status"], lint_result["status"])
-        self.assertTrue(any(warning.startswith(expected["warning"]) for warning in lint_result["warnings"]))
+        self.assertTrue(
+            any(
+                warning.startswith(expected["warning"])
+                for warning in lint_result["warnings"]
+            )
+        )
 
     def test_split_merge_and_duplicate_cases_remain_explicit_relations(self) -> None:
         vector = fixture("case-relations.json")
@@ -428,10 +463,15 @@ class LineageV4ScenarioTests(unittest.TestCase):
         expected = vector["expected"]
         self.assertEqual(expected["split"], graph.cases["case-parent"]["outcome"])
         self.assertEqual(expected["merge"], graph.cases["case-merge-source"]["outcome"])
-        self.assertEqual(expected["duplicate"], graph.cases["case-duplicate-source"]["outcome"])
+        self.assertEqual(
+            expected["duplicate"], graph.cases["case-duplicate-source"]["outcome"]
+        )
         relation_gate = resolve(h.root, h.request("impl-guide", ["case-parent"]))
         self.assertEqual("ambiguous", relation_gate["status"])
-        self.assertIn("CASE_RELATION_REQUIRES_CANONICAL_TARGET:case-parent", relation_gate["reasons"])
+        self.assertIn(
+            "CASE_RELATION_REQUIRES_CANONICAL_TARGET:case-parent",
+            relation_gate["reasons"],
+        )
 
     def test_multirepository_guide_requires_the_full_explicit_ref_set(self) -> None:
         vector = fixture("multirepo.json")
@@ -469,13 +509,22 @@ class LineageV4ScenarioTests(unittest.TestCase):
         self.assertEqual("stale", incomplete["status"])
         self.assertIn("SOURCE_ARTIFACT_REF_MISMATCH", incomplete["reasons"])
 
-    def test_manual_hotfix_and_every_integration_transition_stay_in_history(self) -> None:
+    def test_manual_hotfix_and_every_integration_transition_stay_in_history(
+        self,
+    ) -> None:
         vector = fixture("manual-events.json")
         h = self.harness()
         case_id = vector["case_id"]
         h.open_case(case_id)
         prior = h.base_refs
-        operations = ["manual_hotfix", "cherry_pick", "rebase", "override", "revert", "rollback"]
+        operations = [
+            "manual_hotfix",
+            "cherry_pick",
+            "rebase",
+            "override",
+            "revert",
+            "rollback",
+        ]
         for number, operation in enumerate(operations, start=1):
             result = ref_set(h.primary_repo_id, h.primary_component, f"manual-{number}")
             h.integrate(
@@ -489,12 +538,16 @@ class LineageV4ScenarioTests(unittest.TestCase):
             prior = result
         graph = h.graph
         integration_events = [
-            event for event in graph.events.values() if event["event_type"] == "integration_recorded"
+            event
+            for event in graph.events.values()
+            if event["event_type"] == "integration_recorded"
         ]
         expected = vector["expected"]
         self.assertEqual(expected["operations"], len(integration_events))
         self.assertEqual(expected["outcome"], graph.cases[case_id]["outcome"])
-        self.assertEqual(expected["integration_state"], graph.cases[case_id]["integration_state"])
+        self.assertEqual(
+            expected["integration_state"], graph.cases[case_id]["integration_state"]
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover
