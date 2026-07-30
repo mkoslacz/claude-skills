@@ -1,0 +1,51 @@
+{
+  "event_digest": "sha256:bc1ded60177748487f9009436955164187e363198e08645394f554d6d6a3b5dc",
+  "event_id": "evt_quality_terminal_baseline_movement_20260730",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_quality_terminal_baseline_move_artifact_20260730"
+  ],
+  "parents": [
+    "evt_quality_terminal_baseline_move_artifact_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "attempt_source_ref_sets": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:98a7c36c9ecf9eea5d52843e8fad5bdf2525fad91000e0fb6b096188b7c1f8e4",
+        "head": "sha256:98a7c36c9ecf9eea5d52843e8fad5bdf2525fad91000e0fb6b096188b7c1f8e4",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:98a7c36c9ecf9eea5d52843e8fad5bdf2525fad91000e0fb6b096188b7c1f8e4"
+      }
+    ],
+    "integration_proof_artifact_id": "art_quality_terminal_baseline_move_20260730",
+    "integration_proof_digest": "sha256:e4d33e1321b15e9502a03a3caceaad57bbfce39b913f3159d6efe7b6635492a8",
+    "integration_proof_run_id": "run_quality_terminal_baseline_move_20260730",
+    "operation": "manual_hotfix",
+    "reason": "Capability approach-digest contract and its tests landed in commit 34616543cd8de54edf2c69c4ed6e24b1bbe0d0b2 outside an implementation round; no repair claimed.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795",
+        "head": "sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T07:45:02Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
