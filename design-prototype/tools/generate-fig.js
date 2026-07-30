@@ -15,6 +15,7 @@ const zlib = require('zlib');
 const pako = require('pako');
 const { decodeBinarySchema, compileSchema } = require('kiwi-schema');
 const { execFileSync } = require('child_process');
+const { resolveGenerationManifest } = require('./converter-policy.js');
 
 /* ---------- external binaries ----------
    Every system binary goes through here, and every argument is passed as an array
@@ -37,11 +38,10 @@ if (!fs.existsSync(manifestPath)) {
 }
 const M = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const ROOT = path.dirname(manifestPath);
-const rel = p => path.resolve(ROOT, p);
-
-const DUMPS = rel(M.dumpDir || 'tools/dumps');
-const ASSETS = rel(M.assets || 'assets');
-const outFig = path.resolve(process.argv[3] || rel(M.out || 'prototype.fig'));
+const manifestPaths = resolveGenerationManifest(ROOT, M, process.argv[3], { fs, path });
+const DUMPS = manifestPaths.dumps;
+const ASSETS = manifestPaths.assets;
+const outFig = manifestPaths.out;
 const GAP_X = M.gapX != null ? M.gapX : 200;
 const GAP_Y = M.gapY != null ? M.gapY : 400;
 
@@ -58,7 +58,7 @@ const BG = hexColor(M.background, { r: 0.949, g: 0.945, b: 0.941, a: 1 });
    .fig you exported from Figma (or at an already-extracted canvas.fig). The bytes are
    never re-encoded — the deflate-raw chunk is passed through untouched. */
 function schemaSource() {
-  const p = rel(M.schemaFrom || 'tools/.schema/canvas.fig');
+  const p = manifestPaths.schemaFrom;
   if (!fs.existsSync(p)) {
     console.error(
       'schema donor not found: ' +
@@ -497,7 +497,7 @@ fs.writeFileSync(
 );
 let thumbed = false;
 if (M.thumbnail) {
-  const source = rel(M.thumbnail);
+  const source = manifestPaths.thumbnail;
   try {
     // stderr is captured rather than inherited so a real sips failure can be quoted below.
     run('sips', ['-Z', '400', source, '--out', path.join(stage, 'thumbnail.png')], {

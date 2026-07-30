@@ -17,7 +17,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
+const {
+  CONVERTER_RESOURCE_BUDGET,
+  assertSafeIdentifier,
+  resolveContainedPath,
+  resolvePageReference,
+} = require('./converter-policy.js');
 
 const DEFAULT_JOBS = 3;
 const MIN_JOBS = 1;
@@ -91,22 +98,37 @@ function readInvocation(argv, deps) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
     throw new FrameDumpError('manifest must contain an object');
   }
-  return { manifest, manifestPath, only: new Set(args) };
+  return {
+    manifest,
+    manifestPath,
+    only: new Set(args.map(frameId => assertSafeIdentifier(frameId, 'requested frame id'))),
+  };
 }
 
 function frameQueue(manifest, root, only, deps) {
-  const dumps = deps.path.resolve(root, manifest.dumpDir || 'tools/dumps');
-  const pages = deps.path.resolve(root, manifest.pagesDir || '.');
+  const policyOptions = { fs: deps.fs, path: deps.path };
+  const dumps = resolveContainedPath(root, manifest.dumpDir || 'tools/dumps', 'prototype.json dumpDir', policyOptions);
+  const pages = resolveContainedPath(root, manifest.pagesDir || '.', 'prototype.json pagesDir', {
+    ...policyOptions,
+    allowRoot: true,
+  });
   const queue = [];
   for (const row of manifest.rows || []) {
     for (const frame of row.frames || []) {
-      if (only.size && !only.has(frame.id)) continue;
-      const separator = frame.page.includes('?') ? '&' : '?';
+      const id = assertSafeIdentifier(frame && frame.id, 'prototype.json frame id');
+      if (only.size && !only.has(id)) continue;
+      const page = resolvePageReference(pages, frame.page, 'prototype.json frame page', policyOptions);
+      const separator = page.suffix.includes('?') ? '&' : '?';
       queue.push({
-        id: frame.id,
-        url: 'file://' + deps.path.join(pages, frame.page) + separator + 'nopanel=1',
-        width: frame.width || manifest.width || 1440,
-        out: deps.path.join(dumps, 'dump-' + frame.id + '.json'),
+        id,
+        url: pathToFileURL(page.path).href + page.suffix + separator + 'nopanel=1',
+        width: boundedPositiveInteger(
+          frame.width || manifest.width || 1440,
+          'frame width',
+          1,
+          CONVERTER_RESOURCE_BUDGET.maxViewportWidth
+        ),
+        out: deps.path.join(dumps, 'dump-' + id + '.json'),
       });
     }
   }

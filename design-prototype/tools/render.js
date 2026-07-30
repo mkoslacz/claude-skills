@@ -2,9 +2,10 @@
 // usage: node render.js <dir> <frameId> [frameId...]
 const fs = require('fs');
 const path = require('path');
+const { assertSafeIdentifier } = require('./converter-policy.js');
 
 const dir = process.argv[2];
-const frameIds = process.argv.slice(3);
+const frameIds = process.argv.slice(3).map(frameId => assertSafeIdentifier(frameId, 'render frame id'));
 
 function* jsonlLines(p) {
   const buf = fs.readFileSync(p);
