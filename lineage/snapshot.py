@@ -21,16 +21,18 @@ from .profile_instrumentation import increment, stage
 
 
 SNAPSHOT_SCHEMA = "review-lineage/v4-snapshot"
-# Mandatory for every snapshot, always: the graph's own append-only ledger,
-# VCS metadata, and generated Python bytecode must never be admitted as
-# reviewable source. `_normalise_exclusions` unions caller-supplied paths
-# with this tuple; it never lets a caller replace or drop any entry in it.
+# Mandatory for every fresh snapshot: the graph's own append-only ledger, VCS
+# metadata, generated Python bytecode, and host-local Finder metadata must
+# never be admitted as reviewable source. `_normalise_exclusions` unions
+# caller-supplied paths with this tuple; it never lets a caller replace or drop
+# any entry in it.
 DEFAULT_EXCLUSIONS = (
     ".git",
     ".review-lineage",
     "__pycache__",
     ".pytest_cache",
     ".claude/worktrees",
+    ".DS_Store",
 )
 # Where a project records the exclusions that are *its* convention rather than
 # every project's.  It sits inside `.review-lineage` — a `DEFAULT_EXCLUSIONS`
@@ -80,7 +82,11 @@ def _normalise_component(component: str) -> str:
     return candidate.as_posix()
 
 
-def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
+def _normalise_exclusions(
+    exclusions: Iterable[str] | None,
+    *,
+    defaults: Iterable[str] | None = None,
+) -> list[str]:
     """Validate caller exclusions and union them with `DEFAULT_EXCLUSIONS`.
 
     Caller-supplied paths always extend the immutable defaults; they can
@@ -90,11 +96,17 @@ def _normalise_exclusions(exclusions: Iterable[str] | None) -> list[str]:
     letting a review capture it was exactly the footgun this function exists
     to close. A caller who wants that has no override here and should not
     get one.
+
+    ``defaults`` is an internal verification seam. Fresh snapshots use
+    :data:`DEFAULT_EXCLUSIONS`; an existing manifest is rebuilt with exactly
+    the exclusion list it recorded, so a default introduced later cannot
+    rewrite that manifest's historical meaning.
     """
 
+    default_values = DEFAULT_EXCLUSIONS if defaults is None else tuple(defaults)
     caller_values = () if exclusions is None else tuple(exclusions)
     normalised: list[str] = []
-    for raw in (*DEFAULT_EXCLUSIONS, *caller_values):
+    for raw in (*default_values, *caller_values):
         if not isinstance(raw, str) or not raw:
             raise SnapshotError("INVALID_SNAPSHOT_EXCLUSION")
         candidate = PurePosixPath(raw.removesuffix("/"))
@@ -294,7 +306,7 @@ def _core(
     }
 
 
-def create_snapshot(
+def _create_snapshot(
     root: Path | str,
     *,
     repo_id: str,
@@ -302,19 +314,9 @@ def create_snapshot(
     component: str,
     exclusions: Iterable[str] | None = None,
     apply_recorded_exclusions: bool = True,
+    default_exclusions: Iterable[str],
 ) -> dict[str, Any]:
-    """Create a deterministic manifest for the exact tree visible to a review.
-
-    The effective set is ``DEFAULT_EXCLUSIONS`` union the repository's recorded
-    convention union whatever this call adds — three additive layers, none of
-    which can narrow another.
-
-    ``apply_recorded_exclusions=False`` drops the middle layer and exists for
-    exactly one caller: :func:`verify_snapshot`, which must rebuild an old
-    manifest with the set *that* manifest was built from.  Consulting today's
-    convention there would make recording one retroactively invalidate every
-    ref set already on the graph.
-    """
+    """Build a snapshot under an explicitly supplied default-policy version."""
 
     root_path = Path(root).resolve()
     if not root_path.is_dir():
@@ -326,7 +328,8 @@ def create_snapshot(
     normalised_component = _normalise_component(component)
     recorded = recorded_exclusions(root_path) if apply_recorded_exclusions else ()
     normalised_exclusions = _normalise_exclusions(
-        [*recorded, *(() if exclusions is None else exclusions)]
+        [*recorded, *(() if exclusions is None else exclusions)],
+        defaults=default_exclusions,
     )
     repository = {"repo_id": repo_id, "repo_key": repo_key}
     core = _core(
@@ -354,6 +357,39 @@ def create_snapshot(
     }
 
 
+def create_snapshot(
+    root: Path | str,
+    *,
+    repo_id: str,
+    repo_key: str,
+    component: str,
+    exclusions: Iterable[str] | None = None,
+    apply_recorded_exclusions: bool = True,
+) -> dict[str, Any]:
+    """Create a deterministic manifest for the exact tree visible to a review.
+
+    The effective set is ``DEFAULT_EXCLUSIONS`` union the repository's recorded
+    convention union whatever this call adds — three additive layers, none of
+    which can narrow another.
+
+    ``apply_recorded_exclusions=False`` drops the middle layer and exists for
+    exactly one caller: :func:`verify_snapshot`, which must rebuild an old
+    manifest with the set *that* manifest was built from.  It also suppresses
+    today's defaults there: every manifest carries its full effective list, so
+    verification can reproduce historical default-policy versions exactly.
+    """
+
+    return _create_snapshot(
+        root,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        component=component,
+        exclusions=exclusions,
+        apply_recorded_exclusions=apply_recorded_exclusions,
+        default_exclusions=DEFAULT_EXCLUSIONS,
+    )
+
+
 def verify_snapshot(root: Path | str, manifest: dict[str, Any]) -> dict[str, Any]:
     """Rebuild and compare a manifest, returning precise non-sensitive reasons."""
 
@@ -362,16 +398,18 @@ def verify_snapshot(root: Path | str, manifest: dict[str, Any]) -> dict[str, Any
     repository = manifest.get("repository")
     if not isinstance(repository, dict):
         raise SnapshotError("INVALID_SNAPSHOT_MANIFEST")
-    current = create_snapshot(
+    current = _create_snapshot(
         root,
         repo_id=repository.get("repo_id"),
         repo_key=repository.get("repo_key"),
         component=manifest.get("component"),
         exclusions=manifest.get("exclusions"),
         # A manifest is rebuilt with the set it recorded, never with the set the
-        # repository happens to record today.  This is the whole reason a
-        # recorded convention cannot reach backwards into an old ref set.
+        # repository happens to record today. Its effective list contains both
+        # its then-current defaults and recorded convention, so suppress both
+        # current layers to avoid rewriting an old ref set.
         apply_recorded_exclusions=False,
+        default_exclusions=(),
     )
     expected_entries = manifest.get("entries")
     if not isinstance(expected_entries, list):

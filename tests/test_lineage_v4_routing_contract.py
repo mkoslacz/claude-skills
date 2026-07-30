@@ -2348,14 +2348,15 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
                 "__pycache__",
                 ".pytest_cache",
                 ".claude/worktrees",
+                ".DS_Store",
             ),
             DEFAULT_EXCLUSIONS,
         )
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and "
-            "`.claude/worktrees` from the defaults, plus "
+            "`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache`, "
+            "`.claude/worktrees` and `.DS_Store` from the defaults, plus "
             "`.claude/settings.local.json`, `docs/audits`, `docs/impl-guides` and bare "
             "`node_modules` directories from the recorded set",
             "the enumerated union drifted from DEFAULT_EXCLUSIONS",
@@ -2392,6 +2393,7 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
                 "__pycache__",
                 ".pytest_cache",
                 ".claude/worktrees",
+                ".DS_Store",
                 "docs/audits",
                 "docs/impl-guides",
             },
