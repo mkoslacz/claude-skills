@@ -1,0 +1,97 @@
+{
+  "event_digest": "sha256:09d4ffee6f494b66d85e7f8c284616e83914834772cbf220e824db023be7dede",
+  "event_id": "evt_331a00a6608942006e0d6169",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_active_backlog_full_verify_recorded_20260729"
+  ],
+  "parents": [
+    "evt_active_backlog_full_verify_recorded_20260729"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:bb20aaf7105e0219e3c3570c0359a7ef30da7239bec8628f655f173108034f81",
+    "artifact_id": "artifact_v3_verify_report_20260727",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_3904f845173eaecb4fc11451",
+          "fingerprint": "sha256:36fae67985c0b5e3743da2669ce4d2075dfae644af45001cce8a0f5283279429",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`register_finalized_artifact` verifies the artifact's bytes but not its `document_ref`, so an artifact can be registered at a revision absent from the graph (demonstrated). This is the v3 finding's own evidence, still live."
+        },
+        "case_id": "case_3904f845173eaecb4fc11451",
+        "fingerprint": "sha256:36fae67985c0b5e3743da2669ce4d2075dfae644af45001cce8a0f5283279429",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v3_verify_report_20260727",
+          "case_id": "case_3904f845173eaecb4fc11451",
+          "observation_id": "obs_1d64349661afe4eb2ab6f720",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+              "head": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f"
+            }
+          ],
+          "run_id": "run_v3_verification_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_v3_verify_report_20260727:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_7a6203aa1d2ec07692419d92",
+          "fingerprint": "sha256:ca8f0608407fc2355decff779a70877f9d258b053366b0b03d734f2cf61c56d9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "On the `GENESIS` branch, `init_ledger` writes two events before the CAS-checked append; a competitor in that window returns `appended: false` with bootstrap events on disk (demonstrated)."
+        },
+        "case_id": "case_7a6203aa1d2ec07692419d92",
+        "fingerprint": "sha256:ca8f0608407fc2355decff779a70877f9d258b053366b0b03d734f2cf61c56d9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v3_verify_report_20260727",
+          "case_id": "case_7a6203aa1d2ec07692419d92",
+          "observation_id": "obs_65bd8a5ad562341bb0b3636f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+              "head": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f"
+            }
+          ],
+          "run_id": "run_v3_verification_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_v3_verify_report_20260727:finding-2"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+        "head": "sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f"
+      }
+    ],
+    "run_id": "run_v3_verification_20260727"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T21:30:38Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

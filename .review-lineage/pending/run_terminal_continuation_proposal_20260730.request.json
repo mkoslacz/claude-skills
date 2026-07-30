@@ -1,0 +1,39 @@
+{
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills",
+  "repo_id": "repo_claude_skills",
+  "repo_key": "github.com/mkoslacz/claude-skills",
+  "proposal_run_id": "run_terminal_continuation_proposal_20260730",
+  "artifact_id": "art_terminal_continuation_proposal_20260730",
+  "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:98a7c36c9ecf9eea5d52843e8fad5bdf2525fad91000e0fb6b096188b7c1f8e4:docs/impl-guides/terminal-continuation-art_terminal_continuation_proposal_20260730.md",
+  "items": [
+    {
+      "producer_key": "PROP-7bd8f86de3c0",
+      "fingerprint": "sha256:7bd8f86de3c0fcc1c5e5f32a5e58802a2afe0d786768b76561076f31b943d406",
+      "title": "Ensure every completed top-level skill invocation records a compact, routed Brain Memory continuation receipt in the configured local vault."
+    },
+    {
+      "producer_key": "PROP-07f6abf22cfa",
+      "fingerprint": "sha256:07f6abf22cfabddb72738746ec9797b9ccefff8a4a7940a0966204e315096b9d",
+      "title": "Make a missing, invalid, unsupported, or unwritable configured Brain Memory vault visible as an explicit terminal continuation failure rather than a silent skip or a claimed write."
+    },
+    {
+      "producer_key": "PROP-b57e9e3210a9",
+      "fingerprint": "sha256:b57e9e3210a9a248f817082f87d0b84177ee42be0393e948d4eb0bc2f80e3033",
+      "title": "Ensure every completed top-level skill invocation emits a paste-ready next-session handoff prompt that identifies exact artifacts, evidence, boundaries, and remaining work."
+    },
+    {
+      "producer_key": "PROP-c5f5637caa97",
+      "fingerprint": "sha256:c5f5637caa972be38ac351448363b7fad74d3e80cae654841edd34f552f17382",
+      "title": "Ensure every completed top-level skill invocation recommends one lawful primary next action and one evidence-backed proactive next action even when the latter is outside its immediate pipeline flow."
+    },
+    {
+      "producer_key": "PROP-b469d081c7d8",
+      "fingerprint": "sha256:b469d081c7d8408591fe946e85b279b5300909c4025cb3dc2c4dc2fa36747702",
+      "title": "Establish one shared terminal-continuation contract and enforce its use across every skill so that memory, handoff, and next-step behavior cannot drift between reports, plans, implementations, verifications, and non-lineage skills."
+    }
+  ],
+  "expected_graph_heads": [
+    "evt_round_followup_plan_artifact_20260730"
+  ]
+}

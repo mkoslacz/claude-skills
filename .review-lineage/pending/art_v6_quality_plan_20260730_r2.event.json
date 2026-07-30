@@ -1,0 +1,49 @@
+{
+  "event_id": "evt_v6_quality_plan_r2_artifact_20260730",
+  "event_type": "artifact_registered",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "artifact_id": "art_v6_quality_plan_20260730_r2",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_code_review_v6_20260729"
+    ],
+    "case_ids": [
+      "case_bb05d9b203f3bc7a2c37fec9",
+      "case_c0b5e342e8f94fc702dce79f",
+      "case_754bf3f3f9b6110bbd7dc777",
+      "case_8668c371a6820a9a9247a129",
+      "case_a9a6c1e8d8921b899ea757df",
+      "case_3ac8c2bf8dfd6fe0fc564164",
+      "case_2b0a334315563bb5a6d71c49",
+      "case_32ca312635d8e3f046f777dc",
+      "case_ebbebf98fa9b6292612f12af",
+      "case_1c6c1fc2e37a901cc1f1a28a"
+    ],
+    "content_digest": "sha256:644923703445e530e5425f2f6b39b652e8da4618bc24b58804dec1ab38a411b1",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8:docs/impl-guides/quality-safety-art_v6_quality_plan_20260730_r2.md",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+      }
+    ],
+    "run_id": "run_v6_quality_plan_20260730_r2",
+    "source_artifact_ids": [
+      "art_code_review_v6_20260729"
+    ]
+  }
+}

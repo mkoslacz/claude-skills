@@ -1,0 +1,52 @@
+{
+  "event_id": "evt_active_backlog_full_b_attempt_started_20260729",
+  "event_type": "attempt_started",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "attempt_id": "attempt_active_backlog_full_b_plan_set",
+    "guide_artifact_id": "art_active_backlog_full_plan_20260729",
+    "case_ids": [
+      "case_3136de5fc22591bc1141f5d4"
+    ],
+    "hypothesis_id": "hyp_9bb9edda27b2d9ee",
+    "hypothesis_digest": "sha256:9bb9edda27b2d9eea9b59d22bc991b3588213ccbe2bb3228e928214b9015334e",
+    "approach_digest": "sha256:8d526581f1045a5cb9af3a88d126dca3115454f8b94253c92abfe5302646564f",
+    "base_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "tree": "tree:sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "content_digest": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96"
+      }
+    ],
+    "head_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "tree": "tree:sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "content_digest": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96"
+      }
+    ],
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "tree": "tree:sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96",
+        "content_digest": "sha256:74e0c08015098e58af529f90b65a489fb6ba7be2f832daf90fde327a16a1ab96"
+      }
+    ]
+  }
+}

@@ -1,0 +1,378 @@
+{
+  "counts": {
+    "artifacts": 107,
+    "attempts": 79,
+    "cases": 136,
+    "events": 526,
+    "merge_projections": 0,
+    "observations": 249,
+    "runs": 107
+  },
+  "document_integrity": {
+    "mutated": 0,
+    "other_repository": 0,
+    "unavailable": 0,
+    "verified": 107
+  },
+  "errors": [],
+  "graph_heads": [
+    "evt_active_backlog_full_round3_integration_20260729"
+  ],
+  "status": "complete",
+  "unadmitted_findings": {
+    "all_rows_admitted": 12,
+    "columns_unreadable": 4,
+    "no_findings_table": 5,
+    "not_case_opening": 79,
+    "other_repository": 0,
+    "rows_unadmitted": 7,
+    "unavailable": 0
+  },
+  "unadmitted_findings_rows": [
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-3",
+      "row_number": 3
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-4",
+      "row_number": 4
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-5",
+      "row_number": 5
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-6",
+      "row_number": 6
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-7",
+      "row_number": 7
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-8",
+      "row_number": 8
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-9",
+      "row_number": 9
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-10",
+      "row_number": 10
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-11",
+      "row_number": 11
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-12",
+      "row_number": 12
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-13",
+      "row_number": 13
+    },
+    {
+      "artifact_id": "art_pd_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b68e01fb82d5d5c0424551bda5ad9a3d9b06e99d6e90a9b3d7faa917884a954e:docs/impl-guides/process-debt-impl-art_pd_impl_report_20260728.md",
+      "producer_key": "art_pd_impl_report_20260728:finding-14",
+      "row_number": 14
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-3",
+      "row_number": 3
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-4",
+      "row_number": 4
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-5",
+      "row_number": 5
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-6",
+      "row_number": 6
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-7",
+      "row_number": 7
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-8",
+      "row_number": 8
+    },
+    {
+      "artifact_id": "art_pipeline_contract_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc9ac99552632dbf75072bff7492dbf18bfab732c8c12fd3c31efcc597f5a64b:docs/audits/pipeline-contract-review-art_pipeline_contract_20260728.md",
+      "producer_key": "art_pipeline_contract_20260728:finding-9",
+      "row_number": 9
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-3",
+      "row_number": 3
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-4",
+      "row_number": 4
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-5",
+      "row_number": 5
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-6",
+      "row_number": 6
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-7",
+      "row_number": 7
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-8",
+      "row_number": 8
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-9",
+      "row_number": 9
+    },
+    {
+      "artifact_id": "artifact_pipeline_impl_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-impl-artifact_pipeline_impl_report_20260727.md",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-10",
+      "row_number": 10
+    },
+    {
+      "artifact_id": "artifact_pipeline_verify_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-verify-artifact_pipeline_verify_report_20260727.md",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "artifact_pipeline_verify_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-verify-artifact_pipeline_verify_report_20260727.md",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "artifact_pipeline_verify_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-verify-artifact_pipeline_verify_report_20260727.md",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-3",
+      "row_number": 3
+    },
+    {
+      "artifact_id": "artifact_pipeline_verify_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84:docs/impl-guides/pipeline-verify-artifact_pipeline_verify_report_20260727.md",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-4",
+      "row_number": 4
+    },
+    {
+      "artifact_id": "artifact_v3_verify_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f:docs/impl-guides/code-review-report-v3-impl-guide-verify-report-artifact_v3_verify_report_20260727.md",
+      "producer_key": "artifact_v3_verify_report_20260727:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "artifact_v3_verify_report_20260727",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:7ae66e02de5099fa96abf007ba6545a480c6f0d376c5d83e3c4937d419dc406f:docs/impl-guides/code-review-report-v3-impl-guide-verify-report-artifact_v3_verify_report_20260727.md",
+      "producer_key": "artifact_v3_verify_report_20260727:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-3",
+      "row_number": 3
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-4",
+      "row_number": 4
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-5",
+      "row_number": 5
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-6",
+      "row_number": 6
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-7",
+      "row_number": 7
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-8",
+      "row_number": 8
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-9",
+      "row_number": 9
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-10",
+      "row_number": 10
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-11",
+      "row_number": 11
+    },
+    {
+      "artifact_id": "artifact_v4_impl_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-impl-artifact_v4_impl_report_20260728.md",
+      "producer_key": "artifact_v4_impl_report_20260728:finding-12",
+      "row_number": 12
+    },
+    {
+      "artifact_id": "artifact_v4_verify_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-verify-artifact_v4_verify_report_20260728.md",
+      "producer_key": "artifact_v4_verify_report_20260728:finding-1",
+      "row_number": 1
+    },
+    {
+      "artifact_id": "artifact_v4_verify_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-verify-artifact_v4_verify_report_20260728.md",
+      "producer_key": "artifact_v4_verify_report_20260728:finding-2",
+      "row_number": 2
+    },
+    {
+      "artifact_id": "artifact_v4_verify_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-verify-artifact_v4_verify_report_20260728.md",
+      "producer_key": "artifact_v4_verify_report_20260728:finding-3",
+      "row_number": 3
+    },
+    {
+      "artifact_id": "artifact_v4_verify_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-verify-artifact_v4_verify_report_20260728.md",
+      "producer_key": "artifact_v4_verify_report_20260728:finding-4",
+      "row_number": 4
+    },
+    {
+      "artifact_id": "artifact_v4_verify_report_20260728",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338:docs/impl-guides/v4-remediation-verify-artifact_v4_verify_report_20260728.md",
+      "producer_key": "artifact_v4_verify_report_20260728:finding-5",
+      "row_number": 5
+    }
+  ],
+  "unreadable_findings_artifacts": [
+    "art_code_review_v4_20260727",
+    "art_code_review_v5_20260728",
+    "artifact_code_review_20260727_v3",
+    "artifact_root_code_review_20260726_v2"
+  ],
+  "warnings": [
+    "ARTIFACT_FINDINGS_UNADMITTED:art_pd_impl_report_20260728,art_pipeline_contract_20260728,artifact_pipeline_impl_report_20260727,artifact_pipeline_verify_report_20260727,artifact_v3_verify_report_20260727,artifact_v4_impl_report_20260728,artifact_v4_verify_report_20260728"
+  ]
+}

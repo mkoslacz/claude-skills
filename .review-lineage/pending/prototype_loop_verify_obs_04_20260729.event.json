@@ -1,0 +1,9 @@
+{
+  "event_id": "evt_prototype_loop_verify_obs_04_20260729",
+  "event_type": "observation_recorded",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {"observation_id": "obs_prototype_loop_verify_04_20260729", "artifact_id": "art_prototype_loop_verify_20260729", "run_id": "run_prototype_loop_verify_20260729", "case_id": "case_3907d37f34ef2ca7352cecfd", "status": "not_observed", "ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8", "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8", "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"}]},
+  "expected_graph_heads": ["evt_prototype_loop_verify_obs_03_20260729"],
+  "recorded_at": "2026-07-29T21:09:38Z"
+}

@@ -1,0 +1,18 @@
+{
+  "event_id": "evt_proto_e_attempt_started_20260729",
+  "event_type": "attempt_started",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "attempt_id": "attempt_proto_e_self_refresh",
+    "guide_artifact_id": "art_prototype_loop_plan_20260728",
+    "case_ids": ["case_3907d37f34ef2ca7352cecfd"],
+    "hypothesis_id": "hyp_a9dd6c3fb56dd582",
+    "hypothesis_digest": "sha256:a9dd6c3fb56dd5825384e1af90530e7b46a911bc855a9e1210aa52da318494ff",
+    "approach_digest": "sha256:0696e0cf667b4e516e99073b3d7a5dc39731c68cb7e54d1da10bf1eed96fa608",
+    "base_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"}],
+    "head_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"}],
+    "expected_head_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "tree": "tree:sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9", "content_digest": "sha256:5ce24dace6b263766be8c348ab90ff4ce4b73fa8fc1076bcf826ffc3e89faff9"}]
+  }
+}

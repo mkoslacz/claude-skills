@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_proto_c_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "attempt_id": "attempt_proto_c_generators",
+    "case_ids": ["case_064fdb1c5143b09e75a4552e"],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-5 and IMPL-6 integrated in round commit bc1f90145c6f071fca5549ae9137f2620bdd5e39. The changelog and use-case generators validate their declared data, write atomic JSON and engineering documentation, and emit panel deep-link payloads. Fixture checks and node --check pass; combined gates pass. Unverified.",
+    "evidence_digest": "sha256:3fbf857a424ef8abd6ed005d6a13ef7945d21181116479b6d5d2ea3da0d755c4",
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930", "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930", "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"}]
+  }
+}

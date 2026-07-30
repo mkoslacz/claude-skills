@@ -1,0 +1,34 @@
+{
+  "event_id": "evt_active_backlog_full_round2_integration_artifact_20260729",
+  "event_type": "artifact_registered",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "artifact_id": "art_active_backlog_full_round2_integration_20260729",
+    "artifact_type": "integration_receipt",
+    "content_digest": "sha256:3530c580a271501e9d751bf4194205c6867176eb115c85127c1e4df0be5475b9",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b:docs/impl-guides/active-backlog-full-art_active_backlog_full_round2_integration_20260729.md",
+    "based_on": [
+      "art_active_backlog_full_plan_20260729"
+    ],
+    "run_id": "run_active_backlog_full_round2_integration_20260729",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b",
+        "tree": "tree:sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b",
+        "content_digest": "sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b"
+      }
+    ]
+  }
+}

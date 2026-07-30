@@ -1,0 +1,38 @@
+{
+  "appended": true,
+  "case_mapping": [
+    {
+      "case_id": "case_47226c69564ded43cf442303",
+      "match": "new",
+      "observation_id": "obs_0b298a4bc1787e923851ed52",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-1"
+    },
+    {
+      "case_id": "case_1976247906bce1b946091ecd",
+      "match": "new",
+      "observation_id": "obs_63181f12d4be2a1e0452d095",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-2"
+    },
+    {
+      "case_id": "case_b2b082bb6b7aaaaeb936d12a",
+      "match": "new",
+      "observation_id": "obs_ecc917c915f976d5204acefd",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-3"
+    },
+    {
+      "case_id": "case_d20f75df1d5debb9a357a1e3",
+      "match": "new",
+      "observation_id": "obs_d3b59dd4e75eb8f420092156",
+      "producer_key": "artifact_pipeline_verify_report_20260727:finding-4"
+    }
+  ],
+  "event_id": "evt_bb56f0b270ebe00da7d7d023",
+  "graph_heads": [
+    "evt_bb56f0b270ebe00da7d7d023"
+  ],
+  "reasons": [],
+  "status": "complete",
+  "warnings": [
+    "ARTIFACT_FINDINGS_UNADMITTED:art_pd_impl_report_20260728,art_pipeline_contract_20260728,artifact_v4_impl_report_20260728,artifact_v4_verify_report_20260728"
+  ]
+}

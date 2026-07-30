@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_gp_a_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "attempt_id": "attempt_gp_a_lineage_profile",
+    "case_ids": ["case_bc794ebd44bd8ece0c109cd4"],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-1 through IMPL-5 are integrated in commits a35ad9427531ca6843e7fe25508d9900b55a4de8 and 75621a24a59871c5a3fa64551b4b14fe72353195. The dedicated references/lineage-profile.py launcher ran the full 27-operation matrix at 512 linear events (14 routine, 7 recovery, 21 dispatcher commands) against disposable templates; no live-root writer was used. The final lineage-profile/v1 JSON at /tmp/lineage-profile-final-main.json has raw digest sha256:db9518e7182af28164979fad0791942e64f2aadc8f44d1c9f54b56d5fe9eb9c1 and internal profile_digest sha256:5d9afc1c92fe8decc43e53ce9423f13025b1dfa93f5c21b3b98246c5717699a6; the cProfile extraction digest is sha256:ca7b33fa38e56ac75e7846e4b64538b27249101dc957b36c56a8269675becf05. Checks: 731 tests (1 skipped), Ruff clean, mypy clean, coverage 78.6 percent. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:497b681ffda6a062aa2eced020a42b72294bd8ffb31c04c18008ab063b8a30f1",
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "tree": "tree:sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "content_digest": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280"}]
+  }
+}

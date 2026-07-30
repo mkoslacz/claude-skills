@@ -1,0 +1,23 @@
+{
+  "event_id": "evt_gp_integration_20260729",
+  "event_type": "integration_recorded",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "operation": "cherry_pick",
+    "reason": "art_graph_profile_plan_20260729: disposable graph-operation profiler and the 512-event scalable fixture were cherry-picked onto codex/impl-guides-20260729",
+    "expected_head_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763", "tree": "tree:sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763", "content_digest": "sha256:f6d131e398bd870ab16dfe5ebb5c7c9f7da7a393b2daeeb94e6acfe261ea3763"}],
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "tree": "tree:sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "content_digest": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280"}],
+    "attempt_ids": ["attempt_gp_a_lineage_profile"],
+    "attempt_source_ref_sets": [{
+      "attempt_id": "attempt_gp_a_lineage_profile",
+      "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "tree": "tree:sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "content_digest": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280"}],
+      "progress_evidence_digest": "sha256:497b681ffda6a062aa2eced020a42b72294bd8ffb31c04c18008ab063b8a30f1"
+    }],
+    "case_ids": ["case_bc794ebd44bd8ece0c109cd4"],
+    "integration_proof_run_id": "run_graph_profile_integration_20260729",
+    "integration_proof_artifact_id": "art_graph_profile_integration_20260729",
+    "integration_proof_digest": "sha256:4d1d89cf595dbfede012af0f5b0e7341a73d4ebebe8bb1440d938e4c2efd54c9"
+  }
+}

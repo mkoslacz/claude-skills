@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_gp_integration_artifact_20260729",
+  "event_type": "artifact_registered",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "artifact_id": "art_graph_profile_integration_20260729",
+    "artifact_type": "integration_receipt",
+    "content_digest": "sha256:4d1d89cf595dbfede012af0f5b0e7341a73d4ebebe8bb1440d938e4c2efd54c9",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280:docs/impl-guides/graph-profile-art_graph_profile_integration_20260729.md",
+    "based_on": ["art_graph_profile_plan_20260729"],
+    "run_id": "run_graph_profile_integration_20260729",
+    "ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "tree": "tree:sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280", "content_digest": "sha256:e580f5418e4c5ab58cc47cfb72aa6805321790f300698d7aa38cd6ede6561280"}]
+  }
+}

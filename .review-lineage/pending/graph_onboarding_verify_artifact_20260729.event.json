@@ -1,0 +1,38 @@
+{
+  "event_id": "evt_graph_onboarding_verify_artifact_20260729",
+  "event_type": "artifact_registered",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "artifact_id": "art_graph_onboarding_verify_20260729",
+    "artifact_type": "verification_report",
+    "run_id": "run_graph_onboarding_verify_20260729",
+    "based_on": [
+      "art_graph_ops_plan_20260729",
+      "art_graph_ops_impl_20260729"
+    ],
+    "content_digest": "sha256:589cc8c105181e0eb1a1c6e2ca705c2249d9e063b7d15020681e38c8a160b7dc",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8:docs/impl-guides/graph-onboarding-art_graph_onboarding_verify_20260729.md",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+      }
+    ]
+  },
+  "expected_graph_heads": [
+    "evt_graph_onboarding_verify_run_20260729"
+  ],
+  "recorded_at": "2026-07-29T20:46:01Z"
+}

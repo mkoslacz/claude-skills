@@ -1,0 +1,25 @@
+{
+  "event_id": "evt_open_threads_verify_recorded_20260729",
+  "event_type": "verification_recorded",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "verify_artifact_id": "art_open_threads_verify_20260729",
+    "verify_artifact_digest": "sha256:8db9c9af81c9196aca8e084b71461820ded5308411f84735b05119dc6d36550b",
+    "verification_run_id": "run_open_threads_verify_20260729",
+    "guide_artifact_id": "art_open_threads_plan_20260729",
+    "attempt_ids": ["attempt_ot_a_sweep_skill", "attempt_ot_b_name_unreadable", "attempt_ot_c_derivable_count"],
+    "verified_ref_set": [{"repo_id":"repo_claude_skills","component":"toolkit","head":"sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8","tree":"tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8","content_digest":"sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"}],
+    "outcome": "partial",
+    "case_results": [
+      {"case_id":"case_49b1e892a5590b7057f32fd7","result":"resolved"},
+      {"case_id":"case_66f363d3b6cd91f12a2b70bf","result":"resolved"},
+      {"case_id":"case_1ca9c81135ca27b885234ac4","result":"resolved"},
+      {"case_id":"case_1287d70667cddcffeb4ddd9b","result":"resolved"},
+      {"case_id":"case_5bdb1270c92bc831df74fea7","result":"resolved"},
+      {"case_id":"case_efa45f7cb354ebb03dd332cb","result":"unresolved"}
+    ]
+  },
+  "expected_graph_heads": ["evt_open_threads_verify_obs_06_20260729"],
+  "recorded_at": "2026-07-29T20:54:49Z"
+}

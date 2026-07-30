@@ -1,0 +1,32 @@
+{
+  "event_id": "evt_round_followup_plan_run_20260730",
+  "event_type": "run_recorded",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "run_id": "run_round_followup_plan_20260730",
+    "run_type": "planning",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+      }
+    ],
+    "input_artifact_ids": [
+      "art_round_followup_proposal_20260730"
+    ],
+    "status": "completed"
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "event_digest": "sha256:3c3a76866a5da239bf2c5135e3db8b1a9ff4f724c3f7ce11f7f29488018963e2",
+  "event_id": "evt_e0295353a2daf55d7d5a4400",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_bb56f0b270ebe00da7d7d023"
+  ],
+  "parents": [
+    "evt_bb56f0b270ebe00da7d7d023"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:648628082a8e30015f6b74e320416a7707ffb11971cf54cf00b230cc377db472",
+    "artifact_id": "artifact_v4_verify_report_20260728",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_ca7bc77b13bc0ba32844aa29",
+          "fingerprint": "sha256:3c742857c25bca7ee960f74e6b788f0255d9aca0102ffd51729d8de5d3d55826",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Both fixes span 16 and 17 sites and neither has an absence test. I confirmed 16/17 and 17/17 by hand today; nothing stops a skill added tomorrow from silently carrying no untrusted-content citation, or the version-display line re-drifting into a second variant — the exact five-variant decay IMPL-12 was created to undo. This repository's own documented guard for a multi-site fix is an absence test across every file that could hold the pattern, and it is the one guard these two fixes lack."
+        },
+        "case_id": "case_ca7bc77b13bc0ba32844aa29",
+        "fingerprint": "sha256:3c742857c25bca7ee960f74e6b788f0255d9aca0102ffd51729d8de5d3d55826",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_verify_report_20260728",
+          "case_id": "case_ca7bc77b13bc0ba32844aa29",
+          "observation_id": "obs_abcc5a9d0984325f734bb720",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_verify_report_20260728:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_241a46023a3183f35677a15a",
+          "fingerprint": "sha256:948edbd86cd62158dc4a0f797c9fe0cbfa6a923e582798d9ffd0b5827065bdf8",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The 40,000-byte hard cap leaves **48 bytes** of headroom at 39,952. One round's mandatory post-implementation CLAUDE.md update already consumed the budget once; this verification's own mandatory update has to fit in 48 bytes, which forces a curation pass inside every review cycle rather than once a quarter. A cap that is breached by the process that maintains the file is not yet calibrated."
+        },
+        "case_id": "case_241a46023a3183f35677a15a",
+        "fingerprint": "sha256:948edbd86cd62158dc4a0f797c9fe0cbfa6a923e582798d9ffd0b5827065bdf8",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_verify_report_20260728",
+          "case_id": "case_241a46023a3183f35677a15a",
+          "observation_id": "obs_40abcdf534eb1245f7227e58",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_verify_report_20260728:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_dfcb1001c4df1b9a9f3d84e2",
+          "fingerprint": "sha256:4db9dbc5f606da913ce21c32951cc5e9f924121ecf8a2dc75a64b2ed492bdbdd",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Source finding 11 named function length alongside file size and listed `ingress.py`; IMPL-11's DoD bound only `model.py`'s size and `cli.main`. Four functions of ≥150 lines remain, and `ingest_review` at **220** is now the longest in the package — it grew from the 217 the guide measured. The file-size half of the finding closed; the function-length half never had a DoD point, so it closed by omission rather than by work."
+        },
+        "case_id": "case_dfcb1001c4df1b9a9f3d84e2",
+        "fingerprint": "sha256:4db9dbc5f606da913ce21c32951cc5e9f924121ecf8a2dc75a64b2ed492bdbdd",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_verify_report_20260728",
+          "case_id": "case_dfcb1001c4df1b9a9f3d84e2",
+          "observation_id": "obs_71ca09266c49e7f433aa68f9",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_verify_report_20260728:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_826aaee65e887890df131297",
+          "fingerprint": "sha256:f35a20884635ba7454b0ce5b12918900f190fd8c298242e6df9d557c1760e716",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A frame killed at the 90 s bound leaves a truncated `job.out` on disk. It is correctly counted as a failure now, but a later `generate-fig.js` run consumes whatever is on disk and would take the truncated dump as good. Deleting it was deliberately left out because a re-run that times out would then destroy a previously good dump — so the safe fix is neither keeping nor deleting."
+        },
+        "case_id": "case_826aaee65e887890df131297",
+        "fingerprint": "sha256:f35a20884635ba7454b0ce5b12918900f190fd8c298242e6df9d557c1760e716",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_verify_report_20260728",
+          "case_id": "case_826aaee65e887890df131297",
+          "observation_id": "obs_3fd6ce143856b3bc80347980",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_verify_report_20260728:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_cd1fd530f423a1896760eea4",
+          "fingerprint": "sha256:c05b9c3fd824c92be88cc7b42236f9087c0cace7d5cf10e63cfe0823eb74ca24",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "IMPL-16 replaced the stale four-skill list in the opening sentence with a category so it could not go stale again. One section down, `### Who runs this` still enumerates: ten graph-touching skills, then six deliberately outside. That is 16 of 17 — `design-prototype` appears in neither list, having been added in 1.19.0 after the paragraph was written. Confirmed genuinely outside the graph (zero lineage references in its SKILL.md), so the omission is a documentation gap, not a routing one — but it is the same drift the card was fixing."
+        },
+        "case_id": "case_cd1fd530f423a1896760eea4",
+        "fingerprint": "sha256:c05b9c3fd824c92be88cc7b42236f9087c0cace7d5cf10e63cfe0823eb74ca24",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_verify_report_20260728",
+          "case_id": "case_cd1fd530f423a1896760eea4",
+          "observation_id": "obs_06529c2fcff59bf73151ee4e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_verify_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_verify_report_20260728:finding-5"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+      }
+    ],
+    "run_id": "run_v4_verify_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T21:32:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

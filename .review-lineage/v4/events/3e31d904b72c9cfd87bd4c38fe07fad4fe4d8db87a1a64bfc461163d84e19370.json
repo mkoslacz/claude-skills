@@ -1,0 +1,155 @@
+{
+  "event_digest": "sha256:3e31d904b72c9cfd87bd4c38fe07fad4fe4d8db87a1a64bfc461163d84e19370",
+  "event_id": "evt_bb56f0b270ebe00da7d7d023",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_28acca7ec2a910c98a1ca77b"
+  ],
+  "parents": [
+    "evt_28acca7ec2a910c98a1ca77b"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:c1fb796966134ff69b6ff6b5fe7fa8d146a49a1904fbfb6607eb6e96a8cc3b3f",
+    "artifact_id": "artifact_pipeline_verify_report_20260727",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_47226c69564ded43cf442303",
+          "fingerprint": "sha256:65832d96cac15f3871db82c1eed6d9a7523ca78ff731d064fd58894124a5dc3c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Confirmed live at the verified ref: `_resolve_guide` gates `source_ref_set` through `_current_ref_gate` (strict equality), so a report whose findings IMPL-1 now admits at a carried-forward ref still cannot be planned from. Admission and planning disagree about currency."
+        },
+        "case_id": "case_47226c69564ded43cf442303",
+        "fingerprint": "sha256:65832d96cac15f3871db82c1eed6d9a7523ca78ff731d064fd58894124a5dc3c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_verify_report_20260727",
+          "case_id": "case_47226c69564ded43cf442303",
+          "observation_id": "obs_0b298a4bc1787e923851ed52",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "head": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84"
+            }
+          ],
+          "run_id": "run_pipeline_verify_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_verify_report_20260727:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_1976247906bce1b946091ecd",
+          "fingerprint": "sha256:89eb27041edf8c9fa1fdb78bb502c2e3b9fcf6b876025ebc121e66440669bd27",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The `{guide-name}-…-{artifact_id}.md` composition IMPL-4 removed from `impl-guide` survives in six sites across two other skills. Following `start-impl:1002` literally would have named this round's implementation report at ~115 characters; the run wrote a 52-character name instead and recorded no deviation, so the instruction is both stale and silently unfollowed. The implementation report's `## Warnings` counted this pattern at two occurrences; it has at least eight."
+        },
+        "case_id": "case_1976247906bce1b946091ecd",
+        "fingerprint": "sha256:89eb27041edf8c9fa1fdb78bb502c2e3b9fcf6b876025ebc121e66440669bd27",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_verify_report_20260727",
+          "case_id": "case_1976247906bce1b946091ecd",
+          "observation_id": "obs_63181f12d4be2a1e0452d095",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "head": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84"
+            }
+          ],
+          "run_id": "run_pipeline_verify_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_verify_report_20260727:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_b2b082bb6b7aaaaeb936d12a",
+          "fingerprint": "sha256:5fe30128731f16815ef08560807a8dab3ad95a653d59ff70813e64be0b54263c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Confirmed live: `_resolve_guide` accepts `{review, merged_review, verification_report, legacy}` while `CASE_OPENING_ARTIFACT_TYPES` includes `implementation_report`. After IMPL-1 such a report can open cases and can never be named as `/impl-guide`'s source — including this round's own implementation report, whose ten findings therefore have no planning route."
+        },
+        "case_id": "case_b2b082bb6b7aaaaeb936d12a",
+        "fingerprint": "sha256:5fe30128731f16815ef08560807a8dab3ad95a653d59ff70813e64be0b54263c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_verify_report_20260727",
+          "case_id": "case_b2b082bb6b7aaaaeb936d12a",
+          "observation_id": "obs_ecc917c915f976d5204acefd",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "head": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84"
+            }
+          ],
+          "run_id": "run_pipeline_verify_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_verify_report_20260727:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_d20f75df1d5debb9a357a1e3",
+          "fingerprint": "sha256:2c1c88f078f15d37d9f67c6685301b315eda33affe0d2e68cd072b9dbd1a7467",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Both say the 22 cases were implemented across \"three rounds and **eight** attempts\". The graph holds **nine** for this guide — the ninth is `att_r3_deferral_contractrow_20260727`, the deferral attempt this same release introduced as a named mechanism. The implementation report says nine."
+        },
+        "case_id": "case_d20f75df1d5debb9a357a1e3",
+        "fingerprint": "sha256:2c1c88f078f15d37d9f67c6685301b315eda33affe0d2e68cd072b9dbd1a7467",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_pipeline_verify_report_20260727",
+          "case_id": "case_d20f75df1d5debb9a357a1e3",
+          "observation_id": "obs_d3b59dd4e75eb8f420092156",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "head": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84"
+            }
+          ],
+          "run_id": "run_pipeline_verify_20260727",
+          "status": "open"
+        },
+        "producer_key": "artifact_pipeline_verify_report_20260727:finding-4"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+        "head": "sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:dc80d9d7812f0ce7235ad85164a2256d5b2e1dd71bd0edced5fe7e9f36007f84"
+      }
+    ],
+    "run_id": "run_pipeline_verify_20260727"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T21:31:33Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

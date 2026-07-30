@@ -1,0 +1,61 @@
+{
+  "event_id": "evt_active_backlog_full_round3_integration_20260729",
+  "event_type": "integration_recorded",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "operation": "manual_hotfix",
+    "reason": "art_active_backlog_full_plan_20260729: IMPL-3 implemented directly on codex/impl-guides-20260729 and released as v1.30.0",
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b",
+        "tree": "tree:sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b",
+        "content_digest": "sha256:a2a419b0e724f6372538e63bfd19df22fc6d4e448cc776e950b64b75d9594b8b"
+      }
+    ],
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+      }
+    ],
+    "attempt_ids": [
+      "attempt_active_backlog_full_c_contracts"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_active_backlog_full_c_contracts",
+        "result_ref_set": [
+          {
+            "repo_id": "repo_claude_skills",
+            "component": "toolkit",
+            "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+            "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+            "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+          }
+        ],
+        "progress_evidence_digest": "sha256:fb37a882f287cddba7f59553cda9236d3f1bd03dc139fc98ec2bfec76ba75b72"
+      }
+    ],
+    "case_ids": [
+      "case_655c5cff5b9e3031f34143bf"
+    ],
+    "integration_proof_run_id": "run_active_backlog_full_round3_integration_20260729",
+    "integration_proof_artifact_id": "art_active_backlog_full_round3_integration_20260729",
+    "integration_proof_digest": "sha256:29d663ca55177b691b4f5cba422bd2a702c508450e130ccd0b45091743f4d359"
+  }
+}

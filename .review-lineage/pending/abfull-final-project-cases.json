@@ -1,0 +1,151 @@
+{
+  "cases": [
+    {
+      "absent": [],
+      "attempt_count": 1,
+      "attempts": [
+        {
+          "attempt_id": "attempt_active_backlog_full_a_review_projection",
+          "case_ids": [
+            "case_2d8d176d1d8b3f2253b846f2"
+          ],
+          "evidence_state": "unverified",
+          "guide_artifact_id": "art_active_backlog_full_plan_20260729",
+          "hypothesis_digest": "sha256:67a46ebb2adccba53c7e0f7aab01fe1fbfee7fa7d0eeda9732210375d2ab24c2",
+          "hypothesis_id": "hyp_67a46ebb2adccba5",
+          "root_cause_digest": "sha256:ddc5cc1b20bb53fbdfad81ba4c4022f2f1a0266bea7d1e0fdba91c2ef207f5ad",
+          "work_state": "implemented"
+        }
+      ],
+      "case_id": "case_2d8d176d1d8b3f2253b846f2",
+      "earliest_observation": {
+        "artifact_id": "art_active_backlog_proposal_20260729",
+        "observation_id": "obs_0dab08c1a4501a2a2e25326c",
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ],
+        "run_id": "run_active_backlog_proposal_20260729",
+        "status": "open"
+      },
+      "evidence_state": "unverified",
+      "history_incomplete": false,
+      "last_ingress_match": {
+        "artifact_id": "art_active_backlog_proposal_20260729",
+        "match": "new",
+        "observation_id": "obs_0dab08c1a4501a2a2e25326c",
+        "producer_key": "PROP-a24509eefd13",
+        "related_case_ids": []
+      },
+      "observation_count": 1,
+      "outcome": "open",
+      "title": "A redo review re-derives every active case and emits a structured active-planning set for the planner.",
+      "work_state": "implemented"
+    },
+    {
+      "absent": [],
+      "attempt_count": 1,
+      "attempts": [
+        {
+          "attempt_id": "attempt_active_backlog_full_b_plan_set",
+          "case_ids": [
+            "case_3136de5fc22591bc1141f5d4"
+          ],
+          "evidence_state": "unverified",
+          "guide_artifact_id": "art_active_backlog_full_plan_20260729",
+          "hypothesis_digest": "sha256:9bb9edda27b2d9eea9b59d22bc991b3588213ccbe2bb3228e928214b9015334e",
+          "hypothesis_id": "hyp_9bb9edda27b2d9ee",
+          "root_cause_digest": "sha256:8d526581f1045a5cb9af3a88d126dca3115454f8b94253c92abfe5302646564f",
+          "work_state": "implemented"
+        }
+      ],
+      "case_id": "case_3136de5fc22591bc1141f5d4",
+      "earliest_observation": {
+        "artifact_id": "art_active_backlog_proposal_20260729",
+        "observation_id": "obs_d5c3543f1705925b8fdc0c26",
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ],
+        "run_id": "run_active_backlog_proposal_20260729",
+        "status": "open"
+      },
+      "evidence_state": "unverified",
+      "history_incomplete": false,
+      "last_ingress_match": {
+        "artifact_id": "art_active_backlog_proposal_20260729",
+        "match": "new",
+        "observation_id": "obs_d5c3543f1705925b8fdc0c26",
+        "producer_key": "PROP-800c3d21f6c2",
+        "related_case_ids": []
+      },
+      "observation_count": 1,
+      "outcome": "open",
+      "title": "A redo-backed implementation guide produces a complete source-bound plan set for every active case.",
+      "work_state": "implemented"
+    },
+    {
+      "absent": [],
+      "attempt_count": 1,
+      "attempts": [
+        {
+          "attempt_id": "attempt_active_backlog_full_c_contracts",
+          "case_ids": [
+            "case_655c5cff5b9e3031f34143bf"
+          ],
+          "evidence_state": "unverified",
+          "guide_artifact_id": "art_active_backlog_full_plan_20260729",
+          "hypothesis_digest": "sha256:a0c495080b749a6d029a7118edee45ac0a6040e4284ec8caa6db58c7317e2876",
+          "hypothesis_id": "hyp_a0c495080b749a6d",
+          "root_cause_digest": "sha256:a5126987cdccbf8c7f9f1ed656f5519853a192e03fae19524e7d01ee494dd75b",
+          "work_state": "implemented"
+        }
+      ],
+      "case_id": "case_655c5cff5b9e3031f34143bf",
+      "earliest_observation": {
+        "artifact_id": "art_active_backlog_proposal_20260729",
+        "observation_id": "obs_900ac9f3b58c65c03df5569f",
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"
+          }
+        ],
+        "run_id": "run_active_backlog_proposal_20260729",
+        "status": "open"
+      },
+      "evidence_state": "unverified",
+      "history_incomplete": false,
+      "last_ingress_match": {
+        "artifact_id": "art_active_backlog_proposal_20260729",
+        "match": "new",
+        "observation_id": "obs_900ac9f3b58c65c03df5569f",
+        "producer_key": "PROP-f448a4a1cc5b",
+        "related_case_ids": []
+      },
+      "observation_count": 1,
+      "outcome": "open",
+      "title": "Provenance and contract tests prevent active-backlog coverage regressions.",
+      "work_state": "implemented"
+    }
+  ],
+  "graph_heads": [
+    "evt_active_backlog_full_impl_artifact_20260729"
+  ],
+  "reasons": [],
+  "status": "complete",
+  "warnings": []
+}

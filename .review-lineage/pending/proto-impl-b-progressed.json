@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_proto_b_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "attempt_id": "attempt_proto_b_dump_writeback",
+    "case_ids": ["case_d1906ee0a7f8e27c1a0eaadb"],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-3 and IMPL-4 integrated in round commit bc1f90145c6f071fca5549ae9137f2620bdd5e39. The Admin SDK dump and apply tool has deterministic untrusted-content framing, deep links, staleness protection and transactional reply and resolve. Parent updatedAt is touched for live browser refresh. npm ci dry-run and node --check pass; combined gates pass. Unverified.",
+    "evidence_digest": "sha256:c62597ed88c25a07c9e4d0c004f43c78eed834af2d43fc0c87921413b1aec3fe",
+    "result_ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930", "tree": "tree:sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930", "content_digest": "sha256:5fa57cd7c95d55d0ddb1b8c3f2e758e4a4724b21984932dfd2254e777a58c930"}]
+  }
+}

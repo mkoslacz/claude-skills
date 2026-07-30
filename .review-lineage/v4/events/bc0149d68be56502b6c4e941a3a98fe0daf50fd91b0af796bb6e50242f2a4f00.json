@@ -1,0 +1,387 @@
+{
+  "event_digest": "sha256:bc0149d68be56502b6c4e941a3a98fe0daf50fd91b0af796bb6e50242f2a4f00",
+  "event_id": "evt_7cd29d6f9f42b68f68b8b2f6",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_e0295353a2daf55d7d5a4400"
+  ],
+  "parents": [
+    "evt_e0295353a2daf55d7d5a4400"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:6f02fdd22b7e507b3cc62bc84bc05c4ef66f05ad3c2876e83fd7570812dddbe9",
+    "artifact_id": "artifact_v4_impl_report_20260728",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_d4c3cda71699338700ea755d",
+          "fingerprint": "sha256:a3d18645228bcae5070ab57ec1e3e6f30f03584bf598130ea0c4d14be5dc5938",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Installing the quality gate made the repository generate `.coverage`, `.ruff_cache/` and `.mypy_cache/` inside the audited tree. The snapshot deliberately does not read `.gitignore`, so these enter the ref set and make the recorded code head depend on when someone last ran the linter. This run had to delete them by hand before every snapshot."
+        },
+        "case_id": "case_d4c3cda71699338700ea755d",
+        "fingerprint": "sha256:a3d18645228bcae5070ab57ec1e3e6f30f03584bf598130ea0c4d14be5dc5938",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_d4c3cda71699338700ea755d",
+          "observation_id": "obs_0e9391ba5fc1f895560f7414",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_4a6d9a2a211496a9869f9232",
+          "fingerprint": "sha256:453f55609bcd71cd1525d5b2fa4b95cfc2ad9f337cbe2725244c6517f1be8248",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Coverage instrumentation costs about 2.6× here (13.8 s → 35.9 s, and 44 s at the final ref), which puts a full-suite coverage run over the file's own `<30s` fast-tier budget. The guidance and the tool it prescribes disagree on this project."
+        },
+        "case_id": "case_4a6d9a2a211496a9869f9232",
+        "fingerprint": "sha256:453f55609bcd71cd1525d5b2fa4b95cfc2ad9f337cbe2725244c6517f1be8248",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_4a6d9a2a211496a9869f9232",
+          "observation_id": "obs_2a28894af84102d8e18cc6db",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_4c099ca5066a3b920844ea8a",
+          "fingerprint": "sha256:d2de09d1df677232b13f3b371525d619cd3eed226f93b1fb770922d66fcb42b9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A frame killed at the timeout leaves a truncated `job.out` on disk. It is correctly counted as a failure now, but a later `generate-fig.js` run would consume the truncated file as if it were good. Deleting it was deliberately left out, because a re-run that times out would then destroy a previously good dump."
+        },
+        "case_id": "case_4c099ca5066a3b920844ea8a",
+        "fingerprint": "sha256:d2de09d1df677232b13f3b371525d619cd3eed226f93b1fb770922d66fcb42b9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_4c099ca5066a3b920844ea8a",
+          "observation_id": "obs_5476c331c16b888278ee9567",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-11"
+      },
+      {
+        "case": {
+          "case_id": "case_89c34b432699ce82aab39d91",
+          "fingerprint": "sha256:0057b622419e055394ee6120dbe86665f31ffdeffbf39d9e561976886735b1c7",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The card scoped lint to `lineage/` and `tests/`. `brain-memory/setup/retrieval-eval.py` (854 lines) is neither, and carried six real lint findings — a gate installed to the card's letter would have been blind to the largest unscoped file in the repository."
+        },
+        "case_id": "case_89c34b432699ce82aab39d91",
+        "fingerprint": "sha256:0057b622419e055394ee6120dbe86665f31ffdeffbf39d9e561976886735b1c7",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_89c34b432699ce82aab39d91",
+          "observation_id": "obs_f7fd39cd59e945f99d193890",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-12"
+      },
+      {
+        "case": {
+          "case_id": "case_a07ae36e616803eac5fadaa5",
+          "fingerprint": "sha256:a91b7671d775a852e1603e11761257c250df42d396ab8a4913b529341879219d",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A successful `append` returns `{\"event\": {...}}` with no `appended` key, while a refusal returns `{\"status\", \"reasons\"}`. A caller checking a success flag reads a landed event as a failure — this run did exactly that, reported `WS-A APPEND FAILED`, and only discovered the event was on disk when the retry returned `STALE_GRAPH_HEAD` naming the event it had just written."
+        },
+        "case_id": "case_a07ae36e616803eac5fadaa5",
+        "fingerprint": "sha256:a91b7671d775a852e1603e11761257c250df42d396ab8a4913b529341879219d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_a07ae36e616803eac5fadaa5",
+          "observation_id": "obs_921692f8d748d5075dbb0aa4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_3239dae33306d66240d84ad4",
+          "fingerprint": "sha256:4734a400d3e58e9b94e303574a92140d85703a60b8785d3012f3f4d02cd4443b",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "**Eight of eight** worktree agents across two rounds were created at the pre-round commit rather than the declared base, and all eight recovered only because the expected-base block told them to check. The skill compensates for the harness on every single launch; nothing fixes the harness."
+        },
+        "case_id": "case_3239dae33306d66240d84ad4",
+        "fingerprint": "sha256:4734a400d3e58e9b94e303574a92140d85703a60b8785d3012f3f4d02cd4443b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_3239dae33306d66240d84ad4",
+          "observation_id": "obs_54fdac752f5106eeff9cbfc6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_1ce593c5d2b531fa10df89f8",
+          "fingerprint": "sha256:9adc73c1b2618ab009f539c584f7f40abc920e8d97845579ca99315f4b0e1e03",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Worktrees are created with `core.symlinks=false`, so all 17 `{skill}/references` symlinks materialize as 13-byte regular files while the index keeps mode 120000 and `git status` reports clean. Two agents reported it independently. A skill executing inside a worktree cannot resolve `references/*.md`, and IMPL-1's DoD item `[ -L {skill}/references ]` returns 17 false failures for a correct repository."
+        },
+        "case_id": "case_1ce593c5d2b531fa10df89f8",
+        "fingerprint": "sha256:9adc73c1b2618ab009f539c584f7f40abc920e8d97845579ca99315f4b0e1e03",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_1ce593c5d2b531fa10df89f8",
+          "observation_id": "obs_2ad051b8fd4d00c616d5dca3",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_2b335c6615d1a5e92de61e78",
+          "fingerprint": "sha256:c032f9577f21fda08ec99c636f82794d581355d55923aa5e01e185c7d061788a",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Both fixes span 16 and 17 sites and neither has an absence test, so a skill added later silently gets no untrusted-content citation and the version-display line can re-drift into a second variant. This repository's own documented guard for exactly this shape is an absence test across every file that could hold the pattern."
+        },
+        "case_id": "case_2b335c6615d1a5e92de61e78",
+        "fingerprint": "sha256:c032f9577f21fda08ec99c636f82794d581355d55923aa5e01e185c7d061788a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_2b335c6615d1a5e92de61e78",
+          "observation_id": "obs_0b94a184885061cb945ca221",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_f15ad35a63a5eae2e7f4b3ad",
+          "fingerprint": "sha256:4f91431e4a8da66d8d8a9ac2c17d3d1b06b5a18968b5c791c87bcb8086dd32ea",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Of the 16 `model.py:NNN` / `cli.py:NNN` citations the projection split had to update, **12 were already wrong at the base commit** — one described as \"inside `_apply_artifact`\" was a dataclass comment, another pointed at `directory.mkdir`. Two arguments recorded in `CLAUDE.md` rested on them. Line-number citations decay faster than anyone renumbers them."
+        },
+        "case_id": "case_f15ad35a63a5eae2e7f4b3ad",
+        "fingerprint": "sha256:4f91431e4a8da66d8d8a9ac2c17d3d1b06b5a18968b5c791c87bcb8086dd32ea",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_f15ad35a63a5eae2e7f4b3ad",
+          "observation_id": "obs_ad9a5ee67fe8bc7e9bf30933",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_8212cee34b5f59c5290c3640",
+          "fingerprint": "sha256:87544862681fef80f9e2ca285eaac3896eeaf79902c8474508d2a7a43c11d436",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The guide's head note stated all sixteen findings were \"re-confirmed present at that new ref\", yet three separate agents found stale inherited counts in their own cards — 33 vs 36 bullets, 9 vs 12 gotchas, 8 vs 9 issues, 13/~14 vs 12/16 headings. A re-confirmation that checks existence but not the numbers reads as a stronger warranty than it is."
+        },
+        "case_id": "case_8212cee34b5f59c5290c3640",
+        "fingerprint": "sha256:87544862681fef80f9e2ca285eaac3896eeaf79902c8474508d2a7a43c11d436",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_8212cee34b5f59c5290c3640",
+          "observation_id": "obs_f740653f6f890958609344ae",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_671b0dc89429ccc0ef7f933e",
+          "fingerprint": "sha256:2c99cabe8a5e1185376e2d422adfcc2cb77e7c332aa137c1a001ef01dee4a9c0",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The new 40,000-byte CLAUDE.md cap left 94 bytes of headroom after a single round's mandatory post-implementation update, and this run had to trim its own additions twice to land under it. A cap that one documentation pass consumes entirely will force a curation pass every round, not once a quarter."
+        },
+        "case_id": "case_671b0dc89429ccc0ef7f933e",
+        "fingerprint": "sha256:2c99cabe8a5e1185376e2d422adfcc2cb77e7c332aa137c1a001ef01dee4a9c0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_671b0dc89429ccc0ef7f933e",
+          "observation_id": "obs_0c205ad699a6204b7997449d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-8"
+      },
+      {
+        "case": {
+          "case_id": "case_65c17b514081e256ded57d15",
+          "fingerprint": "sha256:0dfed48ca1cf976fb9f31263f7b8b03632e7382acb186bffd8e68795d9cc3625",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Running any of these tools end to end requires a donor `.fig` for its schema chunk, and none is checked in — the README says to extract one from a real Figma export. Verifying IMPL-3, IMPL-14 and IMPL-15 required synthesizing a valid `fig-kiwi` donor that exists only in a scratchpad."
+        },
+        "case_id": "case_65c17b514081e256ded57d15",
+        "fingerprint": "sha256:0dfed48ca1cf976fb9f31263f7b8b03632e7382acb186bffd8e68795d9cc3625",
+        "match": "new",
+        "observation": {
+          "artifact_id": "artifact_v4_impl_report_20260728",
+          "case_id": "case_65c17b514081e256ded57d15",
+          "observation_id": "obs_a5bca67ccbb024bdf4905cfd",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+            }
+          ],
+          "run_id": "run_v4_impl_20260728",
+          "status": "open"
+        },
+        "producer_key": "artifact_v4_impl_report_20260728:finding-9"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "head": "sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:10a57318af1cec7d48f019b26396b9230dbbdb758ae74d62ec7a2b5c87049338"
+      }
+    ],
+    "run_id": "run_v4_impl_20260728"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T21:32:33Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

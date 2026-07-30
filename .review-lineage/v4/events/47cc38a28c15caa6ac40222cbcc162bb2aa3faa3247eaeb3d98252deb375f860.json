@@ -1,0 +1,54 @@
+{
+  "event_digest": "sha256:47cc38a28c15caa6ac40222cbcc162bb2aa3faa3247eaeb3d98252deb375f860",
+  "event_id": "evt_language_scaffold_verify_recorded_20260729",
+  "event_type": "verification_recorded",
+  "expected_graph_heads": [
+    "evt_language_scaffold_verify_obs_02_20260729"
+  ],
+  "parents": [
+    "evt_language_scaffold_verify_obs_02_20260729"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_lp_d_language_policy",
+      "attempt_lp_e_prototype_scaffold"
+    ],
+    "case_results": [
+      {
+        "case_id": "case_5331e5b9e2f7b87c1dac2f87",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_5b9e9be425ef575d6ff60255",
+        "result": "resolved"
+      }
+    ],
+    "emitted_by": "impl-verify",
+    "guide_artifact_id": "art_lang_proto_plan_20260729",
+    "outcome": "passed",
+    "verification_run_id": "run_language_scaffold_verify_20260729",
+    "verified_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+      }
+    ],
+    "verify_artifact_digest": "sha256:c3dcdc43e7b0fde6c2b5fcf0c670a0c3036d8b16b3f47cb8601790d873996f50",
+    "verify_artifact_id": "art_language_scaffold_verify_20260729"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T20:58:39Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

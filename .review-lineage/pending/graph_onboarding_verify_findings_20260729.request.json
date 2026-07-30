@@ -1,0 +1,21 @@
+{
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills",
+  "artifact_id": "art_graph_onboarding_verify_20260729",
+  "artifact_digest": "sha256:589cc8c105181e0eb1a1c6e2ca705c2249d9e063b7d15020681e38c8a160b7dc",
+  "run_id": "run_graph_onboarding_verify_20260729",
+  "expected_graph_heads": [
+    "evt_graph_onboarding_verify_recorded_20260729"
+  ],
+  "recorded_at": "2026-07-29T20:48:31Z",
+  "findings": [
+    {
+      "producer_key": "art_graph_onboarding_verify_20260729:finding-1",
+      "fingerprint": "sha256:d9649d47243d078deae5fd02dbe7f74192d39cce0021d83ea02bd620dc6465df",
+      "title": "The review formats require the actual case kind, but `project-cases` omits `kind`; both formats must render it as unavailable and cannot distinguish capability from defect from their own read-only input.",
+      "related_case_ids": [
+        "case_77582addd05d76f701074b13"
+      ]
+    }
+  ]
+}

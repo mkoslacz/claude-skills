@@ -1,0 +1,96 @@
+{
+  "appended": true,
+  "case_mapping": [
+    {
+      "case_id": "case_fac5eac4a002fcd0c57b90a3",
+      "match": "new",
+      "observation_id": "obs_a5c2b77a055c723dd8ba51e4",
+      "producer_key": "art_pd_impl_report_20260728:finding-1"
+    },
+    {
+      "case_id": "case_92b0079942fdaf5fc832e039",
+      "match": "new",
+      "observation_id": "obs_8acef365ee4f9ade5e9e72ff",
+      "producer_key": "art_pd_impl_report_20260728:finding-10"
+    },
+    {
+      "case_id": "case_809137eca2feca7a04c287b6",
+      "match": "new",
+      "observation_id": "obs_c71a77ce8bc73ddb89f3e53a",
+      "producer_key": "art_pd_impl_report_20260728:finding-11"
+    },
+    {
+      "case_id": "case_a0396fdd9c0cbdc5c032804e",
+      "match": "new",
+      "observation_id": "obs_14f3e483632114e2a74be96a",
+      "producer_key": "art_pd_impl_report_20260728:finding-12"
+    },
+    {
+      "case_id": "case_0515a0d904471d521c24d181",
+      "match": "new",
+      "observation_id": "obs_cf5be41dfd60ae0a72d82f79",
+      "producer_key": "art_pd_impl_report_20260728:finding-13"
+    },
+    {
+      "case_id": "case_659d5d2b497204a9e52f72b4",
+      "match": "new",
+      "observation_id": "obs_5118e90be77e81b77ecedc9f",
+      "producer_key": "art_pd_impl_report_20260728:finding-14"
+    },
+    {
+      "case_id": "case_677525dd5561a3389a972219",
+      "match": "new",
+      "observation_id": "obs_c4904ba13d34f389f402c228",
+      "producer_key": "art_pd_impl_report_20260728:finding-2"
+    },
+    {
+      "case_id": "case_d65757b69c162eb480b5268e",
+      "match": "new",
+      "observation_id": "obs_675b7ee97dbdca299213f35c",
+      "producer_key": "art_pd_impl_report_20260728:finding-3"
+    },
+    {
+      "case_id": "case_49607a8c83840630d11fe8f0",
+      "match": "new",
+      "observation_id": "obs_a28290f5ad13a24035e821de",
+      "producer_key": "art_pd_impl_report_20260728:finding-4"
+    },
+    {
+      "case_id": "case_e9ebde613c038ae6123bf9ae",
+      "match": "new",
+      "observation_id": "obs_9d7c45996df5be1d35515ef6",
+      "producer_key": "art_pd_impl_report_20260728:finding-5"
+    },
+    {
+      "case_id": "case_5afa28e5cb5b845a55024610",
+      "match": "new",
+      "observation_id": "obs_678037831d72e29ddae89236",
+      "producer_key": "art_pd_impl_report_20260728:finding-6"
+    },
+    {
+      "case_id": "case_6514215fb153f9c3dbb5e38a",
+      "match": "new",
+      "observation_id": "obs_27812fb2d04a27ab52e91194",
+      "producer_key": "art_pd_impl_report_20260728:finding-7"
+    },
+    {
+      "case_id": "case_ba851f4d9336c54eecde26e5",
+      "match": "new",
+      "observation_id": "obs_64d6f87daafc9b56a394d6f3",
+      "producer_key": "art_pd_impl_report_20260728:finding-8"
+    },
+    {
+      "case_id": "case_de3a4cd4651d11a0bdb0241a",
+      "match": "new",
+      "observation_id": "obs_1104d88ebff38564baceb8c5",
+      "producer_key": "art_pd_impl_report_20260728:finding-9"
+    }
+  ],
+  "event_id": "evt_82036473851de641b31f92d0",
+  "graph_heads": [
+    "evt_82036473851de641b31f92d0"
+  ],
+  "reasons": [],
+  "status": "complete",
+  "warnings": []
+}

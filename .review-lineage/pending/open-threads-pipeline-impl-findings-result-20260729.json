@@ -1,0 +1,74 @@
+{
+  "appended": true,
+  "case_mapping": [
+    {
+      "case_id": "case_e933eb671b23faa2cf03dec2",
+      "match": "new",
+      "observation_id": "obs_5e6f1701de01a9ede7c347b2",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-1"
+    },
+    {
+      "case_id": "case_3b1c5cf82bc1299144a0d790",
+      "match": "new",
+      "observation_id": "obs_38492262d6f36c9ccb8bf51e",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-10"
+    },
+    {
+      "case_id": "case_f5cd1793eb711695ea3f4fef",
+      "match": "new",
+      "observation_id": "obs_c77047be88e495cf52bb0547",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-2"
+    },
+    {
+      "case_id": "case_0cabd939bef7ed787978442a",
+      "match": "new",
+      "observation_id": "obs_b0ca96271e5de824a5c87043",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-3"
+    },
+    {
+      "case_id": "case_b94216c5c0d58f2edf242ff8",
+      "match": "new",
+      "observation_id": "obs_34f85cae198889180eb52041",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-4"
+    },
+    {
+      "case_id": "case_f459cbc97e3badb807ad8563",
+      "match": "new",
+      "observation_id": "obs_11bea2548cdbfc8b8968defd",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-5"
+    },
+    {
+      "case_id": "case_75d9b86d2022d70f74eb54a9",
+      "match": "new",
+      "observation_id": "obs_671020a0aab9741d0907ddfe",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-6"
+    },
+    {
+      "case_id": "case_890045db96888e7b5c444fd4",
+      "match": "new",
+      "observation_id": "obs_b829bb790684c31b650ff203",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-7"
+    },
+    {
+      "case_id": "case_8230f3061e20d9e4234671d5",
+      "match": "new",
+      "observation_id": "obs_0d60e502aab697f9ccb7e5aa",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-8"
+    },
+    {
+      "case_id": "case_e086c0a478f451ad050a3315",
+      "match": "new",
+      "observation_id": "obs_636a792cdb610c59793678f0",
+      "producer_key": "artifact_pipeline_impl_report_20260727:finding-9"
+    }
+  ],
+  "event_id": "evt_28acca7ec2a910c98a1ca77b",
+  "graph_heads": [
+    "evt_28acca7ec2a910c98a1ca77b"
+  ],
+  "reasons": [],
+  "status": "complete",
+  "warnings": [
+    "ARTIFACT_FINDINGS_UNADMITTED:art_pd_impl_report_20260728,art_pipeline_contract_20260728,artifact_pipeline_verify_report_20260727,artifact_v4_impl_report_20260728,artifact_v4_verify_report_20260728"
+  ]
+}

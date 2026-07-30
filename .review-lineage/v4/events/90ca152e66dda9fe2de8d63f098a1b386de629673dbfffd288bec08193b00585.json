@@ -1,0 +1,349 @@
+{
+  "event_digest": "sha256:90ca152e66dda9fe2de8d63f098a1b386de629673dbfffd288bec08193b00585",
+  "event_id": "evt_cdeb34d58b09673e50599f4a",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_82036473851de641b31f92d0"
+  ],
+  "parents": [
+    "evt_82036473851de641b31f92d0"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_code_review_v6_20260729",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:d8e59b1166dd33f722c8483585003cbb5acc793e9f41e07f18a0f13cdf133fcf",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8:docs/audits/code-review-report-v6.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+          "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+        }
+      ],
+      "run_id": "run_code_review_v6_20260729"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_bb05d9b203f3bc7a2c37fec9",
+          "fingerprint": "sha256:672bf5e7ee917171bed10d92d7ca6fc07540d5aa6606973383900e3586e293d8",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "CI exercises only Python. Shipped Node and Bash tools have no automated behavioral test, formatter, linter, or shell gate; the existing Python tests mostly assert source text rather than parser, error, Firebase, browser, or child-process behavior."
+        },
+        "case_id": "case_bb05d9b203f3bc7a2c37fec9",
+        "fingerprint": "sha256:672bf5e7ee917171bed10d92d7ca6fc07540d5aa6606973383900e3586e293d8",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_bb05d9b203f3bc7a2c37fec9",
+          "observation_id": "obs_b23694c1f2f9dcfdc124a08e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A04-672bf5e7ee91"
+      },
+      {
+        "case": {
+          "case_id": "case_c0b5e342e8f94fc702dce79f",
+          "fingerprint": "sha256:1d5b3315afffe251310fa3aa795cb3ee3ab79d1a09a9ea59d34a73c8de3c0314",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The comments tool evaluates `comments.config.js` with `vm.runInNewContext`, which is not a security boundary. A configuration can escape to `process` while the tool reads the Firebase service-account credential and performs privileged Firestore operations."
+        },
+        "case_id": "case_c0b5e342e8f94fc702dce79f",
+        "fingerprint": "sha256:1d5b3315afffe251310fa3aa795cb3ee3ab79d1a09a9ea59d34a73c8de3c0314",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_c0b5e342e8f94fc702dce79f",
+          "observation_id": "obs_818867210a217bf64a1d61a7",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A05-1d5b3315afff"
+      },
+      {
+        "case": {
+          "case_id": "case_754bf3f3f9b6110bbd7dc777",
+          "fingerprint": "sha256:7e7e1396eeba0add3d5bbd7857b6bcebf334886b47ca8e91c7d335e8e7d6c0f9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The changelog generator loads the complete `git log --name-only` before applying `--limit`; for every retained entry it may iterate all `r*` tags and invoke Git processes. Its cost therefore grows with repository history and tag count despite the advertised limit."
+        },
+        "case_id": "case_754bf3f3f9b6110bbd7dc777",
+        "fingerprint": "sha256:7e7e1396eeba0add3d5bbd7857b6bcebf334886b47ca8e91c7d335e8e7d6c0f9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_754bf3f3f9b6110bbd7dc777",
+          "observation_id": "obs_6fce4f8e24ae3d26998f54f0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A06-7e7e1396eeba"
+      },
+      {
+        "case": {
+          "case_id": "case_8668c371a6820a9a9247a129",
+          "fingerprint": "sha256:8e8fde75a1b8c1f02e7a95ff3a31cccc9039c7f126791b114ebb3caf3791eb3b",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Comment listing loads every thread and then every message subcollection concurrently; the template repeats the same unbounded pattern. Work, memory, and Firestore reads grow with all historical comments, with no pagination or concurrency limit."
+        },
+        "case_id": "case_8668c371a6820a9a9247a129",
+        "fingerprint": "sha256:8e8fde75a1b8c1f02e7a95ff3a31cccc9039c7f126791b114ebb3caf3791eb3b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_8668c371a6820a9a9247a129",
+          "observation_id": "obs_6700829992038d7827a28d21",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A06-8e8fde75a1b8"
+      },
+      {
+        "case": {
+          "case_id": "case_a9a6c1e8d8921b899ea757df",
+          "fingerprint": "sha256:5f82193fec88e1e6ef2b7a5edc750807160c661bf823b2b93e20219a58d7a43c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A non-bootstrap ingress can append its event and then return `appended: false` if postflight lint fails. A caller can legitimately retry an already persisted write because the result reports it as absent."
+        },
+        "case_id": "case_a9a6c1e8d8921b899ea757df",
+        "fingerprint": "sha256:5f82193fec88e1e6ef2b7a5edc750807160c661bf823b2b93e20219a58d7a43c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_a9a6c1e8d8921b899ea757df",
+          "observation_id": "obs_3ede022b5152d8812d5adccb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A07-5f82193fec88"
+      },
+      {
+        "case": {
+          "case_id": "case_3ac8c2bf8dfd6fe0fc564164",
+          "fingerprint": "sha256:257929522cf4d9a497ace4f5016c00fc54726ba80d967b60394091f341d483a0",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A non-numeric `JOBS` value becomes `NaN`, so the concurrency comparison never throttles and all Chrome child processes may start at once. The spawned child also lacks an `error` handler, so resource exhaustion can terminate the run without a controlled result."
+        },
+        "case_id": "case_3ac8c2bf8dfd6fe0fc564164",
+        "fingerprint": "sha256:257929522cf4d9a497ace4f5016c00fc54726ba80d967b60394091f341d483a0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_3ac8c2bf8dfd6fe0fc564164",
+          "observation_id": "obs_acaa1d8501873877a865b4a6",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A08-257929522cf4"
+      },
+      {
+        "case": {
+          "case_id": "case_2b0a334315563bb5a6d71c49",
+          "fingerprint": "sha256:56a48928f69be2d46ca666f259c4f8a258c1fbe6fdd128b6d24b7039912185df",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The MCP retrieval client puts unlimited stdout lines into an unbounded queue and imposes no per-line limit, while its stderr path is bounded. A noisy or malformed configured MCP can exhaust the evaluator process memory."
+        },
+        "case_id": "case_2b0a334315563bb5a6d71c49",
+        "fingerprint": "sha256:56a48928f69be2d46ca666f259c4f8a258c1fbe6fdd128b6d24b7039912185df",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_2b0a334315563bb5a6d71c49",
+          "observation_id": "obs_60da3922dc4690472bcedb90",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A08-56a48928f69b"
+      },
+      {
+        "case": {
+          "case_id": "case_32ca312635d8e3f046f777dc",
+          "fingerprint": "sha256:0391db185004a7b53ea231398e5ea6a5256e5162b7b77520fb4e9076a2520e84",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The formatter is not a gate and mypy intentionally excludes an 850-line Python utility with three current type errors. `ruff format --check` found 50 files needing formatting, while configured mypy passes only because its scope omits that utility."
+        },
+        "case_id": "case_32ca312635d8e3f046f777dc",
+        "fingerprint": "sha256:0391db185004a7b53ea231398e5ea6a5256e5162b7b77520fb4e9076a2520e84",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_32ca312635d8e3f046f777dc",
+          "observation_id": "obs_53db19a98b0f2cff0595a5c9",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A17-0391db185004"
+      },
+      {
+        "case": {
+          "case_id": "case_ebbebf98fa9b6292612f12af",
+          "fingerprint": "sha256:3f253d4fb942b18a9c81c19b962a338311dd2fd238803c3609d98655585ed8ee",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A findings table with duplicate required headers is accepted even though its meaning is ambiguous: fingerprint normalization takes the first `Problem` column while the title lookup uses the overwritten second value. `ingest-findings` can therefore open a case with a fingerprint and title derived from different cells."
+        },
+        "case_id": "case_ebbebf98fa9b6292612f12af",
+        "fingerprint": "sha256:3f253d4fb942b18a9c81c19b962a338311dd2fd238803c3609d98655585ed8ee",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_ebbebf98fa9b6292612f12af",
+          "observation_id": "obs_ae765462c48a1315f1d1fa57",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A21-3f253d4fb942"
+      },
+      {
+        "case": {
+          "case_id": "case_1c6c1fc2e37a901cc1f1a28a",
+          "fingerprint": "sha256:cc7a0d4a778b6050c63326c3d08ca13218a63ae70b80d3dd1a2635673c24a11f",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The toolkit generates Polish operational output but only says “write in Polish”. It has no enforceable policy for preserved identifiers, accepted loanwords, hybrid forms, calques, or a lightweight quality check; the repository-language test intentionally excludes this output path."
+        },
+        "case_id": "case_1c6c1fc2e37a901cc1f1a28a",
+        "fingerprint": "sha256:cc7a0d4a778b6050c63326c3d08ca13218a63ae70b80d3dd1a2635673c24a11f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v6_20260729",
+          "case_id": "case_1c6c1fc2e37a901cc1f1a28a",
+          "observation_id": "obs_884b06b1d4945b556e92b1bc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+            }
+          ],
+          "run_id": "run_code_review_v6_20260729",
+          "status": "open"
+        },
+        "producer_key": "CR-A24-cc7a0d4a778b"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+          "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+        }
+      ],
+      "run_id": "run_code_review_v6_20260729",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-29T22:14:28Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "appended": true,
+  "case_mapping": [
+    {
+      "case_id": "case_9ce163df98867d6de37b70d0",
+      "match": "new",
+      "observation_id": "obs_86a6ad11d03c8bca668e3882",
+      "producer_key": "art_pipeline_contract_20260728:finding-1"
+    },
+    {
+      "case_id": "case_cf3fa339a8c9d30ef124ffe0",
+      "match": "new",
+      "observation_id": "obs_14ca3f4497aedf80340228f3",
+      "producer_key": "art_pipeline_contract_20260728:finding-2"
+    },
+    {
+      "case_id": "case_5d4cdcba227b58f21af3dbf4",
+      "match": "new",
+      "observation_id": "obs_768e33bfe277ea3e46828072",
+      "producer_key": "art_pipeline_contract_20260728:finding-3"
+    },
+    {
+      "case_id": "case_2a03678557cb85e314ad3937",
+      "match": "new",
+      "observation_id": "obs_b4081e2df5a7884d3fa3cbe7",
+      "producer_key": "art_pipeline_contract_20260728:finding-4"
+    },
+    {
+      "case_id": "case_870eec0e67efdca7d8b53b0d",
+      "match": "new",
+      "observation_id": "obs_6614858b34f9ec18fba7d8aa",
+      "producer_key": "art_pipeline_contract_20260728:finding-5"
+    },
+    {
+      "case_id": "case_a68d102c57576fa80c1ed8b6",
+      "match": "new",
+      "observation_id": "obs_5b051df9b1b4fb03642cdb1c",
+      "producer_key": "art_pipeline_contract_20260728:finding-6"
+    },
+    {
+      "case_id": "case_5f1bc3231390ae84fb709323",
+      "match": "new",
+      "observation_id": "obs_ec7b201ff37edf2b746dc7b6",
+      "producer_key": "art_pipeline_contract_20260728:finding-7"
+    },
+    {
+      "case_id": "case_231bc3bc121b054b57eb5fd0",
+      "match": "new",
+      "observation_id": "obs_6055b469fd0cbda6362f4537",
+      "producer_key": "art_pipeline_contract_20260728:finding-8"
+    },
+    {
+      "case_id": "case_ed0048dcf1e7f3f85cd9b181",
+      "match": "new",
+      "observation_id": "obs_3112a480b743d0aa2cede5fc",
+      "producer_key": "art_pipeline_contract_20260728:finding-9"
+    }
+  ],
+  "event_id": "evt_0b24a7e80381b229139d886f",
+  "graph_heads": [
+    "evt_0b24a7e80381b229139d886f"
+  ],
+  "reasons": [],
+  "status": "complete",
+  "warnings": [
+    "ARTIFACT_FINDINGS_UNADMITTED:art_pd_impl_report_20260728"
+  ]
+}

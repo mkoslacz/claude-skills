@@ -1,0 +1,34 @@
+{
+  "event_id": "evt_active_backlog_full_c_attempt_progressed_20260729",
+  "event_type": "attempt_progressed",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "attempt_id": "attempt_active_backlog_full_c_contracts",
+    "case_ids": [
+      "case_655c5cff5b9e3031f34143bf"
+    ],
+    "work_state": "implemented",
+    "evidence_state": "unverified",
+    "evidence": "IMPL-3 is implemented in commit 2be64d4 and tagged v1.30.0: the active-planning regression suite now proves a 22-case, two-producer census (6 new and 16 historical), source-bound resolver partitions, stale/duplicate/blind-retry refusals, byte-identical read purity, public API registration, and a zero-write profile sample. The profile fixture now creates a real post-ingress companion and a complete verification-handoff request instead of using a stale partial request. Checks: 72 focused tests OK; 759 full tests OK; Ruff clean; mypy clean; coverage 78.3%; main-tree symlink test OK. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:fb37a882f287cddba7f59553cda9236d3f1bd03dc139fc98ec2bfec76ba75b72",
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8",
+        "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"
+      }
+    ]
+  }
+}
