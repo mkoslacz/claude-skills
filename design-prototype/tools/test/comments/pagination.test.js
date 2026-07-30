@@ -6,19 +6,52 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const { createCommentsStore, formatDump } = require('../../comments.js');
+const { createCommentsStore, formatDump, parseArgs } = require('../../comments.js');
 
 const TEMPLATE_PATH = path.resolve(__dirname, '..', '..', '..', 'templates', 'proto-comments.js');
 const TIED_AT = '2025-01-01T00:00:00.000Z';
 
 function timestamp(value) {
+  if (
+    value &&
+    typeof value === 'object' &&
+    Number.isSafeInteger(value.seconds) &&
+    Number.isSafeInteger(value.nanoseconds)
+  ) {
+    return value;
+  }
   return { toDate: () => new Date(value) };
 }
 
 function timestampValue(value) {
   if (typeof value === 'string') return value;
+  if (value && Number.isSafeInteger(value.seconds) && Number.isSafeInteger(value.nanoseconds)) {
+    return `${String(value.seconds).padStart(16, '0')}.${String(value.nanoseconds).padStart(9, '0')}`;
+  }
   if (value && typeof value.toDate === 'function') return value.toDate().toISOString();
+  if (value instanceof Date) return value.toISOString();
   return String(value);
+}
+
+function serialisedCursor(id, createdAt, timestampOverride = null) {
+  const milliseconds = Date.parse(createdAt);
+  const seconds = Math.floor(milliseconds / 1000);
+  return {
+    createdAt,
+    id,
+    timestamp: timestampOverride || {
+      nanoseconds: (milliseconds - seconds * 1000) * 1_000_000,
+      seconds,
+    },
+  };
+}
+
+function nanosecondTimestamp(seconds, nanoseconds) {
+  return {
+    nanoseconds,
+    seconds,
+    toDate: () => new Date(seconds * 1000 + Math.floor(nanoseconds / 1_000_000)),
+  };
 }
 
 function compareSnapshots(left, right) {
@@ -56,46 +89,31 @@ function messageSnapshot(id, createdAt) {
   };
 }
 
-function waitForRead(metrics) {
+function waitForRead(metrics, onRead) {
   metrics.activeMessageReads += 1;
   metrics.maxMessageReads = Math.max(metrics.maxMessageReads, metrics.activeMessageReads);
-  return new Promise(resolve => setTimeout(resolve, 2)).finally(() => {
+  return Promise.resolve(onRead && onRead()).finally(() => {
     metrics.activeMessageReads -= 1;
   });
 }
 
-function makeCliFirebase(threadRows, metrics) {
-  const threadSnapshots = threadRows.map(row => {
-    const snapshot = {
-      data: () => row.data,
-      id: row.id,
-      ref: {
-        collection(name) {
-          assert.equal(name, 'messages');
-          return {
-            get: async () => {
-              metrics.messageReads += 1;
-              await waitForRead(metrics);
-              return { docs: row.messages };
-            },
-          };
-        },
-      },
-    };
-    return snapshot;
-  });
-  const ordered = [...threadSnapshots].sort(compareSnapshots);
+function makeCliFirebase(threadRows, metrics, options = {}) {
+  metrics.activeMessageReads ||= 0;
+  metrics.maxMessageReads ||= 0;
+  metrics.messageReads ||= 0;
+  metrics.threadQueries ||= [];
+  metrics.messageQueries ||= [];
 
-  function makeQuery() {
+  function makeQuery(documents, recordQuery) {
     const state = { cursor: null, limit: Infinity, orderBy: [] };
     return {
       get: async () => {
-        metrics.threadQueries.push({
+        await recordQuery({
           cursor: state.cursor && { id: state.cursor.id, createdAt: timestampValue(state.cursor.createdAt) },
           limit: state.limit,
           orderBy: [...state.orderBy],
         });
-        const page = ordered
+        const page = documents
           .filter(
             snapshot =>
               !state.cursor ||
@@ -122,10 +140,34 @@ function makeCliFirebase(threadRows, metrics) {
     };
   }
 
+  const threadSnapshots = threadRows.map(row => {
+    const orderedMessages = [...row.messages].sort(compareSnapshots);
+    const snapshot = {
+      data: () => row.data,
+      id: row.id,
+      ref: {
+        collection(name) {
+          assert.equal(name, 'messages');
+          return {
+            orderBy(field) {
+              return makeQuery(orderedMessages, query => {
+                metrics.messageReads += 1;
+                metrics.messageQueries.push({ ...query, threadId: row.id });
+                return waitForRead(metrics, options.onMessageRead);
+              }).orderBy(field);
+            },
+          };
+        },
+      },
+    };
+    return snapshot;
+  });
+  const ordered = [...threadSnapshots].sort(compareSnapshots);
+
   const threads = {
     doc: () => ({ id: 'unused' }),
     orderBy(field) {
-      return makeQuery().orderBy(field);
+      return makeQuery(ordered, query => metrics.threadQueries.push(query)).orderBy(field);
     },
   };
   const database = {
@@ -145,6 +187,15 @@ function makeCliFirebase(threadRows, metrics) {
       this.apps.push(options);
     },
   };
+}
+
+function createCliStore(threadRows, metrics, dependencies = {}) {
+  const { firebaseOptions = {}, ...storeDependencies } = dependencies;
+  return createCommentsStore(browserConfig(), '/not-a-real-service-account.json', {
+    firebaseAdmin: makeCliFirebase(threadRows, metrics, firebaseOptions),
+    readFileSync: () => JSON.stringify({ project_id: 'prototype-comments-test' }),
+    ...storeDependencies,
+  });
 }
 
 function browserTestApi() {
@@ -309,7 +360,7 @@ function makeBrowserModules(threadRows, metrics) {
   };
 }
 
-test('CLI walks tied-timestamp pages, caps detail reads, and keeps a complete deterministic dump', async () => {
+test('CLI walks tied-timestamp pages with paged message details and keeps a complete deterministic dump', async () => {
   const metrics = { activeMessageReads: 0, maxMessageReads: 0, messageReads: 0, threadQueries: [] };
   const rows = [
     ['thread-e', '2025-01-03T00:00:00.000Z'],
@@ -323,13 +374,15 @@ test('CLI walks tied-timestamp pages, caps detail reads, and keeps a complete de
     messages: [messageSnapshot(`message-${id}`, createdAt)],
   }));
   const store = createCommentsStore(browserConfig(), '/not-a-real-service-account.json', {
-    detailConcurrency: 2,
     firebaseAdmin: makeCliFirebase(rows, metrics),
     readFileSync: () => JSON.stringify({ project_id: 'prototype-comments-test' }),
     threadPageSize: 2,
   });
 
-  const listed = await store.list();
+  const result = await store.list();
+  assert.equal(result.state, 'complete');
+  assert.equal(result.scope.mode, 'bounded');
+  const listed = result.threads;
   assert.deepEqual(
     listed.map(thread => thread.id),
     ['thread-a', 'thread-b', 'thread-c', 'thread-d', 'thread-e']
@@ -341,10 +394,11 @@ test('CLI walks tied-timestamp pages, caps detail reads, and keeps a complete de
   assert.ok(metrics.threadQueries.every(query => query.limit === 2));
   assert.ok(metrics.threadQueries.every(query => query.orderBy.join(',') === 'createdAt,__document_id__'));
   assert.equal(metrics.messageReads, 5);
-  assert.ok(metrics.maxMessageReads <= 2, `peak detail reads was ${metrics.maxMessageReads}`);
-  assert.ok(metrics.maxMessageReads > 1, 'the fake makes the bounded worker pool observable');
+  assert.ok(metrics.messageQueries.every(query => query.limit === 100));
+  assert.ok(metrics.messageQueries.every(query => query.orderBy.join(',') === 'createdAt,__document_id__'));
+  assert.equal(metrics.maxMessageReads, 1, 'budget accounting keeps detail traversal deterministic');
 
-  const dump = formatDump(listed, {
+  const dump = formatDump(result, {
     commit: 'test-commit',
     config: browserConfig(),
     generatedAt: '2025-01-04T00:00:00.000Z',
@@ -355,6 +409,257 @@ test('CLI walks tied-timestamp pages, caps detail reads, and keeps a complete de
     [...positions].sort((left, right) => left - right),
     positions
   );
+  assert.match(dump, /Bounded retrieval completed/);
+});
+
+test('CLI reports a message-bound partial result with a stable resume cursor', async () => {
+  const metrics = {};
+  const rows = [
+    {
+      data: threadData('thread-a', TIED_AT),
+      id: 'thread-a',
+      messages: Array.from({ length: 5 }, (_value, index) =>
+        messageSnapshot(`message-${index + 1}`, `2025-01-01T00:00:0${index + 1}.000Z`)
+      ),
+    },
+  ];
+  const store = createCliStore(rows, metrics);
+  const scope = { maxMessages: 3, maxThreads: 2, messagePageSize: 2, threadPageSize: 2 };
+
+  const partial = await store.list(scope);
+  assert.equal(partial.state, 'partial');
+  assert.equal(partial.reason, 'message_limit');
+  assert.deepEqual(
+    partial.threads.map(thread => thread.id),
+    ['thread-a']
+  );
+  assert.deepEqual(
+    partial.threads[0].messages.map(message => message.id),
+    ['message-1', 'message-2', 'message-3']
+  );
+  assert.deepEqual(partial.threadStates, { 'thread-a': { reason: 'message_limit', state: 'partial' } });
+  assert.deepEqual(partial.resume, {
+    message: {
+      messageCursor: serialisedCursor('message-3', '2025-01-01T00:00:03.000Z'),
+      threadCursor: serialisedCursor('thread-a', TIED_AT),
+    },
+    threadCursor: null,
+    version: 1,
+  });
+  assert.deepEqual(
+    metrics.messageQueries.map(query => query.limit),
+    [2, 1]
+  );
+  assert.deepEqual(metrics.messageQueries[1].cursor, { createdAt: '2025-01-01T00:00:02.000Z', id: 'message-2' });
+
+  const dump = formatDump(partial, { config: browserConfig(), generatedAt: '2025-01-02T00:00:00.000Z' });
+  assert.match(dump, /Partial retrieval:.*message_limit/);
+  assert.match(dump, /not a complete export/);
+  assert.match(dump, /Partial thread detail/);
+
+  const resumed = await store.list({ ...scope, resume: partial.resume });
+  assert.equal(resumed.state, 'complete');
+  assert.deepEqual(
+    resumed.threads.map(thread => thread.id),
+    ['thread-a']
+  );
+  assert.deepEqual(
+    resumed.threads[0].messages.map(message => message.id),
+    ['message-4', 'message-5']
+  );
+});
+
+test('resume preserves Firestore nanoseconds instead of collapsing a sub-millisecond message cursor', async () => {
+  const seconds = 1_735_689_600;
+  const early = nanosecondTimestamp(seconds, 100);
+  const later = nanosecondTimestamp(seconds, 900_000);
+  const rows = [
+    {
+      data: threadData('thread-a', early),
+      id: 'thread-a',
+      messages: [messageSnapshot('message-a-later', later), messageSnapshot('message-z-early', early)],
+    },
+  ];
+  const store = createCliStore(
+    rows,
+    {},
+    {
+      cursorValueFromSerialized(cursor) {
+        return nanosecondTimestamp(cursor.timestamp.seconds, cursor.timestamp.nanoseconds);
+      },
+    }
+  );
+  const partial = await store.list({ maxMessages: 1, maxThreads: 2, messagePageSize: 1 });
+  assert.equal(partial.state, 'partial');
+  assert.equal(partial.resume.message.messageCursor.timestamp.nanoseconds, 100);
+  assert.deepEqual(
+    partial.threads[0].messages.map(message => message.id),
+    ['message-z-early']
+  );
+
+  const resumed = await store.list({
+    maxMessages: 2,
+    maxThreads: 2,
+    messagePageSize: 1,
+    resume: partial.resume,
+  });
+  assert.equal(resumed.state, 'complete');
+  assert.deepEqual(
+    resumed.threads[0].messages.map(message => message.id),
+    ['message-a-later']
+  );
+});
+
+test('CLI applies page, thread, and buffered-output budgets before an unbounded read can occur', async () => {
+  const pageMetrics = {};
+  const messages = Array.from({ length: 3 }, (_value, index) =>
+    messageSnapshot(`message-${index + 1}`, `2025-01-01T00:00:0${index + 1}.000Z`)
+  );
+  const pageStore = createCliStore([{ data: threadData('thread-a', TIED_AT), id: 'thread-a', messages }], pageMetrics);
+  const pageLimited = await pageStore.list({ maxPages: 2, maxThreads: 4, messagePageSize: 1, threadPageSize: 1 });
+  assert.equal(pageLimited.state, 'partial');
+  assert.equal(pageLimited.reason, 'page_limit');
+  assert.equal(pageLimited.counts.pages, 2);
+  assert.deepEqual(
+    pageLimited.threads[0].messages.map(message => message.id),
+    ['message-1']
+  );
+  assert.deepEqual(
+    pageMetrics.messageQueries.map(query => query.limit),
+    [1]
+  );
+
+  const threadMetrics = {};
+  const emptyRows = ['thread-a', 'thread-b', 'thread-c'].map(id => ({
+    data: threadData(id, TIED_AT),
+    id,
+    messages: [],
+  }));
+  const threadStore = createCliStore(emptyRows, threadMetrics);
+  const threadLimited = await threadStore.list({ maxThreads: 2, threadPageSize: 3 });
+  assert.equal(threadLimited.state, 'partial');
+  assert.equal(threadLimited.reason, 'thread_limit');
+  assert.deepEqual(
+    threadLimited.threads.map(thread => thread.id),
+    ['thread-a', 'thread-b']
+  );
+  assert.equal(threadLimited.resume.threadCursor.id, 'thread-b');
+
+  const bufferMetrics = {};
+  const bufferStore = createCliStore(
+    [{ data: threadData('thread-a', TIED_AT), id: 'thread-a', messages }],
+    bufferMetrics
+  );
+  const bufferLimited = await bufferStore.list({ maxBufferedItems: 2, maxThreads: 4, messagePageSize: 3 });
+  assert.equal(bufferLimited.state, 'partial');
+  assert.equal(bufferLimited.reason, 'buffer_limit');
+  assert.equal(bufferLimited.counts.bufferedItems, 2);
+  assert.deepEqual(
+    bufferLimited.threads[0].messages.map(message => message.id),
+    ['message-1']
+  );
+  assert.equal(bufferMetrics.messageQueries[0].limit, 1);
+});
+
+test('CLI gives empty threads a complete result and stops on a controllable deadline while details are in flight', async () => {
+  const emptyStore = createCliStore([{ data: threadData('empty', TIED_AT), id: 'empty', messages: [] }], {});
+  const empty = await emptyStore.list({ maxThreads: 2 });
+  assert.equal(empty.state, 'complete');
+  assert.deepEqual(empty.threads, [
+    {
+      ...threadData('empty', TIED_AT),
+      createdAt: TIED_AT,
+      id: 'empty',
+      messages: [],
+    },
+  ]);
+
+  let clock = 0;
+  const deadlineStore = createCliStore(
+    [{ data: threadData('thread-a', TIED_AT), id: 'thread-a', messages: [messageSnapshot('message-1', TIED_AT)] }],
+    {},
+    {
+      firebaseOptions: {
+        onMessageRead() {
+          clock = 25;
+        },
+      },
+      now: () => clock,
+    }
+  );
+  const deadline = await deadlineStore.list({ deadlineMs: 10, maxThreads: 2 });
+  assert.equal(deadline.state, 'partial');
+  assert.equal(deadline.reason, 'deadline');
+  assert.deepEqual(deadline.threads, []);
+  assert.deepEqual(deadline.resume.message, {
+    messageCursor: null,
+    threadCursor: serialisedCursor('thread-a', TIED_AT),
+  });
+
+  let requestStarted = false;
+  let timerCancelled = false;
+  let timerCalls = 0;
+  const never = new Promise(() => {});
+  const hungStore = createCliStore(
+    [{ data: threadData('thread-a', TIED_AT), id: 'thread-a', messages: [messageSnapshot('message-1', TIED_AT)] }],
+    {},
+    {
+      clearTimeout(timer) {
+        timerCancelled ||= timer === 'deadline-timer-2';
+      },
+      firebaseOptions: {
+        onMessageRead() {
+          requestStarted = true;
+          return never;
+        },
+      },
+      now: () => 0,
+      setTimeout(callback) {
+        timerCalls += 1;
+        if (timerCalls === 2) Promise.resolve().then(callback);
+        return `deadline-timer-${timerCalls}`;
+      },
+    }
+  );
+  const hung = await hungStore.list({ deadlineMs: 10, maxThreads: 2 });
+  assert.equal(requestStarted, true);
+  assert.equal(timerCancelled, true);
+  assert.equal(hung.state, 'partial');
+  assert.equal(hung.reason, 'deadline');
+  assert.deepEqual(hung.threads, []);
+});
+
+test('exhaustive retrieval is a deliberate CLI option and remains visible in its result and dump', async () => {
+  const options = parseArgs([
+    'dump',
+    '--exhaustive',
+    '--max-threads',
+    '1',
+    '--max-messages',
+    '1',
+    '--max-pages',
+    '1',
+    '--max-buffered-items',
+    '1',
+    '--deadline-ms',
+    '1',
+  ]);
+  assert.equal(options.retrievalScope.exhaustive, true);
+  assert.equal(options.retrievalScope.maxThreads, 1);
+
+  const rows = ['thread-a', 'thread-b'].map(id => ({
+    data: threadData(id, TIED_AT),
+    id,
+    messages: [messageSnapshot(`message-${id}`, TIED_AT)],
+  }));
+  const result = await createCliStore(rows, {}).list({ ...options.retrievalScope, threadPageSize: 1 });
+  assert.equal(result.state, 'complete');
+  assert.equal(result.scope.mode, 'exhaustive');
+  assert.deepEqual(
+    result.threads.map(thread => thread.id),
+    ['thread-a', 'thread-b']
+  );
+  assert.match(formatDump(result, { config: browserConfig() }), /Exhaustive export/);
 });
 
 test('browser preserves a tied cursor across subscription updates, keeps reads shallow, and caps on-demand details', async () => {

@@ -13,21 +13,65 @@ function timestamp(value) {
   return { toDate: () => new Date(value) };
 }
 
+function timestampValue(value) {
+  if (value && typeof value.toDate === 'function') return value.toDate().toISOString();
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}
+
+function compareSnapshots(left, right) {
+  return (
+    timestampValue(left.data().createdAt).localeCompare(timestampValue(right.data().createdAt)) ||
+    left.id.localeCompare(right.id)
+  );
+}
+
+function pagedCollection(documents) {
+  const ordered = [...documents].sort(compareSnapshots);
+  return {
+    orderBy() {
+      const state = { cursor: null, limit: Infinity };
+      return {
+        get: async () => ({
+          docs: ordered
+            .filter(
+              document =>
+                !state.cursor ||
+                compareSnapshots(document, {
+                  data: () => ({ createdAt: state.cursor.createdAt }),
+                  id: state.cursor.id,
+                }) > 0
+            )
+            .slice(0, state.limit),
+        }),
+        limit(value) {
+          state.limit = value;
+          return this;
+        },
+        orderBy() {
+          return this;
+        },
+        startAfter(createdAt, id) {
+          state.cursor = { createdAt, id };
+          return this;
+        },
+      };
+    },
+  };
+}
+
 function fakeThread(id, createdAt, messages) {
+  const messageDocuments = messages.map(message => ({
+    id: message.id,
+    data: () => ({ ...message, createdAt: timestamp(message.createdAt) }),
+  }));
   return {
     id,
     data: () => ({ createdAt: timestamp(createdAt), status: 'open' }),
     ref: {
       collection: name => {
         assert.equal(name, 'messages');
-        return {
-          get: async () => ({
-            docs: messages.map(message => ({
-              id: message.id,
-              data: () => ({ ...message, createdAt: timestamp(message.createdAt) }),
-            })),
-          }),
-        };
+        return pagedCollection(messageDocuments);
       },
     },
   };
@@ -36,15 +80,13 @@ function fakeThread(id, createdAt, messages) {
 test('comments store uses a fake Firebase boundary and never needs credentials or a network', async () => {
   const initialized = [];
   const threadCollection = {
-    get: async () => ({
-      docs: [
-        fakeThread('later', '2025-01-02T00:00:00.000Z', [
-          { id: 'message-b', createdAt: '2025-01-02T00:00:02.000Z', body: 'second' },
-          { id: 'message-a', createdAt: '2025-01-02T00:00:01.000Z', body: 'first' },
-        ]),
-        fakeThread('earlier', '2025-01-01T00:00:00.000Z', []),
-      ],
-    }),
+    ...pagedCollection([
+      fakeThread('later', '2025-01-02T00:00:00.000Z', [
+        { id: 'message-b', createdAt: '2025-01-02T00:00:02.000Z', body: 'second' },
+        { id: 'message-a', createdAt: '2025-01-02T00:00:01.000Z', body: 'first' },
+      ]),
+      fakeThread('earlier', '2025-01-01T00:00:00.000Z', []),
+    ]),
     doc: () => ({ id: 'unused' }),
   };
   const database = {
@@ -72,10 +114,12 @@ test('comments store uses a fake Firebase boundary and never needs credentials o
     firebaseAdmin,
     readFileSync: () => JSON.stringify({ project_id: 'fake-project' }),
   });
-  const threads = await store.list();
+  const result = await store.list();
+  const threads = result.threads;
 
   assert.equal(initialized.length, 1);
   assert.equal(initialized[0].projectId, 'fake-project');
+  assert.equal(result.state, 'complete');
   assert.deepEqual(
     threads.map(thread => thread.id),
     ['earlier', 'later']
