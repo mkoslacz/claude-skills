@@ -1126,11 +1126,12 @@ run writes its round artifacts to — the implementation report and the
 integration receipts — inside your union or outside it?**
 
 **Worked example, `docs/` excluded — this toolkit's own repository.** The union
-is `.git`, `.review-lineage`, `__pycache__`, `.pytest_cache` and
-`.claude/worktrees` from the defaults, plus `.claude/settings.local.json`,
-`docs/audits`, `docs/impl-guides` and bare `node_modules` directories from the
-recorded set. The implementation report and the integration receipts therefore
-sit **outside** the audited tree, and exactly three of this section's writes sit
+is `.git`, `.review-lineage`, `__pycache__`, `.pytest_cache`,
+`.claude/worktrees` and `.DS_Store` from the defaults, plus
+`.claude/settings.local.json`, `docs/audits`, `docs/impl-guides` and bare
+`node_modules` directories from the recorded set. The implementation report and
+the integration receipts therefore sit **outside** the audited tree, and exactly
+three of this section's writes sit
 **inside** it:
 
 - `CLAUDE.md` — `### Update CLAUDE.md (mandatory)` below. Where a project gives

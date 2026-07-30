@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
+
+import lineage.snapshot as snapshot_module
 
 from lineage import (
     GraphError,
@@ -512,6 +515,7 @@ class LineageV4ValidationTests(unittest.TestCase):
                 "__pycache__",
                 ".pytest_cache",
                 ".claude/worktrees",
+                ".DS_Store",
             },
             set(manifest["exclusions"]),
         )
@@ -579,6 +583,7 @@ class LineageV4ValidationTests(unittest.TestCase):
                 "__pycache__",
                 ".pytest_cache",
                 ".claude/worktrees",
+                ".DS_Store",
                 "docs/audits",
             },
             set(manifest["exclusions"]),
@@ -643,8 +648,8 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
 
     Read `_normalise_exclusions` (`lineage/snapshot.py`) before trusting any
     assertion below: it already unions caller-supplied exclusions with
-    `DEFAULT_EXCLUSIONS` (`for raw in (*DEFAULT_EXCLUSIONS, *caller_values)`,
-    then `sorted(set(normalised))`), so a caller cannot narrow them today.
+    `DEFAULT_EXCLUSIONS` (through `default_values`, then
+    `sorted(set(normalised))`), so a caller cannot narrow them today.
     The case stayed open anyway because the working code arrived through an
     attemptless movement record, not an attempt, and the only existing
     coverage —
@@ -3501,11 +3506,105 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
             "**A repository that has recorded nothing gets `DEFAULT_EXCLUSIONS` and nothing else.**",
             "The recorded set is repository-wide and is not per component",
             "**Recording a set cannot change a ref set already on the graph.**",
-            "the tuple *is* consulted when an old manifest is rebuilt, so adding an entry silently "
-            "makes every historical ref set containing that path unverifiable",
+            "A new default applies only to fresh snapshots; `verify_snapshot` rebuilds an existing "
+            "manifest from the complete exclusion list stored in that manifest",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, bootstrap)
+
+
+class SnapshotMetadataDefaultExclusionsTests(unittest.TestCase):
+    """IMPL-1 — `case_6ba97a5237a4461f5dedccc5`."""
+
+    def root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-os-metadata-")
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def snapshot(self, root: Path) -> dict[str, Any]:
+        return create_snapshot(
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+        )
+
+    def test_root_and_nested_finder_metadata_do_not_move_a_fresh_snapshot(self) -> None:
+        root = self.root()
+        source = root / "app.py"
+        source.write_text("print('source')\n", encoding="utf-8")
+        baseline = self.snapshot(root)
+
+        self.assertIn(".DS_Store", baseline["exclusions"])
+        for relative in (".DS_Store", "docs/.DS_Store"):
+            metadata = root / relative
+            metadata.parent.mkdir(parents=True, exist_ok=True)
+            metadata.write_bytes(b"Finder metadata\x00")
+
+            with self.subTest(metadata=relative):
+                observed = self.snapshot(root)
+                self.assertEqual(
+                    baseline["snapshot_digest"], observed["snapshot_digest"]
+                )
+                self.assertEqual(baseline["ref_set"], observed["ref_set"])
+                self.assertEqual(baseline["exclusions"], observed["exclusions"])
+                self.assertNotIn(
+                    relative, {entry["path"] for entry in observed["entries"]}
+                )
+
+        source.write_text("print('changed source')\n", encoding="utf-8")
+        self.assertNotEqual(
+            baseline["snapshot_digest"], self.snapshot(root)["snapshot_digest"]
+        )
+
+    def test_gitignored_non_metadata_stays_in_scope_until_explicitly_recorded(
+        self,
+    ) -> None:
+        root = self.root()
+        (root / ".gitignore").write_text("editor-state.txt\n", encoding="utf-8")
+        (root / "editor-state.txt").write_text(
+            "local but reviewable\n", encoding="utf-8"
+        )
+
+        unrecorded = self.snapshot(root)
+        self.assertIn(
+            "editor-state.txt", {entry["path"] for entry in unrecorded["entries"]}
+        )
+
+        recorded_path = root / RECORDED_EXCLUSIONS_PATH
+        recorded_path.parent.mkdir(parents=True, exist_ok=True)
+        recorded_path.write_text(
+            json.dumps(
+                {
+                    "schema": RECORDED_EXCLUSIONS_SCHEMA,
+                    "exclusions": [
+                        {
+                            "path": "editor-state.txt",
+                            "reason": "deliberately excluded fixture state",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        recorded = self.snapshot(root)
+        self.assertNotIn(
+            "editor-state.txt", {entry["path"] for entry in recorded["entries"]}
+        )
+
+    def test_historical_manifest_replays_its_recorded_default_policy(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        historical_defaults = tuple(
+            exclusion for exclusion in DEFAULT_EXCLUSIONS if exclusion != ".DS_Store"
+        )
+
+        with patch.object(snapshot_module, "DEFAULT_EXCLUSIONS", historical_defaults):
+            historical = self.snapshot(root)
+
+        self.assertNotIn(".DS_Store", historical["exclusions"])
+        self.assertEqual("complete", verify_snapshot(root, historical)["status"])
 
 
 class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):

@@ -214,12 +214,13 @@ exclusion, not in the guide that added it.
   include side by design.
 
 **Recording a set cannot change a ref set already on the graph.** A manifest
-records the effective set it was built with, and `verify_snapshot` rebuilds it
-with *that* set — it passes `apply_recorded_exclusions=False` for this exact
-reason — so an old head is still re-derived from its own inputs. That asymmetry
-is also why the durable fix is never to edit `DEFAULT_EXCLUSIONS`: the tuple
-*is* consulted when an old manifest is rebuilt, so adding an entry silently
-makes every historical ref set containing that path unverifiable.
+records the complete effective set it was built with, and `verify_snapshot`
+rebuilds it with *that* list — it suppresses both today's recorded convention
+and today's defaults for this exact reason — so an old head is still re-derived
+from its own inputs. A new default applies only to fresh snapshots;
+`verify_snapshot` rebuilds an existing manifest from the complete exclusion list
+stored in that manifest. This permits a global host-metadata exclusion such as
+`.DS_Store` without silently changing what a historical manifest means.
 
 `.claude/settings.local.json` is the first entry this repository recorded, and
 it shows what the mechanism is for. It sits inside the audited tree, is
