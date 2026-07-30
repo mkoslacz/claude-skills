@@ -1,0 +1,49 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_audit_v7_remediation_plan_artifact_20260730",
+  "event_type": "artifact_registered",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "artifact_id": "art_audit_v7_remediation_plan_20260730",
+    "artifact_type": "guide",
+    "run_id": "run_audit_v7_remediation_plan_20260730",
+    "based_on": [
+      "art_code_review_v7_reissued_20260730"
+    ],
+    "source_artifact_ids": [
+      "art_code_review_v7_reissued_20260730"
+    ],
+    "case_ids": [
+      "case_1a816358d2c4edc85846772e",
+      "case_bd403b3c771c7a4cbf14e380",
+      "case_c73eca0439ae92bebb6608f5",
+      "case_37b727a130acf90da45f57bf",
+      "case_ef7dec4bfb8d0b108670a26a",
+      "case_0dd1e35b506143d3b49f1a98",
+      "case_e14a7b859b6d91f8e21b3477",
+      "case_272b60f8dd01b11c5262b6ed",
+      "case_1781f212c61890ad646b9566",
+      "case_da2118d7af4e1f97a89383af"
+    ],
+    "content_digest": "sha256:a490d2dcae713634ab72548686e2c4e8b150b38404799850e5bf81654ea2d992",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0:docs/impl-guides/audit-remediation-art_audit_v7_remediation_plan_20260730.md",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+      }
+    ]
+  }
+}

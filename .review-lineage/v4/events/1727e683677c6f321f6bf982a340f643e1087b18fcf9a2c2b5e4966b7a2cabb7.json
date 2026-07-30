@@ -1,0 +1,369 @@
+{
+  "event_digest": "sha256:1727e683677c6f321f6bf982a340f643e1087b18fcf9a2c2b5e4966b7a2cabb7",
+  "event_id": "evt_230f53980e7d5ab0c6399093",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_d082bfc8226534a61d23d6e5"
+  ],
+  "parents": [
+    "evt_d082bfc8226534a61d23d6e5"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_code_review_v7_reissued_20260730",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:3444aba416cddba42a7b7b2e0b90a8c1c2221c03e26e661926c3861b8b3e0526",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0:docs/audits/code-review-report-v7-reissued-art_code_review_v7_reissued_20260730.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+          "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+        }
+      ],
+      "run_id": "run_code_review_v7_reissued_20260730"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_1a816358d2c4edc85846772e",
+          "fingerprint": "sha256:8fbdb1b9a41603bbfc63ae8862a751b3a812fb417d62bf2af955d2ff99cc5323",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Recursive DFS raises `RecursionError` on a valid 1,101-node case/artifact edge chain before graph validation can return a controlled result; the current 664-event ledger is only below Python’s recursion limit by accident."
+        },
+        "case_id": "case_1a816358d2c4edc85846772e",
+        "fingerprint": "sha256:8fbdb1b9a41603bbfc63ae8862a751b3a812fb417d62bf2af955d2ff99cc5323",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_1a816358d2c4edc85846772e",
+          "observation_id": "obs_5409998cb5820778f4e23e9a",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_da2118d7af4e1f97a89383af",
+          "fingerprint": "sha256:ec624497d7c8eae8f394c8acab2e724614dffda270b8cc4a9c37d8d639ca4edf",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The Polish-output profile says to replace hybrid forms and calques, yet rendered operator text uses ordinary-prose forms such as `bounded payload`, `graphu`, `sealed artifacts`, and `attempcie`. Presence tests cover the policy, not its rendered output."
+        },
+        "case_id": "case_da2118d7af4e1f97a89383af",
+        "fingerprint": "sha256:ec624497d7c8eae8f394c8acab2e724614dffda270b8cc4a9c37d8d639ca4edf",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_da2118d7af4e1f97a89383af",
+          "observation_id": "obs_e1374f60d581def23b638acc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_bd403b3c771c7a4cbf14e380",
+          "fingerprint": "sha256:bf4938da42b3e627fb9b283c999cd9b65e164a1ac820f4de1f824190e3b032c0",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Manifest-controlled paths are resolved but not contained. A no-write probe maps `dumpDir: \"../outside\"`, `pagesDir: \"../pages\"`, and frame ID `\"../x\"` outside the prototype root; direct generators bypass the containment policy already present in `refresh.js`."
+        },
+        "case_id": "case_bd403b3c771c7a4cbf14e380",
+        "fingerprint": "sha256:bf4938da42b3e627fb9b283c999cd9b65e164a1ac820f4de1f824190e3b032c0",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_bd403b3c771c7a4cbf14e380",
+          "observation_id": "obs_7b7f296b76b04ed6daa32952",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_c73eca0439ae92bebb6608f5",
+          "fingerprint": "sha256:d995b8603f03f55f0b295915267cae816145e3e887ef63e5af57f75b9bc16171",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "External `.fig`/HTML input has no byte, decompressed-size, node, depth, or traversal budget. `dump-dom.js` waits indefinitely for fonts/evaluation outside its navigation timeout, closes Chrome only on success, and writes the final JSON directly, so a failure can leak a browser or leave a partial dump."
+        },
+        "case_id": "case_c73eca0439ae92bebb6608f5",
+        "fingerprint": "sha256:d995b8603f03f55f0b295915267cae816145e3e887ef63e5af57f75b9bc16171",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_c73eca0439ae92bebb6608f5",
+          "observation_id": "obs_d6c4247caf676fdacaed1b9c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_37b727a130acf90da45f57bf",
+          "fingerprint": "sha256:92707a94b4e22720848427b8fbeb0bf53c41592f98ed8b67666758b63e8ca0f7",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The 21 Node tests exercise comments, changelog, use cases, and frame-queue seams, but not `decode.js`, `render.js`, `inspect.js`, `dump-dom.js`, or `generate-fig.js`. Coverage and 100% changed-line coverage cover only `lineage/`, leaving both the conversion core and other shipped executables outside an executable-quality gate."
+        },
+        "case_id": "case_37b727a130acf90da45f57bf",
+        "fingerprint": "sha256:92707a94b4e22720848427b8fbeb0bf53c41592f98ed8b67666758b63e8ca0f7",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_37b727a130acf90da45f57bf",
+          "observation_id": "obs_36006309d2e9c2022f91b67a",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_ef7dec4bfb8d0b108670a26a",
+          "fingerprint": "sha256:dffcac20d06cb6c9e4d65057ddd820f9e5caa232486de4f55e36e2794ccdccc2",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The new paging and bounded detail concurrency solve the v6 fan-out, but the command still walks every thread page, fetches every message subcollection in full, accumulates every row, and has no total-work or deadline limit. A large or stalled Firestore dataset can still exhaust memory, cost, or time."
+        },
+        "case_id": "case_ef7dec4bfb8d0b108670a26a",
+        "fingerprint": "sha256:dffcac20d06cb6c9e4d65057ddd820f9e5caa232486de4f55e36e2794ccdccc2",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_ef7dec4bfb8d0b108670a26a",
+          "observation_id": "obs_3192d8fc74e55e7b4eb2870e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_0dd1e35b506143d3b49f1a98",
+          "fingerprint": "sha256:bde5bc64fbb603ce9c05ad31145b86d712687864365f3ff005479643a156cfe5",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The mandated delta table has `Area` but no required `Type`; the canonical parser intentionally refuses that mapping. The live linter therefore reports five unreadable finding artifacts, including v4–v6 delta audits, even though they were admitted through hand-built ingress payloads."
+        },
+        "case_id": "case_0dd1e35b506143d3b49f1a98",
+        "fingerprint": "sha256:bde5bc64fbb603ce9c05ad31145b86d712687864365f3ff005479643a156cfe5",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_0dd1e35b506143d3b49f1a98",
+          "observation_id": "obs_e9dd4623b2efd23cf596eac5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_e14a7b859b6d91f8e21b3477",
+          "fingerprint": "sha256:cf7a7e2527864c5e78cdc8f398e376ac099a0fc47c78e6381d1f4e0c451d4ccf",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Workstream handoffs are free-form Markdown. The coordinator manually checks ancestry, but no validator checks card IDs, declared files, cross-file changes, ownership, or malformed/out-of-scope fields, and no fixture suite tests adversarial or stale agent reports."
+        },
+        "case_id": "case_e14a7b859b6d91f8e21b3477",
+        "fingerprint": "sha256:cf7a7e2527864c5e78cdc8f398e376ac099a0fc47c78e6381d1f4e0c451d4ccf",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_e14a7b859b6d91f8e21b3477",
+          "observation_id": "obs_424159e1afe01057c17a67e1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_272b60f8dd01b11c5262b6ed",
+          "fingerprint": "sha256:e0475738ef55a255c800e844ba690cfac1404d7ffaf401082bcc732245d493e1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A clean `npm ci` reports eight moderate dependency vulnerabilities, while CI has neither an audit policy nor a reviewed, time-bounded exception mechanism. The affected advisories could not be enumerated offline, so current exposure is visible but untriaged."
+        },
+        "case_id": "case_272b60f8dd01b11c5262b6ed",
+        "fingerprint": "sha256:e0475738ef55a255c800e844ba690cfac1404d7ffaf401082bcc732245d493e1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_272b60f8dd01b11c5262b6ed",
+          "observation_id": "obs_cd0ec1f5d393d1a373b2babb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-8"
+      },
+      {
+        "case": {
+          "case_id": "case_1781f212c61890ad646b9566",
+          "fingerprint": "sha256:72e4c5733016e4483d65c9f2884bd64fe440f63f4df89dd4768185bf3b5e34c2",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The new 1,416-line terminal router concentrates 329 lines of validation and 291 lines of routing precedence in two functions. Tests are strong, but future contract changes have a large review surface and high branch interaction cost."
+        },
+        "case_id": "case_1781f212c61890ad646b9566",
+        "fingerprint": "sha256:72e4c5733016e4483d65c9f2884bd64fe440f63f4df89dd4768185bf3b5e34c2",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v7_reissued_20260730",
+          "case_id": "case_1781f212c61890ad646b9566",
+          "observation_id": "obs_d936d4e103e4e2cae9046e18",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+            }
+          ],
+          "run_id": "run_code_review_v7_reissued_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v7_reissued_20260730:finding-9"
+      }
+    ],
+    "observed_movement": {
+      "expected_head_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d",
+          "head": "sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d"
+        }
+      ],
+      "result_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+          "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+        }
+      ]
+    },
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+          "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+        }
+      ],
+      "run_id": "run_code_review_v7_reissued_20260730",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T14:31:53Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
