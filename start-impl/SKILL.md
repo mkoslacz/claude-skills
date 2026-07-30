@@ -71,19 +71,23 @@ progress append in step 5, and one entry each in the implementation report's
 Lineage block.
 
 `references/lineage-v4.md` > `## Case-scoped attempts, integration proof, and
-partial verification` owns this definition and the exact bytes each of the three
-digests covers. Read the digest inputs there and reproduce none of them here.
+partial verification` owns this definition and the exact bytes each attempt's
+hypothesis, strategy, and evidence digests cover. Read the digest inputs there
+and reproduce none of them here.
 
-**The guide supplies the hypothesis; this skill does not author one.** A guide
-written to `impl-guide/SKILL.md` > `## ATTEMPT GROUP HEADER FORMAT` prints the
-`attempt_id`, both digests and both statements on each workstream header, and
-those are the values `attempt_started` carries. Author one only where the round
-opens an attempt the guide did not plan — a deferral attempt, or a retry whose
-changed hypothesis is the whole point — and compute it with the contract's
-digest inputs, never with a convention invented here. Where an older guide
-published digests under a superseded convention, keep using its published values
-for every attempt of that guide: one guide's attempts must stay comparable to
-each other, and mixing conventions inside a run is the defect, not the fix.
+**The guide supplies the attempt statements; this skill does not author them.**
+A guide written to `impl-guide/SKILL.md` > `## ATTEMPT GROUP HEADER FORMAT`
+prints the `attempt_id`, hypothesis digest and statement, plus exactly one
+kind-specific strategy digest and statement — Root cause for an all-defect
+attempt or Approach for an all-capability attempt. Those are the values
+`attempt_started` carries. Author an attempt header only where the round opens
+an attempt the guide did not plan — a deferral attempt, or a retry whose changed
+hypothesis is the whole point — and compute its hypothesis and applicable
+strategy with the contract's digest inputs, never with a convention invented
+here. Where an older guide published digests under a superseded convention, keep
+using its published values for every attempt of that guide: one guide's attempts
+must stay comparable to each other, and mixing conventions inside a run is the
+defect, not the fix.
 
 Neither of the other two units survives contact with the code:
 
@@ -92,13 +96,15 @@ Neither of the other two units survives contact with the code:
   every case in its scope (`lineage/model.py`). One card ending `blocked`
   therefore marks every case in the run blocked, and `attempt_started` then
   refuses the next attempt that repeats the same `hypothesis_digest` **and**
-  `root_cause_digest` over any of those cases —
+  strategy digest (`root_cause_digest` for an all-defect attempt or
+  `approach_digest` for an all-capability attempt) over any of those cases —
   `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`. One failing card burns the hypothesis
   for every card that worked. Narrowing the retry's `case_ids` does not clear it:
   the case set is deliberately not digested.
-- **One attempt per card.** The two attempt digests describe a strategy, so a
-  per-card hypothesis is a value no attempt can use. Cards that share a root
-  cause belong in one attempt with all of their cases in its `case_ids`.
+- **One attempt per card.** The hypothesis and strategy digest describe a
+  strategy, so a per-card hypothesis is a value no attempt can use. Cards that
+  share a root cause or capability delivery approach belong in one attempt with
+  all of their cases in its `case_ids`.
 
 1. Require an exact `project_id` / `project_key`, `guide_artifact_id`, guide
    content digest, producing `guide_run_id`, selected duplicate-free `case_ids`,
@@ -141,14 +147,15 @@ Neither of the other two units survives contact with the code:
    for `mode: create`, or record a resume/progress event for `mode: resume`.
    Repeat steps 1–3 for each attempt before appending it: a round with three
    workstreams appends three `attempt_started` events, each with its own
-   hypothesis and root cause. Each attempt binds one explicit hypothesis/RCA and
-   one exact code head to one or more cases. Its `base_ref_set`, `head_ref_set`,
-   and `expected_head_set` must all be the resolver-approved current head — which
-   is why a round's attempts all open at the same head, and only after the
-   previous round's integration (`#### When attempts come into existence`).
-   A retry after a failed, flaky, environmental, or inconclusive result needs a
-   changed hypothesis or RCA even when it narrows the case scope or starts from a
-   newer code head; a blind repeat is invalid.
+   hypothesis and kind-specific strategy statement. Each attempt binds one
+   explicit hypothesis plus a root cause or approach and one exact code head to
+   one or more cases. Its `base_ref_set`, `head_ref_set`, and `expected_head_set`
+   must all be the resolver-approved current head — which is why a round's
+   attempts all open at the same head, and only after the previous round's
+   integration (`#### When attempts come into existence`). A retry after a
+   failed, flaky, environmental, or inconclusive result needs a changed
+   hypothesis or matching strategy statement even when it narrows the case scope
+   or starts from a newer code head; a blind repeat is invalid.
 5. Every `attempt_progressed` event names one attempt, repeats that attempt's
    exact `case_ids` and includes `work_state`, registered `result_ref_set`,
    canonical `evidence_state`, and immutable `evidence_digest`. Only `unverified`
@@ -298,7 +305,9 @@ repository's real cases untouched — state which applies before starting.
    `case_ids`. Per case the response carries `attempt_count` and an `attempts`
    list holding each prior attempt's `attempt_id`, `hypothesis_id`,
    `hypothesis_digest`, `root_cause_digest`, `work_state` and `evidence_state`
-   — every field of the "known dead ends" block, and its only source.
+   — every field of the "known dead ends" block, and its only source. The
+   projection keeps `root_cause_digest` as its historic strategy-slot key; for
+   capability history that value is the recorded approach digest.
 
    **Do not read the event files under `.review-lineage/v4/events` yourself.**
    `project-cases` is the graph's only read path for per-case history; it
@@ -324,7 +333,13 @@ repository's real cases untouched — state which applies before starting.
    attempts were opened (`lineage/model.py` appends to `cases[case_id]["attempts"]`
    as each `attempt_started` applies), so "most recent first" means reading it
    backwards.
-9. **Scan for shared root causes across cards.** Before launching anything, read all cards and look for cards that describe symptoms of the same underlying problem. If IMPL-3 ("add validation to /users") and IMPL-7 ("add validation to /orders") have the same root cause (no validation layer) — they should be implemented as ONE fix, not two. Note these merges for the workstream agents.
+9. **Scan for shared causes or approaches across cards.** Before launching
+   anything, read all cards and look for cards that describe symptoms of the
+   same underlying problem or the same delivery approach. If IMPL-3 ("add
+   validation to /users") and IMPL-7 ("add validation to /orders") have the
+   same root cause (no validation layer) — they should be implemented as ONE
+   fix, not two. For capability cards, group the shared delivery approach rather
+   than inventing a root cause. Note these merges for the workstream agents.
 10. **Keep case scope exact.** A merged technical fix may address many cards only
     when they are all listed in the attempt's `case_ids`. Do not create a second
     attempt solely because the guide presents the same root cause twice.
@@ -488,11 +503,12 @@ is, and it comes first.
   is the preferred path, and the ordering below is what keeps you on it.
 - **Noticed after that attempt recorded `implemented`** — open a **deferral
   attempt** at the end of the round: one attempt scoped to every case whose
-  cross-file DoD was deferred, carrying its own hypothesis and root cause naming
-  the deferral rather than the original repair. Opened before the round's
-  `integration_recorded`, it joins that integration like any other attempt of the
-  round; opened after, the head has already moved and it is simply the next
-  round's first attempt (`#### When attempts come into existence`).
+  cross-file DoD was deferred, carrying its own hypothesis plus the applicable
+  root cause or approach naming the deferral rather than the original repair.
+  Opened before the round's `integration_recorded`, it joins that integration
+  like any other attempt of the round; opened after, the head has already moved
+  and it is simply the next round's first attempt (`#### When attempts come into
+  existence`).
 
 **So order the round: merge → apply cross-file deferrals → progress each attempt
 → integrate.** Every deferral applied before the progress append needs no
@@ -525,17 +541,20 @@ of what failed, not the archive.
 ```
 Known dead ends — {case_id}: {attempt_count} prior attempts, yours is attempt {attempt_count + 1}
   {attempt_id} — hypothesis {hypothesis_id} ({hypothesis_digest})
-    root cause: {root_cause_digest}
+    strategy digest: {root_cause_digest} (root cause for defect history; approach for capability history)
     ended: work_state {work_state}, evidence_state {evidence_state}
   [... at most three, most recent first]
 
 Do not re-propose any hypothesis above. `attempt_started` refuses a new attempt
-that repeats a prior attempt's `hypothesis_digest` AND `root_cause_digest` on the
+that repeats a prior attempt's `hypothesis_digest` AND matching strategy digest
+(`root_cause_digest` for a defect or `approach_digest` for a capability) on the
 same `guide_artifact_id` with an overlapping `case_ids` set, when that prior
 attempt ended in work_state `blocked` or `abandoned`, or in evidence_state
 `failed`, `flaky`, `environmental` or `inconclusive`. The error is
-`BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`. A changed hypothesis or a changed root
-cause clears it; a newer code head or a narrower case scope does not.
+`BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS`. `project-cases` returns either value
+through its historic `{root_cause_digest}` key. A changed hypothesis or matching
+strategy statement clears the guard; a newer code head or a narrower case scope
+does not.
 ```
 
 For a case with no prior attempts, say nothing — no empty block, no note that the
@@ -1337,7 +1356,7 @@ verified or released.
 - **Guide:** {guide_artifact_id}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
 - **Graph frontier:** {event_id and digest}
 - **Attempts:** one entry per attempt, in the order they were opened:
-  - **Attempt:** {attempt_id}; attempt cases {case_ids}; hypothesis {hypothesis_id} ({hypothesis_digest}); root cause {root_cause_digest}
+  - **Attempt:** {attempt_id}; attempt cases {case_ids}; hypothesis {hypothesis_id} ({hypothesis_digest}); {root cause {root_cause_digest} for an all-defect attempt | approach {approach_digest} for an all-capability attempt}
     **Base / expected / result refs:** {exact ref sets}
     **Work state:** {implemented | blocked | abandoned}; **integration state:** {candidate | merged | cherry-picked | ...}
     **Route change:** {the `ROUTE CHANGE from the recorded hypothesis:` clause of this attempt's last progress evidence, verbatim} | none
@@ -1357,9 +1376,10 @@ verified or released.
 
 **The attempt list has one entry per attempt and never a merged one for the
 round** (`#### The unit of an attempt`). Work state, integration state, the ref
-triple and both digests are attempt-level in `lineage/model.py`, so a single
-run-level value would be a claim no event carries — a round whose attempts ended
-differently prints different values and says so.
+triple and its hypothesis plus kind-specific strategy digest are attempt-level
+in `lineage/model.py`, so a single run-level value would be a claim no event
+carries — a round whose attempts ended differently prints different values and
+says so.
 
 **The route-change line is a reprint, not a summary.** The graph stores
 `evidence_digest` and never the sentence it hashes, so this line is the only

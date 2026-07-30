@@ -15,7 +15,14 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from lineage.model import append_event, append_verification_event, init_ledger, load_graph, write_unchecked_event
+from lineage.model import (
+    append_event,
+    append_verification_event,
+    init_ledger,
+    load_graph,
+    sha256,
+    write_unchecked_event,
+)
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "v4"
@@ -308,7 +315,7 @@ class LedgerHarness:
         # A capability attempt names its approach; only a defect attempt has a
         # root cause to name.
         strategy = (
-            {"approach_digest": digest(approach)}
+            {"approach_digest": sha256({"approach": approach})}
             if approach is not None
             else {"root_cause_digest": digest(root_cause)}
         )

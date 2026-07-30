@@ -28,7 +28,7 @@ from lineage import (
     review_case_fingerprint,
 )
 from lineage import GraphError
-from lineage.model import graph_heads
+from lineage.model import graph_heads, sha256
 
 from tests.lineage_test_support import LedgerHarness, ref_set
 
@@ -289,6 +289,32 @@ class CapabilityClosureTests(unittest.TestCase):
         with self.assertRaises(GraphError) as caught:
             h.start_attempt("attempt-cap", guide, ["case-cap"], h.base_refs, root_cause="invented")
         self.assertIn("CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE", str(caught.exception))
+
+    def test_a_capability_attempt_hashes_its_exact_approach_under_the_honest_wire_name(self) -> None:
+        h = self.harness()
+        h.open_case("case-cap-digest", kind="capability")
+        guide = h.guide("guide-cap-digest", h.base_refs, case_ids=["case-cap-digest"])
+        approach = "Generate CSV from the filtered report rows."
+
+        event = h.start_attempt(
+            "attempt-cap-digest",
+            guide,
+            ["case-cap-digest"],
+            h.base_refs,
+            approach=approach,
+        )
+
+        expected = sha256({"approach": approach})
+        self.assertEqual(expected, event["payload"]["approach_digest"])
+        self.assertNotIn("root_cause_digest", event["payload"])
+        # The projection keeps its original storage name so old events and
+        # consumers stay readable, while new input remains semantically honest.
+        self.assertEqual(expected, h.graph.attempts["attempt-cap-digest"]["root_cause_digest"])
+        from lineage.projection import project_cases
+
+        projected = project_cases(h.root, ["case-cap-digest"])
+        self.assertEqual("complete", projected["status"], projected)
+        self.assertEqual(expected, projected["cases"][0]["attempts"][0]["root_cause_digest"])
 
     def test_a_defect_attempt_may_not_hide_behind_an_approach(self) -> None:
         h = self.harness()

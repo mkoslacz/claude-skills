@@ -62,7 +62,7 @@ need to load the other twenty-seven first.
   collapse into a generic "done"?
 - **Case-scoped attempts, integration proof, and partial verification** — what
   must an attempt, its progress updates, and its integration each record, and
-  how are the three digests computed?
+  how are its hypothesis, strategy, and evidence digests computed?
 - **Required preflight and postflight** — for each flow, what does its resolver
   call require, what may it append, and what transition is forbidden?
   - **Artifact document names** — what filename does a generated pipeline
@@ -383,6 +383,12 @@ silently absent from a longer list. Like `lint`, a divergent frontier answers
 belongs to one branch only. Asking the reverse question — does a case already
 exist for this described subject — is `#### Matching a described subject to a
 case` below.
+
+`root_cause_digest` is the projection's historical strategy-slot name. For an
+all-capability attempt its value is the accepted `approach_digest`, not an
+invented root cause; the projection keeps that output key so historical
+consumers and stored attempts remain compatible. New capability
+`attempt_started` payloads still use the honest wire name, `approach_digest`.
 
 Absence is stated, never omitted: a case with no attempts reports
 `attempt_count: 0` with an empty list, and `absent` carries
@@ -846,7 +852,7 @@ invoked.
 | `review_merged` | Atomic, presentation-only receipt for explicit finalized review artifacts. | It materializes a merge run/artifact and row-to-source-observation projections; it never changes cases, observations, attempts, integrations, or verification state. |
 | `case_opened` | A stable logical finding/problem, independent of report number or location. | A case can have many observations and attempts. |
 | `observation_recorded` | The occurrence (or non-occurrence) of one case in one artifact/run at an exact code revision. | One artifact/run may observe many cases; one case may appear in many artifacts/runs. |
-| `attempt_started` | One repair strategy, hypothesis/RCA, and exact code head for one or more cases. | One attempt may address many cases; never synthesize one attempt per card when the strategy is shared. |
+| `attempt_started` | One repair strategy, hypothesis plus root cause or approach, and exact code head for one or more cases. | One attempt may address many cases; never synthesize one attempt per card when the strategy is shared. |
 | `case_related` | `split`, `merged_into`, or `duplicate_of` relationship between cases. | Preserve the old case and reason; never delete or retitle it into its successor. |
 | `integration_recorded` / `reconciliation_recorded` | A change to code lineage or a deliberate merge of competing heads. | `merge`, `cherry_pick`, `rebase`, `manual_hotfix`, `revert`, `rollback`, and `override` are named events. |
 | `repository_component_registered` | Adds an explicitly scoped component to an already registered monorepo. | It is an append-only component expansion with its own immutable initial ref; never rewrite the repository root. |
@@ -889,13 +895,19 @@ Two consequences follow, and both are deliberate:
   verification closes a defect as `verified_resolved` and a capability as
   **`verified_delivered`**, because a delivered feature filed as a repaired
   fault makes the ledger unreadable: nobody can tell what was fixed from what
-  was built. And an attempt names `approach_digest` over capability cases
-  instead of `root_cause_digest` — same slot, same job (it is what
-  `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` compares), honest name. Supplying
-  `root_cause_digest` for a capability is refused
-  (`CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE`), as is hiding a defect behind an
-  approach (`DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE`). A case written before `kind`
-  existed replays as `defect`, so no history changes meaning.
+  was built. An all-capability attempt names `approach_digest`, rather than
+  `root_cause_digest` — same strategy slot, same job (it is what
+  `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` compares), honest name. An all-defect
+  attempt names `root_cause_digest`. Guides keep the kinds in separate attempt
+  groups so one header never claims a root cause for a capability or an approach
+  for a defect. Supplying `root_cause_digest` for an all-capability scope is
+  refused (`CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE`), as is supplying
+  `approach_digest` for an all-defect scope
+  (`DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE`). The model stores an accepted
+  capability approach in the existing `root_cause_digest` projection slot; it
+  does not rewrite historical events or projections to make the honest input
+  name true. A case written before `kind` existed replays as `defect`, so no
+  history changes meaning.
 
 ## Immutable references
 
@@ -1463,10 +1475,11 @@ without that observation coverage is invalid rather than implicit proof.
 
 `flaky`, `environmental`, and `inconclusive` verification retain an open case.
 An additional attempt after a failed/inconclusive one must carry a different
-`hypothesis_digest` or `root_cause_digest` — the guard compares those two
-digests and never `hypothesis_id`, so a fresh ID over an unchanged hypothesis
-is still refused; a narrowed retry does not bypass this rule by changing case
-scope or code head.
+`hypothesis_digest` or applicable strategy digest (`root_cause_digest` for an
+all-defect attempt, `approach_digest` for an all-capability attempt) — the guard
+compares those values and never `hypothesis_id`, so a fresh ID over an unchanged
+hypothesis is still refused; a narrowed retry does not bypass this rule by
+changing case scope or code head.
 
 ## Case-scoped attempts, integration proof, and partial verification
 
@@ -1485,14 +1498,17 @@ give an exact `result_ref_set`, use a canonical `evidence_state`, and provide an
 may record failure-class evidence only for blocked/abandoned work; it cannot set
 `verified`.
 
-**What the three digests cover.** `hypothesis_digest`, `root_cause_digest` and
-`evidence_digest` are required and immutable, and a guard that compares digests
-is worthless when two runs digest different bytes for the same claim. Each is
+**What the attempt digests cover.** Every attempt has immutable
+`hypothesis_digest` and `evidence_digest`, plus exactly one immutable strategy
+digest: `root_cause_digest` for an all-defect attempt or `approach_digest` for
+an all-capability attempt. A guard that compares digests is worthless when two
+runs digest different bytes for the same claim. Each named field is
 `lineage.model.sha256` applied to exactly this object and nothing else:
 
 ```text
 hypothesis_digest = sha256({"hypothesis": <the attempt's hypothesis statement>})
 root_cause_digest = sha256({"root_cause": <the attempt's root-cause statement>})
+approach_digest   = sha256({"approach": <the attempt's Approach statement>})
 evidence_digest   = sha256({"attempt_id": <this attempt's ID>,
                             "work_state": <the work state this event records>,
                             "evidence":   <what was run and what it showed>})
@@ -1500,19 +1516,29 @@ hypothesis_id     = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
 ```
 
 A statement is the sentence as the guide or report prints it with its label and
-markers removed — `**Hypothesis:** ` and the surrounding `**` are not part of
-the digested string — and nothing else changed: no trimming, no case folding, no
-re-wrapping. **`sha256` already applies `canonical_json` to its argument**, so
-passing `canonical_json(…)` into it digests the JSON text a second time and
-yields a value nobody else reproduces. That single extra call is how three
-mutually incompatible conventions came to be written in this repository. Worked
-example, reproducible with `lineage.model.sha256` alone:
+markers removed — `**Hypothesis:** `, `**Root cause:** `, `**Approach:** ` and
+the surrounding `**` are not part of the digested string — and nothing else
+changed: no trimming, no case folding, no re-wrapping. **`sha256` already
+applies `canonical_json` to its argument**, so passing `canonical_json(…)` into
+it digests the JSON text a second time and yields a value nobody else
+reproduces. That single extra call is how three mutually incompatible
+conventions came to be written in this repository. Worked examples,
+reproducible with `lineage.model.sha256` alone:
 
 ```text
 sha256({"hypothesis": "An attempt is one coherent repair strategy."})
   = sha256:0852b470842e29a69b7c6f277895008374c63ad42ed0b2a52bf8d4ecd980b7fa
   → hypothesis_id hyp_0852b470842e29a6
+
+sha256({"approach": "Generate CSV from the filtered report rows."})
+  = sha256:89c55193755c7ca7dc182dacbd76c54568583845b2a1128dff2cdbe527c823d4
 ```
+
+For a new all-capability `attempt_started` event, send
+`approach_digest` and never `root_cause_digest`. The model keeps the accepted
+value in its original `root_cause_digest` storage slot and `project-cases`
+continues to return that historical key; this preserves old events and readers,
+but does not authorize the old name in a new capability payload.
 
 Deriving `hypothesis_id` from the digest is deliberate: the guard compares
 digests and never the ID, so a derived ID makes a fresh label over an unchanged
@@ -1521,16 +1547,18 @@ was considered for these inputs and rejected — the digest must be computable
 from a sentence the guide already prints, and an artifact would make every
 attempt wait on a registered file before it could start.
 
-**The unit is the attempt, not the card.** `hypothesis_digest` and
-`root_cause_digest` describe one coherent repair strategy, which is what an
-attempt is; a guide emitting one per card emits values no attempt can use.
-`evidence_digest` is narrower — one `attempt_progressed` event — because an
-attempt progresses more than once and an integration binds the latest one.
+**The unit is the attempt, not the card.** `hypothesis_digest` and its
+kind-specific strategy digest (`root_cause_digest` or `approach_digest`) describe
+one coherent repair strategy, which is what an attempt is; a guide emitting one
+per card emits values no attempt can use. `evidence_digest` is narrower — one
+`attempt_progressed` event — because an attempt progresses more than once and an
+integration binds the latest one.
 
 **`case_ids` is deliberately not digested.** The guard fires when two attempts
-on one guide share any case and repeat both digests, so folding the case set
-into the digested object would hand a narrowed retry a fresh digest for an
-unchanged strategy — exactly the bypass `## Independent state axes` forbids.
+on one guide share any case and repeat their hypothesis and strategy digests, so
+folding the case set into the digested object would hand a narrowed retry a fresh
+digest for an unchanged strategy — exactly the bypass `## Independent state axes`
+forbids.
 
 **The hypothesis is what was tried, not necessarily what shipped.**
 `hypothesis_digest` is fixed when the attempt opens, is immutable, and is the
