@@ -1,0 +1,66 @@
+{
+  "event_digest": "sha256:64c52196e8c5a97310013f146e19159327d8efc8d31bfc38aebf6a0a29b31071",
+  "event_id": "evt_terminal_continuation_verify_recorded_20260730",
+  "event_type": "verification_recorded",
+  "expected_graph_heads": [
+    "evt_terminal_continuation_verify_obs_05_20260730"
+  ],
+  "parents": [
+    "evt_terminal_continuation_verify_obs_05_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_terminal_continuation_a_contract_deferral",
+      "attempt_terminal_continuation_b_doctor_language_deferral",
+      "attempt_terminal_continuation_c_adoption"
+    ],
+    "case_results": [
+      {
+        "case_id": "case_823b9b94beb68005007baf4e",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_9001d418acc194b598f59ba7",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_8d2b9eae5e8f71063caf014c",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_e067e6acc8bfb9634c42d880",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_8807ac3f532ab2ddb7330ffe",
+        "result": "resolved"
+      }
+    ],
+    "emitted_by": "impl-verify",
+    "guide_artifact_id": "art_terminal_continuation_plan_20260730",
+    "outcome": "passed",
+    "verification_run_id": "run_terminal_continuation_verify_20260730",
+    "verified_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d4e31cf719dea9af1b8efd89ee0ef1d2708801a02d745b690644638b4ef45e77",
+        "head": "sha256:d4e31cf719dea9af1b8efd89ee0ef1d2708801a02d745b690644638b4ef45e77",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d4e31cf719dea9af1b8efd89ee0ef1d2708801a02d745b690644638b4ef45e77"
+      }
+    ],
+    "verify_artifact_id": "art_terminal_continuation_verify_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T13:25:47Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

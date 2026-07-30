@@ -161,14 +161,18 @@ def _is_separator(cells: list[str]) -> bool:
 
 
 def _column_positions(header: list[str]) -> dict[str, int] | None:
-    """Map each required fingerprint column to its one unambiguous position.
+    """Map required fingerprint columns after rejecting every ambiguous header.
 
-    A required heading repeated after trim/case normalization makes the table
-    unreadable.  Choosing one occurrence would let the fingerprint use a
-    different physical cell from a later consumer of the row dictionary.
+    Every heading, including an optional one, must be unique after trim/case
+    normalization.  ``FindingRow.cells`` is a dictionary, so accepting an
+    optional duplicate would silently overwrite its earlier physical cell even
+    when all fingerprint columns remained unambiguous.  That is not a safe
+    secondary contract: the whole table is unreadable instead.
     """
 
     lowered = [cell.strip().lower() for cell in header]
+    if len(set(lowered)) != len(lowered):
+        return None
     positions: dict[str, int] = {}
     for column in FINGERPRINTED_COLUMNS:
         matches = [index for index, value in enumerate(lowered) if value == column]
