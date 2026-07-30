@@ -15,11 +15,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 
 const PROTOTYPE_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_DUMP_PATH = path.join(PROTOTYPE_ROOT, 'comments', 'dump.md');
 const DEFAULT_DUMP_IGNORE = '/comments/';
+const COMMENTS_CONFIG_FILE = 'comments.config.json';
+const COMMENTS_CONFIG_SCHEMA_FILE = 'comments.config.schema.json';
+const THREAD_PAGE_SIZE = 50;
+const DETAIL_CONCURRENCY = 4;
 const CREDENTIAL_HELP =
   'FIREBASE_SERVICE_ACCOUNT must point to a readable Firebase service-account JSON file; create one in Firebase Console → Project settings → Service accounts.';
 
@@ -82,60 +85,139 @@ function parseArgs(argv) {
   fail(`Unknown command ${command}.\n\n${usage()}`);
 }
 
-function nonEmptyObject(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0;
+function plainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function loadPrototypeConfig(projectRoot = PROTOTYPE_ROOT) {
-  const configPath = path.join(projectRoot, 'comments.config.js');
-  if (!fs.existsSync(configPath)) {
+function configError(detail) {
+  fail(`COMMENTS_CONFIG_INVALID: ${detail}`);
+}
+
+function schemaError(detail) {
+  fail(`COMMENTS_CONFIG_SCHEMA_INVALID: ${detail}`);
+}
+
+function schemaObject(schema, label) {
+  if (!plainObject(schema)) schemaError(`${label} must be an object.`);
+  return schema;
+}
+
+function schemaProperties(schema, label) {
+  const objectSchema = schemaObject(schema, label);
+  if (objectSchema.type !== 'object' || !plainObject(objectSchema.properties)) {
+    schemaError(`${label} must declare an object with properties.`);
+  }
+  if (objectSchema.additionalProperties !== false) schemaError(`${label} must reject additional properties.`);
+  if (objectSchema.required != null && !Array.isArray(objectSchema.required))
+    schemaError(`${label}.required must be an array.`);
+  return objectSchema;
+}
+
+function validateConfigValue(value, schema, label) {
+  const rule = schemaObject(schema, `${label} schema`);
+  if (rule.type === 'string') {
+    if (typeof value !== 'string') configError(`${label} must be a string.`);
+    const normalized = value.trim();
+    if (rule.minLength && normalized.length < rule.minLength) configError(`${label} must be a non-empty string.`);
+    if (rule.format === 'http-url-without-credentials') {
+      try {
+        const parsed = new URL(normalized);
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+          configError(`${label} must be an http(s) URL without credentials.`);
+        }
+      } catch (_error) {
+        configError(`${label} must be an http(s) URL without credentials.`);
+      }
+    }
+    return normalized;
+  }
+
+  if (rule.type === 'array') {
+    if (!Array.isArray(value)) configError(`${label} must be an array.`);
+    if (rule.minItems && value.length < rule.minItems) configError(`${label} must not be empty.`);
+    const items = value.map((item, index) => validateConfigValue(item, rule.items, `${label}[${index}]`));
+    if (rule.uniqueItems && new Set(items.map(item => JSON.stringify(item))).size !== items.length) {
+      configError(`${label} must not contain duplicates.`);
+    }
+    return items;
+  }
+
+  if (rule.type === 'object') {
+    const objectSchema = schemaProperties(rule, `${label} schema`);
+    if (!plainObject(value)) configError(`${label} must be an object.`);
+    const properties = objectSchema.properties;
+    for (const key of Object.keys(value)) {
+      if (!Object.prototype.hasOwnProperty.call(properties, key)) configError(`${label}.${key} is not allowed.`);
+    }
+    const required = new Set(objectSchema.required || []);
+    for (const key of required) {
+      if (!Object.prototype.hasOwnProperty.call(properties, key))
+        schemaError(`${label} schema requires undeclared ${key}.`);
+    }
+    const result = {};
+    for (const [key, propertySchema] of Object.entries(properties)) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        result[key] = validateConfigValue(value[key], propertySchema, `${label}.${key}`);
+      } else if (required.has(key)) {
+        result[key] = validateConfigValue(undefined, propertySchema, `${label}.${key}`);
+      }
+    }
+    return result;
+  }
+
+  schemaError(`${label} schema has unsupported type ${String(rule.type)}.`);
+}
+
+function validateCommentsConfig(value, schema) {
+  return validateConfigValue(value, schema, 'comments config');
+}
+
+function loadCommentsConfigSchema(projectRoot = PROTOTYPE_ROOT, dependencies = {}) {
+  const fileSystem = dependencies.fileSystem || fs;
+  const schemaPath = path.join(projectRoot, COMMENTS_CONFIG_SCHEMA_FILE);
+  if (!fileSystem.existsSync(schemaPath)) {
     fail(
-      `comments.config.js was not found at ${configPath}; copy and configure the comment config before using this tool.`
+      `COMMENTS_CONFIG_SCHEMA_MISSING: ${schemaPath}; copy ${COMMENTS_CONFIG_SCHEMA_FILE} beside ${COMMENTS_CONFIG_FILE}.`
     );
   }
-
-  const source = fs.readFileSync(configPath, 'utf8');
-  const browserGlobal = {};
-  const sandbox = {
-    module: { exports: {} },
-    exports: {},
-    window: browserGlobal,
-    self: browserGlobal,
-    globalThis: browserGlobal,
-  };
-  sandbox.global = sandbox;
   try {
-    vm.runInNewContext(source, sandbox, { filename: configPath, timeout: 1000 });
+    return JSON.parse(fileSystem.readFileSync(schemaPath, 'utf8'));
   } catch (error) {
-    fail(`Could not read comments.config.js: ${error.message}`);
+    fail(`COMMENTS_CONFIG_SCHEMA_INVALID: ${schemaPath}: ${error.message}`);
   }
-
-  const candidates = [
-    sandbox.module.exports,
-    sandbox.exports,
-    browserGlobal.PROTO_COMMENTS_CONFIG,
-    browserGlobal.protoCommentsConfig,
-    browserGlobal.commentsConfig,
-    sandbox.PROTO_COMMENTS_CONFIG,
-    sandbox.protoCommentsConfig,
-    sandbox.commentsConfig,
-  ];
-  const config = candidates.find(nonEmptyObject);
-  if (!config) {
-    fail('comments.config.js must export a configuration object or assign window.PROTO_COMMENTS_CONFIG.');
-  }
-  if (typeof config.prototypeId !== 'string' || !config.prototypeId.trim()) {
-    fail('comments.config.js must declare a non-empty prototypeId.');
-  }
-  return config;
 }
 
-function serviceAccountPath() {
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
-  if (!raw || !raw.trim() || raw.trim().startsWith('{')) fail(CREDENTIAL_HELP);
-  const credentialPath = path.resolve(process.cwd(), raw);
+function loadPrototypeConfig(projectRoot = PROTOTYPE_ROOT, dependencies = {}) {
+  const fileSystem = dependencies.fileSystem || fs;
+  const configPath = path.join(projectRoot, COMMENTS_CONFIG_FILE);
+  if (!fileSystem.existsSync(configPath)) {
+    fail(`COMMENTS_CONFIG_MISSING: ${configPath}; copy and configure ${COMMENTS_CONFIG_FILE} before using this tool.`);
+  }
+
+  let source;
   try {
-    if (!fs.statSync(credentialPath).isFile()) fail(CREDENTIAL_HELP);
+    source = fileSystem.readFileSync(configPath, 'utf8');
+  } catch (error) {
+    fail(`COMMENTS_CONFIG_UNREADABLE: ${configPath}: ${error.message}`);
+  }
+  let value;
+  try {
+    value = JSON.parse(source);
+  } catch (error) {
+    fail(`COMMENTS_CONFIG_INVALID_JSON: ${configPath}: ${error.message}`);
+  }
+  return validateCommentsConfig(value, loadCommentsConfigSchema(projectRoot, dependencies));
+}
+
+function serviceAccountPath(dependencies = {}) {
+  const fileSystem = dependencies.fileSystem || fs;
+  const environment = dependencies.environment || process.env;
+  const workingDirectory = dependencies.workingDirectory || process.cwd();
+  const raw = environment.FIREBASE_SERVICE_ACCOUNT;
+  if (!raw || !raw.trim() || raw.trim().startsWith('{')) fail(CREDENTIAL_HELP);
+  const credentialPath = path.resolve(workingDirectory, raw);
+  try {
+    if (!fileSystem.statSync(credentialPath).isFile()) fail(CREDENTIAL_HELP);
   } catch (_error) {
     fail(CREDENTIAL_HELP);
   }
@@ -143,8 +225,7 @@ function serviceAccountPath() {
 }
 
 function firebaseProjectId(config, serviceAccount) {
-  const firebase = config.firebase || config.firebaseConfig || {};
-  return firebase.projectId || config.projectId || serviceAccount.project_id;
+  return (config.firebase && config.firebase.projectId) || serviceAccount.project_id;
 }
 
 function toIso(value) {
@@ -171,8 +252,27 @@ function compareByTimestampThenId(left, right) {
   return leftTime.localeCompare(rightTime) || String(left.id || '').localeCompare(String(right.id || ''));
 }
 
+async function mapWithConcurrency(items, limit, mapItem) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await mapItem(items[index]);
+      }
+    })
+  );
+  return results;
+}
+
 function createCommentsStore(config, credentialPath, dependencies = {}) {
-  const readFileSync = dependencies.readFileSync || fs.readFileSync;
+  const fileSystem = dependencies.fileSystem || fs;
+  const readFileSync = dependencies.readFileSync || fileSystem.readFileSync;
+  const pageSize = dependencies.threadPageSize || THREAD_PAGE_SIZE;
+  const detailConcurrency = dependencies.detailConcurrency || DETAIL_CONCURRENCY;
   let admin = dependencies.firebaseAdmin;
   if (!admin) {
     try {
@@ -198,23 +298,49 @@ function createCommentsStore(config, credentialPath, dependencies = {}) {
 
   const db = admin.firestore();
   const threads = db.collection('prototypes').doc(config.prototypeId).collection('threads');
+  const defaultDocumentId =
+    admin.firestore.FieldPath && typeof admin.firestore.FieldPath.documentId === 'function'
+      ? admin.firestore.FieldPath.documentId()
+      : '__name__';
+  const documentId = dependencies.documentId || defaultDocumentId;
   const agentAuthor = {
     uid: String((config.agentAuthor || {}).uid || 'design-prototype-agent'),
     name: String((config.agentAuthor || {}).name || 'Design prototype agent'),
     email: String((config.agentAuthor || {}).email || 'agent@prototype.local'),
   };
 
+  function pageQuery(cursor) {
+    if (typeof threads.orderBy !== 'function') return threads;
+    let query = threads.orderBy('createdAt').orderBy(documentId).limit(pageSize);
+    if (cursor) query = query.startAfter(cursor.createdAt, cursor.id);
+    return query;
+  }
+
+  function cursorFor(threadDoc) {
+    const data = threadDoc.data();
+    if (!data || data.createdAt == null) fail('COMMENTS_THREAD_MISSING_CREATED_AT');
+    return { createdAt: data.createdAt, id: threadDoc.id };
+  }
+
+  async function readThread(threadDoc) {
+    const messageSnapshot = await threadDoc.ref.collection('messages').get();
+    const messages = messageSnapshot.docs
+      .map(messageDoc => ({ id: messageDoc.id, ...serialiseFirestore(messageDoc.data()) }))
+      .sort(compareByTimestampThenId);
+    return { id: threadDoc.id, ...serialiseFirestore(threadDoc.data()), messages };
+  }
+
   async function list() {
-    const snapshot = await threads.get();
-    const rows = await Promise.all(
-      snapshot.docs.map(async threadDoc => {
-        const messageSnapshot = await threadDoc.ref.collection('messages').get();
-        const messages = messageSnapshot.docs
-          .map(messageDoc => ({ id: messageDoc.id, ...serialiseFirestore(messageDoc.data()) }))
-          .sort(compareByTimestampThenId);
-        return { id: threadDoc.id, ...serialiseFirestore(threadDoc.data()), messages };
-      })
-    );
+    const rows = [];
+    let cursor = null;
+    while (true) {
+      const snapshot = await pageQuery(cursor).get();
+      const page = snapshot.docs || [];
+      if (!page.length) break;
+      rows.push(...(await mapWithConcurrency(page, detailConcurrency, readThread)));
+      if (page.length < pageSize) break;
+      cursor = cursorFor(page[page.length - 1]);
+    }
     return rows.sort(compareByTimestampThenId);
   }
 
@@ -561,19 +687,19 @@ function agentReplyBody(reply, metadata) {
   return annotations.length ? `${reply}\n\n— ${annotations.join(' · ')}` : reply;
 }
 
-async function runDump(options, config, store) {
+async function runDump(options, config, store, projectRoot = PROTOTYPE_ROOT) {
   const outputPath = options.out;
   if (pathUsesResearchDirectory(outputPath)) {
     fail(
       'dump: refusing to write stakeholder comment data into research/. Choose a private path such as comments/dump.md.'
     );
   }
-  if (options.defaultOut) ensureDefaultDumpIgnored(PROTOTYPE_ROOT);
+  if (options.defaultOut) ensureDefaultDumpIgnored(projectRoot);
   const threads = await store.list();
   const markdown = formatDump(threads, {
     config,
     includeResolved: options.includeResolved,
-    projectRoot: PROTOTYPE_ROOT,
+    projectRoot,
   });
   writeAtomically(outputPath, markdown);
   const open = threads.filter(thread => thread.status !== 'resolved').length;
@@ -644,21 +770,26 @@ async function runApply(options, config, store) {
   return summary.skipped.length > 0;
 }
 
-async function main(argv = process.argv.slice(2)) {
+async function run(argv = process.argv.slice(2), dependencies = {}) {
   const options = parseArgs(argv);
   if (options.command === 'help') {
     console.log(usage());
     return false;
   }
 
-  // Check this first: an absent credential is the one expected local setup state and must
-  // produce its one-line instruction rather than a config, dependency or Firebase stack trace.
-  const credentialPath = serviceAccountPath();
-  const config = loadPrototypeConfig(PROTOTYPE_ROOT);
-  const store = createCommentsStore(config, credentialPath);
+  // Configuration is untrusted checkout data and must be parsed and validated
+  // before this process even looks up a credential path or imports Firebase.
+  const projectRoot = dependencies.projectRoot || PROTOTYPE_ROOT;
+  const config = loadPrototypeConfig(projectRoot, dependencies);
+  const credentialPath = serviceAccountPath(dependencies);
+  const store = (dependencies.createCommentsStore || createCommentsStore)(config, credentialPath, dependencies);
   return options.command === 'dump'
-    ? runDump(options, config, store).then(() => false)
+    ? runDump(options, config, store, projectRoot).then(() => false)
     : runApply(options, config, store);
+}
+
+async function main(argv = process.argv.slice(2)) {
+  return run(argv);
 }
 
 if (require.main === module) {
@@ -673,16 +804,26 @@ if (require.main === module) {
 }
 
 module.exports = {
+  COMMENTS_CONFIG_FILE,
+  COMMENTS_CONFIG_SCHEMA_FILE,
   CREDENTIAL_HELP,
   DEFAULT_DUMP_PATH,
+  DETAIL_CONCURRENCY,
+  THREAD_PAGE_SIZE,
   agentReplyBody,
   createCommentsStore,
   currentCommit,
   deepLink,
   formatDump,
+  loadCommentsConfigSchema,
+  loadPrototypeConfig,
+  mapWithConcurrency,
   parseArgs,
   parseRepliesDocument,
   pathUsesResearchDirectory,
   resolutionStaleness,
+  run,
+  serviceAccountPath,
+  validateCommentsConfig,
   validateReplyEntry,
 };
