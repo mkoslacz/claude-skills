@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import lineage.model as model
 import lineage.snapshot as snapshot_module
 
 from lineage import (
@@ -100,6 +101,18 @@ class LineageV4ValidationTests(unittest.TestCase):
         result = LedgerHarness()
         self.addCleanup(result.close)
         return result
+
+    @staticmethod
+    def relation_chain(
+        prefix: str, edge_count: int, *, cycle: bool = False
+    ) -> dict[str, set[str]]:
+        edges = {
+            f"{prefix}-{index}": {f"{prefix}-{index + 1}"}
+            for index in range(edge_count)
+        }
+        if cycle:
+            edges[f"{prefix}-{edge_count - 1}"] = {f"{prefix}-0"}
+        return edges
 
     def test_parallel_worktree_heads_are_ambiguous_until_explicit_reconciliation(
         self,
@@ -269,6 +282,55 @@ class LineageV4ValidationTests(unittest.TestCase):
         result = lint(h.root)
         self.assertEqual(vector["expected"]["lint_status"], result["status"])
         self.assertEqual([vector["expected"]["error"]], result["errors"])
+
+    def test_relation_validation_accepts_deep_disconnected_chains(self) -> None:
+        case_edges = self.relation_chain("case-deep-left", 1_200)
+        case_edges.update(self.relation_chain("case-deep-right", 1_200))
+        artifact_edges = self.relation_chain("artifact-deep", 1_200)
+
+        model._validate_relation_graphs_acyclic(case_edges, artifact_edges)
+
+    def test_relation_validation_detects_deep_case_and_artifact_cycles(self) -> None:
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:case$"):
+            model._validate_relation_graphs_acyclic(
+                self.relation_chain("case-deep-cycle", 1_200, cycle=True), {}
+            )
+
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:artifact$"):
+            model._validate_relation_graphs_acyclic(
+                {}, self.relation_chain("artifact-deep-cycle", 1_200, cycle=True)
+            )
+
+    def test_relation_validation_detects_case_and_artifact_self_loops(self) -> None:
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:case$"):
+            model._validate_relation_graphs_acyclic(
+                {"case-self-loop": {"case-self-loop"}}, {}
+            )
+
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:artifact$"):
+            model._validate_relation_graphs_acyclic(
+                {}, {"artifact-self-loop": {"artifact-self-loop"}}
+            )
+
+    def test_relation_validation_budget_exhaustion_is_a_lint_error(self) -> None:
+        h = self.harness()
+        h.open_case("case-budget-a")
+        h.open_case("case-budget-b")
+        h.append(
+            "evt-budget-a-to-b",
+            "case_related",
+            {
+                "relation": "duplicate_of",
+                "source_case_id": "case-budget-a",
+                "target_case_ids": ["case-budget-b"],
+            },
+        )
+
+        with patch.object(model, "RELATION_GRAPH_VALIDATION_WORK_BUDGET", 2):
+            result = lint(h.root)
+
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["GRAPH_VALIDATION_BUDGET_EXHAUSTED:case"], result["errors"])
 
     def test_missing_referenced_artifact_is_an_integrity_failure(self) -> None:
         vector = fixture("missing-ref.json")

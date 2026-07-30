@@ -93,6 +93,12 @@ VERIFICATION_BATCH_TRANSACTION_FILE = ".verification-batch-recovery.json"
 VERIFICATION_BATCH_SCHEMA = "review-lineage/v4-verification-batch"
 LEGACY_BOOTSTRAP_TRANSACTION_FILE = ".legacy-bootstrap-recovery.json"
 LEGACY_BOOTSTRAP_LOCK_FILE = ".legacy-bootstrap.lock"
+# Relation validation is a single bounded operation over both case and artifact
+# graphs. One unit is one relation-map key or one directed edge, reserved before
+# its deterministic sort; this bounds the traversal input as well as avoiding a
+# recursive call stack. The limit is intentionally shared by both graphs so one
+# candidate cannot bypass it by splitting its work across relation types.
+RELATION_GRAPH_VALIDATION_WORK_BUDGET = 100_000
 
 
 def canonical_json(value: Any) -> str:
@@ -843,23 +849,64 @@ def _topological_order(
     return order, heads
 
 
-def _assert_acyclic(edges: dict[str, set[str]], label: str) -> None:
+@dataclass
+class _RelationValidationBudget:
+    """The bounded work available to one relation-graph validation boundary."""
+
+    remaining: int
+
+    def consume(self, label: str, units: int) -> None:
+        if units > self.remaining:
+            raise _error(f"GRAPH_VALIDATION_BUDGET_EXHAUSTED:{label}")
+        self.remaining -= units
+
+
+def _assert_acyclic(
+    edges: dict[str, set[str]], label: str, work_budget: _RelationValidationBudget
+) -> None:
     visiting: set[str] = set()
     visited: set[str] = set()
 
-    def visit(node: str) -> None:
-        if node in visiting:
-            raise _error(f"GRAPH_CYCLE:{label}")
-        if node in visited:
-            return
-        visiting.add(node)
-        for target in edges.get(node, set()):
-            visit(target)
-        visiting.remove(node)
-        visited.add(node)
+    # Reserve every key before sorting it, so the deterministic root traversal
+    # cannot do unbounded work before the budget can refuse the candidate.
+    work_budget.consume(label, len(edges))
 
     for node in sorted(edges):
-        visit(node)
+        if node in visited:
+            continue
+        stack: list[tuple[str, bool]] = [(node, False)]
+        while stack:
+            current, leaving = stack.pop()
+            if leaving:
+                visiting.remove(current)
+                visited.add(current)
+                continue
+            if current in visiting:
+                raise _error(f"GRAPH_CYCLE:{label}")
+            if current in visited:
+                continue
+
+            visiting.add(current)
+            stack.append((current, True))
+            targets = edges.get(current, set())
+            # Reserve every edge before sorting its targets for the same reason
+            # as the root keys above. Reverse push order preserves ascending DFS.
+            work_budget.consume(label, len(targets))
+            for target in sorted(targets, reverse=True):
+                if target in visiting:
+                    raise _error(f"GRAPH_CYCLE:{label}")
+                if target not in visited:
+                    stack.append((target, False))
+
+
+def _validate_relation_graphs_acyclic(
+    case_edges: dict[str, set[str]], artifact_edges: dict[str, set[str]]
+) -> None:
+    """Validate both relation maps with one explicit, bounded work budget."""
+
+    work_budget = _RelationValidationBudget(RELATION_GRAPH_VALIDATION_WORK_BUDGET)
+    _assert_acyclic(case_edges, "case", work_budget)
+    _assert_acyclic(artifact_edges, "artifact", work_budget)
 
 
 def _clone_projection(
@@ -1168,8 +1215,7 @@ def _build_graph(events: Iterable[dict[str, Any]]) -> Graph:
     graph.active_parent_ref_snapshots = ()
     graph.active_parent_event_ids = ()
     graph.active_event_id = None
-    _assert_acyclic(graph.case_edges, "case")
-    _assert_acyclic(graph.artifact_edges, "artifact")
+    _validate_relation_graphs_acyclic(graph.case_edges, graph.artifact_edges)
     return graph
 
 
@@ -1424,8 +1470,7 @@ def _apply_candidate_to_authoritative_projection(
     graph.active_parent_event_ids = (parent,)
     try:
         graph.apply(sealed)
-        _assert_acyclic(graph.case_edges, "case")
-        _assert_acyclic(graph.artifact_edges, "artifact")
+        _validate_relation_graphs_acyclic(graph.case_edges, graph.artifact_edges)
     finally:
         graph.active_parent_ref_snapshots = ()
         graph.active_parent_event_ids = ()
