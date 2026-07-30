@@ -29,7 +29,6 @@ PROTECTED_TAG_PATTERN = re.compile(
 PROTECTED_TAG_NAME_PATTERN = re.compile(
     r"impl-save/[A-Z][A-Z0-9_-]{0,31}-(?P<commit>[0-9a-f]{40}|[0-9a-f]{64})\Z"
 )
-MAX_GITDIR_FILE_BYTES = 4 * 1024
 
 
 @dataclass(frozen=True)
@@ -100,50 +99,8 @@ def _git(
     return _git_transport(repository, *arguments)
 
 
-def _read_git_path_file(path: Path, label: str, *, prefix: str = "") -> Path:
-    """Read one bounded, standard Git path file without repairing its spelling."""
-
-    try:
-        payload = path.read_bytes()
-    except OSError as error:
-        raise ContractError(
-            f"{label}: unavailable: could not read Git path file"
-        ) from error
-    if not payload or len(payload) > MAX_GITDIR_FILE_BYTES:
-        raise ContractError(f"{label}: malformed: invalid Git path file size")
-    try:
-        rendered = payload.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise ContractError(
-            f"{label}: malformed: Git path file is not UTF-8"
-        ) from error
-    if not rendered.endswith("\n") or rendered.count("\n") != 1 or "\r" in rendered:
-        raise ContractError(f"{label}: malformed: Git path file must contain one line")
-    value = rendered[:-1]
-    if prefix:
-        if not value.startswith(prefix):
-            raise ContractError(f"{label}: malformed: missing {prefix!r} prefix")
-        value = value[len(prefix) :]
-    if not value or value != value.strip() or "\x00" in value:
-        raise ContractError(f"{label}: malformed: invalid Git path")
-    return Path(value)
-
-
-def _resolve_git_path(path: Path, value: Path, label: str) -> Path:
-    """Resolve a Git-owned path relative to its pointer file when needed."""
-
-    target = value if value.is_absolute() else path.parent / value
-    try:
-        resolved = target.resolve(strict=True)
-    except OSError as error:
-        raise ContractError(
-            f"{label}: unavailable: referenced Git path is missing"
-        ) from error
-    return resolved
-
-
 def _physical_git_dir(candidate: Path) -> Path:
-    """Bind a candidate worktree to its own `.git` directory by filesystem data."""
+    """Accept only the candidate's own physical, independent `.git` directory."""
 
     marker = candidate / ".git"
     try:
@@ -152,51 +109,24 @@ def _physical_git_dir(candidate: Path) -> Path:
         raise ContractError("repository: unavailable: missing .git marker") from error
     if marker.is_symlink():
         raise ContractError("repository: malformed: .git marker must not be a symlink")
-    if marker.is_dir():
-        try:
-            return marker.resolve(strict=True)
-        except OSError as error:
-            raise ContractError(
-                "repository: unavailable: .git directory disappeared"
-            ) from error
-    if not marker.is_file():
+    if marker.is_file():
         raise ContractError(
-            "repository: malformed: .git marker must be a directory or file"
+            "repository: unsupported: gitfile_unsupported: .git pointer files are not accepted"
         )
-
-    git_dir = _resolve_git_path(
-        marker,
-        _read_git_path_file(marker, "repository.gitdir", prefix="gitdir: "),
-        "repository.gitdir",
-    )
-    if not git_dir.is_dir():
+    if not marker.is_dir():
         raise ContractError(
-            "repository.gitdir: malformed: referenced Git path is not a directory"
+            "repository: malformed: .git marker must be a physical directory"
         )
-    inverse = git_dir / "gitdir"
-    if inverse.exists() or inverse.is_symlink():
-        inverse_marker = _resolve_git_path(
-            inverse,
-            _read_git_path_file(inverse, "repository.gitdir", prefix=""),
-            "repository.gitdir",
-        )
-        if not inverse_marker.is_file():
-            raise ContractError(
-                "repository.gitdir: malformed: linked-worktree marker is not a file"
-            )
-        try:
-            expected_marker = marker.resolve(strict=True)
-        except OSError as error:
-            raise ContractError(
-                "repository: unavailable: .git marker disappeared"
-            ) from error
-        if inverse_marker != expected_marker:
-            raise ContractError(
-                "repository.gitdir: malformed: linked-worktree marker does not bind to candidate"
-            )
-    elif (git_dir / "commondir").exists() or (git_dir / "commondir").is_symlink():
+    try:
+        git_dir = marker.resolve(strict=True)
+    except OSError as error:
         raise ContractError(
-            "repository.gitdir: malformed: linked-worktree Git directory lacks its marker"
+            "repository: unavailable: .git directory disappeared"
+        ) from error
+    common_dir = git_dir / "commondir"
+    if common_dir.exists() or common_dir.is_symlink():
+        raise ContractError(
+            "repository: unsupported: common_git_dir_unsupported: .git/commondir is not accepted"
         )
     return git_dir
 
