@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -166,9 +167,41 @@ def git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def create_repository(
-    temporary: Path, *, unexpected_file: bool = False
+    temporary: Path,
+    *,
+    unexpected_file: bool = False,
+    owned_path: str = "owned.py",
+    raw_unicode_paths: bool = False,
+    repository_name: str = "repository",
+    content_marker: str = "",
 ) -> tuple[Path, str, str]:
-    repository = temporary / "repository"
+    repository = temporary / repository_name
+    repository.mkdir()
+    git(repository, "init", "-q", "-b", "main")
+    git(repository, "config", "user.email", "contract@example.test")
+    git(repository, "config", "user.name", "Contract Test")
+    if raw_unicode_paths:
+        git(repository, "config", "core.precomposeunicode", "false")
+    (repository / owned_path).write_text(f"base {content_marker}\n", encoding="utf-8")
+    git(repository, "add", owned_path)
+    git(repository, "commit", "-qm", "base")
+    base = git(repository, "rev-parse", "HEAD").stdout.strip()
+    (repository / owned_path).write_text(
+        f"changed {content_marker}\n", encoding="utf-8"
+    )
+    if unexpected_file:
+        (repository / "outside.py").write_text("unexpected\n", encoding="utf-8")
+    git(repository, "add", ".")
+    git(repository, "commit", "-qm", "agent")
+    commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+    git(repository, "tag", f"impl-save/F-{commit}", "HEAD")
+    return repository, base, commit
+
+
+def create_replacement_repository(temporary: Path) -> tuple[Path, str, str]:
+    """Create B→C plus a local replacement ref that conceals C's extra file."""
+
+    repository = temporary / "replacement"
     repository.mkdir()
     git(repository, "init", "-q", "-b", "main")
     git(repository, "config", "user.email", "contract@example.test")
@@ -178,9 +211,68 @@ def create_repository(
     git(repository, "commit", "-qm", "base")
     base = git(repository, "rev-parse", "HEAD").stdout.strip()
     (repository / "owned.py").write_text("changed\n", encoding="utf-8")
-    if unexpected_file:
-        (repository / "outside.py").write_text("unexpected\n", encoding="utf-8")
+    (repository / "outside.py").write_text("unexpected\n", encoding="utf-8")
     git(repository, "add", ".")
+    git(repository, "commit", "-qm", "agent")
+    commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+    git(repository, "tag", f"impl-save/F-{commit}", "HEAD")
+    git(repository, "checkout", "-qb", "synthetic", base)
+    (repository / "outside.py").write_text("unexpected\n", encoding="utf-8")
+    git(repository, "add", "outside.py")
+    git(repository, "commit", "-qm", "synthetic base")
+    synthetic = git(repository, "rev-parse", "HEAD").stdout.strip()
+    git(repository, "checkout", "-q", "main")
+    git(repository, "replace", base, synthetic)
+    return repository, base, commit
+
+
+def create_graft_repository(temporary: Path) -> tuple[Path, str, str]:
+    """Create orphan C and make Git's local graft file pretend B is its parent."""
+
+    repository = temporary / "grafts"
+    repository.mkdir()
+    git(repository, "init", "-q", "-b", "main")
+    git(repository, "config", "user.email", "contract@example.test")
+    git(repository, "config", "user.name", "Contract Test")
+    (repository / "owned.py").write_text("base\n", encoding="utf-8")
+    git(repository, "add", "owned.py")
+    git(repository, "commit", "-qm", "base")
+    base = git(repository, "rev-parse", "HEAD").stdout.strip()
+    git(repository, "checkout", "--orphan", "orphan")
+    git(repository, "rm", "-rf", ".")
+    (repository / "owned.py").write_text("changed\n", encoding="utf-8")
+    git(repository, "add", "owned.py")
+    git(repository, "commit", "-qm", "orphan agent")
+    commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+    git(repository, "tag", f"impl-save/F-{commit}", "HEAD")
+    (repository / ".git" / "info" / "grafts").write_text(
+        f"{commit} {base}\n", encoding="utf-8"
+    )
+    return repository, base, commit
+
+
+def create_separate_git_dir_repository(temporary: Path) -> tuple[Path, str, str]:
+    """Create a normal worktree whose `.git` is a standalone gitdir pointer."""
+
+    repository = temporary / "separate-worktree"
+    git_dir = temporary / "separate-git-dir"
+    git(
+        temporary,
+        "init",
+        "-q",
+        "-b",
+        "main",
+        f"--separate-git-dir={git_dir}",
+        str(repository),
+    )
+    git(repository, "config", "user.email", "contract@example.test")
+    git(repository, "config", "user.name", "Contract Test")
+    (repository / "owned.py").write_text("base\n", encoding="utf-8")
+    git(repository, "add", "owned.py")
+    git(repository, "commit", "-qm", "base")
+    base = git(repository, "rev-parse", "HEAD").stdout.strip()
+    (repository / "owned.py").write_text("changed\n", encoding="utf-8")
+    git(repository, "add", "owned.py")
     git(repository, "commit", "-qm", "agent")
     commit = git(repository, "rev-parse", "HEAD").stdout.strip()
     git(repository, "tag", f"impl-save/F-{commit}", "HEAD")
@@ -198,11 +290,16 @@ def write_cli_inputs(
 
 
 def run_gate(
-    repository: Path, brief_path: Path, handoff_path: Path, protected_ref: str
+    repository: Path,
+    brief_path: Path,
+    handoff_path: Path,
+    protected_ref: str,
+    *,
+    environment: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
-            "python3",
+            sys.executable,
             str(HANDOFF_CLI),
             "--repository",
             str(repository),
@@ -216,6 +313,7 @@ def run_gate(
         text=True,
         capture_output=True,
         check=False,
+        env=environment,
     )
 
 
@@ -300,6 +398,21 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
             "handoff.owned_scope: out_of_scope",
         )
 
+    def test_raw_git_path_spelling_is_not_nfc_normalized_before_scope_comparison(
+        self,
+    ) -> None:
+        nfc_path = "é.py"
+        nfd_path = "e\u0301.py"
+        self.assertNotEqual(nfc_path, nfd_path)
+        brief = worker_brief(ownership=[nfc_path])
+        candidate = handoff(brief)
+        self.assert_refused(
+            brief,
+            candidate,
+            [nfd_path],
+            "changed_files[0]: ownership_collision",
+        )
+
     def test_missing_cross_file_is_refused_from_brief_requirements(self) -> None:
         cross_file_scope = [
             {"path": "README.md", "required_sentence": "Document the handoff gate."}
@@ -375,6 +488,34 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
         self.assertIn("ownership_collision", completed.stdout)
         self.assertIn("outside.py", completed.stdout)
 
+    def test_cli_rejects_nfd_git_path_when_brief_ownership_is_nfc(self) -> None:
+        nfc_path = "é.py"
+        nfd_path = "e\u0301.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_repository(
+                temporary_path,
+                owned_path=nfd_path,
+                raw_unicode_paths=True,
+            )
+            self.assertEqual(
+                f"{nfd_path}\x00",
+                git(repository, "diff", "--name-only", "-z", base, commit).stdout,
+            )
+            brief = worker_brief(base_commit=base, ownership=[nfc_path])
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("ownership_collision", completed.stdout)
+
     def test_cli_rejects_a_protected_commit_that_is_not_descended_from_the_same_brief_base(
         self,
     ) -> None:
@@ -426,6 +567,201 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
             completed = run_gate(repository, brief_path, handoff_path, commit)
         self.assertEqual(2, completed.returncode)
         self.assertIn("unprotected_commit", completed.stdout)
+
+    def test_cli_ignores_poisoned_git_repository_discovery_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            attacker, base, commit = create_repository(
+                temporary_path,
+                repository_name="attacker",
+            )
+            target, _, _ = create_repository(
+                temporary_path,
+                repository_name="target",
+                content_marker="target",
+            )
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            poisoned = os.environ.copy()
+            poisoned.update(
+                {
+                    "GIT_DIR": str(attacker / ".git"),
+                    "GIT_WORK_TREE": str(attacker),
+                    "GIT_COMMON_DIR": str(attacker / ".git"),
+                    "GIT_OBJECT_DIRECTORY": str(attacker / ".git" / "objects"),
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(
+                        attacker / ".git" / "objects"
+                    ),
+                    "GIT_INDEX_FILE": str(attacker / ".git" / "index"),
+                }
+            )
+            completed = run_gate(
+                target,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+                environment=poisoned,
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("protected_ref: unavailable", completed.stdout)
+
+    def test_cli_ignores_repository_local_replacement_refs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_replacement_repository(temporary_path)
+            self.assertEqual(
+                "owned.py\x00",
+                git(repository, "diff", "--name-only", "-z", base, commit).stdout,
+            )
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("ownership_collision", completed.stdout)
+        self.assertIn("outside.py", completed.stdout)
+
+    def test_cli_ignores_repository_local_grafts_for_ancestry_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_graft_repository(temporary_path)
+            self.assertEqual(
+                0,
+                git(repository, "merge-base", "--is-ancestor", base, commit).returncode,
+            )
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("stale_base", completed.stdout)
+
+    def test_cli_ignores_repository_local_core_worktree_redirect(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            attacker, base, commit = create_repository(
+                temporary_path,
+                repository_name="attacker",
+            )
+            target, _, _ = create_repository(
+                temporary_path,
+                repository_name="target",
+                content_marker="target",
+            )
+            git(target, "config", "core.worktree", str(attacker))
+            self.assertEqual(
+                attacker.resolve(),
+                Path(
+                    git(target, "rev-parse", "--show-toplevel").stdout.strip()
+                ).resolve(),
+            )
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                target,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("protected_ref: unavailable", completed.stdout)
+
+    def test_cli_uses_a_controlled_git_executable_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_repository(temporary_path)
+            poisoned_bin = temporary_path / "poisoned-bin"
+            poisoned_bin.mkdir()
+            fake_git = poisoned_bin / "git"
+            fake_git.write_text("#!/bin/sh\nexit 71\n", encoding="utf-8")
+            fake_git.chmod(0o755)
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            poisoned = os.environ.copy()
+            poisoned["PATH"] = str(poisoned_bin)
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+                environment=poisoned,
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
+
+    def test_cli_accepts_standard_linked_worktree_gitdir_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_repository(temporary_path)
+            linked_worktree = temporary_path / "linked"
+            git(
+                repository,
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "linked",
+                str(linked_worktree),
+                commit,
+            )
+            self.assertTrue((linked_worktree / ".git").is_file())
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                linked_worktree,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
+
+    def test_cli_accepts_standard_separate_git_dir_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_separate_git_dir_repository(
+                temporary_path
+            )
+            self.assertTrue((repository / ".git").is_file())
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
 
     def test_gate_documentation_has_no_caller_policy_or_changed_file_acceptance_path(
         self,

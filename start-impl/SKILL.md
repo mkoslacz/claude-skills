@@ -88,8 +88,9 @@ Use the executable contracts rather than recreating their schemas:
   targeted-test output exactly match the canonical compiled worker brief it
   digests. It resolves the protected commit/tag, verifies the same brief base,
   and reads the real Git diff itself; caller-provided policy and file lists are
-  not acceptance inputs. It is a structural gate only: the existing ownership
-  rules remain authority.
+  not acceptance inputs. Its Git reads are bound to the physical supplied
+  worktree under a sterile history/environment boundary. It is a structural
+  gate only: the existing ownership rules remain authority.
 - `references/quality-feedback-loop.md` owns tool-tier discovery and the
   ladder's command policy. `impl-verify/SKILL.md` reads the same receipt
   schema during verification.
