@@ -60,10 +60,13 @@ receipt, while every completed top-level invocation receives its own
 `AI/Continuations/` pointer.
 
 The continuation is local-only, append-only, advisory, and non-recursive. It
-does not contact MCP, SSH, a network service, or `Bot/Inbox`, and a failed
-memory write remains visible beside the same rendered handoff. Inspect this
-channel without writing through `setup/doctor.sh --continuation-quality` (or
-`--continuation-quality-only` before the first record).
+does not contact MCP, SSH, a network service, or `Bot/Inbox`; the same
+digest-bound handoff remains available beside an independent `memory_write`
+result. Repository code records `handoff_delivery` only as `unobserved` or
+`host_required`: stdout, a hook, and a successful local write are not proof
+that any client rendered it. Inspect this channel without writing through
+`setup/doctor.sh --continuation-quality` (or `--continuation-quality-only`
+before the first record).
 
 ---
 
@@ -281,5 +284,5 @@ section. State the local-vault availability, intentional V3 routing decision,
 and any network or trust boundary; the shared terminal contract below makes the
 single advisory recommendation after its gates.
 
-<!-- terminal-continuation:v1 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, display its returned `handoff`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Display the writer's `memory_write` result. This is advisory and changes no graph state.
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

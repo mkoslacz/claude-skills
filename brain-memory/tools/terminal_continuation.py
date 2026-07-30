@@ -13,7 +13,7 @@ import re
 from typing import Any, Final
 
 
-CONTRACT_VERSION: Final = 1
+CONTRACT_VERSION: Final = 2
 REFRESH_QUESTION: Final = "Czy odświeżyć ten stan i kontynuować?"
 MAX_PAYLOAD_BYTES: Final = 16 * 1024
 MAX_TEXT_BYTES: Final = 2 * 1024
@@ -21,6 +21,16 @@ MAX_LITERAL_BYTES: Final = 512
 MAX_GOAL_BYTES: Final = 4 * 1024
 MAX_REFERENCES: Final = 16
 MAX_CASES: Final = 64
+
+# Repository code can bind the handoff bytes and persist a local pointer, but it
+# cannot observe what a client rendered.  Keep these two facts deliberately
+# separate from routing and from one another.
+MEMORY_WRITE_PENDING: Final = "pending"
+HANDOFF_DELIVERY_UNOBSERVED: Final = "unobserved"
+HANDOFF_DELIVERY_HOST_REQUIRED: Final = "host_required"
+REPOSITORY_HANDOFF_DELIVERY: Final = frozenset(
+    {HANDOFF_DELIVERY_UNOBSERVED, HANDOFF_DELIVERY_HOST_REQUIRED}
+)
 
 _IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{1,127}$")
 _CASE_IDENTIFIER = re.compile(r"^case_[a-f0-9]{24}$")
@@ -100,6 +110,19 @@ class TerminalContinuationError(ValueError):
 
 def _canonical(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def handoff_digest(handoff: str) -> str:
+    """Return the immutable digest of the exact UTF-8 handoff bytes.
+
+    This is deliberately public to the separate local writer.  It is not a
+    display receipt: callers can prove only that all repository surfaces carry
+    the same handoff bytes, not that a host rendered them.
+    """
+
+    if not isinstance(handoff, str):
+        raise TerminalContinuationError("INVALID_TEXT", "handoff")
+    return "sha256:" + hashlib.sha256(handoff.encode("utf-8")).hexdigest()
 
 
 def _reject_unknown(value: dict[str, Any], allowed: set[str], where: str) -> None:
@@ -1381,17 +1404,16 @@ def prepare_terminal_continuation(raw: object) -> dict[str, Any]:
     stamp = "".join(match.groups()[:3]) + "-" + "".join(match.groups()[3:]) + "Z"
     filename_key = f"{stamp}-{facts['invocation']['skill']}-{continuation_id}"
     handoff = _render_handoff(facts, routing)
-    memory_routing = {
-        "writer": "record-terminal-continuation.py",
-        "memory_write": "pending",
-        "portable_reference": None,
-    }
+    digest = handoff_digest(handoff)
     record = {
         "continuation_contract": CONTRACT_VERSION,
         "continuation_id": continuation_id,
         "terminal_key": terminal_key,
         "filename_key": filename_key,
         "identity_digest": terminal_key,
+        "handoff_digest": digest,
+        "memory_write": MEMORY_WRITE_PENDING,
+        "handoff_delivery": HANDOFF_DELIVERY_UNOBSERVED,
         "occurred_at": facts["invocation"]["occurred_at"],
         "invocation": facts["invocation"],
         "terminal": facts["terminal"],
@@ -1399,7 +1421,6 @@ def prepare_terminal_continuation(raw: object) -> dict[str, Any]:
         "evidence": facts["evidence"],
         "boundary": facts["boundary"],
         "routing": routing,
-        "memory_routing": memory_routing,
         "handoff": handoff,
     }
     return {
@@ -1409,8 +1430,10 @@ def prepare_terminal_continuation(raw: object) -> dict[str, Any]:
         "filename_stamp": stamp,
         "filename_key": filename_key,
         "handoff": handoff,
+        "handoff_digest": digest,
+        "memory_write": MEMORY_WRITE_PENDING,
+        "handoff_delivery": HANDOFF_DELIVERY_UNOBSERVED,
         "facts": facts,
         "routing": routing,
-        "memory_routing": memory_routing,
         "record": record,
     }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import tempfile
@@ -67,7 +68,7 @@ def reference(
 
 def facts() -> dict[str, object]:
     return {
-        "contract": 1,
+        "contract": 2,
         "invocation": {
             "skill": "impl-guide",
             "mode": "normal",
@@ -456,7 +457,15 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         self.assertEqual("20260730-101500Z", first["filename_stamp"])
         self.assertIn(first["continuation_id"], first["filename_key"])
         self.assertEqual(first["terminal_key"], first["record"]["terminal_key"])
-        self.assertEqual("pending", first["memory_routing"]["memory_write"])
+        self.assertEqual("pending", first["memory_write"])
+        self.assertEqual("unobserved", first["handoff_delivery"])
+        self.assertEqual(
+            "sha256:" + hashlib.sha256(first["handoff"].encode("utf-8")).hexdigest(),
+            first["handoff_digest"],
+        )
+        self.assertEqual(first["handoff_digest"], first["record"]["handoff_digest"])
+        self.assertEqual("pending", first["record"]["memory_write"])
+        self.assertEqual("unobserved", first["record"]["handoff_delivery"])
         self.assertEqual(first["handoff"], first["record"]["handoff"])
         changed = facts()
         changed["boundary"] = {**changed["boundary"], "release": "pushed"}
@@ -493,6 +502,25 @@ class TerminalContinuationRouterTests(unittest.TestCase):
                     **facts(),
                     "boundary": {**facts()["boundary"], "manual_closure": True},
                 },
+            ),
+            (
+                "forged delivery at root",
+                {**facts(), "handoff_delivery": "shown"},
+            ),
+            (
+                "forged delivery in terminal facts",
+                {
+                    **facts(),
+                    "terminal": {
+                        "outcome": "done",
+                        "state": "current",
+                        "handoff_delivery": "shown",
+                    },
+                },
+            ),
+            (
+                "forged memory write",
+                {**facts(), "memory_write": "available"},
             ),
             (
                 "dynamic document ref",
@@ -643,6 +671,8 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         encoded = json.dumps(prepared, ensure_ascii=False, sort_keys=True)
         self.assertIn(prepared["continuation_id"], encoded)
         self.assertEqual(prepared["handoff"], prepared["record"]["handoff"])
+        self.assertIn(prepared["handoff_digest"], encoded)
+        self.assertNotIn('"shown"', encoded)
 
 
 if __name__ == "__main__":
