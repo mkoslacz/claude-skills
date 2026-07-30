@@ -11,14 +11,16 @@
     "kiwi-schema matters most: it is a 0.x package, so the caret pins the minor as well,",
     "which is what this pipeline wants — a change in what the encoder emits shows up as",
     "Figma hanging at '0 of 1 files' with no error message.",
-    "The node floor is the >=22 recorded in CLAUDE.md and tools/README.md, needed for",
-    "zlib.zstdCompressSync. No patch-level floor is claimed because none was verified."
+    "The Node floor is >=22: the shipped generator needs zlib.zstdCompressSync and",
+    "the executable-quality gate uses Node's native --experimental-test-coverage.",
+    "No patch-level floor is claimed because none was verified."
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "test": "node --test",
+    "test:coverage": "node quality/run-node-coverage.js",
     "lint": "eslint --max-warnings=0 \"*.js\" \"test/**/*.js\"",
     "format": "prettier --write \"*.js\" \"*.cjs\" \"test/**/*.js\" \"*.json\"",
     "format:check": "prettier --check \"*.js\" \"*.cjs\" \"test/**/*.js\" \"*.json\""
