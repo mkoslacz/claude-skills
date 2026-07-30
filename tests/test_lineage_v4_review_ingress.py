@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from lineage import (
     create_snapshot,
@@ -256,6 +257,95 @@ class ReviewIngressTests(unittest.TestCase):
         )
         self.assertEqual("invalid", ambiguous["status"])
         self.assertIn("AMBIGUOUS_CASE_FINGERPRINT", ambiguous["reasons"])
+
+    def test_non_bootstrap_postflight_degradation_keeps_review_append_truthful(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        seed_report = artifacts / "seed.md"
+        seed_report.write_text("# Seed\n", encoding="utf-8")
+        seed = self.request(
+            manifest,
+            seed_report,
+            run="run-postflight-seed",
+            artifact="artifact-postflight-seed",
+            findings=[],
+        )
+        self.assertEqual("complete", seed["status"], seed)
+
+        report = artifacts / "degraded.md"
+        report.write_text("# Degraded\n", encoding="utf-8")
+        run_id = "run-postflight-degraded"
+        artifact_id = "artifact-postflight-degraded"
+        findings = [
+            {
+                "producer_key": "CR-POSTFLIGHT-1",
+                "fingerprint": review_case_fingerprint(
+                    "extended-code-review", {"postflight": 1}
+                ),
+                "title": "Postflight health is reported after persistence",
+            }
+        ]
+        events_before = len(event_files(root))
+        cases_before = len(load_graph(root).cases)
+        degraded_lint = {
+            "status": "ambiguous",
+            "errors": [],
+            "warnings": ["INJECTED_REVIEW_POSTFLIGHT_FAILURE"],
+        }
+        real_lint = ingress_module.lint
+
+        def fail_after_append(lint_root: Path | str) -> dict[str, Any]:
+            if artifact_id in load_graph(root).artifacts:
+                return degraded_lint
+            return real_lint(lint_root)
+
+        with patch.object(ingress_module, "lint", side_effect=fail_after_append):
+            result = self.request(
+                manifest,
+                report,
+                run=run_id,
+                artifact=artifact_id,
+                findings=findings,
+                expected_graph_heads=graph_heads(root),
+            )
+
+        self.assertEqual("unavailable", result["status"])
+        self.assertTrue(result["appended"])
+        self.assertEqual(["REVIEW_INGRESS_POSTFLIGHT_FAILED"], result["reasons"])
+        self.assertEqual(
+            {
+                "status": "degraded",
+                "reason": "REVIEW_INGRESS_POSTFLIGHT_FAILED",
+                "lint": degraded_lint,
+            },
+            result["postflight"],
+        )
+        graph = load_graph(root)
+        self.assertEqual(events_before + 1, len(event_files(root)))
+        self.assertEqual(cases_before + 1, len(graph.cases))
+        self.assertEqual(result["event_id"], graph.heads[0])
+        self.assertEqual(
+            graph.events[result["event_id"]]["event_digest"], result["event_digest"]
+        )
+
+        events_after = len(event_files(root))
+        cases_after = len(graph.cases)
+        retry = self.request(
+            manifest,
+            report,
+            run=run_id,
+            artifact=artifact_id,
+            findings=findings,
+            expected_graph_heads=graph_heads(root),
+        )
+
+        self.assertEqual("ambiguous", retry["status"], retry)
+        self.assertFalse(retry["appended"])
+        self.assertEqual(events_after, len(event_files(root)))
+        self.assertEqual(cases_after, len(load_graph(root).cases))
 
     def test_root_preflight_accepts_only_explicit_genesis_authority(self) -> None:
         temporary, root, _ = self.workspace()
@@ -759,6 +849,60 @@ class MergeIngressAdmissionTests(unittest.TestCase):
             blocked["reasons"][0].startswith("SOURCE_ARTIFACT_BYTES_MUTATED:")
         )
         self.assertEqual(before_files, event_files(tampered_root))
+
+    def test_postflight_degradation_keeps_merged_review_append_truthful(self) -> None:
+        root, merged_file, _, _, request = self.fixture()
+        events_before = len(event_files(root))
+        cases_before = len(load_graph(root).cases)
+        artifact_id = request["artifact_id"]
+        degraded_lint = {
+            "status": "ambiguous",
+            "errors": [],
+            "warnings": ["INJECTED_MERGE_POSTFLIGHT_FAILURE"],
+        }
+        real_lint = ingress_module.lint
+
+        def fail_after_append(lint_root: Path | str) -> dict[str, Any]:
+            if artifact_id in load_graph(root).artifacts:
+                return degraded_lint
+            return real_lint(lint_root)
+
+        with patch.object(ingress_module, "lint", side_effect=fail_after_append):
+            result = ingest_merged_review(root, artifact_file=merged_file, **request)
+
+        self.assertEqual("unavailable", result["status"])
+        self.assertTrue(result["appended"])
+        self.assertEqual(["MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED"], result["reasons"])
+        self.assertEqual(
+            {
+                "status": "degraded",
+                "reason": "MERGED_REVIEW_INGRESS_POSTFLIGHT_FAILED",
+                "lint": degraded_lint,
+            },
+            result["postflight"],
+        )
+        graph = load_graph(root)
+        self.assertEqual(events_before + 1, len(event_files(root)))
+        self.assertEqual(cases_before, len(graph.cases))
+        self.assertEqual(result["event_id"], graph.heads[0])
+        self.assertEqual(
+            graph.events[result["event_id"]]["event_digest"], result["event_digest"]
+        )
+        self.assertEqual(
+            len(request["presentation_rows"]), len(graph.merge_projections)
+        )
+
+        events_after = len(event_files(root))
+        retry = ingest_merged_review(
+            root,
+            artifact_file=merged_file,
+            **{**request, "expected_graph_heads": list(graph_heads(root))},
+        )
+
+        self.assertEqual("ambiguous", retry["status"], retry)
+        self.assertFalse(retry["appended"])
+        self.assertEqual(events_after, len(event_files(root)))
+        self.assertEqual(cases_before, len(load_graph(root).cases))
 
     def test_absent_or_undeclared_source_file_is_unavailable(self) -> None:
         root, merged_file, _, source_files, request = self.fixture()

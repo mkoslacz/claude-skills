@@ -161,19 +161,20 @@ def _is_separator(cells: list[str]) -> bool:
 
 
 def _column_positions(header: list[str]) -> dict[str, int] | None:
-    """Map each fingerprinted column to its index, or `None` if one is missing.
+    """Map each required fingerprint column to its one unambiguous position.
 
-    First occurrence wins on a duplicated header, which no committed table has;
-    the alternative — refusing the whole table — would hide real rows over a
-    formatting slip.
+    A required heading repeated after trim/case normalization makes the table
+    unreadable.  Choosing one occurrence would let the fingerprint use a
+    different physical cell from a later consumer of the row dictionary.
     """
 
     lowered = [cell.strip().lower() for cell in header]
     positions: dict[str, int] = {}
     for column in FINGERPRINTED_COLUMNS:
-        if column not in lowered:
+        matches = [index for index, value in enumerate(lowered) if value == column]
+        if len(matches) != 1:
             return None
-        positions[column] = lowered.index(column)
+        positions[column] = matches[0]
     return positions
 
 
