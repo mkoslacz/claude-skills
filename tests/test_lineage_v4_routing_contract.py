@@ -12,9 +12,9 @@ the one route back onto the graph after work done outside the pipeline, and it
 the real CLI and asserts what it must **not** do.
 
 The classes after those two pin the pipeline contracts the same skills carry and
-the same graph enforces — how a finding is carried forward, what the three
+the same graph enforces — how a finding is carried forward, what an attempt's
 digests cover, what an integration's `case_ids` must equal, and what an attempt
-is a unit of.  Each pairs its exact-string pins with a run against the real code,
+is a unit of. Each pairs its exact-string pins with a run against the real code,
 because a sentence about a rule and the rule are different artifacts.
 
 Markdown assertions run against whitespace-normalized text (:func:`normalized`),
@@ -1320,7 +1320,7 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
 
 
 class DigestInputContractTests(ContractTextAssertions):
-    """IMPL-6 — the three digests, reproduced from the contract's own text.
+    """IMPL-6 — the attempt digests, reproduced from the contract's own text.
 
     A stated convention that its own author cannot re-run is worse than none:
     the guide that planned this workstream published
@@ -1335,6 +1335,10 @@ class DigestInputContractTests(ContractTextAssertions):
         r"\s*=\s*(?P<digest>sha256:[0-9a-f]{64})"
         r"\s*→ hypothesis_id (?P<hypothesis_id>hyp_[0-9a-f]{16})"
     )
+    APPROACH_WORKED_EXAMPLE = re.compile(
+        r'sha256\(\{"approach": "(?P<statement>[^"]+)"\}\)'
+        r"\s*=\s*(?P<digest>sha256:[0-9a-f]{64})"
+    )
 
     def setUp(self) -> None:
         self.raw = read_repository_file(CONTRACT_PATH)
@@ -1346,6 +1350,8 @@ class DigestInputContractTests(ContractTextAssertions):
             "<the attempt's hypothesis statement>})",
             'root_cause_digest = sha256({"root_cause": '
             "<the attempt's root-cause statement>})",
+            'approach_digest = sha256({"approach": '
+            "<the attempt's Approach statement>})",
             'evidence_digest = sha256({"attempt_id": <this attempt\'s ID>, '
             '"work_state": <the work state this event records>, '
             '"evidence": <what was run and what it showed>})',
@@ -1364,9 +1370,10 @@ class DigestInputContractTests(ContractTextAssertions):
             CONTRACT_PATH,
             self.text,
             "A statement is the sentence as the guide or report prints it with "
-            "its label and markers removed — `**Hypothesis:** ` and the "
-            "surrounding `**` are not part of the digested string — and nothing "
-            "else changed: no trimming, no case folding, no re-wrapping.",
+            "its label and markers removed — `**Hypothesis:** `, `**Root cause:** `, "
+            "`**Approach:** ` and the surrounding `**` are not part of the "
+            "digested string — and nothing else changed: no trimming, no case "
+            "folding, no re-wrapping.",
             "no longer says exactly which characters are digested",
         )
 
@@ -1398,6 +1405,17 @@ class DigestInputContractTests(ContractTextAssertions):
             "the published hypothesis_id is not derived from the published digest",
         )
 
+    def test_the_capability_worked_example_reproduces_from_the_document(self) -> None:
+        match = self.APPROACH_WORKED_EXAMPLE.search(self.text)
+        self.assertIsNotNone(match, f"{CONTRACT_PATH}: the approach example is gone or reshaped")
+        statement = match.group("statement")
+
+        self.assertEqual(
+            match.group("digest"),
+            sha256({"approach": statement}),
+            "the contract publishes an approach_digest its own rule does not produce",
+        )
+
     def test_the_rejected_convention_really_produces_a_different_value(self) -> None:
         # Why the warning above is worth its space: the two spellings differ by
         # one function call and by every byte of their output.
@@ -1422,10 +1440,11 @@ class DigestInputContractTests(ContractTextAssertions):
         )
 
     def test_excluding_case_ids_is_what_keeps_a_narrowed_retry_caught(self) -> None:
-        # `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` fires only when both digests
-        # repeat.  Digesting the case set would give a narrowed retry a fresh
-        # digest for an unchanged strategy and walk it straight past the guard —
-        # the bypass `## Independent state axes` already forbids in prose.
+        # `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` fires only when the hypothesis
+        # and strategy digests repeat. Digesting the case set would give a
+        # narrowed retry a fresh digest for an unchanged strategy and walk it
+        # straight past the guard — the bypass `## Independent state axes`
+        # already forbids in prose.
         statement = "One shared cause, attacked the same way twice."
         wide = sha256({"hypothesis": statement})
         narrowed = sha256({"hypothesis": statement})
@@ -1614,7 +1633,7 @@ class AttemptUnitContractTests(ContractTextAssertions):
             self.text,
             "`references/lineage-v4.md` > `## Case-scoped attempts, integration "
             "proof, and partial verification` owns this definition and the exact "
-            "bytes each of the three digests covers.",
+            "bytes each attempt's hypothesis, strategy, and evidence digests cover.",
             "no longer names the contract that owns the digest inputs",
         )
 
@@ -1772,8 +1791,8 @@ class CrossFileDeferralContractTests(ContractTextAssertions):
             self.text,
             "open a **deferral attempt** at the end of the round: one attempt "
             "scoped to every case whose cross-file DoD was deferred, carrying its "
-            "own hypothesis and root cause naming the deferral rather than the "
-            "original repair.",
+            "own hypothesis plus the applicable root cause or approach naming the "
+            "deferral rather than the original repair.",
             "no longer scopes the deferral attempt",
         )
 
@@ -2841,6 +2860,13 @@ class PriorAttemptHistoryContractTests(ContractTextAssertions):
             "{attempt_count}",
             block,
             f"{START_IMPL_PATH}: the block's total is not the projection's field",
+        )
+        self.assert_states(
+            START_IMPL_PATH,
+            normalized(block),
+            "strategy digest: {root_cause_digest} (root cause for defect history; "
+            "approach for capability history)",
+            "the historical projection key is no longer rendered with its capability meaning",
         )
 
     def test_a_case_with_no_attempts_still_answers_rather_than_omitting(self) -> None:

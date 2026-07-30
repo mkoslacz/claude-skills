@@ -209,8 +209,11 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
             "repair strategy, so a per-card hypothesis is unusable by design",
         )
 
-    def test_the_attempt_group_header_carries_it_instead(self) -> None:
+    def test_the_attempt_group_header_carries_the_kind_specific_strategy_instead(self) -> None:
         header = fenced_block_after(self.raw, "## ATTEMPT GROUP HEADER FORMAT")
+        defect, marker, capability = header.partition("### Capability-only attempt group")
+
+        self.assertTrue(marker, "the capability attempt header is missing")
 
         for field in (
             "**Attempt:** {attempt_id}",
@@ -220,7 +223,19 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
             "**Root cause:**",
         ):
             with self.subTest(field=field):
-                self.assertIn(field, header)
+                self.assertIn(field, defect)
+        self.assertNotIn("Approach", defect, "a defect header must not invent a delivery approach")
+
+        for field in (
+            "**Attempt:** {attempt_id}",
+            "**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}",
+            "**Approach digest:** {approach_digest}",
+            "**Hypothesis:**",
+            "**Approach:**",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, capability)
+        self.assertNotIn("Root cause", capability, "a capability header must not invent a fault")
 
     def test_the_unit_is_stated_where_the_template_is_defined(self) -> None:
         self.assert_states(
@@ -231,11 +246,16 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
             "**A card's case is part of its group's case scope.**",
             "no longer connects a card's case to its attempt's scope",
         )
+        self.assert_states(
+            "**Keep case kinds separate in an attempt group.**",
+            "no longer prevents one header from presenting a capability as a defect",
+        )
 
     def test_the_digest_formulas_are_stated(self) -> None:
         for definition in (
             'hypothesis_digest = sha256({"hypothesis": <the Hypothesis sentence>})',
             'root_cause_digest = sha256({"root_cause": <the Root cause sentence>})',
+            'approach_digest = sha256({"approach": <the Approach sentence>})',
             'hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]',
         ):
             with self.subTest(definition=definition[:32]):
@@ -244,21 +264,31 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
     def test_the_skill_and_the_contract_digest_the_same_object(self) -> None:
         # IMPL-10's DoD: "the digest convention matches IMPL-6's definition".
         # Both documents are read and compared on the one thing that has to
-        # agree — the key set of the digested object — so a future edit to
+        # agree — the key set of every digested object — so a future edit to
         # either side that reintroduces a divergence fails here.
         contract = normalized(read_repository_file("references/lineage-v4.md"))
-        pattern = re.compile(r"hypothesis_digest = sha256\(\{\"(?P<key>[a-z_]+)\":")
+        for field, expected_key in (
+            ("hypothesis_digest", "hypothesis"),
+            ("root_cause_digest", "root_cause"),
+            ("approach_digest", "approach"),
+        ):
+            with self.subTest(field=field):
+                pattern = re.compile(rf"{field} = sha256\(\{{\"(?P<key>[a-z_]+)\":")
+                skill_key = pattern.search(self.text)
+                contract_key = pattern.search(contract)
 
-        skill_key = pattern.search(self.text)
-        contract_key = pattern.search(contract)
-
-        self.assertIsNotNone(skill_key, f"{SKILL_PATH}: hypothesis_digest formula is gone")
-        self.assertIsNotNone(contract_key, "references/lineage-v4.md: formula is gone")
-        self.assertEqual(
-            contract_key.group("key"),
-            skill_key.group("key"),
-            "impl-guide digests a different object than the contract defines",
-        )
+                self.assertIsNotNone(skill_key, f"{SKILL_PATH}: {field} formula is gone")
+                self.assertIsNotNone(contract_key, f"references/lineage-v4.md: {field} formula is gone")
+                self.assertEqual(
+                    expected_key,
+                    skill_key.group("key"),
+                    f"{SKILL_PATH}: {field} digests the wrong object",
+                )
+                self.assertEqual(
+                    contract_key.group("key"),
+                    skill_key.group("key"),
+                    f"impl-guide digests a different object than the contract defines for {field}",
+                )
 
     def test_the_two_traps_are_named(self) -> None:
         self.assert_states(

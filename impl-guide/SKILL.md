@@ -648,11 +648,13 @@ artifact behind it at all — which is exactly, and only, the guide's own cards.
 ## ATTEMPT GROUP HEADER FORMAT
 
 **The hypothesis belongs to the attempt, not to the card.** `hypothesis_digest`
-and `root_cause_digest` describe one coherent repair strategy, which is what an
-attempt is; a guide emitting one per card emits values no attempt can use, so
-`/start-impl` ignores them and writes its own. One workstream is one attempt is
-one hypothesis. Cards inside a group share it legitimately because they share a
-cause; cards across groups never do.
+plus one kind-specific strategy digest describe one coherent repair strategy,
+which is what an attempt is: `root_cause_digest` for an all-defect group or
+`approach_digest` for an all-capability group. A guide emitting one per card
+emits values no attempt can use, so `/start-impl` ignores them and writes its
+own. One workstream is one attempt is one hypothesis. Cards inside a group share
+it legitimately because they share a cause or delivery approach; cards across
+groups never do.
 
 **A card's case is part of its group's case scope.** The group's scope is
 exactly the union of the cases of its cards, and that union is the
@@ -660,10 +662,13 @@ exactly the union of the cases of its cards, and that union is the
 the wrong workstream silently widens an attempt's scope, and the anti-loop guard
 compares digests across attempts sharing any case.
 
-Emit this immediately under each workstream heading, above that workstream's
-cards:
+**Keep case kinds separate in an attempt group.** A defect and a capability need
+different honest strategy statements, so split a mixed workstream into distinct
+attempt groups before writing its headers. Copy only the matching header below:
 
 ```markdown
+### Defect-only attempt group
+
 ## Workstream {letter} — {name}
 
 **Attempt:** {attempt_id}
@@ -673,15 +678,28 @@ cards:
 **Hypothesis:** {one sentence — the repair strategy, and why it should work}
 
 **Root cause:** {one sentence — why the defect exists}
+
+### Capability-only attempt group
+
+## Workstream {letter} — {name}
+
+**Attempt:** {attempt_id}
+**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}
+**Approach digest:** {approach_digest}
+
+**Hypothesis:** {one sentence — the delivery strategy, and why it should work}
+
+**Approach:** {one sentence — how the capability will be delivered}
 ```
 
-The digest inputs are fixed by **What the three digests cover** in
+The digest inputs are fixed by **What the attempt digests cover** in
 `references/lineage-v4.md`. Do not invent a second convention — that is how this
 repository came to hold three mutually incompatible ones:
 
 ```text
 hypothesis_digest = sha256({"hypothesis": <the Hypothesis sentence>})
 root_cause_digest = sha256({"root_cause": <the Root cause sentence>})
+approach_digest   = sha256({"approach": <the Approach sentence>})
 hypothesis_id     = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
 ```
 
@@ -696,8 +714,11 @@ already been fallen into here:
   strategy — exactly the bypass the anti-loop guard exists to prevent.
 
 The digested sentence is the sentence as printed with its label and markers
-removed — `**Hypothesis:** ` and the surrounding `**` are not part of it — and
-nothing else changed: no trimming, no case folding, no re-wrapping.
+removed — `**Hypothesis:** `, `**Root cause:** `, `**Approach:** ` and the
+surrounding `**` are not part of it — and nothing else changed: no trimming, no
+case folding, no re-wrapping. A new capability `attempt_started` payload sends
+`approach_digest`; `project-cases` retaining `root_cause_digest` as its historic
+output key does not change the header or its input field.
 
 ---
 
