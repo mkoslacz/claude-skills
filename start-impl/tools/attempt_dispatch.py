@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -185,6 +186,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.output is not None
             else None
         )
+        if output is not None and os.path.lexists(output.path):
+            # This early refusal protects an already-present brief from a graph
+            # append. `write_prepared_json` still owns the race boundary through
+            # O_EXCL and a second no-follow parent validation.
+            raise ContractError(
+                f"output file already exists and will not be overwritten: {output.path}"
+            )
         event = prepared["event"]
         assert isinstance(event, dict)
         append_guide_bound_attempt(

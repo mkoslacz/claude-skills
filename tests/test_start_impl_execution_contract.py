@@ -1531,6 +1531,47 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 json.loads(output.read_text(encoding="utf-8")),
             )
 
+    def test_cli_refuses_preexisting_external_output_before_attempt_append(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            guide = directory / "guide.md"
+            request_path = directory / "request.json"
+            output = directory / "worker-brief.json"
+            existing_bytes = b"do-not-overwrite\x00"
+            guide.write_text(self.guide(strategy_kind="approach"), encoding="utf-8")
+            request_path.write_text(
+                json.dumps(self.dispatch_request(file_digest(guide))), encoding="utf-8"
+            )
+            output.write_bytes(existing_bytes)
+            calls: list[tuple[object, ...]] = []
+
+            def writer(*args: object) -> dict[str, object]:
+                calls.append(args)
+                return {"event_id": "evt_should_not_exist"}
+
+            arguments = [
+                "--root",
+                str(REPOSITORY_ROOT),
+                "--guide-file",
+                str(guide),
+                "--workstream",
+                "A",
+                "--request",
+                str(request_path),
+                "--output",
+                str(output),
+            ]
+            with patch.object(
+                ATTEMPT_DISPATCH, "append_guide_bound_attempt", side_effect=writer
+            ), redirect_stdout(StringIO()) as refused_stdout:
+                self.assertEqual(2, ATTEMPT_DISPATCH.main(arguments))
+
+            self.assertEqual([], calls)
+            self.assertEqual(existing_bytes, output.read_bytes())
+            refusal = json.loads(refused_stdout.getvalue())
+            self.assertEqual("refused", refusal["status"])
+            self.assertIn("output file already exists", refusal["reason"])
+
     def test_malformed_or_mutated_header_never_calls_attempt_started_writer(self) -> None:
         calls: list[tuple[object, ...]] = []
 
