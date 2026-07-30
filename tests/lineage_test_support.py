@@ -81,7 +81,9 @@ class LedgerHarness:
     def __init__(self) -> None:
         self._temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-test-")
         self.root = Path(self._temporary.name)
-        self.base_refs = ref_set(self.primary_repo_id, self.primary_component, "base-web")
+        self.base_refs = ref_set(
+            self.primary_repo_id, self.primary_component, "base-web"
+        )
         self.project_event, self.repository_event = init_ledger(
             self.root,
             project_id=self.project["project_id"],
@@ -105,7 +107,10 @@ class LedgerHarness:
 
     @staticmethod
     def scope(refs: list[dict[str, str]]) -> list[dict[str, str]]:
-        return [{"repo_id": item["repo_id"], "component": item["component"]} for item in refs]
+        return [
+            {"repo_id": item["repo_id"], "component": item["component"]}
+            for item in refs
+        ]
 
     def raw_event(
         self,
@@ -151,7 +156,9 @@ class LedgerHarness:
         raw["parents"] = list(parents)
         return write_unchecked_event(self.root, raw)
 
-    def register_repository(self, repo_id: str, repo_key: str, refs: list[dict[str, str]]) -> dict[str, Any]:
+    def register_repository(
+        self, repo_id: str, repo_key: str, refs: list[dict[str, str]]
+    ) -> dict[str, Any]:
         return self.append(
             f"evt-repo-{repo_id}",
             "repository_registered",
@@ -219,7 +226,9 @@ class LedgerHarness:
         )
         return run_id, artifact_id
 
-    def observe(self, prefix: str, case_id: str, refs: list[dict[str, str]], status: str) -> tuple[str, str]:
+    def observe(
+        self, prefix: str, case_id: str, refs: list[dict[str, str]], status: str
+    ) -> tuple[str, str]:
         run_id, artifact_id = self.run_and_artifact(
             prefix, run_type="review", artifact_type="review", refs=refs
         )
@@ -254,7 +263,9 @@ class LedgerHarness:
                 f"{prefix}-source", run_type="review", artifact_type="review", refs=refs
             )
             source_ids = [source_id]
-            for index, case_id in enumerate(case_ids if case_ids is not None else sorted(self.graph.cases), start=1):
+            for index, case_id in enumerate(
+                case_ids if case_ids is not None else sorted(self.graph.cases), start=1
+            ):
                 self.append(
                     f"evt-observation-{prefix}-source-{index}",
                     "observation_recorded",
@@ -295,7 +306,9 @@ class LedgerHarness:
                 "run_id": run_id,
                 "based_on": source_ids,
                 "source_artifact_ids": source_ids,
-                "case_ids": sorted(case_ids if case_ids is not None else self.graph.cases),
+                "case_ids": sorted(
+                    case_ids if case_ids is not None else self.graph.cases
+                ),
             },
             scope=self.scope(refs),
         )
@@ -336,7 +349,9 @@ class LedgerHarness:
             scope=self.scope(refs),
         )
 
-    def progress_attempt(self, attempt_id: str, result_refs: list[dict[str, str]]) -> dict[str, Any]:
+    def progress_attempt(
+        self, attempt_id: str, result_refs: list[dict[str, str]]
+    ) -> dict[str, Any]:
         attempt = self.graph.attempts[attempt_id]
         return self.append(
             f"evt-progress-{attempt_id}",
@@ -367,7 +382,11 @@ class LedgerHarness:
         selected_case_ids = case_ids
         if selected_case_ids is None and attempt_ids:
             selected_case_ids = sorted(
-                {case_id for attempt_id in attempt_ids for case_id in graph.attempts[attempt_id]["case_ids"]}
+                {
+                    case_id
+                    for attempt_id in attempt_ids
+                    for case_id in graph.attempts[attempt_id]["case_ids"]
+                }
             )
         proof_run_id, proof_artifact_id = self.run_and_artifact(
             f"integration-proof-{prefix}",
@@ -392,7 +411,9 @@ class LedgerHarness:
                 {
                     "attempt_id": attempt_id,
                     "result_ref_set": graph.attempts[attempt_id]["result_ref_set"],
-                    "progress_evidence_digest": graph.attempts[attempt_id]["progress_history"][-1]["evidence_digest"],
+                    "progress_evidence_digest": graph.attempts[attempt_id][
+                        "progress_history"
+                    ][-1]["evidence_digest"],
                 }
                 for attempt_id in attempt_ids
             ]
@@ -420,7 +441,10 @@ class LedgerHarness:
         emitted_by: str = "impl-verify",
     ) -> tuple[str, str]:
         run_id, artifact_id = self.run_and_artifact(
-            prefix, run_type="verification", artifact_type="verification_report", refs=refs
+            prefix,
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=refs,
         )
         payload: dict[str, Any] = {
             "verify_artifact_id": artifact_id,
@@ -448,7 +472,9 @@ class LedgerHarness:
                     "artifact_id": artifact_id,
                     "run_id": run_id,
                     "case_id": case_id,
-                    "status": observation_status.get(case_result["result"], case_result["result"]),
+                    "status": observation_status.get(
+                        case_result["result"], case_result["result"]
+                    ),
                     "ref_set": refs,
                 },
                 scope=self.scope(refs),

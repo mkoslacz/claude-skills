@@ -49,7 +49,17 @@ TARGET_KINDS = frozenset({"local", "foreign", "external"})
 TARGET_MEASUREMENTS = frozenset({"current", "stale", "unavailable", "external"})
 
 _REQUEST_KEYS = frozenset(
-    {"schema", "producer", "review", "graph_heads", "current_ref_set", "rows", "status", "reasons", "warnings"}
+    {
+        "schema",
+        "producer",
+        "review",
+        "graph_heads",
+        "current_ref_set",
+        "rows",
+        "status",
+        "reasons",
+        "warnings",
+    }
 )
 _REVIEW_KEYS = frozenset(
     {
@@ -76,7 +86,9 @@ _ROW_KEYS = frozenset(
         "registered_guides",
     }
 )
-_TARGET_KEYS = frozenset({"kind", "repo_id", "component", "measurement", "measurement_ref_set"})
+_TARGET_KEYS = frozenset(
+    {"kind", "repo_id", "component", "measurement", "measurement_ref_set"}
+)
 
 
 def _invalid(reason: str) -> dict[str, Any]:
@@ -96,7 +108,9 @@ def _current_ref_set(graph: Graph) -> list[dict[str, Any]]:
     return [graph.current_refs[key] for key in sorted(graph.current_refs)]
 
 
-def _require_known_keys(value: dict[str, Any], allowed: frozenset[str], label: str) -> None:
+def _require_known_keys(
+    value: dict[str, Any], allowed: frozenset[str], label: str
+) -> None:
     unknown = sorted(set(value) - allowed)
     if unknown:
         raise GraphError(f"UNKNOWN_ACTIVE_PLANNING_{label}_KEY:{unknown[0]}")
@@ -106,7 +120,9 @@ def _require_string_field(value: dict[str, Any], key: str, label: str) -> str:
     return require_string(value.get(key), f"active_planning.{label}.{key}")
 
 
-def _require_exact_optional(value: dict[str, Any], key: str, expected: Any, label: str) -> None:
+def _require_exact_optional(
+    value: dict[str, Any], key: str, expected: Any, label: str
+) -> None:
     if key in value and value[key] != expected:
         raise GraphError(f"ACTIVE_PLANNING_{label}_MISMATCH:{key}")
 
@@ -115,7 +131,9 @@ def _review(graph: Graph, raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise GraphError("MISSING_REF:active_planning.review")
     _require_known_keys(raw, _REVIEW_KEYS, "REVIEW")
-    artifact_id = require_id(raw.get("artifact_id"), "active_planning.review.artifact_id")
+    artifact_id = require_id(
+        raw.get("artifact_id"), "active_planning.review.artifact_id"
+    )
     artifact = graph.artifacts.get(artifact_id)
     if artifact is None:
         raise GraphError(f"MISSING_REF:artifact:{artifact_id}")
@@ -132,7 +150,9 @@ def _review(graph: Graph, raw: Any) -> dict[str, Any]:
         raise GraphError("ACTIVE_PLANNING_REVIEW_REF_MISMATCH")
     if not ref_set_matches_current(artifact["ref_set"], graph.current_refs):
         raise GraphError("STALE_CODE_HEAD:active_planning.review")
-    ingress_event_id = require_id(raw.get("ingress_event_id"), "active_planning.review.ingress_event_id")
+    ingress_event_id = require_id(
+        raw.get("ingress_event_id"), "active_planning.review.ingress_event_id"
+    )
     ingress_event = graph.events.get(ingress_event_id)
     if ingress_event is None:
         raise GraphError(f"MISSING_REF:event:{ingress_event_id}")
@@ -177,7 +197,9 @@ def _review(graph: Graph, raw: Any) -> dict[str, Any]:
     return expected
 
 
-def _target(graph: Graph, raw: Any, source_ref_set: list[dict[str, Any]]) -> dict[str, Any]:
+def _target(
+    graph: Graph, raw: Any, source_ref_set: list[dict[str, Any]]
+) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise GraphError("MISSING_REF:active_planning.row.target")
     _require_known_keys(raw, _TARGET_KEYS, "TARGET")
@@ -212,15 +234,21 @@ def _target(graph: Graph, raw: Any, source_ref_set: list[dict[str, Any]]) -> dic
     }
     if kind == "foreign":
         if measurement != "unavailable":
-            raise GraphError("ACTIVE_PLANNING_FOREIGN_TARGET_REQUIRES_UNAVAILABLE_MEASUREMENT")
+            raise GraphError(
+                "ACTIVE_PLANNING_FOREIGN_TARGET_REQUIRES_UNAVAILABLE_MEASUREMENT"
+            )
         if "measurement_ref_set" in raw:
-            raise GraphError("ACTIVE_PLANNING_FOREIGN_TARGET_CANNOT_ASSERT_LOCAL_MEASUREMENT")
+            raise GraphError(
+                "ACTIVE_PLANNING_FOREIGN_TARGET_CANNOT_ASSERT_LOCAL_MEASUREMENT"
+            )
         return target
     if measurement == "unavailable":
         if "measurement_ref_set" in raw:
             raise GraphError("ACTIVE_PLANNING_UNAVAILABLE_TARGET_HAS_MEASUREMENT_REF")
         return target
-    measured_ref_set = validate_ref_set(raw.get("measurement_ref_set"), "active_planning.target.measurement_ref_set")
+    measured_ref_set = validate_ref_set(
+        raw.get("measurement_ref_set"), "active_planning.target.measurement_ref_set"
+    )
     measured_targets = {revision_key(item): item for item in measured_ref_set}
     measured_target = measured_targets.get(target_key)
     if measured_target is None:
@@ -237,7 +265,9 @@ def _target(graph: Graph, raw: Any, source_ref_set: list[dict[str, Any]]) -> dic
     return target
 
 
-def _require_receipt_strings(receipt: Any, keys: tuple[str, ...], label: str) -> dict[str, Any]:
+def _require_receipt_strings(
+    receipt: Any, keys: tuple[str, ...], label: str
+) -> dict[str, Any]:
     if not isinstance(receipt, dict):
         raise GraphError(f"MISSING_REF:active_planning.receipt:{label}")
     for key in keys:
@@ -282,7 +312,9 @@ def _attempts(graph: Graph, case_id: str) -> list[dict[str, Any]]:
         {
             "attempt_id": attempt_id,
             "guide_artifact_id": graph.attempts[attempt_id]["guide_artifact_id"],
-            "guide": _guide_receipt(graph, graph.attempts[attempt_id]["guide_artifact_id"]),
+            "guide": _guide_receipt(
+                graph, graph.attempts[attempt_id]["guide_artifact_id"]
+            ),
             "work_state": graph.attempts[attempt_id]["work_state"],
             "evidence_state": graph.attempts[attempt_id]["evidence_state"],
         }
@@ -293,7 +325,9 @@ def _attempts(graph: Graph, case_id: str) -> list[dict[str, Any]]:
 def _registered_guides(graph: Graph, case_id: str) -> list[dict[str, Any]]:
     rows = []
     for artifact_id, artifact in graph.artifacts.items():
-        if artifact["artifact_type"] != "guide" or case_id not in (artifact["case_ids"] or ()):
+        if artifact["artifact_type"] != "guide" or case_id not in (
+            artifact["case_ids"] or ()
+        ):
             continue
         rows.append(_guide_receipt(graph, artifact_id))
     return sorted(rows, key=lambda row: row["artifact_id"])
@@ -309,16 +343,28 @@ def _validate_disposition(
 ) -> dict[str, Any]:
     if disposition not in ACTIVE_PLANNING_DISPOSITIONS:
         raise GraphError("INVALID_ACTIVE_PLANNING_DISPOSITION")
-    if target["measurement"] in {"stale", "unavailable"} and disposition != "scoped_target_review":
+    if (
+        target["measurement"] in {"stale", "unavailable"}
+        and disposition != "scoped_target_review"
+    ):
         raise GraphError("ACTIVE_PLANNING_UNAVAILABLE_TARGET_REQUIRES_SCOPED_REVIEW")
 
     if disposition == "new_local_guide":
         if target["kind"] != "local" or target["measurement"] != "current":
-            raise GraphError("ACTIVE_PLANNING_NEW_LOCAL_GUIDE_REQUIRES_CURRENT_LOCAL_TARGET")
-        if any(graph.attempts[attempt_id]["work_state"] == "implemented" for attempt_id in graph.cases[case_id]["attempts"]):
-            raise GraphError("ACTIVE_PLANNING_IMPLEMENTED_CASE_REQUIRES_VERIFICATION_HANDOFF")
+            raise GraphError(
+                "ACTIVE_PLANNING_NEW_LOCAL_GUIDE_REQUIRES_CURRENT_LOCAL_TARGET"
+            )
+        if any(
+            graph.attempts[attempt_id]["work_state"] == "implemented"
+            for attempt_id in graph.cases[case_id]["attempts"]
+        ):
+            raise GraphError(
+                "ACTIVE_PLANNING_IMPLEMENTED_CASE_REQUIRES_VERIFICATION_HANDOFF"
+            )
         if _registered_guides(graph, case_id):
-            raise GraphError("ACTIVE_PLANNING_REGISTERED_GUIDE_REQUIRES_EXISTING_GUIDE_DISPOSITION")
+            raise GraphError(
+                "ACTIVE_PLANNING_REGISTERED_GUIDE_REQUIRES_EXISTING_GUIDE_DISPOSITION"
+            )
         if source["artifact_type"] not in GUIDE_SOURCE_ARTIFACT_TYPES:
             raise GraphError("ACTIVE_PLANNING_NEW_LOCAL_GUIDE_SOURCE_TYPE")
         if not ref_set_is_current_or_carried_forward(
@@ -329,41 +375,67 @@ def _validate_disposition(
 
     if disposition == "existing_guide":
         if target["kind"] != "local" or target["measurement"] != "current":
-            raise GraphError("ACTIVE_PLANNING_EXISTING_GUIDE_REQUIRES_CURRENT_LOCAL_TARGET")
-        normalized = _require_receipt_strings(receipt, ("guide_artifact_id",), disposition)
-        guide_id = require_id(normalized["guide_artifact_id"], "active_planning.receipt.guide_artifact_id")
+            raise GraphError(
+                "ACTIVE_PLANNING_EXISTING_GUIDE_REQUIRES_CURRENT_LOCAL_TARGET"
+            )
+        normalized = _require_receipt_strings(
+            receipt, ("guide_artifact_id",), disposition
+        )
+        guide_id = require_id(
+            normalized["guide_artifact_id"], "active_planning.receipt.guide_artifact_id"
+        )
         guide = graph.artifacts.get(guide_id)
         if guide is None:
             raise GraphError(f"MISSING_REF:artifact:{guide_id}")
-        if guide["artifact_type"] != "guide" or case_id not in (guide["case_ids"] or ()):
+        if guide["artifact_type"] != "guide" or case_id not in (
+            guide["case_ids"] or ()
+        ):
             raise GraphError("ACTIVE_PLANNING_EXISTING_GUIDE_SCOPE_MISMATCH")
         return normalized
 
     if disposition == "verification_handoff":
         if target["kind"] != "local" or target["measurement"] != "current":
             raise GraphError("ACTIVE_PLANNING_VERIFY_REQUIRES_CURRENT_LOCAL_TARGET")
-        normalized = _require_receipt_strings(receipt, ("attempt_id", "missing_evidence"), disposition)
-        attempt_id = require_id(normalized["attempt_id"], "active_planning.receipt.attempt_id")
+        normalized = _require_receipt_strings(
+            receipt, ("attempt_id", "missing_evidence"), disposition
+        )
+        attempt_id = require_id(
+            normalized["attempt_id"], "active_planning.receipt.attempt_id"
+        )
         attempt = graph.attempts.get(attempt_id)
         if attempt is None:
             raise GraphError(f"MISSING_REF:attempt:{attempt_id}")
         if case_id not in attempt["case_ids"]:
             raise GraphError("ACTIVE_PLANNING_VERIFICATION_ATTEMPT_SCOPE_MISMATCH")
-        if attempt["work_state"] != "implemented" and attempt["evidence_state"] != "environmental":
-            raise GraphError("ACTIVE_PLANNING_VERIFICATION_REQUIRES_IMPLEMENTED_OR_ENVIRONMENTAL")
+        if (
+            attempt["work_state"] != "implemented"
+            and attempt["evidence_state"] != "environmental"
+        ):
+            raise GraphError(
+                "ACTIVE_PLANNING_VERIFICATION_REQUIRES_IMPLEMENTED_OR_ENVIRONMENTAL"
+            )
         return normalized
 
     if disposition == "scoped_target_review":
         # A foreign target always needs its own review.  A local target whose
         # measurement is stale or unavailable needs the same fresh-review
         # handoff instead of a fictional current local repair.
-        if target["kind"] != "foreign" and target["measurement"] not in {"stale", "unavailable"}:
-            raise GraphError("ACTIVE_PLANNING_SCOPED_REVIEW_REQUIRES_FOREIGN_OR_UNMEASURED_TARGET")
-        return _require_receipt_strings(receipt, ("review_scope", "prerequisite"), disposition)
+        if target["kind"] != "foreign" and target["measurement"] not in {
+            "stale",
+            "unavailable",
+        }:
+            raise GraphError(
+                "ACTIVE_PLANNING_SCOPED_REVIEW_REQUIRES_FOREIGN_OR_UNMEASURED_TARGET"
+            )
+        return _require_receipt_strings(
+            receipt, ("review_scope", "prerequisite"), disposition
+        )
 
     if target["kind"] != "external" or target["measurement"] != "external":
         raise GraphError("ACTIVE_PLANNING_OWNER_CARRY_REQUIRES_EXTERNAL_TARGET")
-    return _require_receipt_strings(receipt, ("owner", "required_evidence", "return_trigger"), disposition)
+    return _require_receipt_strings(
+        receipt, ("owner", "required_evidence", "return_trigger"), disposition
+    )
 
 
 def _row(graph: Graph, raw: Any) -> dict[str, Any]:
@@ -374,12 +446,16 @@ def _row(graph: Graph, raw: Any) -> dict[str, Any]:
     if case_id not in graph.cases:
         raise GraphError(f"MISSING_REF:case:{case_id}")
     source = _source(graph, case_id, raw.get("source_observation_id"))
-    if not ref_set_is_current_or_carried_forward(source["ref_set"], graph.current_refs, graph.head_moves):
+    if not ref_set_is_current_or_carried_forward(
+        source["ref_set"], graph.current_refs, graph.head_moves
+    ):
         raise GraphError("STALE_CODE_HEAD:active_planning.source")
     _require_exact_optional(raw, "source", source, "SOURCE")
     target = _target(graph, raw.get("target"), source["ref_set"])
     disposition = _require_string_field(raw, "disposition", "row")
-    receipt = _validate_disposition(graph, case_id, disposition, target, source, raw.get("receipt"))
+    receipt = _validate_disposition(
+        graph, case_id, disposition, target, source, raw.get("receipt")
+    )
     case = graph.cases[case_id]
     case_facts = {
         "kind": case["kind"],
@@ -455,13 +531,17 @@ def project_active_planning_set(root: Path | str, request: Any) -> dict[str, Any
         supplied_heads = request.get("graph_heads")
         if not isinstance(supplied_heads, list) or not supplied_heads:
             raise GraphError("MISSING_REF:active_planning.graph_heads")
-        normalized_heads = [require_id(value, "active_planning.graph_heads") for value in supplied_heads]
+        normalized_heads = [
+            require_id(value, "active_planning.graph_heads") for value in supplied_heads
+        ]
         if len(set(normalized_heads)) != len(normalized_heads):
             raise GraphError("DUPLICATE_ACTIVE_PLANNING_GRAPH_HEAD")
         if normalized_heads != list(graph.heads):
             raise GraphError("STALE_ACTIVE_PLANNING_FRONTIER")
         current_ref_set = _current_ref_set(graph)
-        supplied_refs = validate_ref_set(request.get("current_ref_set"), "active_planning.current_ref_set")
+        supplied_refs = validate_ref_set(
+            request.get("current_ref_set"), "active_planning.current_ref_set"
+        )
         if not ref_sets_equal(supplied_refs, current_ref_set):
             raise GraphError("STALE_CODE_HEAD:active_planning.current_ref_set")
         review = _review(graph, request.get("review"))
@@ -472,7 +552,11 @@ def project_active_planning_set(root: Path | str, request: Any) -> dict[str, Any
         row_ids = [row["case_id"] for row in rows]
         if len(set(row_ids)) != len(row_ids):
             raise GraphError("DUPLICATE_ACTIVE_PLANNING_CASE")
-        active_ids = sorted(case_id for case_id, case in graph.cases.items() if case["outcome"] not in INACTIVE_OUTCOMES)
+        active_ids = sorted(
+            case_id
+            for case_id, case in graph.cases.items()
+            if case["outcome"] not in INACTIVE_OUTCOMES
+        )
         if sorted(row_ids) != active_ids:
             missing = sorted(set(active_ids) - set(row_ids))
             unexpected = sorted(set(row_ids) - set(active_ids))

@@ -120,8 +120,7 @@ class PlanningRunObservationRouteTests(SkillTextAssertions):
 
     def test_the_rejected_option_is_recorded_with_its_reason(self) -> None:
         self.assert_states(
-            "**Rejected: giving the planning run its own observing artifact "
-            "type.**",
+            "**Rejected: giving the planning run its own observing artifact type.**",
             "no longer records the option that was considered and refused",
         )
         self.assert_states(
@@ -209,9 +208,13 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
             "repair strategy, so a per-card hypothesis is unusable by design",
         )
 
-    def test_the_attempt_group_header_carries_the_kind_specific_strategy_instead(self) -> None:
+    def test_the_attempt_group_header_carries_the_kind_specific_strategy_instead(
+        self,
+    ) -> None:
         header = fenced_block_after(self.raw, "## ATTEMPT GROUP HEADER FORMAT")
-        defect, marker, capability = header.partition("### Capability-only attempt group")
+        defect, marker, capability = header.partition(
+            "### Capability-only attempt group"
+        )
 
         self.assertTrue(marker, "the capability attempt header is missing")
 
@@ -224,7 +227,9 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
         ):
             with self.subTest(field=field):
                 self.assertIn(field, defect)
-        self.assertNotIn("Approach", defect, "a defect header must not invent a delivery approach")
+        self.assertNotIn(
+            "Approach", defect, "a defect header must not invent a delivery approach"
+        )
 
         for field in (
             "**Attempt:** {attempt_id}",
@@ -235,7 +240,9 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
         ):
             with self.subTest(field=field):
                 self.assertIn(field, capability)
-        self.assertNotIn("Root cause", capability, "a capability header must not invent a fault")
+        self.assertNotIn(
+            "Root cause", capability, "a capability header must not invent a fault"
+        )
 
     def test_the_unit_is_stated_where_the_template_is_defined(self) -> None:
         self.assert_states(
@@ -277,8 +284,12 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
                 skill_key = pattern.search(self.text)
                 contract_key = pattern.search(contract)
 
-                self.assertIsNotNone(skill_key, f"{SKILL_PATH}: {field} formula is gone")
-                self.assertIsNotNone(contract_key, f"references/lineage-v4.md: {field} formula is gone")
+                self.assertIsNotNone(
+                    skill_key, f"{SKILL_PATH}: {field} formula is gone"
+                )
+                self.assertIsNotNone(
+                    contract_key, f"references/lineage-v4.md: {field} formula is gone"
+                )
                 self.assertEqual(
                     expected_key,
                     skill_key.group("key"),
@@ -392,8 +403,7 @@ class GuideNamingRuleTests(SkillTextAssertions):
             "no longer protects already-registered guides from a rename",
         )
         self.assert_states(
-            "renaming a registered artifact would break the `document_ref` "
-            "binding it",
+            "renaming a registered artifact would break the `document_ref` binding it",
             "no longer says why a registered guide cannot be renamed",
         )
 
@@ -423,7 +433,9 @@ class GuideDigestSourceTests(SkillTextAssertions):
     def test_the_retrieval_header_no_longer_claims_a_self_digest(self) -> None:
         header = fenced_block_after(self.raw, "## GUIDE RETRIEVAL HEADER")
 
-        self.assertIn("**Planning run / guide artifact:** `{run_id}` / `{artifact_id}`", header)
+        self.assertIn(
+            "**Planning run / guide artifact:** `{run_id}` / `{artifact_id}`", header
+        )
         self.assertNotIn(
             "content `{sha256}`",
             header,
@@ -496,7 +508,9 @@ class StepNumberingTests(SkillTextAssertions):
     """
 
     def test_every_referenced_step_number_exists(self) -> None:
-        headings = {int(n) for n in re.findall(r"^### Step (\d+):", self.raw, re.MULTILINE)}
+        headings = {
+            int(n) for n in re.findall(r"^### Step (\d+):", self.raw, re.MULTILINE)
+        }
         referenced = {int(n) for n in re.findall(r"\*\*Step (\d+)\*\*", self.raw)}
 
         self.assertTrue(headings, f"{SKILL_PATH}: the procedure has no numbered steps")
@@ -507,7 +521,9 @@ class StepNumberingTests(SkillTextAssertions):
         )
 
     def test_the_step_numbers_are_contiguous_from_one(self) -> None:
-        headings = [int(n) for n in re.findall(r"^### Step (\d+):", self.raw, re.MULTILINE)]
+        headings = [
+            int(n) for n in re.findall(r"^### Step (\d+):", self.raw, re.MULTILINE)
+        ]
 
         self.assertEqual(
             list(range(1, len(headings) + 1)),
@@ -569,7 +585,10 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
 
     def test_companion_is_rederived_then_linted_at_one_frontier(self) -> None:
         self.assertIn("active-planning-set --root .", self.section)
-        self.assertIn("--request docs/audits/active-planning-set-{review_artifact_id}.json", self.section)
+        self.assertIn(
+            "--request docs/audits/active-planning-set-{review_artifact_id}.json",
+            self.section,
+        )
         self.assertIn("lineage-v4.py lint --root .", self.section)
         self.assert_mode_states(
             "Continue only when the re-derivation and lint are `complete`",
@@ -581,7 +600,9 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
             "would allow a sidecar from another frontier",
         )
 
-    def test_sidecar_and_index_cannot_become_source_or_lifecycle_authority(self) -> None:
+    def test_sidecar_and_index_cannot_become_source_or_lifecycle_authority(
+        self,
+    ) -> None:
         self.assert_mode_states(
             "are **not** `source_artifact_id`, `based_on`, `source_artifact_ids`, or an "
             "`ingest-findings` input.",
@@ -622,7 +643,9 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
             "`owner_carry` — write the named `owner`, `required_evidence`,",
         ):
             with self.subTest(fragment=fragment[:40]):
-                self.assert_mode_states(fragment, "does not preserve an executable handoff field")
+                self.assert_mode_states(
+                    fragment, "does not preserve an executable handoff field"
+                )
         self.assert_mode_states(
             "Every handoff must be executable from the index alone",
             "permits placeholder prose instead of an operational route",

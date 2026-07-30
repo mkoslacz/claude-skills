@@ -127,11 +127,15 @@ def load_fixture(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise FixtureError(f"nie można odczytać fixture {path}: {compact_error(exc)}") from exc
+        raise FixtureError(
+            f"nie można odczytać fixture {path}: {compact_error(exc)}"
+        ) from exc
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise FixtureError(f"fixture {path} nie jest poprawnym JSON: {exc.msg}") from exc
+        raise FixtureError(
+            f"fixture {path} nie jest poprawnym JSON: {exc.msg}"
+        ) from exc
     if not isinstance(payload, dict):
         raise FixtureError("fixture musi być obiektem JSON")
 
@@ -151,8 +155,13 @@ def load_fixture(path: Path) -> dict[str, Any]:
         raise FixtureError(f"fixture.client musi mieć wartość {EXPECTED_CLIENT!r}")
     if payload["mcp_name"] != EXPECTED_MCP_NAME:
         raise FixtureError(f"fixture.mcp_name musi mieć wartość {EXPECTED_MCP_NAME!r}")
-    if type(payload["max_results"]) is not int or payload["max_results"] != EXPECTED_MAX_RESULTS:
-        raise FixtureError(f"fixture.max_results musi mieć wartość {EXPECTED_MAX_RESULTS}")
+    if (
+        type(payload["max_results"]) is not int
+        or payload["max_results"] != EXPECTED_MAX_RESULTS
+    ):
+        raise FixtureError(
+            f"fixture.max_results musi mieć wartość {EXPECTED_MAX_RESULTS}"
+        )
     if not isinstance(payload["cases"], list) or not payload["cases"]:
         raise FixtureError("fixture.cases musi być niepustą listą")
 
@@ -182,20 +191,28 @@ def load_fixture(path: Path) -> dict[str, Any]:
         seen_ids.add(case_id)
         kind = raw_case["kind"]
         if kind not in {"history", "learning", "decision_why"}:
-            raise FixtureError(f"{label}.kind musi być history, learning albo decision_why")
+            raise FixtureError(
+                f"{label}.kind musi być history, learning albo decision_why"
+            )
         status = raw_case["status"]
         if status not in {"required", "known_gap"}:
             raise FixtureError(f"{label}.status musi być required albo known_gap")
-        queries = require_string_list(raw_case["queries"], f"{label}.queries", nonempty=True)
+        queries = require_string_list(
+            raw_case["queries"], f"{label}.queries", nonempty=True
+        )
         acceptable_paths = require_string_list(
             raw_case["acceptable_paths"], f"{label}.acceptable_paths", nonempty=True
         )
-        anchors_all = require_string_list(raw_case["anchors_all"], f"{label}.anchors_all", nonempty=True)
+        anchors_all = require_string_list(
+            raw_case["anchors_all"], f"{label}.anchors_all", nonempty=True
+        )
         forbidden_terms = require_string_list(
             raw_case["forbidden_terms"], f"{label}.forbidden_terms", nonempty=False
         )
         min_query_passes = raw_case["min_query_passes"]
-        if type(min_query_passes) is not int or not 1 <= min_query_passes <= len(queries):
+        if type(min_query_passes) is not int or not 1 <= min_query_passes <= len(
+            queries
+        ):
             raise FixtureError(
                 f"{label}.min_query_passes musi być liczbą od 1 do liczby queries ({len(queries)})"
             )
@@ -237,9 +254,13 @@ def load_mcp_config(mcp_name: str) -> McpConfig:
         with config_path.open("rb") as handle:
             document = tomllib.load(handle)
     except FileNotFoundError as exc:
-        raise InconclusiveError(f"brak rzeczywistego configu Codexa: {config_path}") from exc
+        raise InconclusiveError(
+            f"brak rzeczywistego configu Codexa: {config_path}"
+        ) from exc
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise InconclusiveError(f"nie można odczytać configu Codexa {config_path}: {compact_error(exc)}") from exc
+        raise InconclusiveError(
+            f"nie można odczytać configu Codexa {config_path}: {compact_error(exc)}"
+        ) from exc
 
     servers = document.get("mcp_servers")
     if not isinstance(servers, dict):
@@ -254,16 +275,25 @@ def load_mcp_config(mcp_name: str) -> McpConfig:
     if not isinstance(command, str) or not command.strip():
         raise InconclusiveError(f"MCP {mcp_name!r} nie ma poprawnego command")
     args_value = entry.get("args", [])
-    if not isinstance(args_value, list) or any(not isinstance(arg, str) for arg in args_value):
-        raise InconclusiveError(f"MCP {mcp_name!r} ma niepoprawne args (oczekiwana lista napisów)")
+    if not isinstance(args_value, list) or any(
+        not isinstance(arg, str) for arg in args_value
+    ):
+        raise InconclusiveError(
+            f"MCP {mcp_name!r} ma niepoprawne args (oczekiwana lista napisów)"
+        )
 
     configured_env = entry.get("env", {})
     if not isinstance(configured_env, dict) or any(
-        not isinstance(key, str) or not isinstance(value, str) for key, value in configured_env.items()
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in configured_env.items()
     ):
-        raise InconclusiveError(f"MCP {mcp_name!r} ma niepoprawne env (oczekiwany słownik napisów)")
+        raise InconclusiveError(
+            f"MCP {mcp_name!r} ma niepoprawne env (oczekiwany słownik napisów)"
+        )
     cwd_value = entry.get("cwd")
-    if cwd_value is not None and (not isinstance(cwd_value, str) or not cwd_value.strip()):
+    if cwd_value is not None and (
+        not isinstance(cwd_value, str) or not cwd_value.strip()
+    ):
         raise InconclusiveError(f"MCP {mcp_name!r} ma niepoprawne cwd")
 
     env = os.environ.copy()
@@ -311,12 +341,22 @@ class NewlineJsonRpcClient:
                 bufsize=0,
             )
         except (OSError, ValueError) as exc:
-            raise InconclusiveError(f"nie można uruchomić skonfigurowanego MCP: {compact_error(exc)}") from exc
-        if self._process.stdin is None or self._process.stdout is None or self._process.stderr is None:
+            raise InconclusiveError(
+                f"nie można uruchomić skonfigurowanego MCP: {compact_error(exc)}"
+            ) from exc
+        if (
+            self._process.stdin is None
+            or self._process.stdout is None
+            or self._process.stderr is None
+        ):
             raise InconclusiveError("nie można otworzyć stdio skonfigurowanego MCP")
 
-        self._stdout_thread = threading.Thread(target=self._read_stdout, name="retrieval-eval-stdout", daemon=True)
-        self._stderr_thread = threading.Thread(target=self._read_stderr, name="retrieval-eval-stderr", daemon=True)
+        self._stdout_thread = threading.Thread(
+            target=self._read_stdout, name="retrieval-eval-stdout", daemon=True
+        )
+        self._stderr_thread = threading.Thread(
+            target=self._read_stderr, name="retrieval-eval-stderr", daemon=True
+        )
         self._stdout_thread.start()
         self._stderr_thread.start()
         return self
@@ -366,14 +406,21 @@ class NewlineJsonRpcClient:
     def _write_message(self, message: dict[str, Any]) -> None:
         if self._process is None or self._process.stdin is None:
             raise InconclusiveError("MCP nie został uruchomiony")
-        body = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+        body = (
+            json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8"
+            )
+            + b"\n"
+        )
         try:
             self._process.stdin.write(body)
             self._process.stdin.flush()
         except (BrokenPipeError, OSError) as exc:
             detail = self._process_detail()
             suffix = f" ({detail})" if detail else ""
-            raise InconclusiveError(f"MCP zamknął stdin: {compact_error(exc)}{suffix}") from exc
+            raise InconclusiveError(
+                f"MCP zamknął stdin: {compact_error(exc)}{suffix}"
+            ) from exc
 
     def _read_response(self, request_id: int) -> dict[str, Any]:
         try:
@@ -387,14 +434,20 @@ class NewlineJsonRpcClient:
         if raw is self._EOF:
             detail = self._process_detail()
             suffix = f" ({detail})" if detail else ""
-            raise InconclusiveError(f"MCP zamknął stdout przed odpowiedzią {request_id}{suffix}")
+            raise InconclusiveError(
+                f"MCP zamknął stdout przed odpowiedzią {request_id}{suffix}"
+            )
         if isinstance(raw, BaseException):
-            raise InconclusiveError(f"błąd odczytu stdout MCP: {compact_error(raw)}") from raw
+            raise InconclusiveError(
+                f"błąd odczytu stdout MCP: {compact_error(raw)}"
+            ) from raw
         try:
             decoded = raw.decode("utf-8")
             response = json.loads(decoded)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise InconclusiveError(f"MCP nie zwrócił newline JSON-RPC: {compact_error(exc)}") from exc
+            raise InconclusiveError(
+                f"MCP nie zwrócił newline JSON-RPC: {compact_error(exc)}"
+            ) from exc
         if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
             raise InconclusiveError("MCP zwrócił niepoprawną odpowiedź JSON-RPC")
         if response.get("id") != request_id:
@@ -402,7 +455,9 @@ class NewlineJsonRpcClient:
                 f"MCP zwrócił odpowiedź dla innego requestu (oczekiwano {request_id!r})"
             )
         if "error" in response:
-            raise InconclusiveError(f"błąd JSON-RPC MCP: {compact_error(response['error'])}")
+            raise InconclusiveError(
+                f"błąd JSON-RPC MCP: {compact_error(response['error'])}"
+            )
         result = response.get("result")
         if not isinstance(result, dict):
             raise InconclusiveError("MCP nie zwrócił obiektu result")
@@ -446,9 +501,13 @@ class NewlineJsonRpcClient:
             raise InconclusiveError(f"{name}: MCP nie zwrócił listy content")
         if result.get("isError") is True:
             text = " ".join(
-                item.get("text", "") for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)
+                item.get("text", "")
+                for item in content
+                if isinstance(item, dict) and isinstance(item.get("text"), str)
             )
-            raise InconclusiveError(f"{name}: narzędzie MCP zwróciło błąd: {compact_error(text)}")
+            raise InconclusiveError(
+                f"{name}: narzędzie MCP zwróciło błąd: {compact_error(text)}"
+            )
         for item in content:
             if not isinstance(item, dict) or item.get("type") != "text":
                 continue
@@ -459,7 +518,9 @@ class NewlineJsonRpcClient:
                 return json.loads(text)
             except json.JSONDecodeError:
                 continue
-        raise InconclusiveError(f"{name}: brak tekstowego JSON payloadu w odpowiedzi MCP")
+        raise InconclusiveError(
+            f"{name}: brak tekstowego JSON payloadu w odpowiedzi MCP"
+        )
 
     def close(self) -> None:
         process = self._process
@@ -520,14 +581,18 @@ def inspect_memory_status(payload: Any) -> dict[str, Any]:
     if not selected and len(entries) == 1:
         selected = entries
     if len(selected) != 1:
-        raise InconclusiveError(f"memory_status: niejednoznaczny status agenta {agent!r}")
+        raise InconclusiveError(
+            f"memory_status: niejednoznaczny status agenta {agent!r}"
+        )
     entry = selected[0]
     status = entry.get("status")
     if not isinstance(status, dict):
         raise InconclusiveError("memory_status: wpis nie zawiera obiektu status")
     dirty = status.get("dirty")
     if dirty is True:
-        raise DirtyIndexError(f"indeks {agent!r} jest dirty — wynik byłby niereprezentatywny")
+        raise DirtyIndexError(
+            f"indeks {agent!r} jest dirty — wynik byłby niereprezentatywny"
+        )
     if dirty is not False:
         raise InconclusiveError(f"memory_status: nieznany stan dirty indeksu {agent!r}")
 
@@ -590,9 +655,13 @@ def evaluate_case(
     }
     for query in case["queries"]:
         started = time.monotonic()
-        payload = client.call_tool("search_memory", {"query": query, "max_results": EXPECTED_MAX_RESULTS})
+        payload = client.call_tool(
+            "search_memory", {"query": query, "max_results": EXPECTED_MAX_RESULTS}
+        )
         elapsed_ms = round((time.monotonic() - started) * 1000)
-        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("results"), list
+        ):
             raise InconclusiveError("search_memory: payload nie zawiera listy results")
         hits = payload["results"][:EXPECTED_MAX_RESULTS]
         query_result: dict[str, Any] = {
@@ -608,7 +677,9 @@ def evaluate_case(
                 continue
             hit_path = hit["path"]
             expected_matches = [
-                expected for expected in case["acceptable_paths"] if paths_match(hit_path, expected)
+                expected
+                for expected in case["acceptable_paths"]
+                if paths_match(hit_path, expected)
             ]
             if not expected_matches:
                 continue
@@ -627,10 +698,14 @@ def evaluate_case(
                 )
                 continue
             content = source["content"]
-            missing_anchors = [anchor for anchor in case["anchors_all"] if anchor not in content]
+            missing_anchors = [
+                anchor for anchor in case["anchors_all"] if anchor not in content
+            ]
             content_folded = content.casefold()
             forbidden_found = [
-                term for term in case["forbidden_terms"] if term.casefold() in content_folded
+                term
+                for term in case["forbidden_terms"]
+                if term.casefold() in content_folded
             ]
             attempt = {
                 "path": hit_path,
@@ -661,24 +736,32 @@ def summarize_cases(cases: list[dict[str, Any]]) -> dict[str, int]:
     return {
         "required_total": sum(case["expectation"] == "required" for case in cases),
         "required_passed": sum(
-            case["expectation"] == "required" and case["outcome"] == "pass" for case in cases
+            case["expectation"] == "required" and case["outcome"] == "pass"
+            for case in cases
         ),
         "required_failed": sum(
-            case["expectation"] == "required" and case["outcome"] == "fail" for case in cases
+            case["expectation"] == "required" and case["outcome"] == "fail"
+            for case in cases
         ),
         "known_gap_total": sum(case["expectation"] == "known_gap" for case in cases),
         "known_gap_xfailed": sum(
-            case["expectation"] == "known_gap" and case["outcome"] == "xfail" for case in cases
+            case["expectation"] == "known_gap" and case["outcome"] == "xfail"
+            for case in cases
         ),
         "known_gap_xpassed": sum(
-            case["expectation"] == "known_gap" and case["outcome"] == "xpass" for case in cases
+            case["expectation"] == "known_gap" and case["outcome"] == "xpass"
+            for case in cases
         ),
     }
 
 
 def state_directory() -> Path:
     configured = os.environ.get("XDG_STATE_HOME")
-    base = Path(configured).expanduser() if configured else Path.home() / ".local" / "state"
+    base = (
+        Path(configured).expanduser()
+        if configured
+        else Path.home() / ".local" / "state"
+    )
     return base / "brain-memory" / "retrieval-eval"
 
 
@@ -690,9 +773,15 @@ def write_state_report(report: dict[str, Any]) -> Path:
         directory.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(OSError):
             directory.chmod(0o700)
-        payload = (json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        payload = (
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
         with tempfile.NamedTemporaryFile(
-            mode="wb", dir=directory, prefix=".retrieval-eval-", suffix=".tmp", delete=False
+            mode="wb",
+            dir=directory,
+            prefix=".retrieval-eval-",
+            suffix=".tmp",
+            delete=False,
         ) as temporary:
             temporary.write(payload)
             temporary.flush()
@@ -702,7 +791,9 @@ def write_state_report(report: dict[str, Any]) -> Path:
         os.replace(temporary_path, destination)
         return destination
     except OSError as exc:
-        raise EvaluationError(f"nie można zapisać raportu --record w {directory}: {compact_error(exc)}") from exc
+        raise EvaluationError(
+            f"nie można zapisać raportu --record w {directory}: {compact_error(exc)}"
+        ) from exc
 
 
 def build_parser() -> EvalArgumentParser:
@@ -714,7 +805,9 @@ def build_parser() -> EvalArgumentParser:
             "min_query_passes i forbidden_terms."
         ),
     )
-    parser.add_argument("--fixture", required=True, type=Path, help="ścieżka do JSON fixture'u")
+    parser.add_argument(
+        "--fixture", required=True, type=Path, help="ścieżka do JSON fixture'u"
+    )
     parser.add_argument(
         "--timeout-seconds",
         type=float,

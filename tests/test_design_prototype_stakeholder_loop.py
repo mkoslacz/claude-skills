@@ -14,14 +14,20 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = REPOSITORY_ROOT / "design-prototype" / "SKILL.md"
-COMMENTS_LAYER = REPOSITORY_ROOT / "design-prototype" / "templates" / "proto-comments.js"
+COMMENTS_LAYER = (
+    REPOSITORY_ROOT / "design-prototype" / "templates" / "proto-comments.js"
+)
 COMMENTS_RULES = REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.rules"
-COMMENTS_CONFIG = REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.config.example.js"
+COMMENTS_CONFIG = (
+    REPOSITORY_ROOT / "design-prototype" / "templates" / "comments.config.example.js"
+)
 COMMENTS_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "comments.js"
 CHANGELOG_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-changelog.js"
 PANEL_TEMPLATE = REPOSITORY_ROOT / "design-prototype" / "templates" / "proto-tools.js"
 USECASES_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-usecases.js"
-REFRESH_WORKFLOW = REPOSITORY_ROOT / "design-prototype" / "templates" / "prototype-refresh.yml"
+REFRESH_WORKFLOW = (
+    REPOSITORY_ROOT / "design-prototype" / "templates" / "prototype-refresh.yml"
+)
 
 
 def section(raw: str, opening: str, closing: str) -> str:
@@ -83,30 +89,57 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         init = self.comments_layer[self.comments_layer.index("async function init") :]
         self.assertIn("const EXPORT = qp.has('nopanel');", self.comments_layer)
         self.assertIn("if (EXPORT) return null;", init)
-        self.assertLess(init.index("if (EXPORT) return null;"), init.index("new CommentLayer"))
+        self.assertLess(
+            init.index("if (EXPORT) return null;"), init.index("new CommentLayer")
+        )
         phase = normalized(self.phase_eleven)
         self.assertIn("`?nopanel=1` is export mode for this layer too", phase)
-        self.assertIn("returns before building a pin, detached tray or sign-in control", phase)
-        self.assertIn("Missing `comments.config.js` and `file://` are intentional quiet no-ops", phase)
+        self.assertIn(
+            "returns before building a pin, detached tray or sign-in control", phase
+        )
+        self.assertIn(
+            "Missing `comments.config.js` and `file://` are intentional quiet no-ops",
+            phase,
+        )
 
-    def test_comment_dump_is_untrusted_private_and_outside_the_lineage_graph(self) -> None:
+    def test_comment_dump_is_untrusted_private_and_outside_the_lineage_graph(
+        self,
+    ) -> None:
         phase = normalized(self.phase_eleven)
         self.assertIn("follow `references/untrusted-content.md`", phase)
         self.assertIn("A comment dump is **not a review** and opens no case.", phase)
-        self.assertIn("`design-prototype` records no lineage event; a dump is not an `/impl-guide` source.", phase)
-        self.assertIn("Keep them in the gitignored `comments/` directory, never commit them or put them in `research/`", phase)
+        self.assertIn(
+            "`design-prototype` records no lineage event; a dump is not an `/impl-guide` source.",
+            phase,
+        )
+        self.assertIn(
+            "Keep them in the gitignored `comments/` directory, never commit them or put them in `research/`",
+            phase,
+        )
         self.assertIn("function pathUsesResearchDirectory", self.comments_tool)
-        self.assertIn("dump: refusing to write stakeholder comment data into research/", self.comments_tool)
+        self.assertIn(
+            "dump: refusing to write stakeholder comment data into research/",
+            self.comments_tool,
+        )
 
-    def test_comment_backend_template_starts_closed_and_has_no_live_project_id(self) -> None:
-        thread_rules = self.comments_rules.split("match /prototypes/{prototypeId}/threads/{threadId} {", 1)[1]
+    def test_comment_backend_template_starts_closed_and_has_no_live_project_id(
+        self,
+    ) -> None:
+        thread_rules = self.comments_rules.split(
+            "match /prototypes/{prototypeId}/threads/{threadId} {", 1
+        )[1]
         thread_rules = thread_rules.split("match /messages/{messageId} {", 1)[0]
         self.assertIn("return request.auth != null", self.comments_rules)
-        self.assertIn("return signedInWithEmail() && (hostedDomain() || explicitlyAllowed());", self.comments_rules)
+        self.assertIn(
+            "return signedInWithEmail() && (hostedDomain() || explicitlyAllowed());",
+            self.comments_rules,
+        )
         self.assertIn("allow read: if reviewer();", thread_rules)
         self.assertIn("allow read, write: if false;", self.comments_rules)
         self.assertIn("projectId: 'replace-with-project-id'", self.comments_config)
-        self.assertNotRegex(self.comments_config, r"projectId:\s*'(?!replace-with-project-id')[^']+'")
+        self.assertNotRegex(
+            self.comments_config, r"projectId:\s*'(?!replace-with-project-id')[^']+'"
+        )
 
     def test_publishing_instructions_disclose_comment_privacy(self) -> None:
         phase = normalized(self.phase_nine)
@@ -115,7 +148,9 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.assertIn("dump contains names and email addresses", phase)
         self.assertIn("Keep every dump private and never commit it.", phase)
 
-    def test_documented_anchor_fields_are_contained_in_both_comment_implementations(self) -> None:
+    def test_documented_anchor_fields_are_contained_in_both_comment_implementations(
+        self,
+    ) -> None:
         """Derive fields from the contract and source; do not pin a drifting literal list."""
 
         contract = section(
@@ -123,19 +158,29 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             "\n#### Anchor contract\n",
             "\n### The workshop loop and its boundary\n",
         )
-        documented = set(re.findall(r"^- `([A-Za-z][A-Za-z0-9]*)`$", contract, flags=re.MULTILINE))
+        documented = set(
+            re.findall(r"^- `([A-Za-z][A-Za-z0-9]*)`$", contract, flags=re.MULTILINE)
+        )
         builder = self.comments_layer[
-            self.comments_layer.index("function anchorFor") : self.comments_layer.index("function elementFor")
+            self.comments_layer.index("function anchorFor") : self.comments_layer.index(
+                "function elementFor"
+            )
         ]
-        layer_fields = set(re.findall(r"^\s{6}([A-Za-z][A-Za-z0-9]*):", builder, flags=re.MULTILINE))
+        layer_fields = set(
+            re.findall(r"^\s{6}([A-Za-z][A-Za-z0-9]*):", builder, flags=re.MULTILINE)
+        )
         tool_fields = {
             field
             for field in documented
             if re.search(rf"\b{re.escape(field)}\b", self.comments_tool)
         }
 
-        self.assertTrue(documented, "the anchor-contract matcher found no documented fields")
-        self.assertTrue(layer_fields, "the layer anchor matcher found no emitted fields")
+        self.assertTrue(
+            documented, "the anchor-contract matcher found no documented fields"
+        )
+        self.assertTrue(
+            layer_fields, "the layer anchor matcher found no emitted fields"
+        )
         self.assertTrue(
             layer_fields <= documented,
             f"the skill stopped documenting layer fields: {sorted(layer_fields - documented)}",
@@ -165,7 +210,9 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.assertEqual(1, self.panel.count("function renderChangelog(sheet, data)"))
         self.assertEqual(1, self.panel.count("function renderUsecases(sheet, data)"))
 
-    def test_documented_usecase_schema_is_contained_in_the_generator_and_panel(self) -> None:
+    def test_documented_usecase_schema_is_contained_in_the_generator_and_panel(
+        self,
+    ) -> None:
         """The skill may grow the schema; the code must grow with every documented key."""
 
         schema = section(
@@ -173,7 +220,9 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             "\n#### `usecases.json` schema\n",
             "\nTwo validation rules keep the result as documentation rather than an optional\nconfig file:",
         )
-        documented = set(re.findall(r"^- `([A-Za-z][A-Za-z0-9]*)`$", schema, flags=re.MULTILINE))
+        documented = set(
+            re.findall(r"^- `([A-Za-z][A-Za-z0-9]*)`$", schema, flags=re.MULTILINE)
+        )
         generator_fields = {
             field
             for field in documented
@@ -185,7 +234,9 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             if re.search(rf"\b{re.escape(field)}\b", self.panel)
         }
 
-        self.assertGreater(len(documented), 6, "the use-case schema matcher is vacuously small")
+        self.assertGreater(
+            len(documented), 6, "the use-case schema matcher is vacuously small"
+        )
         self.assertTrue(
             documented <= generator_fields,
             f"the generator misses documented keys: {sorted(documented - generator_fields)}",
@@ -198,7 +249,9 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
     def test_use_cases_remain_an_opt_in_documentation_layer(self) -> None:
         phase = normalized(self.phase_twelve)
         self.assertIn("Use cases are opt-in: without `usecases.json`", phase)
-        self.assertIn("`node tools/refresh.js` reports the use-case step as skipped", phase)
+        self.assertIn(
+            "`node tools/refresh.js` reports the use-case step as skipped", phase
+        )
         self.assertIn("the panel has no sheet", phase)
         self.assertIn("the static screens continue to work normally", phase)
         self.assertIn("every state axis and every option has `doc`", phase)

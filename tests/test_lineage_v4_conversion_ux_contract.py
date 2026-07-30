@@ -24,7 +24,9 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "checkout.py").write_text("def render():\n    return 'checkout'\n", encoding="utf-8")
+        (root / "src" / "checkout.py").write_text(
+            "def render():\n    return 'checkout'\n", encoding="utf-8"
+        )
         reports = base / "reports"
         reports.mkdir()
         return temporary, root, reports
@@ -64,14 +66,18 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             findings=[
                 {
                     "producer_key": producer_key,
-                    "fingerprint": review_case_fingerprint(producer, normalized_finding),
+                    "fingerprint": review_case_fingerprint(
+                        producer, normalized_finding
+                    ),
                     "title": normalized_finding["mechanism"],
                 }
             ],
             expected_graph_heads=expected_graph_heads,
         )
 
-    def test_conversion_sourceable_ingress_is_detached_and_guide_preflightable(self) -> None:
+    def test_conversion_sourceable_ingress_is_detached_and_guide_preflightable(
+        self,
+    ) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -101,8 +107,14 @@ class ConversionUxIngressContractTests(unittest.TestCase):
 
         self.assertEqual("complete", result["status"])
         self.assertTrue(result["appended"])
-        self.assertEqual(final_bytes, report.read_bytes(), "ingress must not mutate finalized report bytes")
-        self.assertNotIn(str(result["artifact_digest"]), report.read_text(encoding="utf-8"))
+        self.assertEqual(
+            final_bytes,
+            report.read_bytes(),
+            "ingress must not mutate finalized report bytes",
+        )
+        self.assertNotIn(
+            str(result["artifact_digest"]), report.read_text(encoding="utf-8")
+        )
         mapping = result["case_mapping"]
         self.assertEqual("CONV-01", mapping[0]["producer_key"])
         self.assertNotEqual("CONV-01", mapping[0]["case_id"])
@@ -148,7 +160,9 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         self.assertEqual("complete", conversion["status"])
         before_heads = graph_heads(root)
         external_report = reports / "ux-external-only.md"
-        external_report.write_text("# UX Review\n\nScreenshot-only audit\n", encoding="utf-8")
+        external_report.write_text(
+            "# UX Review\n\nScreenshot-only audit\n", encoding="utf-8"
+        )
         unavailable = ingest_review(
             root,
             snapshot_manifest=None,
@@ -168,7 +182,11 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         self.assertEqual("unavailable", unavailable["status"])
         self.assertEqual(["SOURCE_UNAVAILABLE"], unavailable["reasons"])
         self.assertFalse(unavailable["appended"])
-        self.assertEqual(before_heads, graph_heads(root), "source-unavailable review must append nothing")
+        self.assertEqual(
+            before_heads,
+            graph_heads(root),
+            "source-unavailable review must append nothing",
+        )
         case_id = conversion["case_mapping"][0]["case_id"]
         guide_gate = resolve(
             root,
@@ -185,9 +203,13 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             },
         )
         self.assertEqual("unavailable", guide_gate["status"])
-        self.assertIn("MISSING_REF:artifact:artifact-ux-external-only", guide_gate["reasons"])
+        self.assertIn(
+            "MISSING_REF:artifact:artifact-ux-external-only", guide_gate["reasons"]
+        )
 
-    def test_ux_delta_not_observed_at_ref_retains_the_open_case_and_history(self) -> None:
+    def test_ux_delta_not_observed_at_ref_retains_the_open_case_and_history(
+        self,
+    ) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -236,10 +258,14 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         self.assertEqual("complete", delta["status"])
         graph_after = load_graph(root)
         self.assertEqual("open", graph_after.cases[case_id]["outcome"])
-        self.assertEqual(original_observations, graph_after.cases[case_id]["observations"])
+        self.assertEqual(
+            original_observations, graph_after.cases[case_id]["observations"]
+        )
         self.assertIn(case_id, graph_after.cases)
 
-    def test_producer_keys_are_stable_local_keys_and_skill_contracts_keep_boundaries(self) -> None:
+    def test_producer_keys_are_stable_local_keys_and_skill_contracts_keep_boundaries(
+        self,
+    ) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -287,7 +313,9 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         )
 
         root_path = Path(__file__).resolve().parents[1]
-        conversion_skill = (root_path / "conversion-review" / "SKILL.md").read_text(encoding="utf-8")
+        conversion_skill = (root_path / "conversion-review" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
         ux_skill = (root_path / "ux-review" / "SKILL.md").read_text(encoding="utf-8")
         for skill, producer_key in ((conversion_skill, "CONV-nn"), (ux_skill, "UX-nn")):
             self.assertIn("source-unavailable / non-plannable", skill)
@@ -296,7 +324,9 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             self.assertIn("not_observed_at_ref", skill)
             self.assertIn("detached receipt", skill)
             self.assertIn("only a valid `/impl-verify` flow", skill)
-            self.assertIn("Never add the result, digest, frontier, or mapping back", skill)
+            self.assertIn(
+                "Never add the result, digest, frontier, or mapping back", skill
+            )
 
 
 if __name__ == "__main__":  # pragma: no cover

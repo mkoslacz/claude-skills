@@ -47,8 +47,13 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
             "covered by the product-language exemption below.",
             normalized(default),
         )
-        self.assertIn("source code, identifiers, comments, docstrings, documentation, reports", normalized(default))
-        self.assertIn("Classify a change by its intended reader and behavior", normalized(default))
+        self.assertIn(
+            "source code, identifiers, comments, docstrings, documentation, reports",
+            normalized(default),
+        )
+        self.assertIn(
+            "Classify a change by its intended reader and behavior", normalized(default)
+        )
 
     def test_exemption_ambiguous_cases_and_migration_boundary_are_decided(self) -> None:
         policy = normalized(POLICY_PATH.read_text(encoding="utf-8"))
@@ -72,7 +77,9 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
             if POLICY_CITATION in skill.joinpath("SKILL.md").read_text(encoding="utf-8")
         }
 
-        self.assertTrue(required, "the filesystem-derived policy coverage set must not be empty")
+        self.assertTrue(
+            required, "the filesystem-derived policy coverage set must not be empty"
+        )
         self.assertLessEqual(
             VAULT_ONLY_EXCLUSIONS,
             all_names,
@@ -85,10 +92,14 @@ class RepositoryLanguagePolicyTests(unittest.TestCase):
         )
 
     def test_vault_only_exception_and_review_area_are_explicit(self) -> None:
-        brain_memory = (REPOSITORY_ROOT / "brain-memory" / "SKILL.md").read_text(encoding="utf-8")
+        brain_memory = (REPOSITORY_ROOT / "brain-memory" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
         review_areas = REVIEW_AREAS_PATH.read_text(encoding="utf-8")
 
-        self.assertIn("configured Obsidian vault rather than a repository artifact", brain_memory)
+        self.assertIn(
+            "configured Obsidian vault rather than a repository artifact", brain_memory
+        )
         self.assertIn(POLICY_CITATION, review_areas)
         self.assertIn("mass-translation backlog", review_areas)
 

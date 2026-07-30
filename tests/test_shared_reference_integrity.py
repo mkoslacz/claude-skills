@@ -70,7 +70,9 @@ class UntrustedContentCitationTests(unittest.TestCase):
     def test_every_skill_but_the_stated_exclusion_cites_the_rule(self) -> None:
         skill_dirs = discover_skill_dirs()
         all_skills = {p.name for p in skill_dirs}
-        citing_skills = {p.name for p in skill_dirs if UNTRUSTED_CONTENT_CITATION in read_skill_md(p)}
+        citing_skills = {
+            p.name for p in skill_dirs if UNTRUSTED_CONTENT_CITATION in read_skill_md(p)
+        }
 
         required = all_skills - UNTRUSTED_CONTENT_EXCLUSIONS
         missing = sorted(required - citing_skills)
@@ -110,7 +112,11 @@ class VersionDisplayCitationTests(unittest.TestCase):
         result: dict[str, list[str]] = {}
         for skill_dir in discover_skill_dirs():
             text = read_skill_md(skill_dir)
-            result[skill_dir.name] = [line for line in text.splitlines() if VERSION_DISPLAY_CITATION_MARKER in line]
+            result[skill_dir.name] = [
+                line
+                for line in text.splitlines()
+                if VERSION_DISPLAY_CITATION_MARKER in line
+            ]
         return result
 
     def test_every_skill_cites_version_display(self) -> None:
@@ -133,7 +139,10 @@ class VersionDisplayCitationTests(unittest.TestCase):
             for line in {line.strip() for line in lines}:
                 variant_to_skills.setdefault(line, []).append(name)
 
-        detail = "; ".join(f"{variant!r} -> {sorted(names)}" for variant, names in sorted(variant_to_skills.items()))
+        detail = "; ".join(
+            f"{variant!r} -> {sorted(names)}"
+            for variant, names in sorted(variant_to_skills.items())
+        )
         self.assertEqual(
             1,
             len(variant_to_skills),
@@ -158,7 +167,9 @@ def core_symlinks_disabled_reason() -> str | None:
     if not skill_dirs:
         return None
 
-    reference_paths = [str((p / "references").relative_to(REPOSITORY_ROOT)) for p in skill_dirs]
+    reference_paths = [
+        str((p / "references").relative_to(REPOSITORY_ROOT)) for p in skill_dirs
+    ]
 
     try:
         completed = subprocess.run(
@@ -216,7 +227,10 @@ class SymlinkIntegrityTests(unittest.TestCase):
         for skill_dir in discover_skill_dirs():
             references = skill_dir / "references"
             with self.subTest(skill=skill_dir.name):
-                self.assertTrue(references.is_symlink(), f"{skill_dir.name}/references is not a symlink")
+                self.assertTrue(
+                    references.is_symlink(),
+                    f"{skill_dir.name}/references is not a symlink",
+                )
                 self.assertTrue(
                     references.resolve().is_dir(),
                     f"{skill_dir.name}/references does not resolve to an existing directory",

@@ -52,7 +52,13 @@ from .legacy_bootstrap import (
 )
 
 
-EXIT_BY_STATUS = {"complete": 0, "ambiguous": 10, "stale": 11, "unavailable": 12, "invalid": 13}
+EXIT_BY_STATUS = {
+    "complete": 0,
+    "ambiguous": 10,
+    "stale": 11,
+    "unavailable": 12,
+    "invalid": 13,
+}
 
 
 def load_json(path: str) -> Any:
@@ -104,7 +110,9 @@ def resolve_expected_heads(args: argparse.Namespace) -> str:
     expect = args.expect
     expected_heads = args.expected_heads
     if expect is None and expected_heads is None:
-        raise ValueError("MISSING_ARGUMENT:one of --expect/--expected-heads is required")
+        raise ValueError(
+            "MISSING_ARGUMENT:one of --expect/--expected-heads is required"
+        )
     if expect is not None and expected_heads is not None and expect != expected_heads:
         raise ValueError(
             "CONFLICTING_EXPECTED_HEADS:--expect and --expected-heads must match when both are given"
@@ -165,20 +173,33 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--initiative-id")
     init.add_argument("--repo-id", required=True)
     init.add_argument("--repo-key", required=True)
-    init.add_argument("--initial-ref-set", required=True, help="JSON file with immutable ref_set")
+    init.add_argument(
+        "--initial-ref-set", required=True, help="JSON file with immutable ref_set"
+    )
 
-    recover_init = subparsers.add_parser("recover-init", help="finish an interrupted initialization batch")
+    recover_init = subparsers.add_parser(
+        "recover-init", help="finish an interrupted initialization batch"
+    )
     recover_init.add_argument("--root", required=True)
 
-    snapshot = subparsers.add_parser("snapshot", help="write a canonical dirty-worktree snapshot manifest")
+    snapshot = subparsers.add_parser(
+        "snapshot", help="write a canonical dirty-worktree snapshot manifest"
+    )
     snapshot.add_argument("--root", required=True)
     snapshot.add_argument("--repo-id", required=True)
     snapshot.add_argument("--repo-key", required=True)
     snapshot.add_argument("--component", required=True)
     snapshot.add_argument("--output", required=True)
-    snapshot.add_argument("--exclude", action="append", default=None, help="relative directory to exclude; repeatable")
+    snapshot.add_argument(
+        "--exclude",
+        action="append",
+        default=None,
+        help="relative directory to exclude; repeatable",
+    )
 
-    verify_snapshot_parser = subparsers.add_parser("verify-snapshot", help="verify a canonical snapshot manifest")
+    verify_snapshot_parser = subparsers.add_parser(
+        "verify-snapshot", help="verify a canonical snapshot manifest"
+    )
     verify_snapshot_parser.add_argument("--root", required=True)
     verify_snapshot_parser.add_argument("--manifest", required=True)
 
@@ -187,7 +208,9 @@ def parser() -> argparse.ArgumentParser:
         help="append one ordinary lifecycle event under an exact CAS frontier",
     )
     append.add_argument("--root", required=True)
-    append.add_argument("--event", required=True, help="JSON event without parents/event_digest")
+    append.add_argument(
+        "--event", required=True, help="JSON event without parents/event_digest"
+    )
     add_expected_heads_argument(append)
 
     integration_append = subparsers.add_parser(
@@ -196,7 +219,9 @@ def parser() -> argparse.ArgumentParser:
     )
     integration_append.add_argument("--root", required=True)
     integration_append.add_argument(
-        "--event", required=True, help="integration_recorded JSON without parents/event_digest"
+        "--event",
+        required=True,
+        help="integration_recorded JSON without parents/event_digest",
     )
     add_expected_heads_argument(integration_append)
     integration_append.add_argument(
@@ -206,30 +231,55 @@ def parser() -> argparse.ArgumentParser:
     )
 
     artifact_append = subparsers.add_parser(
-        "register-artifact", help="append an artifact event only after raw final-byte digest verification"
+        "register-artifact",
+        help="append an artifact event only after raw final-byte digest verification",
     )
     artifact_append.add_argument("--root", required=True)
-    artifact_append.add_argument("--event", required=True, help="artifact_registered JSON without parents/event_digest")
+    artifact_append.add_argument(
+        "--event",
+        required=True,
+        help="artifact_registered JSON without parents/event_digest",
+    )
     add_expected_heads_argument(artifact_append)
-    artifact_append.add_argument("--artifact-file", required=True, help="local finalized bytes; never persisted in the event")
+    artifact_append.add_argument(
+        "--artifact-file",
+        required=True,
+        help="local finalized bytes; never persisted in the event",
+    )
 
-    artifact_verify = subparsers.add_parser("verify-artifact", help="detect mutation of a registered artifact")
+    artifact_verify = subparsers.add_parser(
+        "verify-artifact", help="detect mutation of a registered artifact"
+    )
     artifact_verify.add_argument("--root", required=True)
     artifact_verify.add_argument("--artifact-id", required=True)
     artifact_verify.add_argument("--artifact-file", required=True)
 
-    ingress = subparsers.add_parser("ingest-review", help="atomically ingest one finalized root or re-review source")
+    ingress = subparsers.add_parser(
+        "ingest-review", help="atomically ingest one finalized root or re-review source"
+    )
     ingress.add_argument("--root", required=True)
-    ingress.add_argument("--snapshot", required=True, help="canonical snapshot manifest JSON")
-    ingress.add_argument("--request", required=True, help="review ingress JSON: IDs, document_ref and findings")
-    ingress.add_argument("--artifact-file", required=True, help="finalized review bytes; path is not persisted")
+    ingress.add_argument(
+        "--snapshot", required=True, help="canonical snapshot manifest JSON"
+    )
+    ingress.add_argument(
+        "--request",
+        required=True,
+        help="review ingress JSON: IDs, document_ref and findings",
+    )
+    ingress.add_argument(
+        "--artifact-file",
+        required=True,
+        help="finalized review bytes; path is not persisted",
+    )
 
     proposal_ingress = subparsers.add_parser(
         "ingest-proposal",
         help="atomically ingest one finalized operator proposal and open its cases",
     )
     proposal_ingress.add_argument("--root", required=True)
-    proposal_ingress.add_argument("--snapshot", required=True, help="canonical snapshot manifest JSON")
+    proposal_ingress.add_argument(
+        "--snapshot", required=True, help="canonical snapshot manifest JSON"
+    )
     proposal_ingress.add_argument(
         "--request",
         required=True,
@@ -269,23 +319,37 @@ def parser() -> argparse.ArgumentParser:
         required=True,
         help="merge ingress JSON: source receipts, rows, IDs, refs and exact graph frontier",
     )
-    merged_ingress.add_argument("--artifact-file", required=True, help="finalized merged-review bytes; path is not persisted")
+    merged_ingress.add_argument(
+        "--artifact-file",
+        required=True,
+        help="finalized merged-review bytes; path is not persisted",
+    )
 
     legacy_preflight = subparsers.add_parser(
         "legacy-bootstrap-preflight",
         help="read-only admission for archiving a recognized incompatible V4 ledger",
     )
     legacy_preflight.add_argument("--root", required=True)
-    legacy_preflight.add_argument("--snapshot", required=True, help="current canonical snapshot manifest JSON")
-    legacy_preflight.add_argument("--request", required=True, help="fresh-root identity and legacy profile JSON")
+    legacy_preflight.add_argument(
+        "--snapshot", required=True, help="current canonical snapshot manifest JSON"
+    )
+    legacy_preflight.add_argument(
+        "--request", required=True, help="fresh-root identity and legacy profile JSON"
+    )
 
     legacy_bootstrap = subparsers.add_parser(
         "bootstrap-legacy-ledger",
         help="archive a recognized legacy V4 ledger and activate a fresh root",
     )
     legacy_bootstrap.add_argument("--root", required=True)
-    legacy_bootstrap.add_argument("--snapshot", required=True, help="current canonical snapshot manifest JSON")
-    legacy_bootstrap.add_argument("--request", required=True, help="pinned legacy inventory and fresh-root identity JSON")
+    legacy_bootstrap.add_argument(
+        "--snapshot", required=True, help="current canonical snapshot manifest JSON"
+    )
+    legacy_bootstrap.add_argument(
+        "--request",
+        required=True,
+        help="pinned legacy inventory and fresh-root identity JSON",
+    )
     legacy_bootstrap.add_argument(
         "--confirm-fresh-root",
         action="store_true",
@@ -310,8 +374,14 @@ def parser() -> argparse.ArgumentParser:
         help="read-only admission for a historical guide assessment after a verified fresh-root cutover",
     )
     detached_verify.add_argument("--root", required=True)
-    detached_verify.add_argument("--snapshot", required=True, help="current canonical snapshot manifest JSON")
-    detached_verify.add_argument("--guide-file", required=True, help="explicit current guide path; must equal the archived git blob")
+    detached_verify.add_argument(
+        "--snapshot", required=True, help="current canonical snapshot manifest JSON"
+    )
+    detached_verify.add_argument(
+        "--guide-file",
+        required=True,
+        help="explicit current guide path; must equal the archived git blob",
+    )
     detached_verify.add_argument(
         "--archive-id",
         help="optional pinned archive; omit only when exactly one byte-proven archive guide matches",
@@ -322,10 +392,16 @@ def parser() -> argparse.ArgumentParser:
         help="append the verification-only closure event from impl-verify",
     )
     verify_append.add_argument("--root", required=True)
-    verify_append.add_argument("--event", required=True, help="verification_recorded JSON without parents/event_digest")
+    verify_append.add_argument(
+        "--event",
+        required=True,
+        help="verification_recorded JSON without parents/event_digest",
+    )
     add_expected_heads_argument(verify_append)
 
-    resolve_parser = subparsers.add_parser("resolve", help="resolve one explicit flow request")
+    resolve_parser = subparsers.add_parser(
+        "resolve", help="resolve one explicit flow request"
+    )
     resolve_parser.add_argument("--root", required=True)
     resolve_parser.add_argument("--request", required=True)
 
@@ -365,13 +441,21 @@ def run_init(args: argparse.Namespace) -> int:
         repo_key=args.repo_key,
         initial_ref_set=load_json(args.initial_ref_set),
     )
-    emit({"status": "complete", "project_event": project_event, "repository_event": repo_event})
+    emit(
+        {
+            "status": "complete",
+            "project_event": project_event,
+            "repository_event": repo_event,
+        }
+    )
     return 0
 
 
 def run_recover_init(args: argparse.Namespace) -> int:
     recovered = recover_initialization(args.root)
-    emit({"status": "complete", "recovered": recovered is not None, "events": recovered})
+    emit(
+        {"status": "complete", "recovered": recovered is not None, "events": recovered}
+    )
     return 0
 
 
@@ -390,7 +474,14 @@ def run_snapshot(args: argparse.Namespace) -> int:
         error=f"SNAPSHOT_MANIFEST_UNWRITABLE:{output.name}",
         mode=0o644,
     )
-    emit({"status": "complete", "manifest": str(output), "snapshot_digest": manifest["snapshot_digest"], "ref_set": manifest["ref_set"]})
+    emit(
+        {
+            "status": "complete",
+            "manifest": str(output),
+            "snapshot_digest": manifest["snapshot_digest"],
+            "ref_set": manifest["ref_set"],
+        }
+    )
     return 0
 
 
@@ -401,14 +492,19 @@ def run_verify_snapshot(args: argparse.Namespace) -> int:
 
 
 def run_append(args: argparse.Namespace) -> int:
-    event = append_lifecycle_event(args.root, load_json(args.event), resolve_expected_heads(args))
+    event = append_lifecycle_event(
+        args.root, load_json(args.event), resolve_expected_heads(args)
+    )
     emit({"status": "complete", "event": event})
     return 0
 
 
 def run_record_integration(args: argparse.Namespace) -> int:
     event = append_integration_event(
-        args.root, load_json(args.event), resolve_expected_heads(args), args.receipt_file
+        args.root,
+        load_json(args.event),
+        resolve_expected_heads(args),
+        args.receipt_file,
     )
     emit({"status": "complete", "event": event})
     return 0
@@ -416,7 +512,10 @@ def run_record_integration(args: argparse.Namespace) -> int:
 
 def run_register_artifact(args: argparse.Namespace) -> int:
     event = register_finalized_artifact(
-        args.root, load_json(args.event), resolve_expected_heads(args), args.artifact_file
+        args.root,
+        load_json(args.event),
+        resolve_expected_heads(args),
+        args.artifact_file,
     )
     emit({"status": "complete", "event": event})
     return 0
@@ -436,12 +535,14 @@ def run_ingest_review(args: argparse.Namespace) -> int:
     # this entry point already demands it explicitly, so an omitted
     # field is a missing assertion, never an implied empty graph.
     if "expected_graph_heads" not in request:
-        emit({
-            "status": "unavailable",
-            "reasons": ["MISSING_REF:expected_graph_heads"],
-            "warnings": [],
-            "appended": False,
-        })
+        emit(
+            {
+                "status": "unavailable",
+                "reasons": ["MISSING_REF:expected_graph_heads"],
+                "warnings": [],
+                "appended": False,
+            }
+        )
         return EXIT_BY_STATUS["unavailable"]
     # After the frontier check, exactly as `run_ingest_proposal` orders it: a
     # caller who stated no frontier is answered about the frontier first.
@@ -533,12 +634,14 @@ def emit_unread_request_key_refusal(reasons: list[str]) -> int:
     per handler.
     """
 
-    emit({
-        "status": "invalid",
-        "reasons": reasons,
-        "warnings": [],
-        "appended": False,
-    })
+    emit(
+        {
+            "status": "invalid",
+            "reasons": reasons,
+            "warnings": [],
+            "appended": False,
+        }
+    )
     return EXIT_BY_STATUS["invalid"]
 
 
@@ -552,20 +655,22 @@ def emit_unread_request_key_refusal(reasons: list[str]) -> int:
 # indistinguishable from no list at all — reproduced on a clean graph as
 # `status: complete`, `appended: true`, one artifact, one run, zero cases
 # (docs/impl-guides/pipeline-contract-impl-artifact_pc_impl_report_20260728.md#3).
-REVIEW_REQUEST_KEYS = frozenset({
-    "artifact_id",
-    "bootstrap",
-    "document_ref",
-    "expected_graph_heads",
-    "findings",
-    "project_id",
-    "project_key",
-    "recorded_at",
-    "repo_id",
-    "repo_key",
-    "review_run_id",
-    "source_available",
-})
+REVIEW_REQUEST_KEYS = frozenset(
+    {
+        "artifact_id",
+        "bootstrap",
+        "document_ref",
+        "expected_graph_heads",
+        "findings",
+        "project_id",
+        "project_key",
+        "recorded_at",
+        "repo_id",
+        "repo_key",
+        "review_run_id",
+        "source_available",
+    }
+)
 
 # Keys a *sibling* ingress reads that this one does not, mapped to the spelling
 # this one expects.  `items` is `ingest-proposal`'s list; `expect` is the
@@ -591,21 +696,23 @@ def review_request_key_reasons(request: dict[str, Any]) -> list[str]:
 
 
 # Every key `run_ingest_proposal` reads, and nothing else.
-PROPOSAL_REQUEST_KEYS = frozenset({
-    "artifact_id",
-    "bootstrap",
-    "document_ref",
-    "expect",
-    "expected_graph_heads",
-    "items",
-    "project_id",
-    "project_key",
-    "proposal_run_id",
-    "recorded_at",
-    "repo_id",
-    "repo_key",
-    "source_available",
-})
+PROPOSAL_REQUEST_KEYS = frozenset(
+    {
+        "artifact_id",
+        "bootstrap",
+        "document_ref",
+        "expect",
+        "expected_graph_heads",
+        "items",
+        "project_id",
+        "project_key",
+        "proposal_run_id",
+        "recorded_at",
+        "repo_id",
+        "repo_key",
+        "source_available",
+    }
+)
 
 # The key every *other* ingress in this toolkit reads for its own list, mapped
 # to the one this command reads.  Naming the right key is the difference between
@@ -631,12 +738,14 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         raise ValueError("INVALID_PROPOSAL_INGRESS_REQUEST")
     # Same rule as `ingest-review`: a frontier is stated, never inferred.
     if "expected_graph_heads" not in request and "expect" not in request:
-        emit({
-            "status": "unavailable",
-            "reasons": ["MISSING_REF:expected_graph_heads"],
-            "warnings": [],
-            "appended": False,
-        })
+        emit(
+            {
+                "status": "unavailable",
+                "reasons": ["MISSING_REF:expected_graph_heads"],
+                "warnings": [],
+                "appended": False,
+            }
+        )
         return EXIT_BY_STATUS["unavailable"]
     unread_keys = proposal_request_key_reasons(request)
     if unread_keys:
@@ -676,17 +785,19 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
 # `FINDINGS_ALREADY_ADMITTED`.  The command did not merely lose the list
 # quietly; it told the operator the findings were already on the graph.  Zero
 # cases and zero observations were written.
-FINDINGS_REQUEST_KEYS = frozenset({
-    "artifact_digest",
-    "artifact_id",
-    "expected_graph_heads",
-    "findings",
-    "producer",
-    "project_id",
-    "project_key",
-    "recorded_at",
-    "run_id",
-})
+FINDINGS_REQUEST_KEYS = frozenset(
+    {
+        "artifact_digest",
+        "artifact_id",
+        "expected_graph_heads",
+        "findings",
+        "producer",
+        "project_id",
+        "project_key",
+        "recorded_at",
+        "run_id",
+    }
+)
 
 # Keys a *sibling* ingress reads that this one does not, mapped to the spelling
 # this one expects.  Derived rather than guessed: a key earns an entry when a
@@ -809,9 +920,17 @@ def findings_from_registered_document(
     """
 
     if not isinstance(producer, str) or not producer.strip():
-        return {"status": "invalid", "reasons": ["MISSING_REF:producer"], "warnings": []}
+        return {
+            "status": "invalid",
+            "reasons": ["MISSING_REF:producer"],
+            "warnings": [],
+        }
     if not isinstance(artifact_id, str) or not artifact_id.strip():
-        return {"status": "invalid", "reasons": ["MISSING_REF:artifact_id"], "warnings": []}
+        return {
+            "status": "invalid",
+            "reasons": ["MISSING_REF:artifact_id"],
+            "warnings": [],
+        }
     try:
         with stage("document.hash"):
             actual_digest = file_digest(artifact_file)
@@ -828,7 +947,11 @@ def findings_from_registered_document(
     except (GraphError, LedgerError) as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
     if artifact is None:
-        return {"status": "unavailable", "reasons": [f"MISSING_REF:artifact:{artifact_id}"], "warnings": []}
+        return {
+            "status": "unavailable",
+            "reasons": [f"MISSING_REF:artifact:{artifact_id}"],
+            "warnings": [],
+        }
     artifact_type = artifact["artifact_type"]
     if artifact_type not in FINDINGS_TABLE_ARTIFACT_TYPES:
         return {
@@ -842,13 +965,21 @@ def findings_from_registered_document(
             increment("document.findings_bytes", len(text.encode("utf-8")))
             table = parse_findings_table(text)
     except (OSError, UnicodeDecodeError) as exc:
-        return {"status": "unavailable", "reasons": [f"ARTIFACT_FILE_UNREADABLE:{exc.__class__.__name__}"], "warnings": []}
+        return {
+            "status": "unavailable",
+            "reasons": [f"ARTIFACT_FILE_UNREADABLE:{exc.__class__.__name__}"],
+            "warnings": [],
+        }
     if table.state == COLUMNS_UNREADABLE:
         # The one parse state that is refused rather than reported as empty. A
         # table sitting under a findings heading without the four columns plainly
         # holds findings; admitting zero from it would be the silent loss this
         # command's whole request-key whitelist exists to prevent, one layer up.
-        return {"status": "invalid", "reasons": ["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], "warnings": []}
+        return {
+            "status": "invalid",
+            "reasons": ["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"],
+            "warnings": [],
+        }
     findings = []
     warnings = []
     for row in table.rows:
@@ -864,24 +995,31 @@ def findings_from_registered_document(
             # before this loop ran.
             warnings.append(f"{FINDINGS_ROW_HAS_NO_PROBLEM_TEXT}:{row.row_number}")
             continue
-        findings.append({
-            # The same function the detector keys on, so a row `lint` reports as
-            # unadmitted is the row this admits — the card's requirement taken
-            # literally, rather than by two implementations happening to agree.
-            "producer_key": finding_producer_key(artifact_id, row.row_number),
-            "fingerprint": review_case_fingerprint(producer, row.normalized),
-            # The `problem` cell whole, and deliberately not cut short. Every
-            # title an ingesting skill wrote by hand was truncated to ~110
-            # characters, which is why `project-cases` needs `TITLE_TRUNCATED` at
-            # all and why such a case can be matched to a described subject only
-            # by opening its artifact. Nothing in this package caps a title; the
-            # cost of keeping it whole is output size, and the cost of the
-            # alternative is a case whose subject is unrecoverable.
-            "title": title,
-        })
+        findings.append(
+            {
+                # The same function the detector keys on, so a row `lint` reports as
+                # unadmitted is the row this admits — the card's requirement taken
+                # literally, rather than by two implementations happening to agree.
+                "producer_key": finding_producer_key(artifact_id, row.row_number),
+                "fingerprint": review_case_fingerprint(producer, row.normalized),
+                # The `problem` cell whole, and deliberately not cut short. Every
+                # title an ingesting skill wrote by hand was truncated to ~110
+                # characters, which is why `project-cases` needs `TITLE_TRUNCATED` at
+                # all and why such a case can be matched to a described subject only
+                # by opening its artifact. Nothing in this package caps a title; the
+                # cost of keeping it whole is output size, and the cost of the
+                # alternative is a case whose subject is unrecoverable.
+                "title": title,
+            }
+        )
     if not findings:
         warnings.append(FINDINGS_DOCUMENT_HAS_NO_ROWS)
-    return {"status": "complete", "reasons": [], "warnings": warnings, "findings": findings}
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": warnings,
+        "findings": findings,
+    }
 
 
 def run_ingest_findings(args: argparse.Namespace) -> int:
@@ -922,10 +1060,14 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
     derived_warnings: list[str] = []
     if args.artifact_file is None:
         if "producer" in request:
-            return emit_unread_request_key_refusal(["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"])
+            return emit_unread_request_key_refusal(
+                ["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"]
+            )
     else:
         if "findings" in request:
-            return emit_unread_request_key_refusal(["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"])
+            return emit_unread_request_key_refusal(
+                ["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"]
+            )
         derived = findings_from_registered_document(
             args.root,
             args.artifact_file,
@@ -943,13 +1085,15 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
             # the one input `ingest_findings` answers with
             # `FINDINGS_ALREADY_ADMITTED` — true for a re-admitted report and a
             # falsehood for a report that found nothing.
-            emit({
-                "status": "complete",
-                "reasons": [],
-                "warnings": derived_warnings,
-                "appended": False,
-                "case_mapping": [],
-            })
+            emit(
+                {
+                    "status": "complete",
+                    "reasons": [],
+                    "warnings": derived_warnings,
+                    "appended": False,
+                    "case_mapping": [],
+                }
+            )
             return 0
     result = ingest_findings(
         args.root,
@@ -996,19 +1140,21 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
 # `status: complete`, `appended: true`, exit `0`, and a merge receipt with an
 # empty presentation projection — a presentation-only merge carrying no
 # presentation.
-MERGED_REVIEW_REQUEST_KEYS = frozenset({
-    "artifact_id",
-    "document_ref",
-    "expected_graph_heads",
-    "merge_run_id",
-    "presentation_rows",
-    "project_id",
-    "project_key",
-    "recorded_at",
-    "source_artifacts",
-    "source_available",
-    "source_ref_set",
-})
+MERGED_REVIEW_REQUEST_KEYS = frozenset(
+    {
+        "artifact_id",
+        "document_ref",
+        "expected_graph_heads",
+        "merge_run_id",
+        "presentation_rows",
+        "project_id",
+        "project_key",
+        "recorded_at",
+        "source_artifacts",
+        "source_available",
+        "source_ref_set",
+    }
+)
 
 # Same derivation as the findings map, with one deliberate omission: `findings`
 # and `items` get **no** correction here.  This handler reads two lists, so a
@@ -1120,7 +1266,9 @@ def run_legacy_detached_verify_preflight(args: argparse.Namespace) -> int:
 
 
 def run_impl_verify_record(args: argparse.Namespace) -> int:
-    event = append_verification_event(args.root, load_json(args.event), resolve_expected_heads(args))
+    event = append_verification_event(
+        args.root, load_json(args.event), resolve_expected_heads(args)
+    )
     emit({"status": "complete", "event": event})
     return 0
 

@@ -45,7 +45,9 @@ class Fixture(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         (root / "src").mkdir(parents=True)
-        (root / "src" / "app.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "app.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
         documents = base / "documents"
         documents.mkdir()
         return temporary, root, documents
@@ -108,9 +110,7 @@ class CaseKindTests(Fixture):
         self.assertEqual("complete", second["status"], second.get("reasons"))
 
         graph = load_graph(root)
-        kinds = {
-            case["title"]: case["kind"] for case in graph.cases.values()
-        }
+        kinds = {case["title"]: case["kind"] for case in graph.cases.values()}
         self.assertEqual({"CSV export": "capability", "A fault": "defect"}, kinds)
 
     def test_an_unknown_kind_is_refused_rather_than_coerced(self) -> None:
@@ -167,11 +167,15 @@ class HeadCarryTests(Fixture):
     def test_a_review_of_a_moved_tree_needs_no_movement_record(self) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        self.assertEqual("complete", self.review(root, documents, "one", "GENESIS")["status"])
+        self.assertEqual(
+            "complete", self.review(root, documents, "one", "GENESIS")["status"]
+        )
         events_before = len(load_graph(root).events)
 
         # The ordinary end of any session: a file in the audited tree changed.
-        (root / "src" / "app.py").write_text("def run():\n    return 2\n", encoding="utf-8")
+        (root / "src" / "app.py").write_text(
+            "def run():\n    return 2\n", encoding="utf-8"
+        )
 
         outcome = self.review(root, documents, "two", graph_heads(root))
         self.assertEqual("complete", outcome["status"], outcome.get("reasons"))
@@ -179,15 +183,15 @@ class HeadCarryTests(Fixture):
         graph = load_graph(root)
         # One event, not the four a run/artifact/integration movement took.
         self.assertEqual(events_before + 1, len(graph.events))
-        self.assertEqual(
-            outcome["source_ref_set"], list(graph.current_refs.values())
-        )
+        self.assertEqual(outcome["source_ref_set"], list(graph.current_refs.values()))
 
     def test_the_carry_is_recorded_as_observed_not_as_an_integration(self) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
         self.review(root, documents, "one", "GENESIS")
-        (root / "src" / "app.py").write_text("def run():\n    return 3\n", encoding="utf-8")
+        (root / "src" / "app.py").write_text(
+            "def run():\n    return 3\n", encoding="utf-8"
+        )
         self.review(root, documents, "two", graph_heads(root))
 
         moves = load_graph(root).head_moves
@@ -220,8 +224,12 @@ class HeadCarryTests(Fixture):
         self.addCleanup(temporary.cleanup)
         self.review(root, documents, "one", "GENESIS")
         stale_ref_set = [
-            {**ref, "head": "sha256:" + "9" * 64, "content_digest": "sha256:" + "9" * 64,
-             "tree": "tree:sha256:" + "9" * 64}
+            {
+                **ref,
+                "head": "sha256:" + "9" * 64,
+                "content_digest": "sha256:" + "9" * 64,
+                "tree": "tree:sha256:" + "9" * 64,
+            }
             for ref in load_graph(root).current_refs.values()
         ]
         request = {
@@ -246,14 +254,22 @@ class CapabilityClosureTests(unittest.TestCase):
         self.addCleanup(result.close)
         return result
 
-    def _deliver(self, kind: str, *, approach: str | None, root_cause: str | None) -> dict:
+    def _deliver(
+        self, kind: str, *, approach: str | None, root_cause: str | None
+    ) -> dict:
         h = self.harness()
         case_id = f"case-{kind}"
         h.open_case(case_id, kind=kind)
         guide = h.guide(f"guide-{kind}", h.base_refs, case_ids=[case_id])
         after = ref_set(h.primary_repo_id, h.primary_component, f"after-{kind}")
-        attempt_kwargs = {"approach": approach} if approach is not None else {"root_cause": root_cause}
-        h.start_attempt(f"attempt-{kind}", guide, [case_id], h.base_refs, **attempt_kwargs)
+        attempt_kwargs = (
+            {"approach": approach}
+            if approach is not None
+            else {"root_cause": root_cause}
+        )
+        h.start_attempt(
+            f"attempt-{kind}", guide, [case_id], h.base_refs, **attempt_kwargs
+        )
         h.progress_attempt(f"attempt-{kind}", after)
         h.integrate(
             f"integration-{kind}",
@@ -287,10 +303,14 @@ class CapabilityClosureTests(unittest.TestCase):
         h.open_case("case-cap", kind="capability")
         guide = h.guide("guide-cap", h.base_refs, case_ids=["case-cap"])
         with self.assertRaises(GraphError) as caught:
-            h.start_attempt("attempt-cap", guide, ["case-cap"], h.base_refs, root_cause="invented")
+            h.start_attempt(
+                "attempt-cap", guide, ["case-cap"], h.base_refs, root_cause="invented"
+            )
         self.assertIn("CAPABILITY_ATTEMPT_HAS_NO_ROOT_CAUSE", str(caught.exception))
 
-    def test_a_capability_attempt_hashes_its_exact_approach_under_the_honest_wire_name(self) -> None:
+    def test_a_capability_attempt_hashes_its_exact_approach_under_the_honest_wire_name(
+        self,
+    ) -> None:
         h = self.harness()
         h.open_case("case-cap-digest", kind="capability")
         guide = h.guide("guide-cap-digest", h.base_refs, case_ids=["case-cap-digest"])
@@ -309,19 +329,29 @@ class CapabilityClosureTests(unittest.TestCase):
         self.assertNotIn("root_cause_digest", event["payload"])
         # The projection keeps its original storage name so old events and
         # consumers stay readable, while new input remains semantically honest.
-        self.assertEqual(expected, h.graph.attempts["attempt-cap-digest"]["root_cause_digest"])
+        self.assertEqual(
+            expected, h.graph.attempts["attempt-cap-digest"]["root_cause_digest"]
+        )
         from lineage.projection import project_cases
 
         projected = project_cases(h.root, ["case-cap-digest"])
         self.assertEqual("complete", projected["status"], projected)
-        self.assertEqual(expected, projected["cases"][0]["attempts"][0]["root_cause_digest"])
+        self.assertEqual(
+            expected, projected["cases"][0]["attempts"][0]["root_cause_digest"]
+        )
 
     def test_a_defect_attempt_may_not_hide_behind_an_approach(self) -> None:
         h = self.harness()
         h.open_case("case-def", kind="defect")
         guide = h.guide("guide-def", h.base_refs, case_ids=["case-def"])
         with self.assertRaises(GraphError) as caught:
-            h.start_attempt("attempt-def", guide, ["case-def"], h.base_refs, approach="skip-the-diagnosis")
+            h.start_attempt(
+                "attempt-def",
+                guide,
+                ["case-def"],
+                h.base_refs,
+                approach="skip-the-diagnosis",
+            )
         self.assertIn("DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE", str(caught.exception))
 
 
@@ -357,11 +387,15 @@ class ObservedMovementWriterTests(unittest.TestCase):
             graph._apply_observed_movement(
                 {
                     "expected_head_set": h.base_refs,
-                    "result_ref_set": ref_set(h.primary_repo_id, h.primary_component, "invented"),
+                    "result_ref_set": ref_set(
+                        h.primary_repo_id, h.primary_component, "invented"
+                    ),
                 },
                 ref_set(h.primary_repo_id, h.primary_component, "actually-verified"),
             )
-        self.assertIn("OBSERVED_MOVEMENT_MUST_EQUAL_VERIFIED_SOURCE", str(caught.exception))
+        self.assertIn(
+            "OBSERVED_MOVEMENT_MUST_EQUAL_VERIFIED_SOURCE", str(caught.exception)
+        )
 
     def test_no_movement_block_means_no_movement(self) -> None:
         h = self.harness()

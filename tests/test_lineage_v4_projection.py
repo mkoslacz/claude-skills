@@ -74,7 +74,9 @@ class CaseProjectionAttemptTests(unittest.TestCase):
         self.h = LedgerHarness()
         self.addCleanup(self.h.close)
 
-    def test_three_attempts_across_two_guides_report_three_distinct_hypotheses(self) -> None:
+    def test_three_attempts_across_two_guides_report_three_distinct_hypotheses(
+        self,
+    ) -> None:
         refs = self.h.base_refs
         self.h.open_case("case-scoped-wrong")
         self.h.open_case("case-untouched")
@@ -119,7 +121,9 @@ class CaseProjectionAttemptTests(unittest.TestCase):
         # collapsed them would make three failures look like one retried fix.
         digests = [attempt["hypothesis_digest"] for attempt in row["attempts"]]
         self.assertEqual(3, len(set(digests)))
-        self.assertEqual(3, len({attempt["root_cause_digest"] for attempt in row["attempts"]}))
+        self.assertEqual(
+            3, len({attempt["root_cause_digest"] for attempt in row["attempts"]})
+        )
         # Three attempts spread over two guides: the count is per case, never
         # per guide, per card number, or per report that mentions the case.
         by_guide = [attempt["guide_artifact_id"] for attempt in row["attempts"]]
@@ -130,7 +134,9 @@ class CaseProjectionAttemptTests(unittest.TestCase):
             self.assertIn("evidence_state", attempt)
         self.assertNotIn(NO_ATTEMPT_RECORDED, row["absent"])
 
-    def test_case_without_attempts_reports_zero_and_an_empty_list_not_a_missing_key(self) -> None:
+    def test_case_without_attempts_reports_zero_and_an_empty_list_not_a_missing_key(
+        self,
+    ) -> None:
         self.h.open_case("case-never-attempted")
 
         row = case_row(project_cases(self.h.root), "case-never-attempted")
@@ -143,7 +149,9 @@ class CaseProjectionAttemptTests(unittest.TestCase):
         self.assertEqual([], row["attempts"])
         self.assertIn(NO_ATTEMPT_RECORDED, row["absent"])
 
-    def test_attempt_progress_is_reflected_in_the_projected_evidence_state(self) -> None:
+    def test_attempt_progress_is_reflected_in_the_projected_evidence_state(
+        self,
+    ) -> None:
         refs = self.h.base_refs
         self.h.open_case("case-implemented")
         guide = self.h.guide("guide-progress", refs, case_ids=["case-implemented"])
@@ -182,7 +190,9 @@ class CaseProjectionAttemptTests(unittest.TestCase):
         self.assertIn("DUPLICATE_CASE_ID", result["reasons"])
 
     def test_history_incomplete_case_is_warned_about(self) -> None:
-        self.h.open_case("case-legacy", history_incomplete=True, legacy_root="legacy-root")
+        self.h.open_case(
+            "case-legacy", history_incomplete=True, legacy_root="legacy-root"
+        )
 
         result = project_cases(self.h.root)
 
@@ -249,15 +259,28 @@ class CaseProjectionObservationTests(unittest.TestCase):
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "service.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
         return temporary, root, artifacts
 
     def manifest(self, root: Path) -> dict:
-        return create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+        return create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
 
-    def ingest(self, root: Path, manifest: dict, report: Path, *, version: str, findings: list, heads) -> dict:
+    def ingest(
+        self,
+        root: Path,
+        manifest: dict,
+        report: Path,
+        *,
+        version: str,
+        findings: list,
+        heads,
+    ) -> dict:
         return ingest_review(
             root,
             snapshot_manifest=manifest,
@@ -277,8 +300,12 @@ class CaseProjectionObservationTests(unittest.TestCase):
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        long_lived = review_case_fingerprint("extended-code-review", {"area": 5, "problem": "generic writer"})
-        late = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        long_lived = review_case_fingerprint(
+            "extended-code-review", {"area": 5, "problem": "generic writer"}
+        )
+        late = review_case_fingerprint(
+            "extended-code-review", {"area": 12, "problem": "no readout"}
+        )
 
         report_one = artifacts / "review-v1.md"
         report_one.write_text("# v1\n", encoding="utf-8")
@@ -287,7 +314,13 @@ class CaseProjectionObservationTests(unittest.TestCase):
             manifest,
             report_one,
             version="v1",
-            findings=[{"producer_key": "CR-1", "fingerprint": long_lived, "title": "Generic writer"}],
+            findings=[
+                {
+                    "producer_key": "CR-1",
+                    "fingerprint": long_lived,
+                    "title": "Generic writer",
+                }
+            ],
             heads="GENESIS",
         )
         self.assertEqual("complete", first["status"])
@@ -302,7 +335,13 @@ class CaseProjectionObservationTests(unittest.TestCase):
                 manifest,
                 report_two,
                 version="v2",
-                findings=[{"producer_key": "CR-1", "fingerprint": long_lived, "title": "Generic writer"}],
+                findings=[
+                    {
+                        "producer_key": "CR-1",
+                        "fingerprint": long_lived,
+                        "title": "Generic writer",
+                    }
+                ],
                 heads=graph_heads(root),
             )["status"],
         )
@@ -315,35 +354,51 @@ class CaseProjectionObservationTests(unittest.TestCase):
             report_three,
             version="v3",
             findings=[
-                {"producer_key": "CR-1", "fingerprint": long_lived, "title": "Generic writer"},
+                {
+                    "producer_key": "CR-1",
+                    "fingerprint": long_lived,
+                    "title": "Generic writer",
+                },
                 {"producer_key": "CR-9", "fingerprint": late, "title": "No readout"},
             ],
             heads=graph_heads(root),
         )
         self.assertEqual("complete", third["status"])
-        late_case = [row for row in third["case_mapping"] if row["producer_key"] == "CR-9"][0]["case_id"]
+        late_case = [
+            row for row in third["case_mapping"] if row["producer_key"] == "CR-9"
+        ][0]["case_id"]
 
         result = project_cases(root)
         self.assertEqual("complete", result["status"])
 
         long_lived_row = case_row(result, long_lived_case)
         self.assertEqual(3, long_lived_row["observation_count"])
-        self.assertEqual("artifact-review-v1", long_lived_row["earliest_observation"]["artifact_id"])
-        self.assertEqual("run-review-v1", long_lived_row["earliest_observation"]["run_id"])
-        self.assertEqual(manifest["ref_set"], long_lived_row["earliest_observation"]["ref_set"])
+        self.assertEqual(
+            "artifact-review-v1", long_lived_row["earliest_observation"]["artifact_id"]
+        )
+        self.assertEqual(
+            "run-review-v1", long_lived_row["earliest_observation"]["run_id"]
+        )
+        self.assertEqual(
+            manifest["ref_set"], long_lived_row["earliest_observation"]["ref_set"]
+        )
         self.assertNotIn(NO_OBSERVATION_RECORDED, long_lived_row["absent"])
 
         # A case first seen in the current run reports that run, never a blank
         # the reader would have to fill from a previous report.
         late_row = case_row(result, late_case)
         self.assertEqual("run-review-v3", late_row["earliest_observation"]["run_id"])
-        self.assertEqual("artifact-review-v3", late_row["earliest_observation"]["artifact_id"])
+        self.assertEqual(
+            "artifact-review-v3", late_row["earliest_observation"]["artifact_id"]
+        )
 
     def test_last_ingress_match_is_the_most_recent_verdict_not_the_first(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        fingerprint = review_case_fingerprint("extended-code-review", {"area": 14, "problem": "cas"})
+        fingerprint = review_case_fingerprint(
+            "extended-code-review", {"area": 14, "problem": "cas"}
+        )
 
         report_one = artifacts / "review-v1.md"
         report_one.write_text("# v1\n", encoding="utf-8")
@@ -352,12 +407,20 @@ class CaseProjectionObservationTests(unittest.TestCase):
             manifest,
             report_one,
             version="v1",
-            findings=[{"producer_key": "CR-2", "fingerprint": fingerprint, "title": "CAS not honoured"}],
+            findings=[
+                {
+                    "producer_key": "CR-2",
+                    "fingerprint": fingerprint,
+                    "title": "CAS not honoured",
+                }
+            ],
             heads="GENESIS",
         )
         case_id = first["case_mapping"][0]["case_id"]
         self.assertEqual("new", first["case_mapping"][0]["match"])
-        self.assertEqual("new", case_row(project_cases(root), case_id)["last_ingress_match"]["match"])
+        self.assertEqual(
+            "new", case_row(project_cases(root), case_id)["last_ingress_match"]["match"]
+        )
 
         report_two = artifacts / "review-v2.md"
         report_two.write_text("# v2\n", encoding="utf-8")
@@ -366,7 +429,13 @@ class CaseProjectionObservationTests(unittest.TestCase):
             manifest,
             report_two,
             version="v2",
-            findings=[{"producer_key": "CR-2", "fingerprint": fingerprint, "title": "CAS still not honoured"}],
+            findings=[
+                {
+                    "producer_key": "CR-2",
+                    "fingerprint": fingerprint,
+                    "title": "CAS still not honoured",
+                }
+            ],
             heads=graph_heads(root),
         )
         self.assertEqual("exact", second["case_mapping"][0]["match"])
@@ -380,7 +449,9 @@ class CaseProjectionObservationTests(unittest.TestCase):
         self.assertEqual("CR-2", row["last_ingress_match"]["producer_key"])
         self.assertNotIn(NO_INGRESS_MATCH_RECORDED, row["absent"])
 
-    def test_case_without_a_recorded_ingress_verdict_reports_an_absence_with_a_reason(self) -> None:
+    def test_case_without_a_recorded_ingress_verdict_reports_an_absence_with_a_reason(
+        self,
+    ) -> None:
         # A non-`complete` ingress is atomic: it appends nothing at all, so the
         # only truthful statement the graph can make is that no verdict was
         # recorded.  The consumer must print that, never default to `new`.
@@ -399,7 +470,9 @@ class CaseProjectionObservationTests(unittest.TestCase):
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        fingerprint = review_case_fingerprint(
+            "extended-code-review", {"area": 12, "problem": "no readout"}
+        )
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         ingested = self.ingest(
@@ -407,7 +480,13 @@ class CaseProjectionObservationTests(unittest.TestCase):
             manifest,
             report,
             version="v1",
-            findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
+            findings=[
+                {
+                    "producer_key": "CR-9",
+                    "fingerprint": fingerprint,
+                    "title": "No readout",
+                }
+            ],
             heads="GENESIS",
         )
         case_id = ingested["case_mapping"][0]["case_id"]
@@ -449,7 +528,9 @@ class CaseProjectionObservationTests(unittest.TestCase):
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        fingerprint = review_case_fingerprint(
+            "extended-code-review", {"area": 12, "problem": "no readout"}
+        )
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         self.ingest(
@@ -457,7 +538,13 @@ class CaseProjectionObservationTests(unittest.TestCase):
             manifest,
             report,
             version="v1",
-            findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
+            findings=[
+                {
+                    "producer_key": "CR-9",
+                    "fingerprint": fingerprint,
+                    "title": "No readout",
+                }
+            ],
             heads="GENESIS",
         )
 
@@ -475,7 +562,9 @@ class CaseProjectionObservationTests(unittest.TestCase):
                 # above its runtime and only exists so a regression fails the
                 # suite instead of hanging it.
                 worker.join(timeout=30)
-                self.assertFalse(worker.is_alive(), "project-cases blocked on the writer lock")
+                self.assertFalse(
+                    worker.is_alive(), "project-cases blocked on the writer lock"
+                )
             finally:
                 release_local_lock(handle)
 
@@ -485,7 +574,9 @@ class CaseProjectionObservationTests(unittest.TestCase):
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        fingerprint = review_case_fingerprint("extended-code-review", {"area": 12, "problem": "no readout"})
+        fingerprint = review_case_fingerprint(
+            "extended-code-review", {"area": 12, "problem": "no readout"}
+        )
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         result = self.ingest(
@@ -493,12 +584,20 @@ class CaseProjectionObservationTests(unittest.TestCase):
             manifest,
             report,
             version="v1",
-            findings=[{"producer_key": "CR-9", "fingerprint": fingerprint, "title": "No readout"}],
+            findings=[
+                {
+                    "producer_key": "CR-9",
+                    "fingerprint": fingerprint,
+                    "title": "No readout",
+                }
+            ],
             heads="GENESIS",
         )
         case_id = result["case_mapping"][0]["case_id"]
 
-        exit_code, payload = run_cli(["project-cases", "--root", str(root), "--case-id", case_id])
+        exit_code, payload = run_cli(
+            ["project-cases", "--root", str(root), "--case-id", case_id]
+        )
         self.assertEqual(0, exit_code)
         self.assertEqual("complete", payload["status"])
         self.assertEqual([case_id], [row["case_id"] for row in payload["cases"]])
@@ -579,19 +678,27 @@ class SubjectToCaseMatchingTests(unittest.TestCase):
     def test_a_subject_is_matchable_from_projection_output_alone(self) -> None:
         # The honest check named by the contract: read every title from the
         # full-graph form and match the subject, with no source report opened.
-        self.h.open_case("case-symlink", title="Broken symlinks are silent in a worktree checkout")
+        self.h.open_case(
+            "case-symlink", title="Broken symlinks are silent in a worktree checkout"
+        )
         self.h.open_case("case-unrelated", title="Cherry-pick mints a new hash")
 
         result = project_cases(self.h.root)
 
-        hits = [row["case_id"] for row in result["cases"] if "symlink" in row["title"].lower()]
+        hits = [
+            row["case_id"]
+            for row in result["cases"]
+            if "symlink" in row["title"].lower()
+        ]
         self.assertEqual(["case-symlink"], hits)
         # And the negative half is answerable too, with a denominator.
         misses = [r for r in result["cases"] if "monorepo guidance" in r["title"]]
         self.assertEqual([], misses)
         self.assertEqual(2, len(result["cases"]))
 
-    def test_a_truncated_title_is_flagged_inconclusive_not_returned_as_a_miss(self) -> None:
+    def test_a_truncated_title_is_flagged_inconclusive_not_returned_as_a_miss(
+        self,
+    ) -> None:
         # The false negative this marker exists to prevent: the wording that
         # would have matched sits in the part the ingesting skill dropped.
         self.h.open_case(
@@ -606,9 +713,13 @@ class SubjectToCaseMatchingTests(unittest.TestCase):
     def test_three_dot_truncation_is_flagged_as_well(self) -> None:
         # Nothing in this package writes the ellipsis, so both forms an
         # ingesting skill might use have to count.
-        self.h.open_case("case-dots", title="The resolver refuses a dynamic ref because...")
+        self.h.open_case(
+            "case-dots", title="The resolver refuses a dynamic ref because..."
+        )
 
-        self.assertIn(TITLE_TRUNCATED, case_row(project_cases(self.h.root), "case-dots")["absent"])
+        self.assertIn(
+            TITLE_TRUNCATED, case_row(project_cases(self.h.root), "case-dots")["absent"]
+        )
 
     def test_a_complete_title_is_never_flagged_however_long_it_is(self) -> None:
         # The predicate is the ellipsis, never a length threshold. Measured on
@@ -629,11 +740,17 @@ class SubjectToCaseMatchingTests(unittest.TestCase):
     def test_the_marker_does_not_disturb_the_other_three_absences(self) -> None:
         # `absent` is additive: a consumer testing membership for its own
         # reason must not start seeing a different answer.
-        self.h.open_case("case-bare", title="No attempt, no observation, no verdict, and cut…")
+        self.h.open_case(
+            "case-bare", title="No attempt, no observation, no verdict, and cut…"
+        )
 
         row = case_row(project_cases(self.h.root), "case-bare")
 
-        for marker in (NO_ATTEMPT_RECORDED, NO_OBSERVATION_RECORDED, NO_INGRESS_MATCH_RECORDED):
+        for marker in (
+            NO_ATTEMPT_RECORDED,
+            NO_OBSERVATION_RECORDED,
+            NO_INGRESS_MATCH_RECORDED,
+        ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, row["absent"])
         self.assertIn(TITLE_TRUNCATED, row["absent"])
@@ -643,7 +760,10 @@ class SubjectToCaseMatchingTests(unittest.TestCase):
         # code returned it, which is what made the check look unanswerable.
         self.h.open_case("case-titled", title="A stated title")
 
-        self.assertEqual("A stated title", case_row(project_cases(self.h.root), "case-titled")["title"])
+        self.assertEqual(
+            "A stated title",
+            case_row(project_cases(self.h.root), "case-titled")["title"],
+        )
 
 
 class SubjectMatchingContractTests(unittest.TestCase):

@@ -20,10 +20,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from lineage.profile_harness import DEFAULT_LINEAR_EVENT_COUNT, ProfileHarness, profile_census  # noqa: E402
+from lineage.profile_harness import (
+    DEFAULT_LINEAR_EVENT_COUNT,
+    ProfileHarness,
+    profile_census,
+)  # noqa: E402
 
 
-def _external_path(raw: str, source_root: Path, parser: argparse.ArgumentParser) -> Path:
+def _external_path(
+    raw: str, source_root: Path, parser: argparse.ArgumentParser
+) -> Path:
     """Refuse a durable diagnostic artifact inside the source checkout."""
 
     candidate = Path(raw).expanduser().resolve()
@@ -37,7 +43,10 @@ def _external_path(raw: str, source_root: Path, parser: argparse.ArgumentParser)
 
 def _write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
 
 
 def parser() -> argparse.ArgumentParser:
@@ -48,16 +57,29 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         help="source checkout used only for the dispatcher/skill census (default: launcher checkout)",
     )
-    command.add_argument("--samples", type=int, default=5, help="timing samples per operation (minimum: 5)")
-    command.add_argument("--warmups", type=int, default=1, help="untimed warmups per operation")
+    command.add_argument(
+        "--samples",
+        type=int,
+        default=5,
+        help="timing samples per operation (minimum: 5)",
+    )
+    command.add_argument(
+        "--warmups", type=int, default=1, help="untimed warmups per operation"
+    )
     command.add_argument(
         "--linear-events",
         type=int,
         default=DEFAULT_LINEAR_EVENT_COUNT,
         help="exact event count for the scalable linear history (default: 512)",
     )
-    command.add_argument("--census-only", action="store_true", help="print the derived dispatcher/skill census without profiling")
-    command.add_argument("--output", help="optional full report JSON path; must be outside --root")
+    command.add_argument(
+        "--census-only",
+        action="store_true",
+        help="print the derived dispatcher/skill census without profiling",
+    )
+    command.add_argument(
+        "--output", help="optional full report JSON path; must be outside --root"
+    )
     command.add_argument(
         "--profile-output",
         help="optional cProfile-only JSON path; must be outside --root",
@@ -74,14 +96,25 @@ def main(argv: list[str] | None = None) -> int:
     # An explicit ``--root .`` has historically meant "write in this checkout"
     # to protocol tools.  This launcher does not do that, and rejects the shape
     # outright for a full benchmark so nobody reads it as a safe writer target.
-    if not args.census_only and args.root is not None and source_root == Path.cwd().resolve():
+    if (
+        not args.census_only
+        and args.root is not None
+        and source_root == Path.cwd().resolve()
+    ):
         command.error("PROFILE_WRITER_ROOT_FORBIDDEN")
-    output_path = _external_path(args.output, source_root, command) if args.output else None
+    output_path = (
+        _external_path(args.output, source_root, command) if args.output else None
+    )
     profile_output_path = (
-        _external_path(args.profile_output, source_root, command) if args.profile_output else None
+        _external_path(args.profile_output, source_root, command)
+        if args.profile_output
+        else None
     )
     if args.census_only:
-        value: dict[str, Any] = {"schema": "lineage-profile-census/v1", "census": profile_census(source_root)}
+        value: dict[str, Any] = {
+            "schema": "lineage-profile-census/v1",
+            "census": profile_census(source_root),
+        }
     else:
         value = ProfileHarness(
             source_root,

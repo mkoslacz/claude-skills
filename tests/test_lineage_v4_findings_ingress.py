@@ -21,9 +21,20 @@ import ast
 import inspect
 import unittest
 
-from lineage import GraphError, ingest_findings, load_graph, register_finalized_artifact, resolve, review_case_fingerprint
+from lineage import (
+    GraphError,
+    ingest_findings,
+    load_graph,
+    register_finalized_artifact,
+    resolve,
+    review_case_fingerprint,
+)
 from lineage.linter import lint
-from lineage.model import CASE_OPENING_ARTIFACT_TYPES, StaleGraphHead, append_lifecycle_event
+from lineage.model import (
+    CASE_OPENING_ARTIFACT_TYPES,
+    StaleGraphHead,
+    append_lifecycle_event,
+)
 from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, ref_set
@@ -52,7 +63,14 @@ class FindingsIngressTests(unittest.TestCase):
         )
         return run_id, artifact_id, h.graph.artifacts[artifact_id]["content_digest"]
 
-    def request(self, h: LedgerHarness, artifact_id: str, digest: str, run_id: str, findings: list) -> dict:
+    def request(
+        self,
+        h: LedgerHarness,
+        artifact_id: str,
+        digest: str,
+        run_id: str,
+        findings: list,
+    ) -> dict:
         return ingest_findings(
             h.root,
             project_id=h.project["project_id"],
@@ -130,7 +148,9 @@ class FindingsIngressTests(unittest.TestCase):
         self.assertEqual([artifact_id], result["unreadable_findings_artifacts"])
         self.assertEqual([], result["unadmitted_findings_rows"])
 
-    def test_every_lint_return_with_the_findings_census_names_unreadable_artifacts(self) -> None:
+    def test_every_lint_return_with_the_findings_census_names_unreadable_artifacts(
+        self,
+    ) -> None:
         # This guard discovers the return sites from the implementation source.
         # A future ambiguous branch that exposes the census cannot silently omit
         # the parallel artifact locator field.
@@ -147,11 +167,15 @@ class FindingsIngressTests(unittest.TestCase):
             if "unadmitted_findings" in keys:
                 census_returns.append(keys)
 
-        self.assertGreater(len(census_returns), 0, "return-site matcher must not be vacuous")
+        self.assertGreater(
+            len(census_returns), 0, "return-site matcher must not be vacuous"
+        )
         for keys in census_returns:
             self.assertIn("unreadable_findings_artifacts", keys)
 
-    def test_a_verification_report_opens_cases_and_impl_guide_can_plan_them(self) -> None:
+    def test_a_verification_report_opens_cases_and_impl_guide_can_plan_them(
+        self,
+    ) -> None:
         h = self.harness()
         run_id, artifact_id, digest = self.verify_artifact(h)
         result = self.request(
@@ -160,8 +184,16 @@ class FindingsIngressTests(unittest.TestCase):
             digest,
             run_id,
             [
-                finding(f"{artifact_id}:finding-1", {"n": 1}, "register-artifact does not bind its locator"),
-                finding(f"{artifact_id}:finding-2", {"n": 2}, "bootstrap is still two transactions"),
+                finding(
+                    f"{artifact_id}:finding-1",
+                    {"n": 1},
+                    "register-artifact does not bind its locator",
+                ),
+                finding(
+                    f"{artifact_id}:finding-2",
+                    {"n": 2},
+                    "bootstrap is still two transactions",
+                ),
             ],
         )
         self.assertEqual("complete", result["status"], result)
@@ -206,8 +238,13 @@ class FindingsIngressTests(unittest.TestCase):
         h = self.harness()
         run_id, artifact_id, digest = self.verify_artifact(h)
         first_rows = [finding(f"{artifact_id}:finding-1", {"n": 1}, "known")]
-        self.assertEqual("complete", self.request(h, artifact_id, digest, run_id, first_rows)["status"])
-        grown = first_rows + [finding(f"{artifact_id}:finding-2", {"n": 2}, "newly measured")]
+        self.assertEqual(
+            "complete",
+            self.request(h, artifact_id, digest, run_id, first_rows)["status"],
+        )
+        grown = first_rows + [
+            finding(f"{artifact_id}:finding-2", {"n": 2}, "newly measured")
+        ]
         second = self.request(h, artifact_id, digest, run_id, grown)
         self.assertEqual("complete", second["status"], second)
         self.assertTrue(second["appended"])
@@ -231,7 +268,9 @@ class FindingsIngressTests(unittest.TestCase):
             artifact_id=guide,
             artifact_digest=artifact["content_digest"],
             run_id=artifact["run_id"],
-            findings=[finding("guide:finding-1", {"n": 3}, "a card is not an observation")],
+            findings=[
+                finding("guide:finding-1", {"n": 3}, "a card is not an observation")
+            ],
             expected_graph_heads=list(h.heads),
         )
         self.assertEqual("invalid", result["status"], result)
@@ -243,7 +282,10 @@ class FindingsIngressTests(unittest.TestCase):
         run_id, artifact_id, _digest = self.verify_artifact(h)
         before = len(load_graph(h.root).cases)
         result = self.request(
-            h, artifact_id, "sha256:" + "ab" * 32, run_id,
+            h,
+            artifact_id,
+            "sha256:" + "ab" * 32,
+            run_id,
             [finding(f"{artifact_id}:finding-1", {"n": 9}, "wrong revision")],
         )
         self.assertEqual("stale", result["status"], result)
@@ -257,14 +299,28 @@ class FindingsIngressTests(unittest.TestCase):
         run_id, artifact_id, digest = self.verify_artifact(h)
         before = len(load_graph(h.root).cases)
         result = self.request(
-            h, artifact_id, digest, run_id,
-            [finding(f"{artifact_id}:finding-1", {"n": 4}, "fine"), {"producer_key": "no-fingerprint"}],
+            h,
+            artifact_id,
+            digest,
+            run_id,
+            [
+                finding(f"{artifact_id}:finding-1", {"n": 4}, "fine"),
+                {"producer_key": "no-fingerprint"},
+            ],
         )
         self.assertNotEqual("complete", result["status"])
         self.assertFalse(result["appended"])
         self.assertEqual(before, len(load_graph(h.root).cases))
 
-    def move_head(self, h: LedgerHarness, prefix: str, expected, result, *, operation: str = "manual_hotfix") -> None:
+    def move_head(
+        self,
+        h: LedgerHarness,
+        prefix: str,
+        expected,
+        result,
+        *,
+        operation: str = "manual_hotfix",
+    ) -> None:
         """Advance the graph head the way an out-of-pipeline movement does.
 
         Attemptless on purpose: it asserts that code moved and nothing else,
@@ -280,7 +336,9 @@ class FindingsIngressTests(unittest.TestCase):
             reason=f"{operation} for {prefix}",
         )
 
-    def test_a_report_the_head_chain_carries_forward_still_admits_its_findings(self) -> None:
+    def test_a_report_the_head_chain_carries_forward_still_admits_its_findings(
+        self,
+    ) -> None:
         # The defect in one test: the report is registered, the head then moves
         # for reasons that have nothing to do with it, and its findings used to
         # become permanently inadmissible.
@@ -291,8 +349,17 @@ class FindingsIngressTests(unittest.TestCase):
         self.assertNotEqual(h.base_refs, list(h.graph.current_refs.values()))
 
         result = self.request(
-            h, artifact_id, digest, run_id,
-            [finding(f"{artifact_id}:finding-1", {"n": 11}, "observed before the head moved")],
+            h,
+            artifact_id,
+            digest,
+            run_id,
+            [
+                finding(
+                    f"{artifact_id}:finding-1",
+                    {"n": 11},
+                    "observed before the head moved",
+                )
+            ],
         )
         self.assertEqual("complete", result["status"], result)
         self.assertTrue(result["appended"])
@@ -315,8 +382,17 @@ class FindingsIngressTests(unittest.TestCase):
 
         before = len(load_graph(h.root).cases)
         result = self.request(
-            h, artifact_id, digest, run_id,
-            [finding(f"{artifact_id}:finding-1", {"n": 12}, "measured in code that was removed")],
+            h,
+            artifact_id,
+            digest,
+            run_id,
+            [
+                finding(
+                    f"{artifact_id}:finding-1",
+                    {"n": 12},
+                    "measured in code that was removed",
+                )
+            ],
         )
         self.assertEqual("stale", result["status"], result)
         self.assertEqual(["STALE_CODE_HEAD:artifact.ref_set"], result["reasons"])
@@ -333,8 +409,17 @@ class FindingsIngressTests(unittest.TestCase):
         first = ref_set(h.primary_repo_id, h.primary_component, "replay-first")
         self.move_head(h, "replay-1", h.base_refs, first)
         admitted = self.request(
-            h, artifact_id, digest, run_id,
-            [finding(f"{artifact_id}:finding-1", {"n": 13}, "still present two moves later")],
+            h,
+            artifact_id,
+            digest,
+            run_id,
+            [
+                finding(
+                    f"{artifact_id}:finding-1",
+                    {"n": 13},
+                    "still present two moves later",
+                )
+            ],
         )
         self.assertEqual("complete", admitted["status"], admitted)
 
@@ -361,7 +446,10 @@ class FindingsIngressTests(unittest.TestCase):
         self.move_head(h, "standalone-1", h.base_refs, moved)
 
         run_id, artifact_id = h.run_and_artifact(
-            "standalone-later", run_type="review", artifact_type="review", refs=h.base_refs
+            "standalone-later",
+            run_type="review",
+            artifact_type="review",
+            refs=h.base_refs,
         )
         h.append(
             "evt-observation-standalone-later",
@@ -384,9 +472,14 @@ class FindingsIngressTests(unittest.TestCase):
         case_id = "case-standalone-reverted"
         h.open_case(case_id)
         undone = ref_set(h.primary_repo_id, h.primary_component, "standalone-undone")
-        after_revert = ref_set(h.primary_repo_id, h.primary_component, "standalone-after-revert")
+        after_revert = ref_set(
+            h.primary_repo_id, h.primary_component, "standalone-after-revert"
+        )
         run_id, artifact_id = h.run_and_artifact(
-            "standalone-removed", run_type="review", artifact_type="review", refs=h.base_refs
+            "standalone-removed",
+            run_type="review",
+            artifact_type="review",
+            refs=h.base_refs,
         )
         self.move_head(h, "standalone-forward", h.base_refs, undone)
         self.move_head(h, "standalone-back", undone, after_revert, operation="revert")
@@ -418,7 +511,9 @@ class FindingsIngressTests(unittest.TestCase):
         case_id = "case-verified-then-observed"
         h.open_case(case_id)
         _, source = h.observe("verified-source", case_id, h.base_refs, "open")
-        guide = h.guide("verified-guide", h.base_refs, inputs=[source], case_ids=[case_id])
+        guide = h.guide(
+            "verified-guide", h.base_refs, inputs=[source], case_ids=[case_id]
+        )
         fixed = ref_set(h.primary_repo_id, h.primary_component, "verified-fixed")
         h.start_attempt("attempt-verified", guide, [case_id], h.base_refs)
         h.progress_attempt("attempt-verified", fixed)
@@ -441,7 +536,10 @@ class FindingsIngressTests(unittest.TestCase):
         # `merge` is a carry-forward operation, so the chain does reach the old
         # ref — the refusal has to come from the case outcome, not the walk.
         old_run, old_artifact = h.run_and_artifact(
-            "written-before-the-fix", run_type="review", artifact_type="review", refs=h.base_refs
+            "written-before-the-fix",
+            run_type="review",
+            artifact_type="review",
+            refs=h.base_refs,
         )
         with self.assertRaises(StaleGraphHead):
             h.append(
@@ -459,7 +557,9 @@ class FindingsIngressTests(unittest.TestCase):
             )
         self.assertEqual("verified_resolved", h.graph.cases[case_id]["outcome"])
 
-    def test_the_implementation_report_admits_its_process_findings_mid_chain(self) -> None:
+    def test_the_implementation_report_admits_its_process_findings_mid_chain(
+        self,
+    ) -> None:
         """The case that motivated this change, in fixture shape.
 
         Fifteen process findings measured by running the pipeline, recorded in
@@ -470,7 +570,8 @@ class FindingsIngressTests(unittest.TestCase):
 
         h = self.harness()
         chain = [h.base_refs] + [
-            ref_set(h.primary_repo_id, h.primary_component, f"chain-{index}") for index in range(1, 9)
+            ref_set(h.primary_repo_id, h.primary_component, f"chain-{index}")
+            for index in range(1, 9)
         ]
         report_refs = chain[4]
         for index in range(4):

@@ -27,7 +27,13 @@ from lineage import (
 )
 from lineage.linter import lint
 from lineage.cli import main as cli_main
-from lineage.model import GraphError, append_event, events_path, graph_heads, init_ledger
+from lineage.model import (
+    GraphError,
+    append_event,
+    events_path,
+    graph_heads,
+    init_ledger,
+)
 
 from tests.lineage_test_support import LedgerHarness, digest
 
@@ -109,7 +115,9 @@ class LegacyBootstrapTests(unittest.TestCase):
             )
         return h, case_id, guide
 
-    def snapshot_and_request(self, h: LedgerHarness) -> tuple[dict[str, object], dict[str, object]]:
+    def snapshot_and_request(
+        self, h: LedgerHarness
+    ) -> tuple[dict[str, object], dict[str, object]]:
         source = h.root / "service.py"
         if not source.exists():
             source.write_text("def run():\n    return 1\n", encoding="utf-8")
@@ -130,7 +138,9 @@ class LegacyBootstrapTests(unittest.TestCase):
         }
         return snapshot, request
 
-    def action_request(self, preflight: dict[str, object], request: dict[str, object]) -> dict[str, object]:
+    def action_request(
+        self, preflight: dict[str, object], request: dict[str, object]
+    ) -> dict[str, object]:
         return {
             **request,
             "expected_legacy_ledger_digest": preflight["legacy_ledger_digest"],
@@ -159,11 +169,23 @@ class LegacyBootstrapTests(unittest.TestCase):
             )["status"],
         )
 
-        result = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        result = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         self.assertEqual("unavailable", result["status"])
         self.assertIn("LEGACY_LEDGER_BOOTSTRAP_REQUIRED", result["reasons"])
-        self.assertTrue(any(reason.startswith("LEGACY_PROOFLESS_INTEGRATION:") for reason in result["reasons"]))
-        self.assertTrue(any(reason.startswith("LEGACY_MINIMAL_ATTEMPT_PROGRESS:") for reason in result["reasons"]))
+        self.assertTrue(
+            any(
+                reason.startswith("LEGACY_PROOFLESS_INTEGRATION:")
+                for reason in result["reasons"]
+            )
+        )
+        self.assertTrue(
+            any(
+                reason.startswith("LEGACY_MINIMAL_ATTEMPT_PROGRESS:")
+                for reason in result["reasons"]
+            )
+        )
         self.assertIn("NO_IN_PLACE_EVENT_REPAIR", result["reasons"])
         self.assertIn("FRESH_ROOT_REVIEW_REQUIRED", result["reasons"])
         self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
@@ -197,7 +219,9 @@ class LegacyBootstrapTests(unittest.TestCase):
             )
         preflight = json.loads(stdout.getvalue())
         action_path = directory / "action.json"
-        action_path.write_text(json.dumps(self.action_request(preflight, request)), encoding="utf-8")
+        action_path.write_text(
+            json.dumps(self.action_request(preflight, request)), encoding="utf-8"
+        )
 
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(
@@ -219,13 +243,25 @@ class LegacyBootstrapTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(
                 0,
-                cli_main(["verify-legacy-archive", "--root", str(h.root), "--archive-id", archive_id]),
+                cli_main(
+                    [
+                        "verify-legacy-archive",
+                        "--root",
+                        str(h.root),
+                        "--archive-id",
+                        archive_id,
+                    ]
+                ),
             )
 
-    def test_cutover_archives_exact_event_bytes_and_requires_a_real_new_review(self) -> None:
+    def test_cutover_archives_exact_event_bytes_and_requires_a_real_new_review(
+        self,
+    ) -> None:
         h, old_case, old_guide = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         (events_path(h.root).parent / ".append.lock").unlink(missing_ok=True)
         old_events = self.bytes_under(events_path(h.root))
         old_v4 = self.bytes_under(events_path(h.root).parent)
@@ -238,12 +274,22 @@ class LegacyBootstrapTests(unittest.TestCase):
         )
         self.assertEqual("complete", result["status"])
         archive_events = self.bytes_under(
-            h.root / ".review-lineage" / "legacy" / result["legacy_archive_id"] / "v4" / "events"
+            h.root
+            / ".review-lineage"
+            / "legacy"
+            / result["legacy_archive_id"]
+            / "v4"
+            / "events"
         )
         self.assertEqual(old_events, archive_events)
-        archive_v4 = self.bytes_under(h.root / ".review-lineage" / "legacy" / result["legacy_archive_id"] / "v4")
+        archive_v4 = self.bytes_under(
+            h.root / ".review-lineage" / "legacy" / result["legacy_archive_id"] / "v4"
+        )
         self.assertEqual(old_v4, archive_v4)
-        self.assertEqual("complete", verify_legacy_archive(h.root, result["legacy_archive_id"])["status"])
+        self.assertEqual(
+            "complete",
+            verify_legacy_archive(h.root, result["legacy_archive_id"])["status"],
+        )
 
         graph = load_graph(h.root)
         self.assertEqual(2, len(graph.events))
@@ -306,10 +352,14 @@ class LegacyBootstrapTests(unittest.TestCase):
         self.assertEqual("complete", lint(h.root)["status"])
         self.assertNotIn(old_guide, load_graph(h.root).artifacts)
 
-    def test_byte_pinned_archived_guide_can_only_enter_a_detached_read_only_assessment(self) -> None:
+    def test_byte_pinned_archived_guide_can_only_enter_a_detached_read_only_assessment(
+        self,
+    ) -> None:
         h, old_case, old_guide = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         # Called for the cutover it performs; this test asserts on the detached
         # preflight and the resulting graph, not on the cutover receipt.
         bootstrap_legacy_ledger(
@@ -328,7 +378,9 @@ class LegacyBootstrapTests(unittest.TestCase):
 
         import lineage.legacy_bootstrap as bootstrap_module
 
-        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
+        with patch.object(
+            bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes
+        ):
             detached = legacy_detached_verify_preflight(
                 h.root,
                 snapshot_manifest=current_snapshot,
@@ -346,13 +398,22 @@ class LegacyBootstrapTests(unittest.TestCase):
         active = load_graph(h.root)
         self.assertNotIn(old_guide, active.artifacts)
         self.assertNotIn(old_case, active.cases)
-        self.assertFalse(any(event["event_type"] == "verification_recorded" for event in active.events.values()))
+        self.assertFalse(
+            any(
+                event["event_type"] == "verification_recorded"
+                for event in active.events.values()
+            )
+        )
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_detached_assessment_rejects_changed_guide_or_archive_without_writes(self) -> None:
+    def test_detached_assessment_rejects_changed_guide_or_archive_without_writes(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
@@ -399,11 +460,15 @@ class LegacyBootstrapTests(unittest.TestCase):
         receipt_path = archive / "bootstrap-receipt.json"
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         receipt["authority"] = "continuable"
-        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+        unsigned = {
+            key: value for key, value in receipt.items() if key != "receipt_digest"
+        }
         from lineage.model import sha256
 
         receipt["receipt_digest"] = sha256(unsigned)
-        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_path.write_text(
+            json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8"
+        )
         # Restore the guide so the archive boundary, rather than source drift,
         # is the reason for the next read-only rejection.
         h.legacy_guide_file.write_bytes(h.legacy_guide_bytes)
@@ -421,13 +486,19 @@ class LegacyBootstrapTests(unittest.TestCase):
             archive_id=cutover["legacy_archive_id"],
         )
         self.assertEqual("invalid", archive_result["status"])
-        self.assertIn("LEGACY_BOOTSTRAP_RECEIPT_AUTHORITY_INVALID", archive_result["reasons"])
+        self.assertIn(
+            "LEGACY_BOOTSTRAP_RECEIPT_AUTHORITY_INVALID", archive_result["reasons"]
+        )
         self.assertEqual(archive_before, self.bytes_under(h.root / ".review-lineage"))
 
-    def test_detached_preflight_cli_is_read_only_and_contract_docs_keep_the_boundary(self) -> None:
+    def test_detached_preflight_cli_is_read_only_and_contract_docs_keep_the_boundary(
+        self,
+    ) -> None:
         h, old_case, old_guide = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
@@ -450,7 +521,9 @@ class LegacyBootstrapTests(unittest.TestCase):
         import lineage.legacy_bootstrap as bootstrap_module
 
         with (
-            patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes),
+            patch.object(
+                bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes
+            ),
             contextlib.redirect_stdout(stdout),
         ):
             self.assertEqual(
@@ -490,10 +563,14 @@ class LegacyBootstrapTests(unittest.TestCase):
         self.assertIn("Do not create a report under `docs/` yet", verify_skill)
         self.assertIn("For a detached legacy report, stop", verify_skill)
 
-    def test_detached_assessment_rejects_malformed_receipt_boundary_without_traceback_or_writes(self) -> None:
+    def test_detached_assessment_rejects_malformed_receipt_boundary_without_traceback_or_writes(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
@@ -507,15 +584,23 @@ class LegacyBootstrapTests(unittest.TestCase):
             component=h.primary_component,
         )
         receipt_path = (
-            h.root / ".review-lineage" / "legacy" / cutover["legacy_archive_id"] / "bootstrap-receipt.json"
+            h.root
+            / ".review-lineage"
+            / "legacy"
+            / cutover["legacy_archive_id"]
+            / "bootstrap-receipt.json"
         )
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         receipt["not_reconstructed"] = [{}]
-        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+        unsigned = {
+            key: value for key, value in receipt.items() if key != "receipt_digest"
+        }
         from lineage.model import sha256
 
         receipt["receipt_digest"] = sha256(unsigned)
-        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_path.write_text(
+            json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8"
+        )
         before = self.bytes_under(h.root / ".review-lineage")
 
         result = legacy_detached_verify_preflight(
@@ -529,10 +614,14 @@ class LegacyBootstrapTests(unittest.TestCase):
         self.assertIn("LEGACY_BOOTSTRAP_RECEIPT_BOUNDARY_INVALID", result["reasons"])
         self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
 
-    def test_detached_assessment_rejects_noncanonical_snapshot_scope_and_exclusions(self) -> None:
+    def test_detached_assessment_rejects_noncanonical_snapshot_scope_and_exclusions(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
@@ -553,7 +642,9 @@ class LegacyBootstrapTests(unittest.TestCase):
             archive_id=cutover["legacy_archive_id"],
         )
         self.assertEqual("invalid", scope_result["status"])
-        self.assertIn("LEGACY_DETACHED_VERIFY_SNAPSHOT_SCOPE_MISMATCH", scope_result["reasons"])
+        self.assertIn(
+            "LEGACY_DETACHED_VERIFY_SNAPSHOT_SCOPE_MISMATCH", scope_result["reasons"]
+        )
 
         excluded_snapshot = create_snapshot(
             h.root,
@@ -569,23 +660,33 @@ class LegacyBootstrapTests(unittest.TestCase):
             archive_id=cutover["legacy_archive_id"],
         )
         self.assertEqual("invalid", exclusion_result["status"])
-        self.assertIn("LEGACY_DETACHED_VERIFY_NONCANONICAL_SNAPSHOT_EXCLUSIONS", exclusion_result["reasons"])
+        self.assertIn(
+            "LEGACY_DETACHED_VERIFY_NONCANONICAL_SNAPSHOT_EXCLUSIONS",
+            exclusion_result["reasons"],
+        )
         self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
 
-    def test_historical_guide_requires_its_document_ref_repository_in_ref_set(self) -> None:
+    def test_historical_guide_requires_its_document_ref_repository_in_ref_set(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
             request=self.action_request(preflight, request),
             confirmed_fresh_root=True,
         )
-        from lineage.legacy_bootstrap import _historical_guide_for_path, _read_verified_legacy_archive
+        from lineage.legacy_bootstrap import (
+            _historical_guide_for_path,
+            _read_verified_legacy_archive,
+        )
 
-        _archive, _receipt, records, _inventory, _ledger_digest, _receipt_digest = _read_verified_legacy_archive(
-            h.root, cutover["legacy_archive_id"]
+        _archive, _receipt, records, _inventory, _ledger_digest, _receipt_digest = (
+            _read_verified_legacy_archive(h.root, cutover["legacy_archive_id"])
         )
         altered_records = copy.deepcopy(records)
         guide_record = next(
@@ -600,13 +701,18 @@ class LegacyBootstrapTests(unittest.TestCase):
         import lineage.legacy_bootstrap as bootstrap_module
 
         with (
-            patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes),
+            patch.object(
+                bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes
+            ),
             self.assertRaises(GraphError) as captured,
         ):
             _historical_guide_for_path(
                 altered_records,
                 relative_path=h.legacy_guide_file.relative_to(h.root).as_posix(),
-                repository={"repo_id": h.primary_repo_id, "repo_key": "github.com/acme/web"},
+                repository={
+                    "repo_id": h.primary_repo_id,
+                    "repo_key": "github.com/acme/web",
+                },
                 guide_bytes=h.legacy_guide_bytes,
                 root=h.root,
             )
@@ -617,7 +723,9 @@ class LegacyBootstrapTests(unittest.TestCase):
     def test_archive_name_must_match_its_pinned_ledger_digest(self) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
@@ -635,10 +743,14 @@ class LegacyBootstrapTests(unittest.TestCase):
         self.assertIn("LEGACY_BOOTSTRAP_ARCHIVE_ID_MISMATCH", result["reasons"])
         self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
 
-    def test_detached_assessment_rejects_tampered_fresh_root_binding_without_writes(self) -> None:
+    def test_detached_assessment_rejects_tampered_fresh_root_binding_without_writes(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         cutover = bootstrap_legacy_ledger(
             h.root,
             snapshot_manifest=snapshot,
@@ -655,16 +767,22 @@ class LegacyBootstrapTests(unittest.TestCase):
         receipt_path = archive / "bootstrap-receipt.json"
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         receipt["fresh_root"]["events"][0]["event_digest"] = "sha256:" + ("0" * 64)
-        unsigned = {key: value for key, value in receipt.items() if key != "receipt_digest"}
+        unsigned = {
+            key: value for key, value in receipt.items() if key != "receipt_digest"
+        }
         from lineage.model import sha256
 
         receipt["receipt_digest"] = sha256(unsigned)
-        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_path.write_text(
+            json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8"
+        )
         before = self.bytes_under(h.root / ".review-lineage")
 
         import lineage.legacy_bootstrap as bootstrap_module
 
-        with patch.object(bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes):
+        with patch.object(
+            bootstrap_module, "_read_git_blob", return_value=h.legacy_guide_bytes
+        ):
             result = legacy_detached_verify_preflight(
                 h.root,
                 snapshot_manifest=current_snapshot,
@@ -682,20 +800,30 @@ class LegacyBootstrapTests(unittest.TestCase):
             ("unpaired-proofless", False, False),
         ]:
             with self.subTest(label=label):
-                h, _, _ = self.legacy_fixture(partial_proof=partial_proof, include_progress=include_progress)
+                h, _, _ = self.legacy_fixture(
+                    partial_proof=partial_proof, include_progress=include_progress
+                )
                 snapshot, request = self.snapshot_and_request(h)
                 before = self.bytes_under(h.root / ".review-lineage")
-                result = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+                result = legacy_bootstrap_preflight(
+                    h.root, snapshot_manifest=snapshot, request=request
+                )
                 self.assertEqual("invalid", result["status"])
                 self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
 
-    def test_any_extra_semantic_defect_or_identity_mismatch_rejects_legacy_profile(self) -> None:
+    def test_any_extra_semantic_defect_or_identity_mismatch_rejects_legacy_profile(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture(malformed_extra=True)
         snapshot, request = self.snapshot_and_request(h)
         before = self.bytes_under(h.root / ".review-lineage")
-        malformed = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        malformed = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         self.assertEqual("invalid", malformed["status"])
-        self.assertTrue(malformed["reasons"][0].startswith("LEGACY_PROFILE_EXTRA_INVALIDITY:"))
+        self.assertTrue(
+            malformed["reasons"][0].startswith("LEGACY_PROFILE_EXTRA_INVALIDITY:")
+        )
         self.assertEqual(before, self.bytes_under(h.root / ".review-lineage"))
 
         valid, _, _ = self.legacy_fixture()
@@ -703,20 +831,30 @@ class LegacyBootstrapTests(unittest.TestCase):
         identity_mismatch = legacy_bootstrap_preflight(
             valid.root,
             snapshot_manifest=valid_snapshot,
-            request={**valid_request, "project_id": "project-other", "project_key": "acme/other"},
+            request={
+                **valid_request,
+                "project_id": "project-other",
+                "project_key": "acme/other",
+            },
         )
         self.assertEqual("invalid", identity_mismatch["status"])
         self.assertIn("LEGACY_PROJECT_IDENTITY_MISMATCH", identity_mismatch["reasons"])
 
-    def test_pinned_inventory_tampering_and_confirmation_fail_without_writes(self) -> None:
+    def test_pinned_inventory_tampering_and_confirmation_fail_without_writes(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         action = self.action_request(preflight, request)
         before = self.bytes_under(h.root / ".review-lineage")
         self.assertEqual(
             "invalid",
-            bootstrap_legacy_ledger(h.root, snapshot_manifest=snapshot, request=action)["status"],
+            bootstrap_legacy_ledger(h.root, snapshot_manifest=snapshot, request=action)[
+                "status"
+            ],
         )
         stale = {**action, "expected_legacy_ledger_digest": "sha256:" + "0" * 64}
         self.assertEqual(
@@ -732,7 +870,9 @@ class LegacyBootstrapTests(unittest.TestCase):
 
         # A bootstrap action is bound to the exact reviewed source snapshot,
         # not merely to the old ledger inventory.
-        (h.root / "service.py").write_text("def run():\n    return 2\n", encoding="utf-8")
+        (h.root / "service.py").write_text(
+            "def run():\n    return 2\n", encoding="utf-8"
+        )
         changed_snapshot = create_snapshot(
             h.root,
             repo_id=h.primary_repo_id,
@@ -755,7 +895,9 @@ class LegacyBootstrapTests(unittest.TestCase):
         target.write_text("{}\n", encoding="utf-8")
         self.assertEqual(
             "invalid",
-            legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)["status"],
+            legacy_bootstrap_preflight(
+                h.root, snapshot_manifest=snapshot, request=request
+            )["status"],
         )
 
     def test_normal_writers_and_a_current_graph_cannot_enter_legacy_mode(self) -> None:
@@ -800,14 +942,22 @@ class LegacyBootstrapTests(unittest.TestCase):
         self.assertEqual("invalid", no_migration["status"])
         self.assertIn("LEGACY_BOOTSTRAP_NOT_REQUIRED", no_migration["reasons"])
 
-    def test_interrupted_cutover_blocks_normal_graph_use_until_explicit_recovery(self) -> None:
+    def test_interrupted_cutover_blocks_normal_graph_use_until_explicit_recovery(
+        self,
+    ) -> None:
         h, _, _ = self.legacy_fixture()
         snapshot, request = self.snapshot_and_request(h)
-        preflight = legacy_bootstrap_preflight(h.root, snapshot_manifest=snapshot, request=request)
+        preflight = legacy_bootstrap_preflight(
+            h.root, snapshot_manifest=snapshot, request=request
+        )
         action = self.action_request(preflight, request)
         import lineage.legacy_bootstrap as bootstrap_module
 
-        with patch.object(bootstrap_module, "_activate_stage", side_effect=LedgerError("INJECTED_ACTIVATION_FAILURE")):
+        with patch.object(
+            bootstrap_module,
+            "_activate_stage",
+            side_effect=LedgerError("INJECTED_ACTIVATION_FAILURE"),
+        ):
             interrupted = bootstrap_legacy_ledger(
                 h.root,
                 snapshot_manifest=snapshot,
