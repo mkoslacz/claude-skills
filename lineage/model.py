@@ -1707,9 +1707,9 @@ def append_guide_bound_attempt(
             )
         except GuideAttemptHeaderError as error:
             raise _error(str(error)) from error
-        for field in ("attempt_id", "hypothesis_id", "hypothesis_digest"):
-            if sealed_payload.get(field) != header[field]:
-                raise _error(f"GUIDE_ATTEMPT_HEADER_EVENT_MISMATCH:{field}")
+        for header_field in ("attempt_id", "hypothesis_id", "hypothesis_digest"):
+            if sealed_payload.get(header_field) != header[header_field]:
+                raise _error(f"GUIDE_ATTEMPT_HEADER_EVENT_MISMATCH:{header_field}")
         strategy_digest_field = f"{header['strategy_kind']}_digest"
         other_strategy_field = (
             "approach_digest"
@@ -1717,9 +1717,7 @@ def append_guide_bound_attempt(
             else "root_cause_digest"
         )
         if sealed_payload.get(strategy_digest_field) != header["strategy_digest"]:
-            raise _error(
-                f"GUIDE_ATTEMPT_HEADER_EVENT_MISMATCH:{strategy_digest_field}"
-            )
+            raise _error(f"GUIDE_ATTEMPT_HEADER_EVENT_MISMATCH:{strategy_digest_field}")
         if other_strategy_field in sealed_payload:
             raise _error("GUIDE_ATTEMPT_HEADER_EVENT_MIXED_STRATEGY")
 

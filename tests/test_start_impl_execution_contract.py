@@ -805,21 +805,27 @@ class WorkerBriefContractTests(unittest.TestCase):
         attempt = request["attempt"]
         assert isinstance(attempt, dict)
         attempt["hypothesis"] = "A different hypothesis."
-        with self.assertRaisesRegex(CONTRACT.ContractError, "hypothesis_digest must match"):
+        with self.assertRaisesRegex(
+            CONTRACT.ContractError, "hypothesis_digest must match"
+        ):
             CONTRACT.compile_worker_brief(request)
 
         request = self.fixture_request()
         attempt = request["attempt"]
         assert isinstance(attempt, dict)
         attempt["hypothesis_id"] = "hyp_aaaaaaaaaaaaaaaa"
-        with self.assertRaisesRegex(CONTRACT.ContractError, "hypothesis_id must derive"):
+        with self.assertRaisesRegex(
+            CONTRACT.ContractError, "hypothesis_id must derive"
+        ):
             CONTRACT.compile_worker_brief(request)
 
         request = self.fixture_request()
         attempt = request["attempt"]
         assert isinstance(attempt, dict)
         attempt["approach"] = "A different capability approach."
-        with self.assertRaisesRegex(CONTRACT.ContractError, "approach_digest must match"):
+        with self.assertRaisesRegex(
+            CONTRACT.ContractError, "approach_digest must match"
+        ):
             CONTRACT.compile_worker_brief(request)
 
     def test_golden_execution_branches_preserve_each_refusal_boundary(self) -> None:
@@ -1254,9 +1260,7 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
         if strategy_kind == "approach":
             attempt_id = "attempt_payload_fixture"
             hypothesis = "The fixture validates one bounded delivery approach."
-            strategy = (
-                "Compile the fixture worker brief from the declared capability approach."
-            )
+            strategy = "Compile the fixture worker brief from the declared capability approach."
             strategy_label = "Approach"
             strategy_digest_label = "Approach digest"
         else:
@@ -1292,9 +1296,14 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
             ("approach", "approach_digest"),
             ("root_cause", "root_cause_digest"),
         ):
-            with self.subTest(strategy_kind=strategy_kind), tempfile.TemporaryDirectory() as temporary:
+            with (
+                self.subTest(strategy_kind=strategy_kind),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
                 guide = Path(temporary) / "guide.md"
-                guide.write_text(self.guide(strategy_kind=strategy_kind), encoding="utf-8")
+                guide.write_text(
+                    self.guide(strategy_kind=strategy_kind), encoding="utf-8"
+                )
                 request = self.dispatch_request(file_digest(guide))
                 prepared = ATTEMPT_DISPATCH.prepare_attempt_dispatch(
                     guide, "A", request
@@ -1314,13 +1323,9 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 self.assertEqual(
                     header["hypothesis_digest"], payload["hypothesis_digest"]
                 )
-                self.assertEqual(
-                    header["strategy_digest"], payload[event_digest_field]
-                )
+                self.assertEqual(header["strategy_digest"], payload[event_digest_field])
                 self.assertEqual(header["hypothesis"], attempt["hypothesis"])
-                self.assertEqual(
-                    header["strategy_digest"], attempt[event_digest_field]
-                )
+                self.assertEqual(header["strategy_digest"], attempt[event_digest_field])
                 self.assertEqual(header["strategy"], attempt[strategy_kind])
 
     def test_registered_audit_and_flow_headers_bind_their_exact_bytes(self) -> None:
@@ -1501,11 +1506,14 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 str(output),
             ]
 
-            with patch.object(
-                ATTEMPT_DISPATCH,
-                "append_guide_bound_attempt",
-                side_effect=ATTEMPT_DISPATCH.GraphError("TEST_WRITE_REFUSAL"),
-            ), redirect_stdout(StringIO()) as refused_stdout:
+            with (
+                patch.object(
+                    ATTEMPT_DISPATCH,
+                    "append_guide_bound_attempt",
+                    side_effect=ATTEMPT_DISPATCH.GraphError("TEST_WRITE_REFUSAL"),
+                ),
+                redirect_stdout(StringIO()) as refused_stdout,
+            ):
                 self.assertEqual(2, ATTEMPT_DISPATCH.main(arguments))
             self.assertFalse(output.exists())
             self.assertEqual(
@@ -1520,9 +1528,12 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 calls.append(args)
                 return {"event_id": "evt_fixture_attempt"}
 
-            with patch.object(
-                ATTEMPT_DISPATCH, "append_guide_bound_attempt", side_effect=writer
-            ), redirect_stdout(StringIO()) as success_stdout:
+            with (
+                patch.object(
+                    ATTEMPT_DISPATCH, "append_guide_bound_attempt", side_effect=writer
+                ),
+                redirect_stdout(StringIO()) as success_stdout,
+            ):
                 self.assertEqual(0, ATTEMPT_DISPATCH.main(arguments))
             self.assertEqual(1, len(calls))
             self.assertTrue(output.is_file())
@@ -1531,7 +1542,9 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 json.loads(output.read_text(encoding="utf-8")),
             )
 
-    def test_cli_refuses_preexisting_external_output_before_attempt_append(self) -> None:
+    def test_cli_refuses_preexisting_external_output_before_attempt_append(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             guide = directory / "guide.md"
@@ -1561,9 +1574,12 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 "--output",
                 str(output),
             ]
-            with patch.object(
-                ATTEMPT_DISPATCH, "append_guide_bound_attempt", side_effect=writer
-            ), redirect_stdout(StringIO()) as refused_stdout:
+            with (
+                patch.object(
+                    ATTEMPT_DISPATCH, "append_guide_bound_attempt", side_effect=writer
+                ),
+                redirect_stdout(StringIO()) as refused_stdout,
+            ):
                 self.assertEqual(2, ATTEMPT_DISPATCH.main(arguments))
 
             self.assertEqual([], calls)
@@ -1572,7 +1588,9 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
             self.assertEqual("refused", refusal["status"])
             self.assertIn("output file already exists", refusal["reason"])
 
-    def test_malformed_or_mutated_header_never_calls_attempt_started_writer(self) -> None:
+    def test_malformed_or_mutated_header_never_calls_attempt_started_writer(
+        self,
+    ) -> None:
         calls: list[tuple[object, ...]] = []
 
         def writer(*args: object) -> dict[str, object]:

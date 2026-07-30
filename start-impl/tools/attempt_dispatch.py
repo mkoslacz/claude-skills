@@ -4,21 +4,28 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from lineage import GraphError, LedgerError, StaleGraphHead, append_guide_bound_attempt
-from lineage.attempt_header import GuideAttemptHeaderError, parse_bound_attempt_header
+from lineage import (  # noqa: E402
+    GraphError,
+    LedgerError,
+    StaleGraphHead,
+    append_guide_bound_attempt,
+)
+from lineage.attempt_header import (  # noqa: E402
+    GuideAttemptHeaderError,
+    parse_bound_attempt_header,
+)
 
-from execution_contract import (
+from execution_contract import (  # noqa: E402
     ContractError,
     canonical_attempt,
     canonical_json,
@@ -70,7 +77,9 @@ def _exact_keys(
     return mapping
 
 
-def _attempt_from_header(header: Mapping[str, str], case_ids: object) -> dict[str, object]:
+def _attempt_from_header(
+    header: Mapping[str, str], case_ids: object
+) -> dict[str, object]:
     attempt: dict[str, object] = {
         "attempt_id": header["attempt_id"],
         "case_ids": case_ids,

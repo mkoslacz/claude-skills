@@ -120,7 +120,9 @@ def _continued_token(region: list[str], index: int, label: str) -> str:
     try:
         value = region[index + 1]
     except IndexError as error:
-        raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_INVALID:{label}") from error
+        raise GuideAttemptHeaderError(
+            f"GUIDE_ATTEMPT_HEADER_INVALID:{label}"
+        ) from error
     return _code_span_token(value, label)
 
 
@@ -134,9 +136,7 @@ def _fields(region: list[str]) -> dict[str, tuple[str, str | None]]:
             continue
         label = match["label"]
         if label in values:
-            raise GuideAttemptHeaderError(
-                f"GUIDE_ATTEMPT_HEADER_DUPLICATE:{label}"
-            )
+            raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_DUPLICATE:{label}")
         value = match["value"]
         if match["space"]:
             source_value = _source_string(value, label)
@@ -157,7 +157,9 @@ def _fields(region: list[str]) -> dict[str, tuple[str, str | None]]:
     return values
 
 
-def _require_labels(values: dict[str, tuple[str, str | None]], labels: set[str]) -> None:
+def _require_labels(
+    values: dict[str, tuple[str, str | None]], labels: set[str]
+) -> None:
     for label in sorted(labels):
         if label not in values:
             raise GuideAttemptHeaderError(f"GUIDE_ATTEMPT_HEADER_MISSING:{label}")
@@ -223,13 +225,9 @@ def parse_bound_attempt_header(
 
     hypothesis = values["Hypothesis"][0]
     expected_hypothesis_digest = _canonical_digest({"hypothesis": hypothesis})
-    hypothesis_id, hypothesis_digest = _hypothesis_identity(
-        *values["Hypothesis ID"]
-    )
+    hypothesis_id, hypothesis_digest = _hypothesis_identity(*values["Hypothesis ID"])
     if hypothesis_digest != expected_hypothesis_digest:
-        raise GuideAttemptHeaderError(
-            "GUIDE_ATTEMPT_HEADER_DIGEST_MISMATCH:hypothesis"
-        )
+        raise GuideAttemptHeaderError("GUIDE_ATTEMPT_HEADER_DIGEST_MISMATCH:hypothesis")
     expected_hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
     if hypothesis_id != expected_hypothesis_id:
         raise GuideAttemptHeaderError("GUIDE_ATTEMPT_HEADER_ID_MISMATCH:hypothesis")
