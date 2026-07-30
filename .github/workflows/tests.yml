@@ -108,6 +108,24 @@ jobs:
           python -m coverage run --branch -m unittest discover -s tests -t .
           python -m coverage report
 
+      # This is intentionally separate from the package-wide lineage coverage
+      # above. The terminal writer is a shipped executable outside that package,
+      # and this bounded test drives its public subprocess path plus the pure
+      # router seam without writing to a real vault.
+      - name: Terminal executable-quality coverage ratchet
+        if: ${{ !cancelled() }}
+        run: |
+          output="${{ runner.temp }}/terminal-executable-quality.log"
+          data="${{ runner.temp }}/terminal-executable-quality.coverage"
+          report="${{ runner.temp }}/terminal-executable-quality.json"
+          if ! COVERAGE_RCFILE=/dev/null python -m coverage run --branch --source=brain-memory/tools --data-file "$data" -m unittest tests.test_terminal_continuation_quality > "$output" 2>&1; then
+            cat "$output"
+            exit 1
+          fi
+          cat "$output"
+          COVERAGE_RCFILE=/dev/null python -m coverage json --data-file "$data" -o "$report"
+          python design-prototype/tools/quality/check-python-coverage.py "$report" "$output"
+
       # A package-wide floor cannot catch one untested new branch in a
       # ~4,000-statement package — that is what this step is for instead. It
       # reuses the data file the step above just wrote (same COVERAGE_FILE),
@@ -249,6 +267,12 @@ jobs:
       - name: Node behavior tests
         working-directory: design-prototype/tools
         run: npm run test
+
+      # Node 22 is the documented floor for both zstd export and the native
+      # --experimental-test-coverage report parsed by this checked-in ratchet.
+      - name: Node executable-quality coverage ratchet
+        working-directory: design-prototype/tools
+        run: npm run test:coverage
 
       - name: Node formatter check
         working-directory: design-prototype/tools
