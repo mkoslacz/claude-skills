@@ -4,6 +4,18 @@ Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode r
 
 `/goal` IS the orchestrator. The toolkit only generates its input — there is no orchestrator skill.
 
+## Terminal continuation boundary
+
+After `/goal` itself reaches a terminal success or stop and this invocation has
+finished its own graph and quality gates, route the finalized facts through
+[`terminal-continuation.md`](terminal-continuation.md). Its generated
+`goal_condition` is literal operator text rather than a provenance selector:
+it may correctly say not to use `latest` or `HEAD`, contain paths, `$()` and
+line breaks, and must be preserved rather than rejected as a dynamic reference.
+The continuation may display that condition and write one local pointer; it does
+not start another `/goal`, append a graph event, invent a source, or claim that
+the goal's terminal state independently verified a case.
+
 ## How `/goal` consumes the package (binding constraints)
 
 These come from the `/goal` contract and they shape every template below:

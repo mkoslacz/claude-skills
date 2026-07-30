@@ -522,6 +522,17 @@ Read-only, and run before the flow's own preflight in
 invocation standing on the base its flow requires, and if not, what is the one
 action that creates it?**
 
+### Terminal continuation is not lineage authority
+
+A completed top-level skill may render and locally persist the advisory handoff
+defined by [`terminal-continuation.md`](terminal-continuation.md), but that
+renderer and writer append no graph event, run no resolver, and close no case.
+For a stale or advanced graph, first collect this section's read-only evidence:
+exact graph heads, verified snapshot, and expected/current full ref sets. The
+terminal handoff may then ask for explicit recovery confirmation or name
+reconciliation/fresh-source refusal. It never treats rendering, a memory record,
+or a user-visible question as consent to append a movement or retarget a source.
+
 **The default on a missing base is to bootstrap from the entry point and build
 up, out of what the invocation already has.** Whatever the operator invoked is
 where the route starts, not a reason to proceed without a base: walk this
