@@ -28,10 +28,7 @@ function digest(buffer) {
 
 function inside(directory, candidate) {
   const relative = path.relative(directory, candidate);
-  return (
-    relative === '' ||
-    (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
-  );
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
 }
 
 function realDirectory(directory, label) {
@@ -74,20 +71,14 @@ function externalEvidencePath(root, requested) {
     );
   } else {
     if (typeof requested !== 'string' || !path.isAbsolute(requested)) {
-      throw new NodeCoverageEvidenceError(
-        'EVIDENCE_PATH_INVALID',
-        '--evidence-file must be an absolute path'
-      );
+      throw new NodeCoverageEvidenceError('EVIDENCE_PATH_INVALID', '--evidence-file must be an absolute path');
     }
     candidate = path.resolve(requested);
   }
   const parent = realDirectory(path.dirname(candidate), 'evidence parent');
   const output = path.join(parent, path.basename(candidate));
   if (inside(repository, output)) {
-    throw new NodeCoverageEvidenceError(
-      'EVIDENCE_PATH_INVALID',
-      'evidence file must be outside the repository'
-    );
+    throw new NodeCoverageEvidenceError('EVIDENCE_PATH_INVALID', 'evidence file must be outside the repository');
   }
   return output;
 }
@@ -149,6 +140,17 @@ function writeFailure(evidence, transcript, stderr) {
   if (tail.length > 0) stderr.write(tail);
 }
 
+function successReceipt(report, evidence) {
+  return JSON.stringify({
+    schema: 'design-prototype/node-coverage-receipt/v1',
+    status: 'passed',
+    tests: report.tests,
+    evidence_path: evidence.file,
+    evidence_digest: evidence.digest,
+    evidence_bytes: evidence.bytes,
+  });
+}
+
 function run(argv = process.argv.slice(2), overrides = {}) {
   const runtime = overrides.execPath || process.execPath;
   const spawn = overrides.spawnSync || spawnSync;
@@ -185,14 +187,9 @@ function run(argv = process.argv.slice(2), overrides = {}) {
     return null;
   }
   try {
-    const baseline = JSON.parse(
-      fs.readFileSync(path.join(__dirname, 'executable-quality-baseline.json'), 'utf8')
-    );
+    const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, 'executable-quality-baseline.json'), 'utf8'));
     const report = assertNodeCoverage(parseCoverageReport(transcript.toString('utf8')), baseline);
-    stdout.write(
-      `Node coverage ratchet passed (${report.tests} tests; evidence ${evidence.digest}; ` +
-        `${evidence.bytes} bytes retained externally).\n`
-    );
+    stdout.write(`${successReceipt(report, evidence)}\n`);
     return report;
   } catch (error) {
     writeFailure(evidence, transcript, stderr);

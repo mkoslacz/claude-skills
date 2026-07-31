@@ -81,12 +81,20 @@ node tools/generate-fig.js prototype.json out.fig   # one importable file
 ## Node coverage evidence
 
 `npm run test:coverage` keeps the child Node test transcript outside the
-repository before it evaluates the coverage ratchet. A passing run prints only a
-short result containing the byte count and `sha256:` digest, never an unbounded
-temporary path.
+repository before it evaluates the coverage ratchet. A passing run prints one
+bounded JSON receipt whose `evidence_path`, `evidence_digest`, `evidence_bytes`,
+and `tests` fields identify the retained transcript. The path is always the
+actual external file used by that run, so both default and caller-selected
+evidence are retrievable without replaying child output.
+
+```json
+{"schema":"design-prototype/node-coverage-receipt/v1","status":"passed","tests":56,"evidence_path":"/private/tmp/node-coverage.log","evidence_digest":"sha256:…","evidence_bytes":11543}
+```
+
 By default it creates a fresh, private directory under the system temporary
-directory. To retain the transcript at a known location, pass a fresh absolute
-path whose existing parent is outside the repository:
+directory and names that file in the receipt. To retain the transcript at a
+known location, pass a fresh absolute path whose existing parent is outside the
+repository:
 
 ```bash
 node quality/run-node-coverage.js --evidence-file /private/tmp/node-coverage.log
@@ -95,6 +103,6 @@ node quality/run-node-coverage.js --evidence-file /private/tmp/node-coverage.log
 The command refuses relative, in-tree, or pre-existing evidence paths before
 starting the child test process. The file contains the exact captured `stdout`
 bytes followed by the exact captured `stderr` bytes. On a child or ratchet
-failure, stderr contains the digest-backed header and only the final 2 KiB of
-the transcript; the complete bytes remain in the external evidence file and the
-command remains nonzero.
+failure, no success receipt is printed; stderr contains the digest-backed header
+and only the final 2 KiB of the transcript, the complete bytes remain in the
+external evidence file, and the command remains nonzero.
