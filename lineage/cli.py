@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -444,6 +446,12 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         default=None,
         help="restrict to this case; repeatable. An unknown id answers unavailable rather than being silently absent",
+    )
+    projection_parser.add_argument(
+        "--compact-output",
+        default=None,
+        metavar="PATH",
+        help="write the full canonical projection to this path outside --root and emit a bounded receipt",
     )
 
     active_planning_parser = subparsers.add_parser(
@@ -1347,11 +1355,175 @@ def run_resolve(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
+PROJECT_CASES_COMPACT_RECEIPT_SCHEMA = "lineage-project-cases-compact-receipt/v1"
+
+
+def require_new_project_cases_compact_output(path: Path) -> None:
+    """Refuse every pre-existing final target, including a dangling symlink."""
+
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID") from exc
+    raise ValueError(f"PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:{path.name}")
+
+
+def project_cases_compact_output_path(root: Path | str, output: str) -> Path:
+    """Resolve an external compact-projection target before any output write.
+
+    The full projection can be large enough that callers need to keep it out of
+    an agent context.  Letting that convenience path write inside the checkout
+    would make a read command alter the tree it describes (and could place an
+    arbitrary file beside the ledger), so the resolved destination must be
+    outside the resolved root. Resolve first to reject a symlinked route back
+    into the checkout, then use ``lstat`` on the caller's final path so an
+    existing regular file or symlink is never followed or replaced.
+    """
+
+    try:
+        candidate = Path(output).expanduser()
+        if not candidate.is_absolute():
+            raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_ABSOLUTE")
+        destination = candidate.resolve()
+        root_path = Path(root).expanduser().resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID") from exc
+    try:
+        destination.relative_to(root_path)
+    except ValueError:
+        require_new_project_cases_compact_output(candidate)
+        return destination
+    raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_OUTSIDE_ROOT")
+
+
+def fsync_project_cases_compact_output_directory(path: Path) -> None:
+    """Persist an externally published directory entry before returning it."""
+
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_new_project_cases_compact_output(
+    output: Path,
+    projection_bytes: bytes,
+) -> None:
+    """Atomically publish one new full projection without replacing a target.
+
+    ``os.replace`` is atomic but intentionally overwrites. The compact transport
+    needs the opposite collision policy: write and fsync a private temporary
+    inode, then atomically link that complete inode to a destination that must
+    still not exist. A concurrent creator therefore wins safely and receives a
+    structured collision instead of having its evidence replaced.
+    """
+
+    temporary = output.parent / (
+        f".{output.name}.{os.getpid()}.{hashlib.sha256(projection_bytes).hexdigest()[:12]}.tmp"
+    )
+    temporary_created = False
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        # Repeat the no-follow/new-file check after parent creation: the caller
+        # may have raced this read-only command between preflight and publish.
+        require_new_project_cases_compact_output(output)
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o644,
+        )
+        temporary_created = True
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(projection_bytes)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            # `link` does not replace an existing destination. The source is
+            # the regular file just created with O_EXCL, so no symlink is ever
+            # followed on either end of this publication step.
+            os.link(temporary, output)
+        except FileExistsError as exc:
+            raise ValueError(
+                f"PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:{output.name}"
+            ) from exc
+        fsync_project_cases_compact_output_directory(output.parent)
+    except OSError as exc:
+        raise LedgerError(
+            f"PROJECT_CASES_COMPACT_OUTPUT_UNWRITABLE:{output.name}"
+        ) from exc
+    finally:
+        if temporary_created:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+
+
+def project_cases_compact_receipt(
+    result: dict[str, Any],
+    *,
+    requested_case_ids: list[str] | None,
+    output: Path,
+    projection_bytes: bytes,
+) -> dict[str, Any]:
+    """Return the bounded stdout receipt for one external full projection."""
+
+    projected_cases = result.get("cases")
+    return {
+        "schema": PROJECT_CASES_COMPACT_RECEIPT_SCHEMA,
+        "status": result["status"],
+        "selection": {
+            "mode": "all_cases" if requested_case_ids is None else "case_ids",
+            "requested_case_count": len(requested_case_ids or []),
+            "returned_case_count": (
+                len(projected_cases) if isinstance(projected_cases, list) else 0
+            ),
+        },
+        "projection_file": {
+            "path": str(output),
+            # Hash the exact canonical bytes before the atomic replacement.
+            # Reading after the fact would make the receipt describe a later
+            # external mutation rather than the projection this command wrote.
+            "content_digest": "sha256:" + hashlib.sha256(projection_bytes).hexdigest(),
+            "byte_count": len(projection_bytes),
+        },
+    }
+
+
 def run_project_cases(args: argparse.Namespace) -> int:
     # Read-only: no writer lock, no append. `load_graph` is side-effect
     # free, so this is safe to run against a live ledger.
+    output = (
+        project_cases_compact_output_path(args.root, args.compact_output)
+        if args.compact_output is not None
+        else None
+    )
     result = project_cases(args.root, args.case_id)
-    emit(result)
+    if output is None:
+        # This branch deliberately retains the original stdout bytes for every
+        # caller that did not opt into the external transport.
+        emit(result)
+    else:
+        projection_bytes = (
+            json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        ).encode("utf-8")
+        write_new_project_cases_compact_output(
+            output,
+            projection_bytes,
+        )
+        emit(
+            project_cases_compact_receipt(
+                result,
+                requested_case_ids=args.case_id,
+                output=output,
+                projection_bytes=projection_bytes,
+            )
+        )
     return EXIT_BY_STATUS[result["status"]]
 
 

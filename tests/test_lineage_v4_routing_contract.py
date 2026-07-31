@@ -3176,6 +3176,57 @@ class PriorAttemptHistoryContractTests(ContractTextAssertions):
         )
 
 
+class CompactProjectCasesTransportContractTests(ContractTextAssertions):
+    """IMPL-1 — large read projections have a lossless bounded transport."""
+
+    def setUp(self) -> None:
+        self.contract = normalized(read_repository_file(CONTRACT_PATH))
+        self.routing = normalized(read_start_impl("routing"))
+        self.verify = normalized(read_repository_file("impl-verify/SKILL.md"))
+
+    def test_the_core_contract_keeps_default_stdout_and_names_the_external_mode(
+        self,
+    ) -> None:
+        for fragment in (
+            "The default is the complete canonical JSON on stdout and remains "
+            "byte-compatible for callers that do not opt in.",
+            "`--compact-output /absolute/path/project-cases.json`",
+            "rejects a target inside `--root` before it writes any evidence",
+            "an `ALREADY_EXISTS` refusal, never followed or replaced.",
+            "atomically publishes the same full canonical projection outside the "
+            "checkout.",
+            "it never copies case rows, graph heads, warnings, or reasons.",
+            "external file's path, raw-byte `content_digest`, and `byte_count`",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assert_states(
+                    CONTRACT_PATH,
+                    self.contract,
+                    fragment,
+                    "the compact project-cases transport lost a bounded or lossless boundary",
+                )
+
+    def test_start_impl_reads_the_full_external_projection_after_digest_check(
+        self,
+    ) -> None:
+        self.assert_states(
+            START_IMPL_ROUTING_PATH,
+            self.routing,
+            "Verify the compact receipt's `content_digest`, then read the full "
+            "projection from that external file",
+            "start-impl could treat the bounded receipt as attempt history",
+        )
+
+    def test_impl_verify_reads_attempt_rows_from_the_external_projection(self) -> None:
+        self.assert_states(
+            "impl-verify/SKILL.md",
+            self.verify,
+            "stdout receipt is not a substitute for the attempt rows: verify the "
+            "receipt's `content_digest` and read those rows from the external full projection.",
+            "impl-verify could derive attempt history from the compact receipt",
+        )
+
+
 class RepeatableLineageBlockContractTests(ContractTextAssertions):
     """IMPL-18 — the Lineage block expresses a multi-round run without improvising.
 

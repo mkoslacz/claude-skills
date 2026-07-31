@@ -385,6 +385,20 @@ belongs to one branch only. Asking the reverse question — does a case already
 exist for this described subject — is `#### Matching a described subject to a
 case` below.
 
+The default is the complete canonical JSON on stdout and remains byte-compatible
+for callers that do not opt in. Where that projection is too large to carry in
+a bounded transport, pass `--compact-output /absolute/path/project-cases.json`.
+The CLI resolves and rejects a target inside `--root` before it writes any
+evidence. The target must be an absolute, new path: an existing file or symlink
+is an `ALREADY_EXISTS` refusal, never followed or replaced. It then atomically
+publishes the same full canonical projection outside the checkout. Its stdout is
+instead the bounded
+`lineage-project-cases-compact-receipt/v1`: status, selection counts, and the
+external file's path, raw-byte `content_digest`, and `byte_count`; it never
+copies case rows, graph heads, warnings, or reasons. Read those facts from the
+external file only after comparing its bytes to that receipt. This external
+transport never appends a graph event or takes the writer lock.
+
 `root_cause_digest` is the projection's historical strategy-slot name. For an
 all-capability attempt its value is the accepted `approach_digest`, not an
 invented root cause; the projection keeps that output key so historical
@@ -1399,7 +1413,7 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 python3 references/lineage-v4.py impl-verify-record --root . --event verification-event.json --expect evt_exact_frontier
 python3 references/lineage-v4.py resolve --root . --request preflight.json
 python3 references/lineage-v4.py lint    --root .
-python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...]   # read-only
+python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...] [--compact-output /absolute/out.json]   # read-only; optional external full projection
 python3 references/lineage-v4.py active-planning-set --root . --request active-planning-set.json   # read-only
 ```
 

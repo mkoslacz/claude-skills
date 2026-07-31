@@ -9,12 +9,14 @@ including the three cases where the honest answer is an absence with a reason.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint
 from lineage.cli import main
@@ -61,10 +63,17 @@ def run_cli(argv: list[str]) -> tuple[int, dict]:
     readable and hands the printed payload back so callers can assert on what
     was actually emitted, not only the exit code.
     """
+    exit_code, raw_stdout = run_cli_raw(argv)
+    return exit_code, json.loads(raw_stdout)
+
+
+def run_cli_raw(argv: list[str]) -> tuple[int, str]:
+    """Invoke the CLI and retain its exact stdout bytes as text."""
+
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured):
         exit_code = main(argv)
-    return exit_code, json.loads(captured.getvalue())
+    return exit_code, captured.getvalue()
 
 
 class CaseProjectionAttemptTests(unittest.TestCase):
@@ -608,6 +617,331 @@ class CaseProjectionObservationTests(unittest.TestCase):
         self.assertEqual(12, exit_code)
         self.assertEqual("unavailable", payload["status"])
         self.assertIn("MISSING_REF:case:case-absent", payload["reasons"])
+
+    def test_compact_output_preserves_the_full_canonical_projection_externally(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        ingested = self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[
+                {
+                    "producer_key": "CR-compact",
+                    "fingerprint": review_case_fingerprint(
+                        "extended-code-review", {"area": 12, "problem": "no readout"}
+                    ),
+                    "title": "No readout",
+                }
+            ],
+            heads="GENESIS",
+        )
+        case_id = ingested["case_mapping"][0]["case_id"]
+        output = artifacts / "project-cases.json"
+        ledger = events_path(root).parent
+        before_tree = {
+            str(path.relative_to(ledger)): path.read_bytes()
+            for path in sorted(ledger.rglob("*"))
+            if path.is_file()
+        }
+
+        default_exit, default_stdout = run_cli_raw(
+            ["project-cases", "--root", str(root), "--case-id", case_id]
+        )
+        compact_exit, compact_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--case-id",
+                case_id,
+                "--compact-output",
+                str(output),
+            ]
+        )
+
+        self.assertEqual(0, default_exit)
+        self.assertEqual(0, compact_exit)
+        # The optional path is a transport change only: the durable external
+        # evidence is byte-for-byte the JSON older callers still receive.
+        self.assertEqual(default_stdout.encode("utf-8"), output.read_bytes())
+
+        receipt = json.loads(compact_stdout)
+        self.assertEqual(
+            {
+                "schema",
+                "status",
+                "selection",
+                "projection_file",
+            },
+            set(receipt),
+        )
+        self.assertEqual("lineage-project-cases-compact-receipt/v1", receipt["schema"])
+        self.assertEqual("complete", receipt["status"])
+        self.assertEqual(
+            {
+                "mode": "case_ids",
+                "requested_case_count": 1,
+                "returned_case_count": 1,
+            },
+            receipt["selection"],
+        )
+        self.assertEqual(str(output.resolve()), receipt["projection_file"]["path"])
+        self.assertEqual(
+            "sha256:" + hashlib.sha256(output.read_bytes()).hexdigest(),
+            receipt["projection_file"]["content_digest"],
+        )
+        self.assertEqual(
+            len(output.read_bytes()), receipt["projection_file"]["byte_count"]
+        )
+        self.assertNotIn("cases", receipt)
+        self.assertNotIn(case_id, compact_stdout)
+        self.assertNotIn("No readout", compact_stdout)
+        self.assertLess(len(compact_stdout), len(default_stdout))
+        self.assertEqual(
+            before_tree,
+            {
+                str(path.relative_to(ledger)): path.read_bytes()
+                for path in sorted(ledger.rglob("*"))
+                if path.is_file()
+            },
+        )
+
+    def test_compact_output_refuses_a_path_inside_the_checkout_before_writing(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        ingested = self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[
+                {
+                    "producer_key": "CR-safe-output",
+                    "fingerprint": review_case_fingerprint(
+                        "extended-code-review", {"area": 12, "problem": "no readout"}
+                    ),
+                    "title": "No readout",
+                }
+            ],
+            heads="GENESIS",
+        )
+        case_id = ingested["case_mapping"][0]["case_id"]
+        forbidden = events_path(root).parent / "preserved-projection.json"
+        forbidden.write_bytes(b"existing evidence must remain unchanged\n")
+        ledger = events_path(root).parent
+        before_tree = {
+            str(path.relative_to(ledger)): path.read_bytes()
+            for path in sorted(ledger.rglob("*"))
+            if path.is_file()
+        }
+
+        exit_code, raw_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--case-id",
+                case_id,
+                "--compact-output",
+                str(forbidden),
+            ]
+        )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_OUTSIDE_ROOT"],
+            payload["reasons"],
+        )
+        self.assertEqual(
+            b"existing evidence must remain unchanged\n", forbidden.read_bytes()
+        )
+        self.assertEqual(
+            before_tree,
+            {
+                str(path.relative_to(ledger)): path.read_bytes()
+                for path in sorted(ledger.rglob("*"))
+                if path.is_file()
+            },
+        )
+
+    def test_compact_output_requires_an_absolute_external_path(self) -> None:
+        temporary, root, _ = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        relative = "relative-project-cases.json"
+
+        exit_code, raw_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--compact-output",
+                relative,
+            ]
+        )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_ABSOLUTE"], payload["reasons"]
+        )
+        self.assertFalse((Path.cwd() / relative).exists())
+
+    def test_compact_output_refuses_following_an_existing_symlink(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        target = artifacts / "target.json"
+        target.write_bytes(b"external evidence remains unchanged\n")
+        output = artifacts / "project-cases.json"
+        output.symlink_to(target)
+
+        exit_code, raw_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--compact-output",
+                str(output),
+            ]
+        )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:project-cases.json"],
+            payload["reasons"],
+        )
+        self.assertEqual(b"external evidence remains unchanged\n", target.read_bytes())
+        self.assertTrue(output.is_symlink())
+
+    def test_compact_output_refuses_replacing_an_existing_external_file(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        ingested = self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[
+                {
+                    "producer_key": "CR-atomic-output",
+                    "fingerprint": review_case_fingerprint(
+                        "extended-code-review", {"area": 12, "problem": "no readout"}
+                    ),
+                    "title": "No readout",
+                }
+            ],
+            heads="GENESIS",
+        )
+        case_id = ingested["case_mapping"][0]["case_id"]
+        output = artifacts / "project-cases.json"
+        output.write_bytes(b"prior complete projection\n")
+        ledger = events_path(root).parent
+        before_tree = {
+            str(path.relative_to(ledger)): path.read_bytes()
+            for path in sorted(ledger.rglob("*"))
+            if path.is_file()
+        }
+
+        exit_code, raw_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--case-id",
+                case_id,
+                "--compact-output",
+                str(output),
+            ]
+        )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:project-cases.json"],
+            payload["reasons"],
+        )
+        self.assertEqual(b"prior complete projection\n", output.read_bytes())
+        self.assertEqual([], list(artifacts.glob(".project-cases.json.*.tmp")))
+        self.assertEqual(
+            before_tree,
+            {
+                str(path.relative_to(ledger)): path.read_bytes()
+                for path in sorted(ledger.rglob("*"))
+                if path.is_file()
+            },
+        )
+
+    def test_compact_output_leaves_no_partial_file_when_publication_fails(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        manifest = self.manifest(root)
+        report = artifacts / "review-v1.md"
+        report.write_text("# v1\n", encoding="utf-8")
+        ingested = self.ingest(
+            root,
+            manifest,
+            report,
+            version="v1",
+            findings=[
+                {
+                    "producer_key": "CR-link-failure",
+                    "fingerprint": review_case_fingerprint(
+                        "extended-code-review", {"area": 12, "problem": "no readout"}
+                    ),
+                    "title": "No readout",
+                }
+            ],
+            heads="GENESIS",
+        )
+        case_id = ingested["case_mapping"][0]["case_id"]
+        output = artifacts / "project-cases.json"
+
+        with mock.patch("lineage.cli.os.link", side_effect=OSError("link failed")):
+            exit_code, raw_stdout = run_cli_raw(
+                [
+                    "project-cases",
+                    "--root",
+                    str(root),
+                    "--case-id",
+                    case_id,
+                    "--compact-output",
+                    str(output),
+                ]
+            )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(12, exit_code)
+        self.assertEqual("unavailable", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_UNWRITABLE:project-cases.json"],
+            payload["reasons"],
+        )
+        self.assertFalse(output.exists())
+        self.assertEqual([], list(artifacts.glob(".project-cases.json.*.tmp")))
 
     def test_unavailable_ledger_is_reported_not_raised(self) -> None:
         temporary, root, _ = self.workspace()
