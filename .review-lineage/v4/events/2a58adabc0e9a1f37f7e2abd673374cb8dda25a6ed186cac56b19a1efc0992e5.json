@@ -1,0 +1,68 @@
+{
+  "event_digest": "sha256:2a58adabc0e9a1f37f7e2abd673374cb8dda25a6ed186cac56b19a1efc0992e5",
+  "event_id": "evt_d3c5bbb4059754fd9bbb425e",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_lean_verify_recorded_20260731"
+  ],
+  "parents": [
+    "evt_lean_verify_recorded_20260731"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:4313ca5bbef3989cac79d713fa4cca9404cd82f68f59ba59ae64e536e2cbe80a",
+    "artifact_id": "art_lean_repair_verify_20260731",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_567327720642ca337a27f35f",
+          "fingerprint": "sha256:db4b88431505a9b29c749316499801817c1cd0bb18dbb75d5fa01b362c28439b",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The verification-report template inside the fenced block carries the heading `## Continuation facts` twice — once after `## Findings` as an outcome triage list, and again after `## Suggested Memory Updates` as the receipt and boundary block. A report following the template literally emits two identical `##` headings with different content, and a reader or parser taking \"the Continuation facts section\" gets whichever one it happens to find."
+        },
+        "case_id": "case_567327720642ca337a27f35f",
+        "fingerprint": "sha256:db4b88431505a9b29c749316499801817c1cd0bb18dbb75d5fa01b362c28439b",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_repair_verify_20260731",
+          "case_id": "case_567327720642ca337a27f35f",
+          "observation_id": "obs_c1ba9c8bf8955a91812b9055",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_repair_verify_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_repair_verify_20260731:finding-1"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+        "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+      }
+    ],
+    "run_id": "run_lean_repair_verify_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T14:29:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
