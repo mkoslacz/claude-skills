@@ -23,6 +23,7 @@ from .schema import (
     ATTEMPT_WORK_STATES,
     CASE_KINDS,
     CASE_OPENING_ARTIFACT_TYPES,
+    EVIDENCE_DIGEST_CONTRACT_V1,
     EVIDENCE_STATES,
     GUIDE_SOURCE_ARTIFACT_TYPES,
     INACTIVE_OUTCOMES,
@@ -32,6 +33,7 @@ from .schema import (
     VERIFY_OUTCOMES,
     StaleGraphHead,
     _error,
+    attempt_progress_evidence_digest,
     ref_set_matches_current,
     ref_sets_equal,
     ref_snapshot_signature,
@@ -1056,6 +1058,15 @@ class ProjectionHandlers:
             if kinds == {"capability"}
             else "attempt.root_cause_digest",
         )
+        if "evidence_digest_contract" not in payload:
+            evidence_digest_contract = "legacy"
+        else:
+            raw_evidence_contract = payload["evidence_digest_contract"]
+            evidence_digest_contract = require_string(
+                raw_evidence_contract, "attempt.evidence_digest_contract"
+            )
+            if evidence_digest_contract != EVIDENCE_DIGEST_CONTRACT_V1:
+                raise _error("INVALID_EVIDENCE_DIGEST_CONTRACT")
         base_ref_set = validate_ref_set(
             payload.get("base_ref_set"), "attempt.base_ref_set"
         )
@@ -1094,6 +1105,7 @@ class ProjectionHandlers:
             "hypothesis_id": hypothesis_id,
             "hypothesis_digest": hypothesis_digest,
             "root_cause_digest": root_cause_digest,
+            "evidence_digest_contract": evidence_digest_contract,
             "base_ref_set": base_ref_set,
             "head_ref_set": head_ref_set,
             "expected_head_set": expected_head_set,
@@ -1167,6 +1179,15 @@ class ProjectionHandlers:
         evidence_digest = validate_digest(
             payload.get("evidence_digest"), "attempt_progress.evidence_digest"
         )
+        evidence: str | None = None
+        if attempt["evidence_digest_contract"] == EVIDENCE_DIGEST_CONTRACT_V1:
+            evidence = require_string(
+                payload.get("evidence"), "attempt_progress.evidence"
+            )
+            if evidence_digest != attempt_progress_evidence_digest(
+                attempt_id, work_state, evidence
+            ):
+                raise _error("ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH")
         allowed_transitions = {
             "planned": {"in_progress", "implemented", "blocked", "abandoned"},
             "in_progress": {"in_progress", "implemented", "blocked", "abandoned"},
@@ -1193,16 +1214,17 @@ class ProjectionHandlers:
             attempt["result_ref_set"] = normalized_result
         attempt["work_state"] = work_state
         attempt["evidence_state"] = evidence_state
-        attempt["progress_history"].append(
-            {
-                "event_id": self.active_event_id,
-                "case_ids": progress_case_ids,
-                "work_state": work_state,
-                "result_ref_set": normalized_result,
-                "evidence_state": evidence_state,
-                "evidence_digest": evidence_digest,
-            }
-        )
+        progress = {
+            "event_id": self.active_event_id,
+            "case_ids": progress_case_ids,
+            "work_state": work_state,
+            "result_ref_set": normalized_result,
+            "evidence_state": evidence_state,
+            "evidence_digest": evidence_digest,
+        }
+        if evidence is not None:
+            progress["evidence"] = evidence
+        attempt["progress_history"].append(progress)
         for case_id in attempt["case_ids"]:
             self.cases[case_id]["work_state"] = work_state
 

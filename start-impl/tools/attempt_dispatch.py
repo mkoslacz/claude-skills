@@ -20,6 +20,7 @@ from lineage import (  # noqa: E402
     StaleGraphHead,
     append_guide_bound_attempt,
 )
+from lineage.schema import EVIDENCE_DIGEST_CONTRACT_V1  # noqa: E402
 from lineage.attempt_header import (  # noqa: E402
     GuideAttemptHeaderError,
     parse_bound_attempt_header,
@@ -109,7 +110,11 @@ def _event_from_template(
     return {
         **dict(event),
         "event_type": "attempt_started",
-        "payload": {**dict(payload), **dict(attempt)},
+        "payload": {
+            **dict(payload),
+            **dict(attempt),
+            "evidence_digest_contract": EVIDENCE_DIGEST_CONTRACT_V1,
+        },
     }
 
 

@@ -103,7 +103,9 @@ Neither of the other two units survives contact with the code:
 4. For `mode: create`: Append **one `attempt_started` per attempt** (`#### The
    unit of an attempt`) through `start-impl/tools/attempt_dispatch.py`; the
    adapter performs that append only after the header parsed from the guide's registered
-   raw bytes also compiles the worker brief. For `mode: resume`, record the
+   raw bytes also compiles the worker brief. It stamps
+   `evidence_digest_contract: attempt-progress/v1` itself; a request may not
+   supply, remove, or replace that marker. For `mode: resume`, record the
    appropriate resume/progress event instead. Repeat steps 1–3 for each
    attempt before dispatching it: a round with three workstreams appends three
    `attempt_started` events, each with its own hypothesis and kind-specific
@@ -120,7 +122,10 @@ Neither of the other two units survives contact with the code:
    exact `case_ids` and includes `work_state`, registered `result_ref_set`,
    canonical `evidence_state`, and immutable `evidence_digest`. Only `unverified`
    is valid for `in_progress` / `implemented`; attempt progress cannot claim
-   `verified`.
+   `verified`. For a v1 attempt it also carries non-empty literal `evidence`,
+   and the graph refuses unless the digest is exactly the one formula in
+   `references/lineage-v4.md`; do not canonicalize JSON a second time. Missing
+   markers identify historical legacy events during replay only.
 
 This skill may set only attempt work state (`implemented`, `blocked`, etc.). It
 must never set a case to `verified_resolved`, `accepted-risk`, `deferred`, or

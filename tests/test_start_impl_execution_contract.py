@@ -1324,9 +1324,29 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                     header["hypothesis_digest"], payload["hypothesis_digest"]
                 )
                 self.assertEqual(header["strategy_digest"], payload[event_digest_field])
+                self.assertEqual(
+                    "attempt-progress/v1", payload["evidence_digest_contract"]
+                )
                 self.assertEqual(header["hypothesis"], attempt["hypothesis"])
                 self.assertEqual(header["strategy_digest"], attempt[event_digest_field])
                 self.assertEqual(header["strategy"], attempt[strategy_kind])
+                self.assertNotIn("evidence_digest_contract", attempt)
+
+    def test_dispatch_request_cannot_supply_its_own_evidence_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guide = Path(temporary) / "guide.md"
+            guide.write_text(self.guide(strategy_kind="root_cause"), encoding="utf-8")
+            request = self.dispatch_request(file_digest(guide))
+            event = request["event"]
+            assert isinstance(event, dict)
+            payload = event["payload"]
+            assert isinstance(payload, dict)
+            payload["evidence_digest_contract"] = "attempt-progress/v1"
+            with self.assertRaisesRegex(
+                ATTEMPT_DISPATCH.ContractError,
+                "event.payload has unknown field",
+            ):
+                ATTEMPT_DISPATCH.prepare_attempt_dispatch(guide, "A", request)
 
     def test_registered_audit_and_flow_headers_bind_their_exact_bytes(self) -> None:
         fixtures = (

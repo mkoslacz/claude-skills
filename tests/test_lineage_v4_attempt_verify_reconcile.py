@@ -7,7 +7,7 @@ from pathlib import Path
 
 from lineage import GraphError
 from lineage.linter import lint
-from lineage.model import heads_carried_into
+from lineage.model import heads_carried_into, sha256
 from lineage.resolver import resolve
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
@@ -580,6 +580,163 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
                 scope=h.scope(h.base_refs),
             )
         self.assertEqual(before, h.heads)
+
+    def test_v1_progress_evidence_binds_literal_bytes_without_breaking_legacy(
+        self,
+    ) -> None:
+        h = self.harness()
+        legacy_case, v1_case = "case-progress-legacy", "case-progress-v1"
+        h.open_case(legacy_case)
+        h.open_case(v1_case)
+        guide = h.guide(
+            "guide-progress-contract", h.base_refs, case_ids=[legacy_case, v1_case]
+        )
+        h.start_attempt("attempt-progress-legacy", guide, [legacy_case], h.base_refs)
+        self.assertEqual(
+            "legacy",
+            h.graph.attempts["attempt-progress-legacy"]["evidence_digest_contract"],
+        )
+
+        v1_attempt = "attempt-progress-v1"
+        h.append(
+            "evt-attempt-progress-v1",
+            "attempt_started",
+            {
+                "attempt_id": v1_attempt,
+                "guide_artifact_id": guide,
+                "case_ids": [v1_case],
+                "hypothesis_id": "hyp-progress-v1",
+                "hypothesis_digest": digest("progress-v1-hypothesis"),
+                "root_cause_digest": digest("progress-v1-root-cause"),
+                "evidence_digest_contract": "attempt-progress/v1",
+                "base_ref_set": h.base_refs,
+                "head_ref_set": h.base_refs,
+                "expected_head_set": h.base_refs,
+            },
+            scope=h.scope(h.base_refs),
+        )
+        evidence = "targeted test passed with one retained receipt"
+        expected_digest = sha256(
+            {
+                "attempt_id": v1_attempt,
+                "work_state": "implemented",
+                "evidence": evidence,
+            }
+        )
+        before = h.heads
+        for event_id, payload, reason in (
+            (
+                "evt-progress-v1-missing-evidence",
+                {
+                    "attempt_id": v1_attempt,
+                    "case_ids": [v1_case],
+                    "work_state": "implemented",
+                    "result_ref_set": h.base_refs,
+                    "evidence_state": "unverified",
+                    "evidence_digest": expected_digest,
+                },
+                "MISSING_REF:attempt_progress.evidence",
+            ),
+            (
+                "evt-progress-v1-altered-evidence",
+                {
+                    "attempt_id": v1_attempt,
+                    "case_ids": [v1_case],
+                    "work_state": "implemented",
+                    "result_ref_set": h.base_refs,
+                    "evidence_state": "unverified",
+                    "evidence": evidence + " altered",
+                    "evidence_digest": expected_digest,
+                },
+                "ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH",
+            ),
+            (
+                "evt-progress-v1-altered-state",
+                {
+                    "attempt_id": v1_attempt,
+                    "case_ids": [v1_case],
+                    "work_state": "blocked",
+                    "result_ref_set": h.base_refs,
+                    "evidence_state": "failed",
+                    "evidence": evidence,
+                    "evidence_digest": expected_digest,
+                },
+                "ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH",
+            ),
+        ):
+            with (
+                self.subTest(event_id=event_id),
+                self.assertRaisesRegex(GraphError, reason),
+            ):
+                h.append(
+                    event_id,
+                    "attempt_progressed",
+                    payload,
+                    scope=h.scope(h.base_refs),
+                )
+            self.assertEqual(before, h.heads)
+
+        h.append(
+            "evt-progress-v1-valid",
+            "attempt_progressed",
+            {
+                "attempt_id": v1_attempt,
+                "case_ids": [v1_case],
+                "work_state": "implemented",
+                "result_ref_set": h.base_refs,
+                "evidence_state": "unverified",
+                "evidence": evidence,
+                "evidence_digest": expected_digest,
+            },
+            scope=h.scope(h.base_refs),
+        )
+        v1_progress = h.graph.attempts[v1_attempt]["progress_history"][-1]
+        self.assertEqual(evidence, v1_progress["evidence"])
+        self.assertEqual(expected_digest, v1_progress["evidence_digest"])
+
+        h.progress_attempt("attempt-progress-legacy", h.base_refs)
+        legacy_progress = h.graph.attempts["attempt-progress-legacy"][
+            "progress_history"
+        ][-1]
+        self.assertNotIn("evidence", legacy_progress)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_attempt_start_rejects_an_explicit_non_v1_evidence_contract(self) -> None:
+        h = self.harness()
+        for index, (contract, reason) in enumerate(
+            (("legacy", "INVALID_EVIDENCE_DIGEST_CONTRACT"), (None, "MISSING_REF"))
+        ):
+            with self.subTest(contract=contract):
+                case_id = f"case-progress-contract-invalid-{index}"
+                h.open_case(case_id)
+                guide = h.guide(
+                    f"guide-progress-contract-invalid-{index}",
+                    h.base_refs,
+                    case_ids=[case_id],
+                )
+                with self.assertRaisesRegex(GraphError, reason):
+                    h.append(
+                        f"evt-attempt-progress-contract-invalid-{index}",
+                        "attempt_started",
+                        {
+                            "attempt_id": f"attempt-progress-contract-invalid-{index}",
+                            "guide_artifact_id": guide,
+                            "case_ids": [case_id],
+                            "hypothesis_id": f"hyp-progress-contract-invalid-{index}",
+                            "hypothesis_digest": digest(
+                                f"progress-contract-invalid-hypothesis-{index}"
+                            ),
+                            "root_cause_digest": digest(
+                                f"progress-contract-invalid-root-cause-{index}"
+                            ),
+                            "evidence_digest_contract": contract,
+                            "base_ref_set": h.base_refs,
+                            "head_ref_set": h.base_refs,
+                            "expected_head_set": h.base_refs,
+                        },
+                        scope=h.scope(h.base_refs),
+                    )
+                self.assertEqual([], h.graph.cases[case_id]["attempts"])
 
     def test_mixed_partial_verification_resolves_only_passing_cases(self) -> None:
         h = self.harness()

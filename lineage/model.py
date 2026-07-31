@@ -49,6 +49,7 @@ from .schema import (
     CarriedHeadIndex,
     CASE_KIND_BY_ARTIFACT_TYPE,
     CASE_OPENING_ARTIFACT_TYPES,
+    EVIDENCE_DIGEST_CONTRACT_V1,
     GUIDE_SOURCE_ARTIFACT_TYPES,
     OBSERVING_RUN_TYPES,
     RFC3339_PATTERN,
@@ -58,6 +59,7 @@ from .schema import (
     LedgerError,
     StaleGraphHead,
     _error,
+    canonical_json,
     heads_carried_into,
     ref_set_is_current_or_carried_forward,
     ref_set_matches_current,
@@ -72,6 +74,7 @@ from .schema import (
     validate_document_ref,
     validate_ref_set,
     validate_root_bootstrap,
+    sha256,
 )
 
 
@@ -111,14 +114,6 @@ LEGACY_BOOTSTRAP_LOCK_FILE = ".legacy-bootstrap.lock"
 # (10% of the hard limit), retaining tenfold operational headroom before a
 # controlled refusal is possible.
 RELATION_GRAPH_VALIDATION_WORK_BUDGET = 100_000
-
-
-def canonical_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-def sha256(value: Any) -> str:
-    return "sha256:" + hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
 def utc_now() -> str:
@@ -1698,6 +1693,11 @@ def append_guide_bound_attempt(
 
     def authority_check(graph: Graph, sealed: dict[str, Any]) -> None:
         sealed_payload = sealed["payload"]
+        if (
+            sealed_payload.get("evidence_digest_contract")
+            != EVIDENCE_DIGEST_CONTRACT_V1
+        ):
+            raise _error("ATTEMPT_EVIDENCE_DIGEST_CONTRACT_REQUIRED")
         guide = graph._artifact(guide_artifact_id)
         if guide.get("artifact_type") != "guide":
             raise _error("ATTEMPT_GUIDE_NOT_GUIDE_ARTIFACT")

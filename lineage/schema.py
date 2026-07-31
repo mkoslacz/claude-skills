@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import contextvars
 import copy
+import hashlib
 import heapq
+import json
 import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -41,6 +43,7 @@ DOCUMENT_REF_PATTERN = re.compile(
 EVIDENCE_STATES = frozenset(
     {"unverified", "verified", "failed", "flaky", "environmental", "inconclusive"}
 )
+EVIDENCE_DIGEST_CONTRACT_V1 = "attempt-progress/v1"
 ATTEMPT_WORK_STATES = frozenset(
     {"planned", "in_progress", "implemented", "blocked", "abandoned"}
 )
@@ -179,6 +182,33 @@ VERIFIED_OUTCOMES = frozenset(VERIFIED_OUTCOME_BY_KIND.values())
 INACTIVE_OUTCOMES = frozenset(
     {*VERIFIED_OUTCOMES, "accepted-risk", "deferred", "merged", "duplicate", "split"}
 )
+
+
+def canonical_json(value: Any) -> str:
+    """Serialize one lineage digest payload in its single canonical form."""
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def sha256(value: Any) -> str:
+    """Return the canonical lineage digest for a JSON-shaped value."""
+
+    return "sha256:" + hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def attempt_progress_evidence_digest(
+    attempt_id: str, work_state: str, evidence: str
+) -> str:
+    """Bind one v1 progress claim to its attempt, state, and literal evidence."""
+
+    return sha256(
+        {
+            "attempt_id": attempt_id,
+            "work_state": work_state,
+            "evidence": evidence,
+        }
+    )
+
 
 # Case kind implied by the artifact type that opened it.  A proposal names
 # capability; everything else observed code that exists and reported what was

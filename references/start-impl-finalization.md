@@ -309,12 +309,12 @@ in `lineage/model.py`, so a single run-level value would be a claim no event
 carries — a round whose attempts ended differently prints different values and
 says so.
 
-**The route-change line is a reprint, not a summary.** The graph stores
-`evidence_digest` and never the sentence it hashes, so this line is the only
-place the evidence text survives — paraphrase it and the digest stops
-reproducing from anything a reader can reach. Keep the slot when the answer is
-`none`, for the same reason the movement list keeps its own: it distinguishes an
-attempt that shipped its recorded strategy from one that forgot to say. What the
+**The route-change line is a reprint, not a summary.** A v1 graph stores the
+literal evidence sentence beside its bound digest; historical markerless
+progress stores only its digest, so this line is the only surviving text for
+legacy evidence. Keep the slot when the answer is `none`, for the same reason
+the movement list keeps its own: it distinguishes an attempt that shipped its
+recorded strategy from one that forgot to say. What the
 clause must contain, and why a route change never opens a second attempt, is
 step 9 of `**After merging all agents in a round:**`.
 

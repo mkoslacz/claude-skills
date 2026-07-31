@@ -545,6 +545,13 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    `abandoned` records that instead and is left out of the integration's
    `attempt_ids`.
 
+   Every new guide-bound attempt has the dispatcher-stamped
+   `evidence_digest_contract: attempt-progress/v1`. Its progress event must
+   include a non-empty literal `evidence` statement and calculate
+   `evidence_digest` once from `{attempt_id, work_state, evidence}` through the
+   lineage helper. An absent marker is historical replay compatibility, not a
+   way for a new writer to choose an unbound convention.
+
    **Where the shipped strategy differs from that attempt's own hypothesis, its
    last progress evidence must say so** — a clause opening `ROUTE CHANGE from the
    recorded hypothesis:` that names the rejected route and what refuted it: the
@@ -564,8 +571,9 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    from — a reader who finds it knows which `hypothesis_id` to stop trusting.
    **Never open a second attempt for a route change**: one repair is one attempt,
    and splitting it makes `attempt_count` count routes instead of repairs. Print
-   the clause verbatim in the report's Lineage block: the graph hashes the
-   evidence and never stores it.
+   the clause verbatim in the report's Lineage block. A v1 graph stores its
+   literal evidence with the bound digest; legacy progress stores only its
+   historical digest, so the report remains its surviving text carrier.
 10. **Run the postflight `resolve` here, before the integration** — one per
    attempt, `flow: start-impl`, `mode: resume`, `expected_head_set` equal to the
    graph's current refs. This is the only window in which it can return

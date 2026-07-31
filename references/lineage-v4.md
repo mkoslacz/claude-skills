@@ -1536,6 +1536,33 @@ give an exact `result_ref_set`, use a canonical `evidence_state`, and provide an
 may record failure-class evidence only for blocked/abandoned work; it cannot set
 `verified`.
 
+### Bound v1 progress evidence and legacy replay
+
+The dedicated guide-bound writer stamps every new `attempt_started` event with
+`evidence_digest_contract: "attempt-progress/v1"`; its dispatcher, not a
+caller request or guide text, owns that value. `append_guide_bound_attempt`
+rejects a new write that omits, changes, or invents the marker. A historical
+event without the field remains `legacy` during replay so immutable earlier
+ledgers stay readable; an explicit value other than `attempt-progress/v1` is
+invalid.
+
+For every v1 attempt, each `attempt_progressed` payload must contain a non-empty
+literal `evidence` string and its digest must exactly equal:
+
+```text
+sha256({"attempt_id": attempt_id,
+        "work_state": work_state,
+        "evidence": evidence})
+```
+
+The projection recomputes that object before it changes any state, then stores
+the literal evidence beside the progress record. A changed attempt ID, work
+state, evidence byte, or digest is `ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH`;
+missing evidence is `MISSING_REF:attempt_progress.evidence`. Do not pass
+`canonical_json(...)` into `sha256(...)`: the helper canonicalizes the object
+once. Legacy progress retains its old syntax-only behavior only for replay; no
+current dedicated writer may create it.
+
 **What the attempt digests cover.** Every attempt has immutable
 `hypothesis_digest` and `evidence_digest`, plus exactly one immutable strategy
 digest: `root_cause_digest` for an all-defect attempt or `approach_digest` for
