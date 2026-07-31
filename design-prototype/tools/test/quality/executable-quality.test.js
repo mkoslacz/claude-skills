@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -17,6 +18,8 @@ const { NodeCoverageEvidenceError, run: runNodeCoverage } = require('../../quali
 const FIXTURE = path.join(__dirname, 'fixtures', 'node-coverage.txt');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
 const REPOSITORY_ROOT = path.resolve(TOOLS_ROOT, '..', '..');
+const COVERAGE_INSTRUMENTED =
+  process.execArgv.includes('--experimental-test-coverage') || process.env.NODE_V8_COVERAGE !== undefined;
 
 function baseline() {
   return {
@@ -69,6 +72,44 @@ function passingCoverageTranscript() {
   return Buffer.from(`ℹ tests ${quality.minimum_tests}\n${rows.join('\n')}\n`, 'utf8');
 }
 
+function digest(buffer) {
+  return `sha256:${crypto.createHash('sha256').update(buffer).digest('hex')}`;
+}
+
+function finalReceipt(stdout) {
+  const receiptLine = String(stdout).trimEnd().split(/\r?\n/).at(-1);
+  assert.notEqual(receiptLine, '', 'the package command must end with a coverage receipt');
+  return JSON.parse(receiptLine);
+}
+
+function runCoveragePackageCommand(args = []) {
+  const command = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const commandArgs = ['--prefix', TOOLS_ROOT, 'run', 'test:coverage'];
+  const environment = { ...process.env };
+  // A package command needs a new test process, not the outer test worker context.
+  delete environment.NODE_TEST_CONTEXT;
+  if (args.length > 0) commandArgs.push('--', ...args);
+  const result = spawnSync(command, commandArgs, {
+    cwd: REPOSITORY_ROOT,
+    encoding: 'utf8',
+    env: environment,
+  });
+  assert.equal(result.error, undefined, result.error && result.error.message);
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  return result;
+}
+
+function assertVerifiableEvidenceReceipt(receipt, expectedFile) {
+  const evidence = fs.readFileSync(receipt.evidence_path);
+  assert.equal(receipt.schema, 'design-prototype/node-coverage-receipt/v1');
+  assert.equal(receipt.status, 'passed');
+  assert.ok(Number.isSafeInteger(receipt.tests) && receipt.tests > 0, receipt.tests);
+  assert.equal(receipt.evidence_digest, digest(evidence));
+  assert.equal(receipt.evidence_bytes, evidence.length);
+  assert.ok(path.relative(REPOSITORY_ROOT, receipt.evidence_path).startsWith('..'));
+  if (expectedFile) assert.equal(receipt.evidence_path, fs.realpathSync(expectedFile));
+}
+
 test('the Node coverage wrapper stores byte-exact external evidence before a bounded success summary', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-evidence-test-'));
   t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
@@ -87,7 +128,7 @@ test('the Node coverage wrapper stores byte-exact external evidence before a bou
   const expected = Buffer.concat([childStdout, childStderr]);
   const retained = fs.readFileSync(evidenceFile);
   const summary = summaries.join('');
-  const expectedDigest = `sha256:${crypto.createHash('sha256').update(expected).digest('hex')}`;
+  const expectedDigest = digest(expected);
   const receipt = JSON.parse(summary);
   assert.equal(report.tests, 52);
   assert.deepEqual(receipt, {
@@ -125,7 +166,7 @@ test('the Node coverage wrapper defaults to a fresh external temporary evidence 
     status: 'passed',
     tests: 52,
     evidence_path: evidenceFile,
-    evidence_digest: `sha256:${crypto.createHash('sha256').update(transcript).digest('hex')}`,
+    evidence_digest: digest(transcript),
     evidence_bytes: transcript.length,
   });
   assert.ok(path.relative(REPOSITORY_ROOT, evidenceFile).startsWith('..'));
@@ -148,6 +189,66 @@ test('the Node coverage wrapper rejects unsafe evidence paths before starting th
     error => error instanceof NodeCoverageEvidenceError && error.code === 'EVIDENCE_PATH_INVALID'
   );
   assert.equal(spawned, false);
+});
+
+test('the Node coverage wrapper retains malformed ratchet output without a success receipt', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-malformed-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  const evidenceFile = path.join(directory, 'coverage.log');
+  const childStdout = Buffer.from('MALFORMED-COVERAGE-OUTPUT\n', 'utf8');
+  const childStderr = Buffer.from('child diagnostic\n', 'utf8');
+  const transcript = Buffer.concat([childStdout, childStderr]);
+  const summaries = [];
+  const diagnostics = [];
+
+  assert.throws(
+    () =>
+      runNodeCoverage(['--evidence-file', evidenceFile], {
+        root: TOOLS_ROOT,
+        spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
+        stdout: { write: value => summaries.push(String(value)) },
+        stderr: { write: value => diagnostics.push(Buffer.from(value)) },
+      }),
+    error => error instanceof ExecutableQualityError && error.code === 'COVERAGE_REPORT_INVALID'
+  );
+
+  const diagnostic = Buffer.concat(diagnostics).toString('utf8');
+  assert.deepEqual(fs.readFileSync(evidenceFile), transcript);
+  assert.equal(summaries.join(''), '');
+  assert.match(diagnostic, /Node coverage failed \(evidence sha256:/);
+  assert.match(diagnostic, /MALFORMED-COVERAGE-OUTPUT/);
+  assert.doesNotMatch(diagnostic, /"status":"passed"/);
+});
+
+test('the Node coverage wrapper reports an fsync persistence failure without a success receipt', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-fsync-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  const evidenceFile = path.join(directory, 'coverage.log');
+  const childStdout = passingCoverageTranscript();
+  const childStderr = Buffer.from('fsync child diagnostic\n', 'utf8');
+  const transcript = Buffer.concat([childStdout, childStderr]);
+  const summaries = [];
+  const originalFsyncSync = fs.fsyncSync;
+
+  try {
+    fs.fsyncSync = () => {
+      throw new Error('simulated fsync failure');
+    };
+    assert.throws(
+      () =>
+        runNodeCoverage(['--evidence-file', evidenceFile], {
+          root: TOOLS_ROOT,
+          spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
+          stdout: { write: value => summaries.push(String(value)) },
+        }),
+      error => error instanceof NodeCoverageEvidenceError && error.code === 'EVIDENCE_OUTPUT_UNWRITABLE'
+    );
+  } finally {
+    fs.fsyncSync = originalFsyncSync;
+  }
+
+  assert.deepEqual(fs.readFileSync(evidenceFile), transcript);
+  assert.equal(summaries.join(''), '');
 });
 
 test('the Node coverage wrapper retains and replays a failed child transcript with a nonzero status', t => {
@@ -182,3 +283,24 @@ test('the Node coverage wrapper retains and replays a failed child transcript wi
   assert.doesNotMatch(diagnostic, /"status":"passed"/);
   assert.ok(Buffer.byteLength(diagnostic) <= 2300, Buffer.byteLength(diagnostic));
 });
+
+test(
+  'the local coverage package command emits independently verifiable explicit and default receipts',
+  { skip: COVERAGE_INSTRUMENTED, timeout: 120000 },
+  t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-package-test-'));
+    t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+    const explicitFile = path.join(directory, 'explicit.log');
+
+    const explicitReceipt = finalReceipt(
+      runCoveragePackageCommand(['--evidence-file', explicitFile]).stdout
+    );
+    assertVerifiableEvidenceReceipt(explicitReceipt, explicitFile);
+
+    const defaultReceipt = finalReceipt(runCoveragePackageCommand().stdout);
+    assertVerifiableEvidenceReceipt(defaultReceipt);
+    const defaultDirectory = path.dirname(defaultReceipt.evidence_path);
+    assert.match(path.basename(defaultDirectory), /^design-prototype-node-coverage-/);
+    t.after(() => fs.rmSync(defaultDirectory, { force: true, recursive: true }));
+  }
+);
