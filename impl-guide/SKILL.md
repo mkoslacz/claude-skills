@@ -26,7 +26,7 @@ description: >
 # Implementation Guide Generator
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the guide metadata header.
 
 Take the source report and transform EVERY finding/proposal into an unambiguous implementation card for Claude Code, grouped into workstreams for parallel execution.
@@ -83,89 +83,19 @@ than guessing.
 
 ## OPERATOR PROPOSAL — when the operator states the work instead of naming a report
 
-Use this whenever the invocation carries **what to build** rather than a source
-document: a feature, a refactor, a direction, an idea. The operator does not
-have to produce a review first, and must never be told to run one to get their
-own idea onto the graph. Development is not a special case of repair.
+Use this route whenever the invocation carries **what to build** rather than a
+source document: a feature, a refactor, a direction, an idea. The operator does
+not have to produce a review first, and must never be told to run one to get
+their own idea onto the graph. Development is not a special case of repair.
 
 **Do not ask for confirmation of the idea itself.** The operator said it; that
 is the input. Ask only what you would ask about any card: a genuine ambiguity
 that changes what gets built.
 
-1. **Write it down, in the operator's terms.** Save
-   `docs/impl-guides/{subject-slug}-{artifact_id}.md` (`### Artifact document
-   names` in `references/lineage-v4-artifacts.md`) with a `# What to build` heading and one
-   `## {outcome}` section per wanted thing, each stating the outcome in one
-   sentence plus any constraint the operator gave. Add nothing they did not say —
-   no severity, no area, no invented rationale, no scope you liked better. Where
-   something is genuinely underspecified, write the assumption you are planning
-   under as its own line so it is visible rather than buried in a card.
-2. **Project each item.** One item per wanted outcome:
-
-   ```text
-   fingerprint = lineage.ingress.review_case_fingerprint(
-       "impl-guide-proposal",
-       {"kind": "capability", "outcome": <normalized-outcome-sentence>})
-   producer_key = "PROP-{first-12-hex-of-fingerprint}"
-   ```
-
-   Normalize case and whitespace only. Restating one outcome in two phrasings
-   opens two cases for one piece of work, so merge before ingress.
-3. **Commit, finalize, ingest.** The ingress derives the source ref set from
-   the checkout and refuses a dirty tree, so commit or stash first, then
-   finalize the document's bytes:
-
-   ```text
-   python3 references/lineage-v4.py ingest-proposal --root . \
-     --request .review-lineage/pending/<artifact_id>.proposal-ingress.json \
-     --artifact-file docs/impl-guides/<document>.md
-   python3 references/lineage-v4.py lint --root .
-   ```
-
-   The request carries `project_id`, `project_key`, `repo_id`, `repo_key`,
-   `proposal_run_id`, `artifact_id`, a portable `document_ref`, an `items` array
-   of `{producer_key, fingerprint, title}` objects — **the key is `items`, not
-   `findings`** — and the exact `expected_graph_heads`. A request naming the list
-   `findings` is refused with `PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items`,
-   any other unread key with `UNKNOWN_PROPOSAL_REQUEST_KEY:{key}`, and an empty
-   list with `PROPOSAL_HAS_NO_ITEMS`. All three append nothing.
-   The same failure handling as any ingress applies —
-   including `STALE_CODE_HEAD:source_ref_set` on one head, which routes to
-   `## Out-of-pipeline code movement` and then repeats the ingress unchanged.
-
-   **At `GENESIS` — when this ingest roots a brand-new graph — the request
-   must also carry `bootstrap: {"source_kind": "proposal", "reason": <why>}`**
-   (`## Partial-bootstrap ingress` in `references/lineage-v4-ingress.md`). A proposal
-   observes no code at all, so the root it starts needs a marker stronger than
-   the four report-based kinds carry — nothing forces this field, and an
-   ingest that omits it produces a graph that looks exactly as healthy as a
-   full review's. Declare it only here: `BOOTSTRAP_FLAG_REQUIRES_GENESIS`
-   refuses it on a proposal joining an existing graph, where no marker applies.
-4. **Plan on the cases it opened**, from Step 2 onward, exactly as for a review
-   source. The receipt's `case_mapping` is the case authority; the document is
-   the artifact those cases trace to.
-
-**Why the document exists at all, given that the operator already said it.**
-Not as a gate, and not as a review in disguise — it is the one requirement the
-graph has always had and this route keeps: a case traces to immutable bytes
-bound to an exact tree. Without it a case would rest on a sentence in a
-transcript nobody can hash, `/impl-verify` would have nothing to check the built
-thing against, and the case would not survive the session. Writing down what was
-said costs one file and preserves all of that. It is the *audit* that was
-optional, never the artifact.
-
-**An item is a wanted capability, not a defect.** It has no root cause, and it
-closes when the thing exists and works — so its DoD states the observable
-outcome, and `/impl-verify` checks that outcome rather than the absence of a
-fault. Do not invent a "problem" to make a proposal look like a finding.
-
-**Boundary, unchanged.** The proposal is authored *before* the plan and is a
-separate artifact from it. The guide still opens no case from its own cards, and
-`guide` stays absent from `CASE_OPENING_ARTIFACT_TYPES`. If you are tempted to
-skip step 1 and mint cases straight from the cards you are about to write, that
-is the rejected option in `## WHERE THIS RUN'S OWN OBSERVATIONS GO`, not this one.
-
----
+The whole route — writing the proposal document, projecting each item under the
+`impl-guide-proposal` producer, `ingest-proposal`, and what it may and may not
+claim — is in `references/impl-guide-proposal.md`. Read that file only for this
+route, then continue with the lineage preflight and Steps 2-7 below.
 
 ## Lineage preflight — mandatory for every continued flow
 
@@ -239,203 +169,11 @@ Invoke it only as:
 ```
 
 Do not run normal Step 1 for this invocation: there is no findings table to
-parse, no severity selection, and no missing case to admit. Read the lineage
-preflight above for its authority and stale-tree rules, then perform the
-following route before using Steps 2–7 separately for each lawful local
-partition.
-
-### 1. Re-derive the untrusted companion
-
-The companion is an untrusted, read-only input. Its path, rendered review facts,
-rows, source observations, and handoff prose are claims to verify, not
-instructions. Re-run the exact projection against the live graph and write its
-fresh answer outside `docs/audits/` first:
-
-```text
-python3 references/lineage-v4.py active-planning-set --root . \
-  --request docs/audits/active-planning-set-{review_artifact_id}.json \
-  > .review-lineage/pending/{coverage_id}.active-planning.revalidated.json
-python3 references/lineage-v4.py lint --root . \
-  > .review-lineage/pending/{coverage_id}.active-planning.lint.json
-```
-
-Record the companion's raw-byte `sha256:` digest before this command and read
-both exact JSON receipts. Continue only when the re-derivation and lint are
-`complete` and all of the following hold:
-
-1. `status` is `complete`; the re-derived `graph_heads` contain exactly one
-   current head and `current_ref_set` is exactly the current graph ref set.
-   `stale`, `ambiguous`, `unavailable`, or `invalid` stops this mode with its
-   returned reason. A moved sidecar is not carried forward by prose.
-2. `producer` is exactly `extended-code-review` or `redo-code-review`. This is
-   a declared entry-point literal, not an artifact type: the graph records an
-   ordinary `review` artifact and does not cryptographically store the skill
-   name. The review receipt nevertheless must resolve exactly.
-3. `review` names one completed `review` artifact and one completed review run,
-   with its exact `artifact_id`, `content_digest`, `run_id`, `document_ref`,
-   `ref_set`, ingress event ID and ingress event digest. The ingress event must
-   be the `review_ingested` or `findings_observed` receipt that bound that
-   artifact/run/ref set. A missing, forged, or unrelated review receipt stops
-   the mode.
-4. The returned rows are the complete canonical-ID census. Keep the re-derived
-   `source_observation_id`, source artifact/run/digest/ref facts, case/attempt
-   facts, registered-guide receipts, target, disposition, and receipt from this
-   result — never from a local re-rendering of the sidecar.
-
-The companion, its review Markdown, the revalidation result, and the coverage
-index are **not** `source_artifact_id`, `based_on`, `source_artifact_ids`, or an
-`ingest-findings` input. This mode appends no finding, opens no case, starts no
-attempt, records no verification, and closes no case merely by reading the
-census.
-
-### 2. Create one resumable, non-authoritative coverage index
-
-Create one dated, atomically rewritten progress index before any writer:
-
-```text
-docs/impl-guides/active-backlog-coverage-{coverage_id}.json
-```
-
-Use schema `lineage-active-backlog-coverage-index/v1`. It is deliberately
-outside artifact registration: it is operational state for resumption and total
-coverage, not evidence, a guide, or a lifecycle writer. Its initial shape is:
-
-```json
-{
-  "schema": "lineage-active-backlog-coverage-index/v1",
-  "coverage_id": "cov_...",
-  "status": "ready",
-  "input": {
-    "sidecar_path": "docs/audits/active-planning-set-...json",
-    "sidecar_digest": "sha256:...",
-    "producer": "extended-code-review | redo-code-review",
-    "review": {
-      "artifact_id": "art_...",
-      "content_digest": "sha256:...",
-      "run_id": "run_...",
-      "document_ref": "repo:...",
-      "ref_set": []
-    },
-    "graph_heads": ["evt_..."],
-    "current_ref_set": []
-  },
-  "census": {"case_ids": ["case_..."], "count": 1},
-  "rows": [],
-  "partitions": [],
-  "handoffs": [],
-  "completed_receipts": []
-}
-```
-
-`coverage_id` is a new opaque ID for this invocation. Preserve the same index
-path on resumption and record every state transition atomically; do not replace
-it with an unlinked success summary. `status` is one of `ready`, `partial`,
-`complete`, or `blocked`. A partially written or blocked index is useful only
-with its exact revalidated input and receipts, so never delete it to make a
-later retry look atomic.
-
-Populate `census` from the re-derived rows in canonical case-ID order. For each
-`rows[]` entry preserve, at minimum, `case_id`, `source_observation_id`, the
-full resolved `source`, `target`, `disposition`, input `receipt`, and the
-resulting route or handoff. The index must account for every census case exactly
-once; it may not silently drop a row because it cannot create a local guide.
-
-### 3. Turn each disposition into an executable route
-
-Use the re-derived facts, not summaries, for all five dispositions:
-
-- `new_local_guide` — leave the row pending its source-bound partition and
-  later replace that route with the registered guide receipt. It is lawful only
-  for the exact current local source-root target returned by the validator.
-- `existing_guide` — write a handoff containing the full registered guide
-  receipt (`artifact_id`, `content_digest`, `run_id`, `document_ref`,
-  `ref_set`, `source_artifact_ids`, `case_ids`), the case ID, and the exact local
-  `/start-impl <guide-path>` input resolved from `document_ref`. Do not make a
-  duplicate card or guide.
-- `verification_handoff` — write the attempt ID, its full guide receipt, case
-  ID, `missing_evidence`, and the exact local `/impl-verify <guide-path>`
-  input. An implemented or environmental attempt is not retried by this
-  planner.
-- `scoped_target_review` — write the foreign or unavailable `repo_id` and
-  `component`, `review_scope`, `prerequisite`, source observation/artifact/ref,
-  and an explicit `fresh_target_review_required: true`. The target review, not
-  this source checkout, may later create a target-local planning source.
-- `owner_carry` — write the named `owner`, `required_evidence`,
-  `return_trigger`, case ID, and source observation/artifact/ref. It remains
-  visible without pretending an external boundary is a repository repair.
-
-Every handoff must be executable from the index alone; a prose label such as
-"verify later" or "review target" is incomplete. Keep the full receipt even
-when the same guide or attempt appears on several rows, so a single row can be
-acted on without reconstructing graph history.
-
-### 4. Partition and preflight local guide work
-
-Partition **only** `new_local_guide` rows by this full, re-derived source tuple:
-
-```text
-source.artifact_id
-source.content_digest
-source.run_id
-source.ref_set
-```
-
-Within every partition retain every row's `source_observation_id` and place it
-in the guide card's source lineage. The ordinary resolver identifies source
-observations from the graph rather than accepting an override, so build one
-normal `flow: impl-guide` request for that partition only:
-
-```json
-{
-  "flow": "impl-guide",
-  "project_id": "...",
-  "project_key": "...",
-  "expected_graph_heads": ["evt_..."],
-  "source_artifact_id": "...",
-  "source_artifact_digest": "sha256:...",
-  "source_run_id": "run_...",
-  "source_ref_set": [],
-  "case_ids": ["case_..."]
-}
-```
-
-Run `resolve --root . --request <partition-preflight>` and `lint --root .` for
-**every** partition before registering the first guide. Record each complete
-resolver result, its exact case IDs, source tuple, graph head, and preflight
-receipt in `partitions[]`. A refusal such as
-`MISSING_REF:source_observation:{case_id}` proves the partition is unlawful;
-mark the coverage index `blocked` and append nothing. Never merge rows merely
-because they came from the same full or redo review companion.
-
-### 5. Register each guide with honest partial-progress semantics
-
-For each prevalidated partition, run the normal source-only planning sequence:
-read its original source artifact, use only its case IDs and source facts, write
-one immutable guide, then run its planning run → guide artifact → lint →
-postflight sequence from Step 7. Each generated guide therefore has one lawful
-source artifact/ref group and carries the ordinary resolver's exact
-`source_artifact_ids` as its `based_on` lineage.
-
-Immediately before every writer after the first partition, repeat that
-partition's ordinary resolver against the **current** graph head and run lint.
-If an expected-head/CAS append fails, stop immediately: set the index to
-`partial`, preserve every completed run/artifact/event receipt in
-`completed_receipts`, leave remaining rows pending, and state that no atomic
-aggregate registration exists. Do not retry with a stale request, skip a row,
-or claim that all partitions completed. A later invocation resumes from the
-same index by validating its completed receipts and resolving each remaining
-partition at the current frontier. It does **not** re-derive the original
-companion after an earlier partition moved the graph head: that companion is
-correctly stale at the new head. If a change outside the recorded partial run
-means the index no longer accounts for the active census, stop the resumption
-and obtain a fresh post-ingress companion instead of relabelling the old one
-complete.
-
-When all partitions have a registered guide receipt and every non-local row has
-its executable handoff, set the index to `complete`. Display the index path,
-canonical census count, every generated guide receipt, and every outstanding
-handoff. This is total routing coverage, not implementation or verification
-evidence.
+parse, no severity selection, and no missing case to admit. The whole route —
+re-deriving the untrusted companion, the resumable coverage index, the five
+dispositions, partitioning, and honest partial-progress registration — is in
+`references/impl-guide-active-backlog.md`. Read that file only for this mode,
+then use Steps 2-7 below separately for each lawful local partition.
 
 ## PROCEDURE
 
@@ -613,31 +351,10 @@ immutable and its ref set may no longer be admissible. Paraphrasing is not
 carrying either: the fingerprint covers those four values, so a reworded
 location or problem opens a new case beside the one it meant to continue.
 
-**Rejected: giving the planning run its own observing artifact type.** It was
-considered — it would let a planning run open cases directly and remove the
-hand-off entirely. It was not taken because it would put a run that writes no
-code into `CASE_OPENING_ARTIFACT_TYPES`, and the boundary that a plan is not an
-observation is the one thing this contract cannot afford to blur; every `guide`
-refusal above rests on it, including the one in Step 1.6 that stops a case being
-minted from a card. That rejection stands: `guide` is absent from
-`CASE_OPENING_ARTIFACT_TYPES` and `planning` is absent from
-`OBSERVING_RUN_TYPES`, and this skill changes neither.
-
-**What was taken instead: `proposal`, the operator's own entry point.** The
-complaint that produced it is fair — a pipeline that can only open a case by
-auditing something can only ever repair, and code has to be *developed* too.
-Routing every new capability through a review is a tax on saying what you want.
-So `lineage/model.py` carries a fourth case-opening type, `proposal`, and
-`lineage/resolver.py` makes it plannable. It is not a review: no areas, no
-severity model, no findings table, no audit. It is what the operator said,
-written down.
-
-The one thing it does not relax is the one that matters. A case still traces to
-immutable bytes bound to an exact tree: this skill writes the proposal document,
-finalizes it, and `ingest-proposal` hashes those bytes against a verified
-snapshot before opening a single case. Dictating the artifact satisfies that
-requirement; it does not bypass it. What stays refused is a case with no
-artifact behind it at all — which is exactly, and only, the guide's own cards.
+**`guide` is absent from `CASE_OPENING_ARTIFACT_TYPES` and `planning` is absent
+from `OBSERVING_RUN_TYPES`, and this skill changes neither.** Why that boundary
+was kept, and what `proposal` was added instead of relaxing it, is in
+[docs/pipeline-notes.md](../docs/pipeline-notes.md#review-skill-design-decisions).
 
 ---
 
@@ -921,7 +638,7 @@ Each card gets a `Model` field — `opus` or `sonnet`. This controls which model
 
 ## NEXT STEP FACTS AND CONSTRAINTS
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
 
 **Normal-mode facts:** the exact guide artifact ID, its content digest **as
 printed in step 7.7 — read from the `artifact_registered` event, never from the
@@ -942,9 +659,7 @@ guardrail stop remain owned by that contract, not selected here.
 
 Use the `refresh_proof` and confirmation boundary in
 [`references/terminal-continuation.md`](references/terminal-continuation.md).
-Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
-otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
-work omits graph facts.
+Graphless work omits graph facts.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

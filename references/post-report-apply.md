@@ -30,3 +30,19 @@ same commit — back to the target, not to the cap.
 The "Suggested CLAUDE.md Updates" section stays in the report as a **record of what was changed** — but the changes are applied immediately, not deferred to session-wrap-up.
 
 **Do NOT touch memory** — memory suggestions stay as suggestions for session-wrap-up to harvest.
+
+## Scope guard — a review of somebody else's product
+
+**Apply this phase only when the implementation repo was confirmed in
+PREPARATION and is the repo of the audited product.** Otherwise skip it
+entirely, say so in chat, and leave the Suggested CLAUDE.md Updates section in
+the report as a handoff — never edit the CLAUDE.md of an unrelated working
+directory.
+
+## A re-review never closes anything
+
+A later review may say "not observed at this precise source ref" while retaining
+prior evidence. Do not mark a finding `RESOLVED`, remove it, or write an
+accepted-risk closure: only an exact valid `impl-verify` event may set
+`verified_resolved` and authorize lifecycle cleanup, after which an explicitly
+evidenced update may reflect that outcome.

@@ -12,7 +12,7 @@ description: >
 # Product Review
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 Analyze this project from a PRODUCT perspective — not a technical one. Answer: "what should this project do but doesn't yet?" and "what does it do, but incompletely?"
@@ -26,7 +26,7 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 3. **Collect metadata** — run `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`. The branch is display context only, never graph authority.
 4. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
 5. **Establish lineage source identity before inspecting code** — obtain a real `project_id` / `project_key`, `repo_id` / `repo_key`, and a meaningful non-root `component`. Allocate new opaque `review_run_id` and `artifact_id` values for this run (for example `run_product_review_...` and `art_product_review_...`). Do not derive authority from an absolute path, branch, report version, `latest`, or an `artifact://` handle.
-6. **Capture the graph admission inputs** — run `python3 references/lineage-v4.py lint --root .` and retain its exact single `graph_heads` value (or `GENESIS` only when the graph is genuinely empty). Capture a canonical source snapshot under `.review-lineage/pending/`. When `docs/audits/` is declared generated report output rather than audited source, pass `--exclude docs/audits` so the new report cannot stale its own source snapshot; that exclusion must appear in the manifest. Never exclude audited source. If it is in-scope source, finalize the report first and capture the resulting tree instead.
+6. **Capture the graph admission inputs** — take the frontier and the clean source head exactly as `references/review-ingress.md` (`## 1. Confirm the source head`) defines them.
    If the check exposes `MISSING_REF:integration.integration_proof_run_id`, stop before making this review a root material. Do not repair the old ledger, reuse its guide/attempt, or call ingress. Complete the separately confirmed legacy archive → fresh-root cutover from `references/lineage-v4.md`, then rerun this review from scratch on a new verified snapshot.
 7. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
 8. **Identify the user** — who is the target user, how they use the project, what their typical workflow looks like.
@@ -137,129 +137,34 @@ Does the project build value over time (data, config, history)? Can the user exp
 
 ## REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT
 
-Run the **routing preflight** in `references/lineage-v4.md` (`## Routing
-preflight`) before this section. A root review usually returns *proceed*: the
-ingress below initializes the graph atomically, so never run `init` or any
-other graph write to prepare for it. Two states do not proceed: an
-incompatible pre-hardening ledger routes to archive → fresh root, and a
-repository with nothing worth reviewing yet answers "nothing to do yet".
+Run the **routing preflight** (`## Routing preflight` in
+`references/lineage-v4.md`) first, then the shared recipe in
+`references/review-ingress.md` end to end, from its own preflight step through re-review evidence. It owns the order of operations,
+the request key set, the receipt table, and every failure state; nothing here
+restates it. Only what belongs to this producer is stated below.
 
-The Markdown report and its source evidence in the lineage graph are
-deliberately separate. A filename, report version, branch, path, or header is
-never planning authority. The authority after a successful ingress is the
-immutable `review_ingested` graph event and its detached CLI receipt.
+- **Producer literal:** `"product-review"`.
+- **Report path:** `docs/audits/product-review-report-v{N}.md`.
+- **Row source:** every Development Proposal and Gap in Existing Features that
+  could become implementation scope. A feature-map row, roadmap repetition,
+  Product Quick Win, or statistic is not another case — it references the one
+  `PR-...` proposal or gap where it represents the same work.
+- **Producer key and fingerprint:** normalize case and whitespace, then
 
-1. **Capture and verify one source snapshot.** Use the identity and snapshot
-   prepared above, for example:
+  ```text
+  fingerprint = lineage.ingress.review_case_fingerprint(
+      "product-review",
+      {"kind": "proposal" | "gap", "area": <canonical-area>,
+       "capability": <normalized-feature>, "missing": <normalized-behavior>,
+       "outcome": <normalized-user-outcome>}
+  )
+  producer_key = "PR-{PROPOSAL|GAP}-{first-12-hex-of-fingerprint}"
+  ```
 
-   ```text
-   git status --porcelain   # must be empty before ingress
-   ```
-
-   Include `--exclude docs/audits` only when that directory is explicitly
-   generated, non-source report output. The manifest records the exclusion.
-   Never use it to hide audited source; in that case capture the final
-   in-scope tree instead. A changed or unavailable snapshot means this report
-   is non-plannable — do not silently resnapshot a different tree after the
-   proposals and gaps have been written.
-
-2. **Project only actionable product work.** Every Development Proposal and
-   Gap in Existing Features that could become implementation scope gets a
-   producer-local key and normalized projection. The rendered `#` column,
-   sorting by impact/effort, report version, timestamp, branch, and roadmap
-   phase are not stable identities. Normalize semantic fields (case and
-   whitespace) and include the item kind, the capability/feature, the missing
-   behavior, and a stable product area or user outcome. Compute:
-
-   ```text
-   fingerprint = lineage.ingress.review_case_fingerprint(
-       "product-review",
-       {"kind": "proposal" | "gap", "area": <canonical-area>,
-        "capability": <normalized-feature>, "missing": <normalized-behavior>,
-        "outcome": <normalized-user-outcome>}
-   )
-   producer_key = "PR-{PROPOSAL|GAP}-{first-12-hex-of-fingerprint}"
-   ```
-
-   A feature-map row, roadmap repetition, Product Quick Win, or statistic is
-   not another case. It references the one `PR-...` proposal/gap where it
-   represents the same work. Merge duplicate projections before ingress. If a
-   relationship to an existing but differently fingerprinted case is genuinely
-   intended, name the exact prior case only through an explicit guided/human
-   choice. Never guess, silently deduplicate, or collapse an ambiguous match.
-   A feature's `complete`/`partial` inventory label is not evidence that a V4
-   case was resolved.
-
-3. **Finalize once.** Render a complete report with the static source-lineage
-   header below and atomically write its final bytes to
-   `docs/audits/product-review-report-v{N}.md`. Do not edit it again to insert
-   a digest, frontier, or case IDs. This avoids a self-referential digest.
-
-4. **Call the common ingress, not hand-authored events.** Create a request JSON
-   with `project_id`, `project_key`, `repo_id`, `repo_key`, the new
-   `review_run_id`, `artifact_id`, a portable immutable `document_ref`, every
-   `{producer_key, fingerprint, title}` proposal/gap, and the exact
-   `expected_graph_heads` captured above. `document_ref` may use the snapshot
-   digest, for example
-   `repo:<repo_key>@<snapshot_digest>:docs/audits/product-review-report-v{N}.md`.
-   Then run:
-
-   ```text
-   python3 references/lineage-v4.py ingest-review --root . \
-     --snapshot .review-lineage/pending/<artifact_id>.snapshot.json \
-     --request .review-lineage/pending/<artifact_id>.review-ingress.json \
-     --artifact-file docs/audits/product-review-report-v{N}.md
-   python3 references/lineage-v4.py lint --root .
-   ```
-
-   This invokes `lineage.ingress.ingest_review(...)`, which binds the raw
-   final report bytes, source snapshot, review run, artifact, cases, relations,
-   and observations in one ingress event. Do not initialize a graph or append
-   a partial event by hand.
-
-5. **Keep the receipt detached and authoritative.** On `complete`, retain the
-   CLI JSON result: `review_run_id`, `artifact_id`, `artifact_digest`,
-   `source_ref_set`, `event_id`, `event_digest`, `graph_heads`, and
-   `case_mapping`. Its mapping is the required retrieval table:
-
-   | Producer key | Canonical case | Observation | Match |
-   |---|---|---|---|
-   | `PR-...` | `case_...` | `obs_...` | new / exact / related / regression |
-
-   The operator may persist that CLI JSON under the already-excluded
-   `.review-lineage/receipts/` directory for convenience, but the immutable
-   graph event ID/digest — not the sidecar copy — is authority. Announce this
-   report as a planning source only when ingress and postflight lint are both
-   `complete`.
-
-6. **Fail closed but keep the human report useful.** If source identity,
-   snapshot, exact frontier, or external evidence is unavailable, treat the
-   result as `source-unavailable` / **non-plannable**. Conceptually this is
-   `source_available=false`: it appends no event, run, artifact, case, or
-   observation. Do not force the CLI (which requires a snapshot), invent a
-   repository ref, use `latest`, or treat an `artifact://` retrieval handle as
-   identity. If ingress/lint returns `ambiguous`, `stale`, `unavailable`, or
-   `invalid`, preserve the final report and detached failure result, label it
-   non-plannable, and resolve the stated condition before a new review; do not
-   retry against a different head under the old proposals and gaps.
-   `STALE_CODE_HEAD:source_ref_set` with exactly one graph head is the one such
-   condition with a defined remedy rather than a stop: the code moved outside
-   the pipeline since the last recorded head. Record it via
-   `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then repeat
-   the ingress on the new frontier with the same finalized bytes.
-   If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
-   surface it in one line with its source kind and recommend a full review: the
-   root was admitted from material narrower than a review of the code, so debt
-   nobody wrote into a findings table has no case on this graph.
-
-7. **Re-reviews add evidence; they never close it.** A rerun creates a new
-   report, run, artifact, and observations while retaining prior evidence. If
-   an earlier product gap is absent, say only “not observed at this precise
-   source ref”; do not call it fixed/resolved, delete its history, or emit
-   `verified_resolved`. Only a valid `impl-verify` flow may make that case
-   transition.
-
----
+  Impact/effort sorting, roadmap phase, report version and row position are not
+  identity inputs.
+- **Not evidence of closure:** a feature's `complete`/`partial` inventory label
+  says nothing about whether a V4 case was resolved.
 
 ## SAVE PROCEDURE
 
@@ -379,7 +284,7 @@ What will hurt if the project grows without these changes.
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** Product gaps at severity ≥ medium may be added or annotated in Known Issues, and Architecture Extensibility and Integration Points notes may be applied. This review must never remove, mark `RESOLVED`, or call a case fixed. A later review may say “not observed at this precise source ref” while retaining prior evidence; only an exact valid `impl-verify` event may set `verified_resolved` and authorize lifecycle cleanup.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill).** Product gaps at severity ≥ medium may be added or annotated in Known Issues, and Architecture Extensibility and Integration Points notes may be applied. This review must never remove, mark `RESOLVED`, or call a case fixed.
 
 ---
 
@@ -395,7 +300,7 @@ What will hurt if the project grows without these changes.
 
 ## NEXT STEP FACTS AND CONSTRAINTS
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
 
 When detached ingress and postflight lint are `complete`, the exact source
 artifact ID, digest, producing review run, source ref set, case IDs, and graph
@@ -406,9 +311,7 @@ report remains non-plannable and preserves its named lineage condition.
 
 Use the `refresh_proof` and confirmation boundary in
 [`references/terminal-continuation.md`](references/terminal-continuation.md).
-Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
-otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
-work omits graph facts.
+Graphless work omits graph facts.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

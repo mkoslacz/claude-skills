@@ -27,7 +27,7 @@ description: >
 # Conversion Review
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 Audit a running e-commerce product for **conversion**, not for aesthetics and not for code quality. The question this skill answers is: *where does money leak out of the funnel, and what exactly do we change?*
@@ -103,112 +103,37 @@ Two priority levels drive everything:
 
 ## REVIEW INGRESS — SOURCE AUTHORITY AND EXTERNAL BOUNDARY
 
-Run the **routing preflight** in `references/lineage-v4.md` (`## Routing
-preflight`) before this section. A root review usually returns *proceed*: the
-ingress below initializes the graph atomically, so never run `init` or any
-other graph write to prepare for it. Two states do not proceed: an
-incompatible pre-hardening ledger routes to archive → fresh root, and a
-repository with nothing worth reviewing yet answers "nothing to do yet".
+Run the **routing preflight** (`## Routing preflight` in
+`references/lineage-v4.md`) first, then the shared recipe in
+`references/review-ingress.md` end to end, from its own preflight step through the state-axis boundary. It owns the order of
+operations, the request key set, the detached receipt, and every failure state;
+nothing here restates it. Only what belongs to this producer is stated below.
 
-The report remains useful to a person even when it cannot enter the lineage
-graph. It becomes an implementation-planning source **only** through the
-shared root-review ingress after its bytes are final. A filename, current
-branch, live URL, screenshot, signed-in session, release-note claim, or
-report-local `CONV-nn` is never graph authority.
-
-If a read-only lineage check exposes
-`MISSING_REF:integration.integration_proof_run_id`, stop before treating this
-run as root material. Do not repair the old graph, reuse its guide/attempt, or
-call ingress. Complete the separately confirmed archive → fresh-root cutover in
-`references/lineage-v4.md`, then rerun the conversion review from scratch with
-fresh snapshot and live/build evidence.
-
-1. **Decide sourceability before the walkthrough.** A sourceable review has a
-   legitimate project/repository/component identity, an exact expected graph
-   frontier, and a canonical snapshot of the implementation repository. For a
-   running external environment, it also needs a trustworthy build or release
-   identity and an explicit mapping from that build to the exact snapshot/ref
-   set. A URL, wall-clock observation, or bundle filename alone is not that
-   mapping. Capture the snapshot before the audit; exclude `docs/audits` only
-   when it is declared generated output rather than source, and write the
-   manifest outside the source tree or in an already excluded location.
-
-   ```text
-   git status --porcelain   # must be empty before ingress
-   ```
-
-   Omit `--exclude docs/audits` when that directory contains in-scope source;
-   the exact declared exclusion set is part of the immutable snapshot.
-2. **External-only is source-unavailable.** If the repository, verified
-   snapshot, external build/release identity, or its source mapping is absent
-   or stale, write the normal report but label it
-   `source-unavailable / non-plannable`. Do not initialise a ledger, invent a
-   repository ref, use `HEAD`/`latest`, or call it an `/impl-guide` input. A
-   screenshot-only or live-only audit therefore has no planning authority on
-   the graph.
-3. **Use local keys only as producer keys.** `CONV-nn` is stable within this
-   producer and across delta reports, but is never a canonical case ID. For
-   each active finding, use
-   `review_case_fingerprint("conversion-review", normalized_finding)` with a
-   stable normalized projection such as area, funnel step, canonical
-   route/location and mechanism/root-cause summary. Do not include report
-   version, row position, reach, severity, a mutable title, or a guessed case
-   ID. Send `{producer_key, fingerprint, title, related_case_ids?}` to the
-   shared matcher; an ambiguity stays blocked rather than being deduplicated
-   by this skill.
-4. **Finalise once; keep the receipt detached.** Write the static source
-   boundary header in the report, then finalise the Markdown bytes exactly
-   once. Build the ingress request from those bytes and call:
-
-   ```text
-   python3 references/lineage-v4.py ingest-review \
-     --root {implementation-repo} --snapshot {canonical-snapshot.json} \
-     --request {review-ingress.json} \
-     --artifact-file {save-dir}/conversion-review-report-v{N}.md
-   ```
-
-   The request contains the exact `project_id`, `project_key`, `repo_id`,
-   `repo_key`, `review_run_id`, `artifact_id`, `document_ref`, `findings`, and
-   `expected_graph_heads` (`GENESIS` only for a real root, otherwise exact
-   event IDs), plus `source_available: true`. Run `lint` after a complete
-   ingress. Its JSON result is the **detached receipt**: artifact digest,
-   run/artifact IDs, source ref set, and a compact `case_mapping` table of
-   producer key → canonical case ID / observation ID / match, plus graph heads
-   and event ID/digest. The graph event is authority; a receipt
-   may be copied under excluded `.review-lineage/receipts/` only as a local
-   convenience. Never add the result, digest, frontier, or mapping back into
-   the report whose bytes were hashed.
-5. **Keep state axes separate.** The report may describe code state and
-   observation evidence. It must state integration, deployment, and live or
-   release proof independently as `not evidenced` unless exact evidence was
-   supplied. Test results, a release note, a build label, or an observed UI
-   change are not deployment or live-proof events. The ingress and an optional
-   detached receipt are local/reversible metadata only; they do not relax any
-   production stop-line, browser, payment, consent, or no-write rule above.
-
----
+- **Producer literal:** `"conversion-review"`.
+- **Report path:** `{save-dir}/conversion-review-report-v{N}.md`.
+- **Report-local key:** `CONV-nn`. Stable within this producer and across delta
+  reports; never a canonical case ID.
+- **Normalized projection** passed to `review_case_fingerprint("conversion-review", normalized_finding)`: area, funnel step, canonical route or location, and
+  the mechanism/root-cause summary. Report version, row position, reach,
+  severity and a mutable title stay out of it.
+- **Decide sourceability before the walkthrough**, so an unsourceable audit is
+  known before its evidence is gathered.
+- **External-only is source-unavailable.** With no repository, no clean head, or
+  no trustworthy build-to-commit mapping, write the normal report and label it
+  `source-unavailable / non-plannable`. A screenshot-only or live-only audit has
+  no planning authority, and a rerun that no longer sees a finding records
+  `not_observed_at_ref` — only a valid `/impl-verify` flow closes a case.
+- Never add the result, digest, frontier, or mapping back into the report whose
+  bytes were hashed.
 
 ## PROTOTYPE MODE
 
-Read this only when step 0 resolved to PROTOTYPE. It overrides the rules it names and leaves the rest of the skill intact.
-
-**1. The question changes.** In LIVE mode: *where does money leak out of this funnel*. Here: **of the decisions this design has already made, which ones will cost money once they are built — and which correct ones would a later cleanup destroy?** It is *not* "what is missing from the prototype". A prototype is missing everything by construction; a report that lists absences has reviewed the artifact's maturity instead of its design, and it is worthless to the only reader it has — the person deciding what to change before implementation starts.
-
-**2. The absence rule.** An absence is a **finding** only where the design's own thesis requires it: a homepage whose stated thesis is "the homepage is the listing" and which shows no listing has contradicted itself, and that is a finding. The same homepage having no live pricing has not. Everything else is a **handoff gap** — something the prototype does not resolve, which the implementing team will therefore resolve by default, usually badly and invisibly. Handoff gaps are real output, but they are recorded in their own table with their own `HAND-nn` IDs and they never enter the Findings table.
-
-**3. Scaffolding is out of scope and the header says so.** Static form fields, seeded data, placeholder counters, half-wired filters, absent analytics, no payment integration, no transactional email, no backend: this is the medium, not the design. One exception, and it is important — **scaffolding that hides a design decision from review is itself a handoff gap.** A checkout mocked up with the fields already filled means nobody has yet reviewed the empty state, which is the state every real user starts in; that gap is worth more than most findings.
-
-**4. Cluster A is not audited as findings.** There is no instrumentation to audit, so auditing it produces five guaranteed absences that will sit at the top of the report and set its frame. Replace the whole cluster with one paragraph naming the events the *designed* flow will need and the dimensions they must carry, and file it as a handoff gap — an event contract is a genuine design deliverable and is an order of magnitude cheaper to specify now than to retrofit. Reach becomes `not applicable — no traffic exists`, and the ordering rule falls through to funnel position.
-
-**5. The mandatory walkthrough set is replaced.** Markets, consent states, authenticated sessions and payment steps usually do not exist. Walk instead: **(a)** the primary designed path end to end at the prototype's own viewport; **(b)** the same path with a demand shape this market really sends — a family, a group, more than one unit or room, a long stay, a company booking — because that is where a design's data model shows whether it has one; **(c)** every designed non-ideal state that is actually built (empty result, unavailable, error, dead end); **(d)** the price-tracking table across at least 3 complete paths, which works perfectly on a prototype and finds more than any other single artefact. Anything the prototype does not implement goes to NOT CHECKED — never to findings.
-
-**6. Say what the design gets right, and say it first.** In LIVE mode this is politeness. Here it is load-bearing: the artifact exists to be implemented, and the most expensive failure mode of a design review is a deliberate, correct decision being quietly removed during the build because nobody recorded that it was deliberate. Every item lands verbatim in **Funnel Invariants to Protect**.
-
-**7. Evidence, and the ceiling it imposes.** `[OBSERVED]` still means reproduced in the running artifact and `[CODE]` still means read in the prototype's own source — both are fully available here. The **mechanism** half, though, is almost always `[HYPOTHESIS]` or `[RESEARCH]`, because no traffic exists to settle it. By the demotion rule that caps nearly every row at `medium` and `TEST`/`INVESTIGATE`. **This is the correct shape of a pre-launch report and must not be inflated back up.** What a design review buys is *what to change while changing it is cheap*, not a severity ladder — and the first `critical` in a prototype report is the moment the reader stops believing the other four rows.
-
-**8. What a PROTOTYPE report must not do.** Do not audit the demo data's arithmetic; do not report the absence of a market, a locale or a viewport the prototype never claimed; do not count the same missing backend once per area; do not raise a finding whose fix is "build the product". If removing the row would not change a single decision the design team makes this week, it is not a row.
-
----
+When Step 0 classified the artifact as a design prototype, the audit changes
+question, not just tolerances: read `## PROTOTYPE MODE` in
+`references/conversion-review-modes.md` before the walkthrough and follow it for
+the whole run. It replaces the mandatory walkthrough set, suppresses Cluster A
+entirely, caps absences at medium as `HAND-nn` handoff gaps, and makes "What
+this design gets right" mandatory ahead of the findings.
 
 ## SAFETY PROTOCOL
 
@@ -408,30 +333,17 @@ If the run produces more side-notes than findings, that is the signal to stop an
 
 ## DELTA MODE
 
-When a previous report `{save-dir}/conversion-review-report-v{N-1}.md` exists, this run is a delta run.
-
-1. **Run in a fresh session.** Re-auditing in the session that implemented the fixes produces biased results. Warn the user if that is the case.
-2. Read the previous report in full: IDs, tiers, classes, reach, statuses, its evidence mode and its audited commit/build.
-3. **Re-audit from scratch** — re-run the walkthroughs and the areas. Do not diff reports. Findings match the previous version by **ID + (Step, URL)** — with the implementation anchor only as a tiebreaker, because a fix moves file paths — never by row number. A persisting finding keeps its `CONV-nn`.
-4. For every prior `CONV-nn`, record a **case-scoped observation**, never a closure: `observed` (qualify as persists / improved / worsened / new), `not_observed_at_ref`, `regression`, or `unresolved`. `not_observed_at_ref` means only that this re-audit did not reproduce the symptom at the exact stated ref/build; it does not mean fixed, resolved, removed, deployed, or live-verified. `regression` is used only when the common matcher relates a repeated finding to a previously `verified_resolved` case; otherwise record `observed` and state the uncertainty. A surface that no longer exists is `not_observed_at_ref` with the reason, not a case deletion. A finding that cannot be revisited is `unresolved` and names the missing evidence.
-5. **The Findings table contains active `observed`/`regression` work only.** Put `not_observed_at_ref` and `unresolved` in the Status flow so `/impl-guide` does not create a card from an absence claim. Keep every earlier report and graph observation immutable. Do not remove the underlying case, and do not mark it `verified_resolved`, `accepted-risk`, or `RESOLVED`; only a valid `/impl-verify` flow can close a case on the graph.
-6. **Account for the last round before adding a new one.** Before writing any new finding, build a ledger of the v{N-1} IDs — shipped or not, and if shipped whether the declared metric moved. Deployment facts require exact evidence beyond implementation-repo history or release notes; where that evidence is absent, record `deployment unverified` and rest the verdict on the re-audit observation.
-   - **Shipped, metric did not move** — pick one in writing: the fix did not address the mechanism · the exposed population was smaller than the Reach claimed · the window was confounded · the defect was real but was not the binding constraint at that step. The last two are the usual answers and both change what this report recommends next; re-proposing the same fix is not one of the options.
-   - **Never shipped twice** — re-argue a finding with new evidence (typically a reach that was assumed in v{N-1} and is measured now), or record the decision context as `unresolved / deprioritized` in the Status flow. Do not close, remove, or convert it to accepted risk in a review; a table can avoid re-billing the reader without rewriting case history.
-   - **Audit accuracy** — count v{N-1} findings that proved wrong or unreproducible on re-audit, and those whose Effort was off by more than one grade. An audit that never records its own misses cannot calibrate the reach figures it ranks on.
-
-   *(the "did the metric move" column requires analytics over both windows; without it write `not measurable` and rest the verdict on the re-audit observation)*
-7. **Check whether the artifact grew up.** A `v{N-1}` written in PROTOTYPE mode against a `v{N}` on a live product is not a delta, it is a first audit of a different thing: the previous handoff gaps become auditable areas, the previous statuses mostly do not survive, and Cluster A is now real. Say this in one line at the top rather than producing a change dashboard that compares two different questions. Handoff gaps carry forward by `HAND-nn` with their own statuses — **resolved in design / resolved in implementation / decided by default / still open** — and "decided by default" is the interesting one: it means the team shipped an answer nobody chose, and it is usually now a finding.
-8. **Compare KPIs honestly.** If the evidence mode changed between versions, finding counts are not comparable — say so. Where real data exists for both windows, show the step-level delta with matched lead time and season, and state the confounders (seasonality, campaign mix, price changes, market mix) before attributing anything to the fixes.
-
----
+When a previous conversion-review report exists for the same product, this run
+is a delta: read `## DELTA MODE` in `references/conversion-review-modes.md` and
+follow it for status flow, KPI movement and the change dashboard. A delta never
+closes a case — `not_observed_at_ref` is evidence only.
 
 ## SAVE PROCEDURE
 
 1. Create `{save-dir}` as resolved in PREPARATION step 1d (default: `./docs/audits/` in the current working directory) if it does not exist.
 2. Save the complete static report to `{save-dir}/conversion-review-report-v{N}.md`, delete the `.conversion-review-v{N}-notes.md` scratch file, and do not edit that report again. Its source boundary header may predeclare sourceability and planned IDs, but never its own digest or a post-ingress case mapping.
-3. If the source boundary is proven, create/verify the canonical snapshot captured before the audit, construct the ingress request from the active findings, call `ingest-review`, then run `lint`. Persist or show the detached JSON receipt only after a `complete` result; it must name the artifact/run IDs, digest, exact ref set, case/observation mapping, graph heads, and event ID/digest. If the result is `ambiguous`, `stale`, `unavailable`, or `invalid`, append nothing else, do not repair it by choosing a newer ref, and label the report non-plannable. The one exception is `STALE_CODE_HEAD:source_ref_set` with exactly one graph head: the code moved outside the pipeline, so record it via `## Out-of-pipeline code movement` in `references/lineage-v4.md` and repeat the ingress on the new frontier with the same finalized bytes. If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`, surface it in one line with its source kind and recommend a full review: the root was admitted from material narrower than a review of the code, so debt nobody wrote into a findings table has no case on this graph.
-4. If sourceability is absent, create no graph event. Save a detached local `source-unavailable` receipt with the exact missing boundary (for example `SOURCE_UNAVAILABLE`), state that the report is non-plannable, and keep it out of the report bytes and source snapshot.
+3. If the source boundary is proven, run the ingress and its receipt exactly as `references/review-ingress.md` steps 4-7 define them — including every failure state, the movement carve-out and the partial-root warning. Persist or show the detached JSON receipt only after a `complete` result.
+4. If sourceability is absent, create no graph event. Save a detached local `source-unavailable` receipt with the exact missing boundary (for example `SOURCE_UNAVAILABLE`), state that the report is non-plannable, and keep it out of the finalized report bytes.
 5. Display the report to the user in chat (large reports: header, measurement readiness, legal block, findings table and next steps — point to the file for the per-finding detail), together with the receipt status and the separate integration/deployment/live boundary.
 6. Provide the report path and, only if created, the detached receipt path/graph identities.
 
@@ -701,9 +613,7 @@ fix without stating the confounders.]
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Apply this phase only when the implementation repo was confirmed in PREPARATION and is the repo of the audited product.** Otherwise skip it entirely, say so in chat, and leave the Suggested CLAUDE.md Updates section in the report as a handoff — never edit the CLAUDE.md of an unrelated working directory.
-
-When it applies, **follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill: findings at severity **critical** → ADD to Known Issues. Legal side-notes are **never** written to Known Issues — they are not this repo's open work until `/legal-review` has assessed them, and a half-understood regulatory note sitting in a shared CLAUDE.md is read by every future agent as a settled fact. A delta `not_observed_at_ref` is evidence only: do not mark a finding `RESOLVED`, remove it, or write an accepted-risk closure. If the list would exceed the Known Issues cap in `references/claude-md-template.md`, keep the top items by the ordering rule and add one line pointing at the report path for the rest. Only the valid `/impl-verify` lifecycle may set `verified_resolved`; then an explicitly evidenced update may reflect that outcome. Also apply the Conversion Baseline and Funnel Invariants sub-sections — the invariants matter most, because they are what prevents silent regressions.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill)** — including its scope guard and its re-review rule. For this skill: findings at severity **critical** → ADD to Known Issues. Legal side-notes are **never** written to Known Issues — they are not this repo's open work until `/legal-review` has assessed them, and a half-understood regulatory note sitting in a shared CLAUDE.md is read by every future agent as a settled fact. A delta `not_observed_at_ref` is evidence only: do not mark a finding `RESOLVED`, remove it, or write an accepted-risk closure. If the list would exceed the Known Issues cap in `references/claude-md-template.md`, keep the top items by the ordering rule and add one line pointing at the report path for the rest. Only the valid `/impl-verify` lifecycle may set `verified_resolved`; then an explicitly evidenced update may reflect that outcome. Also apply the Conversion Baseline and Funnel Invariants sub-sections — the invariants matter most, because they are what prevents silent regressions.
 
 ---
 
@@ -729,7 +639,7 @@ The mechanics the areas above already flag as findings AGAINST — fake urgency 
 
 ## NEXT STEP FACTS AND CONSTRAINTS
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
 
 A complete detached ingress receipt supplies the exact source artifact
 ID/digest, source run ID, case IDs, ref set, graph heads, `Severity`, detail
@@ -747,9 +657,7 @@ separate terminal fact.
 
 Use the `refresh_proof` and confirmation boundary in
 [`references/terminal-continuation.md`](references/terminal-continuation.md).
-Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
-otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
-work omits graph facts.
+Graphless work omits graph facts.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

@@ -13,7 +13,7 @@ description: >
 # Session Wrap-Up
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
 This skill does one essential thing: makes CLAUDE.md so good that a fresh session can work like an expert on this codebase from the first message. Everything else is secondary.
@@ -370,7 +370,7 @@ admitting — and say so in one line rather than silently.
 
 ## NEXT STEP FACTS AND CONSTRAINTS
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
 
 Terminal facts include any active task handoff, implementation or verification
 boundary, iteration boundary, and absence of active work. This end-of-session
@@ -380,9 +380,7 @@ record does not select a next action.
 
 Use the `refresh_proof` and confirmation boundary in
 [`references/terminal-continuation.md`](references/terminal-continuation.md).
-Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
-otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
-work omits graph facts.
+Graphless work omits graph facts.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

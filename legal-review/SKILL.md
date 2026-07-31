@@ -26,7 +26,7 @@ description: >
 # Legal Review
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 **Routing preflight: not run.** This skill audits a running product and emits no graph event; its report is handled later by the graph-touching flow that is invoked for it.
@@ -459,9 +459,7 @@ Insert directly after Audit metadata:
 
 ## POST-REPORT: APPLY CLAUDE.md UPDATES
 
-**Apply this phase only when the implementation repo was confirmed in PREPARATION and is the repo of the audited product.** Otherwise skip it entirely, say so in chat, and leave the Suggested CLAUDE.md Updates section in the report as a handoff — never edit the CLAUDE.md of an unrelated working directory.
-
-When it applies, **follow the procedure in `references/post-report-apply.md` (relative to this skill).** For this skill: findings at severity **critical**, plus any row with an immediate operational consequence (area 24), → ADD to Known Issues, each marked with its Confidence so a `settled` row is distinguishable from an open counsel question. Roadmap instruments are never written to Known Issues. In a delta run, Fixed and counsel-cleared findings → RESOLVED and removed. Also apply the Compliance Baseline and Compliance Invariants sub-sections — the invariants matter most, because the failures in this report regress silently and are re-introduced by well-meaning changes.
+**Follow the procedure in `references/post-report-apply.md` (relative to this skill)** — including its scope guard and its re-review rule. For this skill: findings at severity **critical**, plus any row with an immediate operational consequence (area 24), → ADD to Known Issues, each marked with its Confidence so a `settled` row is distinguishable from an open counsel question. Roadmap instruments are never written to Known Issues. In a delta run, Fixed and counsel-cleared findings → RESOLVED and removed. Also apply the Compliance Baseline and Compliance Invariants sub-sections — the invariants matter most, because the failures in this report regress silently and are re-introduced by well-meaning changes.
 
 ---
 
@@ -484,7 +482,7 @@ The fastest way to destroy this report is to sound like a lawyer while not being
 
 ## NEXT STEP FACTS AND CONSTRAINTS
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
 
 Only exact receipt rows in **Fix now — engineering** are eligible engineering
 facts; `COUNSEL` rows remain unanswered human questions and retain their *Do
@@ -493,4 +491,4 @@ reported as` fields preserve their own boundaries. A delta or calendar
 reassessment is evidence to be routed, not an action selected here.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

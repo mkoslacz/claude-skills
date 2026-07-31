@@ -35,6 +35,10 @@ from lineage.model import (
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = "impl-guide/SKILL.md"
+PIPELINE_NOTES_PATH = "docs/pipeline-notes.md"
+PIPELINE_NOTES_ANCHOR = (
+    "[docs/pipeline-notes.md](../docs/pipeline-notes.md#review-skill-design-decisions)"
+)
 
 
 def normalized(text: str) -> str:
@@ -119,23 +123,40 @@ class PlanningRunObservationRouteTests(SkillTextAssertions):
         )
 
     def test_the_rejected_option_is_recorded_with_its_reason(self) -> None:
-        self.assert_states(
+        """The design-decision record moved to `docs/pipeline-notes.md`.
+
+        It is rationale, not procedure — a planning run needs the boundary, not
+        the argument that produced it. Both halves are re-anchored in the notes
+        so the reason cannot be lost, and the skill's own pointer is asserted
+        below rather than assumed.
+        """
+
+        notes = normalized(read_repository_file(PIPELINE_NOTES_PATH))
+        self.assertIn(
             "**Rejected: giving the planning run its own observing artifact type.**",
-            "no longer records the option that was considered and refused",
+            notes,
         )
-        self.assert_states(
+        self.assertIn(
             "it would put a run that writes no code into "
             "`CASE_OPENING_ARTIFACT_TYPES`, and the boundary that a plan is not "
-            "an observation is the one thing this contract cannot afford to blur",
-            "records the rejected option without the reason it was rejected",
+            "an observation is the one thing that contract cannot afford to blur",
+            notes,
+        )
+        self.assertIn(
+            "**What was taken instead is `proposal`, the operator's own entry point.**",
+            notes,
         )
 
     def test_the_skill_disclaims_changing_the_case_opening_set(self) -> None:
         self.assert_states(
-            "That rejection stands: `guide` is absent from "
-            "`CASE_OPENING_ARTIFACT_TYPES` and `planning` is absent from "
-            "`OBSERVING_RUN_TYPES`, and this skill changes neither.",
+            "**`guide` is absent from `CASE_OPENING_ARTIFACT_TYPES` and "
+            "`planning` is absent from `OBSERVING_RUN_TYPES`, and this skill "
+            "changes neither.**",
             "no longer states which part of the case-opening set is left alone",
+        )
+        self.assert_states(
+            PIPELINE_NOTES_ANCHOR,
+            "keeps the boundary but drops the pointer to why it was drawn",
         )
 
     def test_a_plan_can_never_become_its_own_observation(self) -> None:
@@ -541,23 +562,35 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
     The planner is a skill procedure, not a second graph writer. These tests
     keep the only executable contract from quietly turning an active census
     into a mixed-source report, a lifecycle shortcut, or a false atomic batch.
+
+    The mode itself moved to `references/impl-guide-active-backlog.md` in the
+    prose diet — it is load-on-use material nobody reads on the ordinary
+    source-bound route. Every rule is re-anchored in that file; the skill keeps
+    the entry point, and `test_the_skill_points_at_the_mode_reference` below
+    stops the pointer disappearing while these assertions keep passing against
+    a file the skill no longer reaches.
     """
 
-    HEADING = "## ACTIVE-BACKLOG PLANNING"
-    NEXT_HEADING = "## PROCEDURE"
+    MODE_REFERENCE = "references/impl-guide-active-backlog.md"
 
     def setUp(self) -> None:
         super().setUp()
-        start = self.raw.index(f"\n{self.HEADING}\n") + 1
-        end = self.raw.index(self.NEXT_HEADING, start + len(self.HEADING))
-        self.section = self.raw[start:end]
+        self.section = read_repository_file(self.MODE_REFERENCE)
         self.section_text = normalized(self.section)
 
     def assert_mode_states(self, fragment: str, explanation: str) -> None:
         self.assertTrue(
             fragment in self.section_text,
-            f"{SKILL_PATH}: active-backlog mode {explanation}\nmissing: {fragment}",
+            f"{self.MODE_REFERENCE}: active-backlog mode {explanation}"
+            f"\nmissing: {fragment}",
         )
+
+    def test_the_skill_points_at_the_mode_reference(self) -> None:
+        self.assert_states(
+            self.MODE_REFERENCE,
+            "no longer points at the active-backlog mode reference",
+        )
+        self.assertNotIn("lineage-active-backlog-coverage-index/v1", self.raw)
 
     def test_closed_producer_vocabulary_matches_the_validator(self) -> None:
         self.assertEqual(

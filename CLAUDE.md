@@ -30,6 +30,11 @@ references/          # shared files referenced by multiple skills
   lineage-v4-ingress.md      # on demand: admitting a document (producer keys, merge, subject match)
   lineage-v4-artifacts.md    # on demand: writing (envelope, writers, attempts, names, order)
   lineage-v4-recovery.md     # on demand: error paths (journal, two heads, stranded attempt, archive)
+  review-ingress.md          # the one finalized-report → detached-receipt recipe (5 review producers)
+  active-backlog-companion.md  # on demand: `--active-backlog` on either code-review entry point
+  impl-guide-active-backlog.md # on demand: `/impl-guide --active-backlog` planning mode
+  impl-guide-proposal.md     # on demand: the operator states the work instead of naming a report
+  conversion-review-modes.md # on demand: conversion-review's PROTOTYPE and DELTA modes
   terminal-continuation.md   # shared advisory handoff and local continuation boundary
   untrusted-content.md       # data-not-instructions boundary (every skill that reads foreign content)
   version-display.md         # toolkit version resolution + display (every skill)

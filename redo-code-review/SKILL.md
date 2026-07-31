@@ -13,7 +13,7 @@ description: >
 # Redo Code Review — Delta Audit
 
 **Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill). Write repository-facing content in English unless it is a user-facing string covered by that reference's exemption.
+**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the report metadata.
 
 Perform a full re-audit of the codebase and compare results with the previous iteration.
@@ -140,61 +140,19 @@ Immediately before finalizing, re-derive the `## Open on the graph` section in
 the report template from this repository; it is a read-only current-graph
 readout, not a delta copied from the previous audit.
 
-Before treating this delta as a planning source, run the same finalized-review
-receipt as `## Root-review ingress` in `references/lineage-v4-ingress.md`: capture and
-verify the exact source snapshot, then use `ingest-review` with the final delta
-bytes, table-derived producer keys/fingerprints and expected graph heads. After
-the final bytes are written, parse the exact `## Findings` table through
-`lineage.findings_table.parse_findings_table`; derive every
-`producer_key` with `finding_producer_key(artifact_id, row.row_number)`, every
-fingerprint with `review_case_fingerprint("redo-code-review", row.normalized)`,
-and every title from `row.cells["Problem"]`. The canonical normalized object is
-only `Type`, `Severity`, `Location`, and `Problem`; `Area` remains display
-context and must never be mapped to `Type`. Run `lint` afterwards. This
-produces the detached ingress receipt required below; without a complete
-receipt, the report stays useful but non-plannable.
+Before treating this delta as a planning source, run the shared recipe in
+`references/review-ingress.md` end to end. Only its producer parameters are
+local: the literal is `"redo-code-review"`, so every fingerprint comes from
+`review_case_fingerprint("redo-code-review", row.normalized)`, and the report
+path is the immutable delta artifact above. Without a complete ingress and lint
+receipt the report stays useful but non-plannable.
 
 ### Optional `--active-backlog` — detached total routing companion
 
-The normal invocation remains the source-bound delta report and its detached
-ingress receipt. Only when the operator explicitly supplies
-`--active-backlog`, perform this additional post-ingress operation; it does not
-change the report format, the read-only `## Open on the graph` section, or
-ordinary source-only planning.
-
-1. Require this delta's ingress receipt **and** postflight `lint` to be
-   `complete`. Read the exact `artifact_id`, `artifact_digest`, `review_run_id`,
-   ingress `event_id`/digest, graph head, source ref set and `case_mapping` from
-   that receipt. The review Markdown is already immutable; never amend it with
-   this later data.
-2. At that post-ingress frontier, make
-   `.review-lineage/pending/<artifact_id>.active-planning.request.json` in the
-   normative `lineage-active-planning-set/v1` format from
-   `references/lineage-v4-ingress.md` (`## Active-planning set`). Set `producer` to
-   `redo-code-review`, enumerate **every** active case exactly once, and record
-   for each its graph source observation, measured target root (or explicit
-   unavailable/external boundary), one disposition and the mandatory receipt.
-   A local `current`/`stale` target carries its `measurement_ref_set`; a foreign
-   target is unavailable until a fresh target review measures it. Do not infer
-   source, guide, attempt or ref facts from the previous delta; the validator
-   resolves them from the current graph.
-3. Run the read-only validator into a pending result file:
-
-   ```text
-   python3 references/lineage-v4.py active-planning-set --root . \
-     --request .review-lineage/pending/<artifact_id>.active-planning.request.json \
-     > .review-lineage/pending/<artifact_id>.active-planning.result.json
-   ```
-
-   Read that exact JSON. Only if `status` is `complete`, copy its bytes without
-   alteration to `docs/audits/active-planning-set-<artifact_id>.json`. A
-   non-complete result is a failed detached projection, not a partial sidecar:
-   retain its diagnostic receipt under `.review-lineage/pending/`, preserve the
-   report bytes, and do not call `/impl-guide --active-backlog`.
-4. The companion has no graph authority and is not a guide source. Give its
-   exact path only to `/impl-guide --active-backlog`; that planner must
-   revalidate it and create only source-bound guide partitions or documented
-   handoffs.
+Only when the operator explicitly supplies `--active-backlog`, run the shared
+procedure in `references/active-backlog-companion.md` with `{producer}` =
+`redo-code-review`. It is a post-ingress step over the completed delta receipt,
+and it changes nothing else about this invocation.
 
 ---
 
@@ -386,7 +344,7 @@ What does not hurt now but will in 3-6 months.
 
 ## NEXT STEP FACTS AND CONSTRAINTS
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
 
 Terminal facts retain the comparison baseline, trend, and exact unresolved
 findings. Improving, degrading, and inconclusive trends do not select a
@@ -396,9 +354,7 @@ follow-up in this section.
 
 Use the `refresh_proof` and confirmation boundary in
 [`references/terminal-continuation.md`](references/terminal-continuation.md).
-Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
-otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
-work omits graph facts.
+Graphless work omits graph facts.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

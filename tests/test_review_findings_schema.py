@@ -20,6 +20,7 @@ from tests.lineage_test_support import ref_set
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = REPOSITORY_ROOT / "tests" / "fixtures" / "review-findings"
+SHARED_INGRESS_REFERENCE = "references/review-ingress.md"
 
 
 class ReviewFindingsSchemaTests(unittest.TestCase):
@@ -53,6 +54,9 @@ class ReviewFindingsSchemaTests(unittest.TestCase):
             "artifact_id": "art-delta-review-schema",
         },
     }
+    REPORTS_BY_PRODUCER = {
+        metadata["producer"]: metadata["skill"] for metadata in REPORTS.values()
+    }
 
     def workspace(self) -> tuple[tempfile.TemporaryDirectory[str], Path]:
         temporary = tempfile.TemporaryDirectory(prefix="review-findings-schema-")
@@ -76,19 +80,41 @@ class ReviewFindingsSchemaTests(unittest.TestCase):
                 )
                 self.assertIn("Type", table.rows[0].cells)
                 self.assertIn("Area", table.rows[0].cells)
-                self.assertIn(
-                    "finding_producer_key(artifact_id, row.row_number)", skill
-                )
                 self.assertIn("row.normalized", skill)
-                self.assertIn("must never be mapped to `Type`", skill)
+                self.assertIn(SHARED_INGRESS_REFERENCE, skill)
 
-    def test_full_review_keeps_the_legal_zero_findings_path(self) -> None:
-        skill = (REPOSITORY_ROOT / self.REPORTS["full"]["skill"]).read_text(
+    def test_the_shared_recipe_owns_the_derivation_and_the_area_boundary(self) -> None:
+        """Both producers derive their rows from one recipe, so pin it once.
+
+        The derivation and the `Area`-is-not-`Type` boundary moved into
+        `references/review-ingress.md` with the rest of the shared ingress
+        prose; each skill keeps only its producer literal. Re-anchored here
+        rather than dropped — the rules are the same rules.
+        """
+
+        recipe = (REPOSITORY_ROOT / SHARED_INGRESS_REFERENCE).read_text(
             encoding="utf-8"
         )
 
-        self.assertIn("NO_FINDINGS_TABLE", skill)
-        self.assertIn("unreadable Findings columns", skill)
+        self.assertIn("finding_producer_key(artifact_id, row.row_number)", recipe)
+        self.assertIn("row.normalized", recipe)
+        self.assertIn("never mapped to it", recipe)
+        for producer in ("extended-code-review", "redo-code-review"):
+            with self.subTest(producer=producer):
+                skill = (
+                    REPOSITORY_ROOT / self.REPORTS_BY_PRODUCER[producer]
+                ).read_text(encoding="utf-8")
+                self.assertIn(
+                    f'review_case_fingerprint("{producer}", row.normalized)', skill
+                )
+
+    def test_full_review_keeps_the_legal_zero_findings_path(self) -> None:
+        recipe = (REPOSITORY_ROOT / SHARED_INGRESS_REFERENCE).read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("NO_FINDINGS_TABLE", recipe)
+        self.assertIn("unreadable Findings columns", recipe)
 
     def test_full_and_delta_fixtures_round_trip_through_the_receipt(self) -> None:
         expected = {

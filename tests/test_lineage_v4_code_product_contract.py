@@ -20,6 +20,10 @@ ARTIFACT_FINALIZATION_ORDER = (
 # that produces a document, which is not every graph skill.
 FINALIZATION_REFERENCE = "references/lineage-v4-artifacts.md"
 
+# The one recipe the four review producers run. Each skill keeps only its
+# producer literal, key shape, projection and report path.
+SHARED_INGRESS_REFERENCE = "references/review-ingress.md"
+
 
 class CodeAndProductReviewContractTests(unittest.TestCase):
     """Keep producer docs aligned with the shared, detached ingress contract."""
@@ -27,38 +31,53 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
     def read_skill(self, relative_path: str) -> str:
         return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
-    def assert_common_ingress_contract(self, text: str) -> None:
+    def test_the_shared_recipe_owns_the_common_ingress_contract(self) -> None:
+        """Every rule the four producers used to restate, asserted once.
+
+        The prose diet replaced four near-identical recipes with
+        `references/review-ingress.md`, so each rule is pinned in the file that
+        now owns it rather than dropped. Two literals did not move because
+        their subject was deleted by the lean cutover, not relocated:
+        `--exclude docs/audits` and `Never exclude audited source` configured
+        the `snapshot` subcommand, and there is no snapshot subcommand — the
+        source ref set is derived from the clean git head.
+        """
+
+        text = self.read_skill(SHARED_INGRESS_REFERENCE)
         for required in (
-            "## REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT",
             "lineage.ingress.ingest_review",
             "ingest-review --root .",
             "--artifact-file",
             "expected_graph_heads",
-            "--exclude docs/audits",
             "source-unavailable",
             "non-plannable",
             "source_available=false",
             "review_ingested",
             ".review-lineage/receipts/",
             "graph event ID/digest — not the sidecar copy — is authority",
-            "Only a valid `impl-verify` flow",
+            "Only a valid `/impl-verify` flow",
             "never amend this Markdown after hashing",
+            "new / exact / related / regression",
+            "Do not initialize a graph or append a partial\nevent by hand.",
+            "not observed at this precise source ref",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, text)
 
-        self.assertIn("Never exclude audited source", text)
-        self.assertIn(
-            "Do not initialize a graph or append\n   a partial event by hand.", text
-        )
-        self.assertIn("new / exact / related / regression", text)
+        # The command that no longer exists must not come back with the recipe.
+        self.assertNotIn("--snapshot", text)
+        self.assertNotIn("--exclude docs/audits", text)
+
+    def assert_cites_the_shared_recipe(self, text: str) -> None:
+        self.assertIn(SHARED_INGRESS_REFERENCE, text)
 
     def test_extended_code_review_uses_stable_findings_and_observational_closure(
         self,
     ) -> None:
         text = self.read_skill("extended-code-review/SKILL.md")
 
-        self.assert_common_ingress_contract(text)
+        self.assertIn("## REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT", text)
+        self.assert_cites_the_shared_recipe(text)
         self.assertIn('"extended-code-review"', text)
         self.assertIn("finding_producer_key(artifact_id, row.row_number)", text)
         self.assertIn(
@@ -66,7 +85,6 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
         )
         self.assertNotIn('"kind": "code-finding"', text)
         self.assertIn("The rendered `#`", text)
-        self.assertIn("not observed at this precise source\n   ref", text)
         self.assertNotIn("RESOLVED → remove", text)
 
     def test_product_review_projects_proposals_and_gaps_without_closing_cases(
@@ -74,20 +92,20 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
     ) -> None:
         text = self.read_skill("product-review/SKILL.md")
 
-        self.assert_common_ingress_contract(text)
+        self.assertIn("## REVIEW INGRESS — FINALIZED REPORT → DETACHED RECEIPT", text)
+        self.assert_cites_the_shared_recipe(text)
         self.assertIn('"product-review"', text)
         self.assertIn(
             'producer_key = "PR-{PROPOSAL|GAP}-{first-12-hex-of-fingerprint}"', text
         )
         self.assertIn(
-            "A feature-map row, roadmap repetition, Product Quick Win, or statistic is\n   not another case.",
+            "A feature-map row, roadmap repetition,\n  Product Quick Win, or statistic is not another case",
             text,
         )
         self.assertIn(
-            "A feature's `complete`/`partial` inventory label is not evidence that a V4\n   case was resolved.",
+            "a feature's `complete`/`partial` inventory label\n  says nothing about whether a V4 case was resolved",
             text,
         )
-        self.assertIn("not observed at this precise\n   source ref", text)
         self.assertNotIn("RESOLVED → remove", text)
 
 

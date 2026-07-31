@@ -5,6 +5,81 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.0] - 2026-07-31
+
+Lineage diet Step 4 (docs/impl-guides/lineage-diet-plan-20260731.md): prose
+deduplication. Four near-identical ingress recipes, two near-identical
+`--active-backlog` procedures and one 868-byte terminal paragraph repeated in
+every skill collapse into shared references; three conditional modes move out of
+the skills that only sometimes run them. **66,081 bytes leave the SKILL.md mass**
+(551,483 → 485,402, −12.0%). Section names move under their callers, so the
+major version.
+
+### Added
+
+- `references/review-ingress.md` (10,235 B) — the one finalized-report →
+  detached-receipt recipe. `extended-code-review`, `redo-code-review`,
+  `product-review`, `ux-review` and `conversion-review` run it end to end and
+  keep only their producer literal, producer-key shape, normalized projection,
+  report path and evidence boundary.
+- `references/active-backlog-companion.md` (2,779 B) — the `--active-backlog`
+  post-ingress companion, parameterized by `{producer}`, replacing one copy in
+  each code-review entry point.
+- `references/impl-guide-active-backlog.md` (10,605 B) — read only for
+  `/impl-guide --active-backlog`: re-derivation, coverage index, the five
+  dispositions, partitioning, honest partial-progress registration.
+- `references/impl-guide-proposal.md` (5,159 B) — read only when the operator
+  states the work instead of naming a report.
+- `references/conversion-review-modes.md` (9,576 B) — `PROTOTYPE MODE` and
+  `DELTA MODE`, read only when their condition holds.
+- `references/terminal-continuation.md` gains `## Invocation procedure`; the
+  marker becomes a pointer to it.
+- `references/post-report-apply.md` gains the scope guard and the
+  "a re-review never closes anything" rule that five skills each carried.
+
+### Changed
+
+- **The terminal-continuation marker is a pointer, not a copy.** The 868-byte
+  procedure paragraph in all 18 skills becomes a 274-byte marker naming
+  `## Invocation procedure`. `prepare_terminal_continuation` and
+  `record-terminal-continuation.py` now appear in **no** `SKILL.md`, and an
+  absence test asserts that in both directions.
+- Every review producer's `## REVIEW INGRESS` section shrinks to its own
+  parameters plus the routing-preflight citation; the recipe is read from the
+  shared reference.
+- The shared ingress recipe is written against the **lean CLI**. The
+  producers' copies still carried `--snapshot` and `--exclude docs/audits`,
+  which the Step 2 cutover deleted, and named a `source_ref_set` request key
+  the handler refuses. The recipe states the exact `ingest-review` request key
+  set read from `lineage/cli.py` and the `repo:<repo_key>@git:<full-sha>:<path>`
+  locator form.
+- `impl-guide/SKILL.md` 52,823 → 37,394 B; `conversion-review/SKILL.md`
+  82,261 → 68,285 B.
+- The restated repo-language sentence (16 skills), the shared "Terminal facts
+  only" paragraph (15) and the graph-freshness restatement (10) collapse to
+  their citations.
+- The planning run's rejected-artifact-type rationale moves from
+  `impl-guide/SKILL.md` to `docs/pipeline-notes.md`; the skill keeps the
+  boundary and a pointer. Its stale `lineage/resolver.py` reference is corrected
+  to `GUIDE_SOURCE_ARTIFACT_TYPES` in `lineage/schema.py`.
+
+### Notes
+
+- Every moved rule was **re-anchored, never widened**: 8 test classes across 6
+  files now assert the shared file and separately assert that each skill still
+  reaches it, so a pointer cannot satisfy a pin. Two literals were dropped
+  rather than rehomed, and the test says why: `--exclude docs/audits` and
+  `Never exclude audited source` configured a `snapshot` subcommand that no
+  longer exists.
+- **Mandatory entry:** every skill outside the graph is now under the 60 KB
+  target (`legal-review` is the largest at 53,002 B). The 10 graph-touching
+  skills stay over it, dominated by `references/lineage-v4.md` at 40,103 B —
+  Step 3's artifact, not Step 4's to re-cut. `conversion-review/SKILL.md` is
+  the one skill whose own file still exceeds 60 KB; its report template stays
+  inline deliberately, because it shapes what the audit collects.
+- 857 tests green; ruff format + check, mypy, ShellCheck and the Node suite
+  (69 tests, prettier, eslint) clean; branch coverage 80.0%.
+
 ## [3.0.0] - 2026-07-31
 
 Lineage diet Step 3 (docs/impl-guides/lineage-diet-plan-20260731.md): the

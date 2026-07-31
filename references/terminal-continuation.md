@@ -7,14 +7,20 @@ case-closing mechanism, or permission to invoke the recommended work.
 ## Common invocation marker
 
 Every discovered skill contains this literal marker exactly once, after its own
-report, graph, and quality gates have finished:
+report, graph, and quality gates have finished. It is a pointer: no skill
+restates the procedure, and the two commands below appear in no `SKILL.md`.
 
 <!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
+**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.
 
 The marker is repository instruction. The rendered handoff and persisted
 continuation are intentional Polish operator-facing output under
 [`polish-output-profile.md`](polish-output-profile.md).
+
+## Invocation procedure
+
+Pass only the invocation's finalized facts to `prepare_terminal_continuation` in
+`brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`.
 
 ## Local terminal adapter
 

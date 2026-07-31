@@ -45,6 +45,15 @@ TERMINAL_CONTINUATION_REFERENCE = (
 AGENTS_DOCUMENT = REPOSITORY_ROOT / "AGENTS.md"
 TERMINAL_CONTINUATION_MARKER_START = "<!-- terminal-continuation:v2 -->"
 TERMINAL_CONTINUATION_MARKER_END = "\n\nThe marker is repository instruction."
+TERMINAL_PROCEDURE_HEADING = "## Invocation procedure"
+# The two names that *are* the procedure. After the prose diet the marker is a
+# pointer, so these belong to the reference alone: a `SKILL.md` that holds
+# either one has grown a second copy of the algorithm, which is the drift this
+# file exists to catch.
+TERMINAL_PROCEDURE_SYMBOLS = (
+    "prepare_terminal_continuation",
+    "record-terminal-continuation.py",
+)
 LINEAGE_REFERENCE = REPOSITORY_ROOT / "references" / "lineage-v4.md"
 TERMINAL_GRAPH_FRESHNESS_HEADING = "## TERMINAL GRAPH FRESHNESS"
 TERMINAL_GRAPH_FRESHNESS_SENTENCE = (
@@ -117,6 +126,26 @@ def terminal_continuation_marker() -> str:
     start = raw.index(TERMINAL_CONTINUATION_MARKER_START)
     end = raw.index(TERMINAL_CONTINUATION_MARKER_END, start)
     return raw[start:end].strip()
+
+
+def terminal_continuation_procedure() -> str:
+    """Return the reference's procedure section, scoped between two anchors.
+
+    The invocation algorithm moved here when the marker became a pointer. The
+    slice is bounded by its own heading and the next `##` heading, so a rule
+    that drifts out of the section fails instead of being satisfied by a
+    mention somewhere else in the file.
+    """
+
+    raw = TERMINAL_CONTINUATION_REFERENCE.read_text(encoding="utf-8")
+    # Anchored at line start: the marker quotes this heading inline, so an
+    # unanchored search would slice the pointer and pass on the pointer's text.
+    heading = re.search(rf"(?m)^{re.escape(TERMINAL_PROCEDURE_HEADING)}$", raw)
+    if heading is None:
+        raise AssertionError("the terminal reference lost its procedure section")
+    match = re.search(r"(?m)^## ", raw[heading.end() :])
+    end = heading.end() + match.start() if match else len(raw)
+    return raw[heading.start() : end]
 
 
 def terminal_marker_violations(root: Path) -> dict[str, int]:
@@ -258,21 +287,51 @@ class TerminalContinuationMarkerTests(unittest.TestCase):
             "every discovered SKILL.md must contain the reference-owned terminal marker exactly once",
         )
 
-    def test_every_skill_uses_the_shared_adapter_once(self) -> None:
-        """A second terminal algorithm would drift even if its marker survived."""
+    def test_no_skill_restates_the_shared_procedure(self) -> None:
+        """A second terminal algorithm would drift even if its marker survived.
 
+        Absence, not "exactly once": the marker is a pointer now, so the two
+        procedure names belong to the reference alone. Asserted in both
+        directions — nowhere in any skill, exactly once inside the reference's
+        procedure section — so a procedure that quietly reappears in a skill
+        body fails here rather than surviving as a second authoritative copy,
+        and an empty subject set cannot make the absence half vacuous.
+        """
+
+        procedure = terminal_continuation_procedure()
+        for symbol in TERMINAL_PROCEDURE_SYMBOLS:
+            with self.subTest(symbol=symbol, where="procedure"):
+                self.assertEqual(1, procedure.count(symbol))
+        self.assertTrue(discover_skill_dirs())
         for skill_dir in discover_skill_dirs():
             text = read_skill_md(skill_dir)
-            with self.subTest(skill=skill_dir.name):
-                self.assertEqual(1, text.count("prepare_terminal_continuation"))
-                self.assertEqual(1, text.count("record-terminal-continuation.py"))
+            for symbol in TERMINAL_PROCEDURE_SYMBOLS:
+                with self.subTest(skill=skill_dir.name, symbol=symbol):
+                    self.assertEqual(
+                        0,
+                        text.count(symbol),
+                        f"{skill_dir.name}/SKILL.md restates the shared terminal procedure",
+                    )
 
-    def test_marker_serializes_the_full_prepared_payload_for_writer(self) -> None:
-        """The writer validates router output; its nested record is insufficient."""
+    def test_every_skill_marker_resolves_to_the_shared_reference(self) -> None:
+        """A pointer that names no target is not a pointer."""
 
         marker = terminal_continuation_marker()
-        self.assertIn(TERMINAL_FULL_PAYLOAD_PHRASE, marker)
-        self.assertIn(TERMINAL_REQUEST_ARGUMENT, marker)
+        self.assertIn(TERMINAL_PROCEDURE_HEADING, marker)
+        self.assertIn(
+            "[`references/terminal-continuation.md`]"
+            "(references/terminal-continuation.md)",
+            marker,
+        )
+        self.assertIn("changes no graph state", marker)
+
+    def test_procedure_serializes_the_full_prepared_payload_for_writer(self) -> None:
+        """The writer validates router output; its nested record is insufficient."""
+
+        procedure = terminal_continuation_procedure()
+        marker = terminal_continuation_marker()
+        self.assertIn(TERMINAL_FULL_PAYLOAD_PHRASE, procedure)
+        self.assertIn(TERMINAL_REQUEST_ARGUMENT, procedure)
         for field in (
             "`handoff`",
             "`continuation_id`",
@@ -281,9 +340,18 @@ class TerminalContinuationMarkerTests(unittest.TestCase):
             "`handoff_delivery`",
         ):
             with self.subTest(field=field):
-                self.assertIn(field, marker)
-        self.assertIn("never `shown`", marker)
-        self.assertIn("only a host-owned renderer may attest `shown`", marker)
+                self.assertIn(field, procedure)
+        self.assertIn("never `shown`", procedure)
+        self.assertIn("only a host-owned renderer may attest `shown`", procedure)
+
+        # The pointer must not be able to satisfy any of the above: assert the
+        # procedure's own substance is absent from the marker slice, the shape
+        # `MergeReviewsMatchColumnContractTests` uses.
+        self.assertNotIn(TERMINAL_FULL_PAYLOAD_PHRASE, marker)
+        self.assertNotIn(TERMINAL_REQUEST_ARGUMENT, marker)
+        for symbol in TERMINAL_PROCEDURE_SYMBOLS:
+            with self.subTest(symbol=symbol):
+                self.assertNotIn(symbol, marker)
 
     def test_missing_and_duplicate_fixture_skills_are_both_rejected(self) -> None:
         """A future skill cannot evade the check by being absent from a fixed list."""

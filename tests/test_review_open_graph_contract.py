@@ -83,49 +83,67 @@ class OpenGraphReportFormatContractTests(unittest.TestCase):
 
 
 class ActiveBacklogReviewModeContractTests(unittest.TestCase):
-    """Both review entry points opt in after ingress without rewriting reports."""
+    """Both review entry points opt in after ingress without rewriting reports.
 
+    The two skills carried the same procedure in two wordings — the prose diet
+    replaced both with `references/active-backlog-companion.md`. Every rule is
+    re-anchored there, and the per-skill half asserts what only a skill can
+    say: that it opts in explicitly and reaches the shared procedure with its
+    own producer literal.
+    """
+
+    COMPANION_REFERENCE = "references/active-backlog-companion.md"
     MODES = {
         "extended-code-review/SKILL.md": {
             "producer": "extended-code-review",
             "next_heading": "\n---\n\n## RESULTS OUTPUT PROCEDURE\n",
-            "totality": "enumerate **every** current active case once",
-            "report_boundary": "does not alter the report template",
-            "source_boundary": "never a registered source artifact",
         },
         "redo-code-review/SKILL.md": {
             "producer": "redo-code-review",
             "next_heading": "\n---\n\n## REPORT FORMAT\n",
-            "totality": "enumerate **every** active case exactly once",
-            "report_boundary": "does not change the report format",
-            "source_boundary": "has no graph authority and is not a guide source",
         },
     }
 
-    def test_both_review_skills_define_the_same_scoped_detached_boundary(self) -> None:
+    def test_the_shared_companion_owns_the_detached_boundary(self) -> None:
+        prose = " ".join(
+            (REPOSITORY_ROOT / self.COMPANION_REFERENCE)
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        for fragment in (
+            "post-ingress",
+            "active-planning-set --root .",
+            "Set `producer` to `{producer}`",
+            "enumerate **every** current active case exactly once",
+            "docs/audits/active-planning-set-<artifact_id>.json",
+            "active-planning.result.json",
+            "Only if `status` is `complete`",
+            "never amend",
+            "ordinary source-only planning",
+            "read-only validator",
+            "source-bound guide partitions",
+            "no graph authority, no registered source artifact, no guide source",
+            "the report template, the read-only `## Open on the graph` section,",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, prose)
+
+    def test_both_review_skills_opt_in_and_name_their_producer(self) -> None:
         for relative_path, mode in self.MODES.items():
             with self.subTest(skill=relative_path):
                 raw = (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
                 self.assertEqual(1, raw.count(ACTIVE_BACKLOG_HEADING))
                 section = active_backlog_section(raw, next_heading=mode["next_heading"])
                 prose = " ".join(section.split())
-                for fragment in (
-                    "post-ingress",
-                    "active-planning-set --root .",
-                    f"`producer` to `{mode['producer']}`",
-                    mode["totality"],
-                    "docs/audits/active-planning-set-<artifact_id>.json",
-                    "active-planning.result.json",
-                    "Only if `status` is `complete`",
-                    "never amend",
-                    "ordinary source-only planning",
-                    "read-only validator",
-                    "source-bound guide partitions",
-                ):
-                    with self.subTest(fragment=fragment):
-                        self.assertIn(fragment, prose)
-                self.assertIn(mode["report_boundary"], prose)
-                self.assertIn(mode["source_boundary"], prose)
+                self.assertIn(
+                    "Only when the operator explicitly supplies `--active-backlog`",
+                    prose,
+                )
+                self.assertIn(self.COMPANION_REFERENCE, prose)
+                self.assertIn(f"`{mode['producer']}`", prose)
+                # The section is a pointer: it must not have grown a second
+                # copy of the procedure it delegates.
+                self.assertNotIn("active-planning-set --root .", prose)
 
 
 if __name__ == "__main__":  # pragma: no cover

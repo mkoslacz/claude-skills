@@ -69,10 +69,23 @@ def read_start_impl(phase: str) -> str:
 
 
 def routing_contract_source(skill: str) -> tuple[str, str]:
-    """Return the concrete source carrying a graph skill's routing contract."""
+    """Return the concrete source carrying a graph skill's routing contract.
+
+    Two skills' contracts live outside their own `SKILL.md`, and for the same
+    reason: the material was deduplicated into the file that actually owns it.
+    `start-impl` reads its routing phase; the four review producers run one
+    shared ingress recipe. The pointer that gets them there is not assumed —
+    `test_every_review_producer_cites_the_shared_ingress_recipe` asserts it
+    separately, so a skill that stops reaching the recipe fails there rather
+    than passing on the recipe's own text.
+    """
 
     if skill == "start-impl":
         return START_IMPL_ROUTING_PATH, normalized(read_start_impl("routing"))
+    if skill in SHARED_REVIEW_INGRESS_SKILLS:
+        return SHARED_REVIEW_INGRESS_PATH, normalized(
+            read_repository_file(SHARED_REVIEW_INGRESS_PATH)
+        )
     path = skill_path(skill)
     return path, normalized(read_repository_file(path))
 
@@ -183,11 +196,14 @@ REVIEW_INGRESS_CARVE_OUT = (
     "such condition with a defined remedy rather than a stop: the code moved "
     "outside the pipeline since the last recorded head."
 )
-RUNNING_APP_CARVE_OUT = (
-    "The one exception is `STALE_CODE_HEAD:source_ref_set` with exactly one "
-    "graph head: the code moved outside the pipeline, so record it via "
-    "`## Out-of-pipeline code movement` in `references/lineage-v4.md` and "
-    "repeat the ingress on the new frontier with the same finalized bytes."
+# The third wording — a running-app variant carried separately by `ux-review`
+# and `conversion-review` — was the same rule spelled differently, and the
+# prose diet replaced all four producer copies with the shared recipe. One
+# wording is now correct for all four, and the pointer that reaches it is
+# asserted per skill below.
+SHARED_REVIEW_INGRESS_PATH = "references/review-ingress.md"
+SHARED_REVIEW_INGRESS_SKILLS = frozenset(
+    {"extended-code-review", "product-review", "ux-review", "conversion-review"}
 )
 CARVE_OUT_BY_SKILL = {
     "impl-guide": PIPELINE_CARVE_OUT,
@@ -202,8 +218,8 @@ CARVE_OUT_BY_SKILL = {
     ),
     "extended-code-review": REVIEW_INGRESS_CARVE_OUT,
     "product-review": REVIEW_INGRESS_CARVE_OUT,
-    "ux-review": RUNNING_APP_CARVE_OUT,
-    "conversion-review": RUNNING_APP_CARVE_OUT,
+    "ux-review": REVIEW_INGRESS_CARVE_OUT,
+    "conversion-review": REVIEW_INGRESS_CARVE_OUT,
     "session-wrap-up": PIPELINE_CARVE_OUT,
     "open-threads": PIPELINE_CARVE_OUT,
 }
@@ -627,6 +643,25 @@ class SkillInvocationContractTests(ContractTextAssertions):
                     text,
                     PARTIAL_ROOT_RECOMMENDATION,
                     "no longer surfaces the partial-root recommendation to the operator",
+                )
+
+    def test_every_review_producer_cites_the_shared_ingress_recipe(self) -> None:
+        """The pointer is the load-bearing half of the deduplication.
+
+        Without this, `routing_contract_source` would satisfy the four
+        assertions above out of a file the skill no longer reaches — the exact
+        way an anchor-scoped pin rots into a no-op.
+        """
+
+        self.assertLessEqual(SHARED_REVIEW_INGRESS_SKILLS, set(GRAPH_TOUCHING_SKILLS))
+        for skill in sorted(SHARED_REVIEW_INGRESS_SKILLS):
+            with self.subTest(skill=skill):
+                path = skill_path(skill)
+                self.assert_states(
+                    path,
+                    normalized(read_repository_file(path)),
+                    SHARED_REVIEW_INGRESS_PATH,
+                    "no longer cites the shared review-ingress recipe",
                 )
 
     def test_no_skill_restates_the_procedure_it_should_point_at(self) -> None:
