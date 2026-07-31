@@ -268,6 +268,13 @@ repository's real cases untouched — state which applies before starting.
    projection keeps `root_cause_digest` as its historic strategy-slot key; for
    capability history that value is the recorded approach digest.
 
+   When this answer would otherwise enter a bounded worker or agent transport, add
+   `--compact-output /absolute/path/project-cases.json`. Verify the compact
+   receipt's `content_digest`, then read the full projection from that external
+   file; stdout deliberately carries only bounded selection metadata and the file
+   receipt. The optional transport never writes the graph, and omitting it keeps
+   the existing complete stdout JSON for an interactive read.
+
    **Do not read the event files under `.review-lineage/v4/events` yourself.**
    `project-cases` is the graph's only read path for per-case history; it
    appends nothing and takes no writer lock, so it is safe against a live

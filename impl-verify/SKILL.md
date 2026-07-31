@@ -515,6 +515,12 @@ how many guides mention the case. A case with no attempt reports
 `absent` list — never a missing key. A first verification reads 1 and escalates
 nothing.
 
+For a bounded transport, add
+`--compact-output /absolute/path/project-cases.json` to that command. Its
+stdout receipt is not a substitute for the attempt rows: verify the receipt's
+`content_digest` and read those rows from the external full projection. Omit
+the option when the complete legacy stdout is the intended artifact.
+
 A case standing at 3 or more attempts without `verified_resolved` is reported as
 a scoping problem, not as another card. List its distinct hypotheses — each
 attempt's `hypothesis_id`, `root_cause_digest`, and resulting `evidence_state` —
