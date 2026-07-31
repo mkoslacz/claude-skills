@@ -421,6 +421,35 @@ always cherry-pick it.
 
 **How to merge after agents complete:**
 
+**Handoff record gate — before merge coordination.** Before an existing base
+re-check or any cherry-pick, retain the exact canonical JSON emitted for the
+worker in the orchestrator's private temporary directory and validate its final
+handoff with:
+
+```bash
+python3 start-impl/tools/workstream_handoff.py \
+  --repository /absolute/path/to/repository \
+  --worker-brief /absolute/orchestrator-temp/canonical-worker-brief.json \
+  --handoff /absolute/orchestrator-temp/worker-handoff.json \
+  --protected-ref refs/tags/impl-save/F-<full-commit-hash>
+```
+
+The canonical brief is the only policy source: it binds the guide identity,
+selected cards, ownership, exact base, cross-file sentences, evidence kinds and
+exclusions. The worker never supplies a second policy or a changed-file list.
+The gate checks only an explicit full `impl-save` tag, verifies that its commit
+descends from the same brief base, and derives the NUL-safe file list with
+`git diff --no-ext-diff --name-only -z --no-renames`. It refuses malformed,
+stale, unknown-card, missing-evidence, out-of-scope, excluded or ordinary
+ownership-collision handoffs with exit code 2. A documented minimal
+build/import restoration remains the sole cross-file exception.
+
+The gate is read-only: it does not merge, write a tag, write lineage or create a
+receipt. It accepts only the supplied primary worktree with a physical,
+non-symlink `.git` directory and no `commondir`; its Git reads strip inherited
+`GIT_*` state, disable replacement objects and use a controlled `PATH`. A
+refusal means do not pick: repair the handoff or re-run the workstream.
+
 **Before each pick, verify the commit's base.** This is the orchestrator's half
 of the round-correctness condition stated in `### The expected base in the compiler
 input`; the worker's half is the mandatory `Started from base` field, and a

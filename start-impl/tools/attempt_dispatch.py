@@ -132,13 +132,24 @@ def prepare_attempt_dispatch(
         raise ContractError(str(error)) from error
     attempt = _attempt_from_header(header, raw["case_ids"])
     worker_template = _object(raw["worker_brief"], "attempt dispatch worker_brief")
-    if "attempt" in worker_template or "workstream_id" in worker_template:
+    if (
+        "attempt" in worker_template
+        or "workstream_id" in worker_template
+        or "guide" in worker_template
+    ):
         raise ContractError(
-            "attempt dispatch worker_brief must not supply attempt or workstream_id"
+            "attempt dispatch worker_brief must not supply guide, attempt or workstream_id"
         )
+    event = _event_from_template(raw["event"], attempt)
+    event_payload = event["payload"]
+    assert isinstance(event_payload, Mapping)
     brief = compile_worker_brief(
         {
             **dict(worker_template),
+            "guide": {
+                "artifact_id": event_payload["guide_artifact_id"],
+                "digest": raw["guide_digest"],
+            },
             "workstream_id": header["workstream_id"],
             "attempt": attempt,
         }
@@ -146,7 +157,7 @@ def prepare_attempt_dispatch(
     return {
         "header": header,
         "attempt": attempt,
-        "event": _event_from_template(raw["event"], attempt),
+        "event": event,
         "expected_graph_heads": raw["expected_graph_heads"],
         "worker_brief": brief,
     }
@@ -217,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             args.workstream,
         )
         if output is not None:
-            write_prepared_json(output, brief)
+            write_prepared_json(output, brief, canonical=True)
         print(canonical_json(brief))
         return 0
     except (ContractError, GraphError, LedgerError, StaleGraphHead) as error:

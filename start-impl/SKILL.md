@@ -92,6 +92,16 @@ Use the executable contracts rather than recreating their schemas:
   `start-impl/tools/worker_brief.py` compile the minimal structured worker
   brief. Do not paste an entire guide, report, or unrelated phase into a
   worker prompt.
+- `start-impl/tools/workstream_handoff.py` rejects a completed worker handoff
+  before merge coordination unless its guide, selected cards, `BASE_OK` base
+  evidence, ownership scope, cross-file requirements, exclusions, and actual
+  targeted-test output exactly match the canonical compiled worker brief it
+  digests. It resolves an explicit protected tag, verifies the same brief base,
+  and derives the real Git diff itself; caller-provided policy and file lists
+  are not acceptance inputs. Its Git reads accept only the physical primary
+  worktree's non-symlink `.git` directory under a sterile history/environment
+  boundary. It is a structural gate only: existing ownership rules remain
+  authority.
 - `start-impl/tools/attempt_dispatch.py` is the only continued-flow route that
   opens `attempt_started`: it binds one registered guide's raw bytes and
   canonical defect/capability header before deriving both the event and brief.

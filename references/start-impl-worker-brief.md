@@ -5,25 +5,29 @@ Compile, do not hand-copy, each worker's dispatch payload:
     python3 start-impl/tools/worker_brief.py \
       --root . --request /private/tmp/worker-brief-request.json --format json
 
-The request accepts only a compact `workstream_id`, an attempt header, selected
-cards, exclusive ownership, an orchestrator-asserted Git/snapshot base, the
-three-rung quality plan, ledger prohibition, relevant bounded evidence, bounded
-additional output requirements, and bounded execution state. The compiler
+The request accepts only an immutable guide identity, compact `workstream_id`,
+an attempt header, selected cards, exclusive ownership, an
+orchestrator-asserted Git/snapshot base, the three-rung quality plan, ledger
+prohibition, relevant bounded evidence, bounded additional output requirements,
+bounded handoff requirements, and bounded execution state. The compiler
 validates the base's shape and emits mandatory worker-local Git ancestry and
 clean-worktree checks; it does not resolve lineage or snapshot authority. The
 orchestrator binds that assertion during routing preflight. The compiler owns the
 closed output contract: it derives base verification/recovery, the clean
 commit/hash/non-overwriting-tag protocol, and required
-per-card/ownership/collision/deviation/blocked report fields. A caller cannot
-omit or replace them. Graphless execution has no attempt header; the compiler
-requires that it be absent rather than fabricating one. It rejects
+per-card/ownership/collision/deviation/blocked report fields. It also emits the
+canonical handoff contract: exact cross-file sentences, required evidence kinds
+and exclusions. A caller cannot omit or replace them. Graphless execution has
+no attempt header; the compiler requires that it be absent rather than
+fabricating one. It rejects
 guide/source-report/unrelated-phase fields and card text that exceeds the
 minimal-brief budget.
 
 For a continued graph flow, call `attempt_dispatch.py`, not this compiler
-directly: it obtains the `attempt` and `workstream_id` from the guide's
-registered raw bytes before an attempt can be recorded. This tool remains the
-pure format compiler used by that adapter and by graphless execution.
+directly: it obtains the guide identity, `attempt`, and `workstream_id` from
+the selected guide bytes and event template before an attempt can be recorded.
+This tool remains the pure format compiler used by that adapter and by graphless
+execution.
 
 Every input JSON file is capped at 64 KiB and the emitted canonical brief at
 32 KiB. The compiler limits cards, attempts, ownership, evidence, commands, and
@@ -52,8 +56,9 @@ worker-runnable. Its execution branch preserves the golden cases:
 - graphless execution.
 
 The exact canonical JSON emitted by this command is the worker's dispatched
-payload. Do not wrap it with a guide, source report, phase reference, or copied
-procedure. The optional `--format markdown` view is inspection-only and renders
-the same fields and safeguards. The brief has no host dispatch claim and no
-complete guide or source report. Its canonical JSON byte length is the actual
-payload measured by tools/skill_payload_budget.py.
+payload and the only policy source for `workstream_handoff.py`. Do not wrap it
+with a source report, phase reference, or copied procedure. The optional
+`--format markdown` view is inspection-only and renders the same fields and
+safeguards. The brief has no host dispatch claim and no complete guide or source
+report. Its canonical JSON byte length is the actual payload measured by
+tools/skill_payload_budget.py.

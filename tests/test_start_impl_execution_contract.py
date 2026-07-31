@@ -774,6 +774,7 @@ class WorkerBriefContractTests(unittest.TestCase):
         self.assertEqual(
             {
                 "schema",
+                "guide",
                 "attempt",
                 "cards",
                 "ownership",
@@ -782,6 +783,7 @@ class WorkerBriefContractTests(unittest.TestCase):
                 "ledger_prohibition",
                 "relevant_evidence",
                 "output_contract",
+                "handoff_contract",
                 "safeguards",
                 "execution_branch",
             },
@@ -794,7 +796,7 @@ class WorkerBriefContractTests(unittest.TestCase):
 
     def test_compiler_rejects_whole_guide_and_missing_test_evidence(self) -> None:
         request = self.fixture_request()
-        request["guide"] = "not permitted"
+        request["untrusted_guide"] = "not permitted"
         with self.assertRaisesRegex(CONTRACT.ContractError, "unknown field"):
             CONTRACT.compile_worker_brief(request)
 
@@ -1236,6 +1238,7 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
     def worker_template(self) -> tuple[dict[str, object], dict[str, object]]:
         request = json.loads(FIXTURE.read_text(encoding="utf-8"))
         attempt = request.pop("attempt")
+        request.pop("guide")
         request.pop("workstream_id")
         assert isinstance(attempt, dict)
         return request, attempt
@@ -1341,6 +1344,13 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 self.assertEqual(header["strategy_digest"], attempt[event_digest_field])
                 self.assertEqual(header["strategy"], attempt[strategy_kind])
                 self.assertNotIn("evidence_digest_contract", attempt)
+                self.assertEqual(
+                    {
+                        "artifact_id": "art_fixture_guide",
+                        "digest": file_digest(guide),
+                    },
+                    brief["guide"],
+                )
 
     def test_dispatch_request_cannot_supply_its_own_evidence_contract(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1355,6 +1365,25 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 ATTEMPT_DISPATCH.ContractError,
                 "event.payload has unknown field",
+            ):
+                ATTEMPT_DISPATCH.prepare_attempt_dispatch(guide, "A", request)
+
+    def test_dispatch_derives_guide_identity_instead_of_accepting_a_template_value(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guide = Path(temporary) / "guide.md"
+            guide.write_text(self.guide(strategy_kind="approach"), encoding="utf-8")
+            request = self.dispatch_request(file_digest(guide))
+            worker_template = request["worker_brief"]
+            assert isinstance(worker_template, dict)
+            worker_template["guide"] = {
+                "artifact_id": "art_caller_selected_guide",
+                "digest": digest("f"),
+            }
+            with self.assertRaisesRegex(
+                ATTEMPT_DISPATCH.ContractError,
+                "must not supply guide, attempt or workstream_id",
             ):
                 ATTEMPT_DISPATCH.prepare_attempt_dispatch(guide, "A", request)
 
@@ -1567,9 +1596,14 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                 self.assertEqual(0, ATTEMPT_DISPATCH.main(arguments))
             self.assertEqual(1, len(calls))
             self.assertTrue(output.is_file())
+            rendered_brief = output.read_text(encoding="utf-8")
             self.assertEqual(
                 json.loads(success_stdout.getvalue()),
-                json.loads(output.read_text(encoding="utf-8")),
+                json.loads(rendered_brief),
+            )
+            self.assertEqual(
+                CONTRACT.canonical_json(json.loads(rendered_brief)) + "\n",
+                rendered_brief,
             )
 
     def test_cli_refuses_preexisting_external_output_before_attempt_append(
@@ -1721,6 +1755,7 @@ class GuideBoundAttemptEvidenceChainE2ETests(unittest.TestCase):
             )
             worker_template = json.loads(FIXTURE.read_text(encoding="utf-8"))
             worker_template.pop("attempt")
+            worker_template.pop("guide")
             worker_template.pop("workstream_id")
             exact_base = worker_template["exact_base"]
             assert isinstance(exact_base, dict)
@@ -1746,7 +1781,9 @@ class GuideBoundAttemptEvidenceChainE2ETests(unittest.TestCase):
         def graph_state() -> tuple[tuple[str, ...], int, object]:
             graph = harness.graph
             event_count = len(
-                list((harness.root / ".review-lineage" / "v4" / "events").glob("*.json"))
+                list(
+                    (harness.root / ".review-lineage" / "v4" / "events").glob("*.json")
+                )
             )
             return (
                 graph.heads,
@@ -1768,7 +1805,9 @@ class GuideBoundAttemptEvidenceChainE2ETests(unittest.TestCase):
             [legacy_case],
             harness.base_refs,
         )
-        harness.progress_attempt("attempt-proof-integrity-e2e-legacy", harness.base_refs)
+        harness.progress_attempt(
+            "attempt-proof-integrity-e2e-legacy", harness.base_refs
+        )
         legacy_progress = harness.graph.attempts["attempt-proof-integrity-e2e-legacy"]
         self.assertEqual("legacy", legacy_progress["evidence_digest_contract"])
         self.assertNotIn("evidence", legacy_progress["progress_history"][-1])
@@ -1970,10 +2009,14 @@ class GuideBoundAttemptEvidenceChainE2ETests(unittest.TestCase):
             assert isinstance(payload, dict)
             attempt_sources = payload["attempt_source_ref_sets"]
             assert isinstance(attempt_sources, list)
-            self.assertEqual(progress_digest, attempt_sources[0]["progress_evidence_digest"])
+            self.assertEqual(
+                progress_digest, attempt_sources[0]["progress_evidence_digest"]
+            )
             chain = harness.graph.attempts[chain_attempt]
             self.assertEqual("merged", chain["integration_state"])
-            self.assertEqual(receipt_digest, chain["integration_records"][-1]["proof_digest"])
+            self.assertEqual(
+                receipt_digest, chain["integration_records"][-1]["proof_digest"]
+            )
             self.assertEqual("complete", lint(harness.root)["status"])
 
 

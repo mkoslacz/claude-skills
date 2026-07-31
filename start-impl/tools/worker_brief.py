@@ -39,6 +39,7 @@ def render_markdown(brief: dict[str, Any]) -> str:
     """
 
     schema = brief["schema"]
+    guide = brief["guide"]
     attempt = brief["attempt"]
     cards = brief["cards"]
     exact_base = brief["exact_base"]
@@ -47,9 +48,11 @@ def render_markdown(brief: dict[str, Any]) -> str:
     ledger = brief["ledger_prohibition"]
     evidence = brief["relevant_evidence"]
     output = brief["output_contract"]
+    handoff = brief["handoff_contract"]
     safeguards = brief["safeguards"]
     branch = brief["execution_branch"]
     assert isinstance(schema, str)
+    assert isinstance(guide, dict)
     assert attempt is None or isinstance(attempt, dict)
     assert isinstance(cards, list)
     assert isinstance(exact_base, dict)
@@ -58,9 +61,20 @@ def render_markdown(brief: dict[str, Any]) -> str:
     assert isinstance(ledger, dict)
     assert isinstance(evidence, list)
     assert isinstance(output, dict)
+    assert isinstance(handoff, dict)
     assert isinstance(safeguards, list)
     assert isinstance(branch, dict)
-    lines = ["# Worker brief", "", f"- Schema: {schema}", "", "## Attempt"]
+    lines = [
+        "# Worker brief",
+        "",
+        f"- Schema: {schema}",
+        "",
+        "## Guide identity",
+        f"- Artifact: {guide['artifact_id']}",
+        f"- Digest: {guide['digest']}",
+        "",
+        "## Attempt",
+    ]
     if attempt is None:
         lines.append("- Graphless: no attempt or lineage event exists.")
     else:
@@ -144,6 +158,11 @@ def render_markdown(brief: dict[str, Any]) -> str:
             "```json",
             canonical_json(output),
             "```",
+            "",
+            "## Merge handoff requirements",
+            "```json",
+            canonical_json(handoff),
+            "```",
         ]
     )
     return "\n".join(lines)
@@ -157,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         brief = compile_worker_brief(load_json(args.request))
         if args.output is not None:
             output = prepare_external_output(Path(args.root), args.output)
-            write_prepared_json(output, brief)
+            write_prepared_json(output, brief, canonical=True)
         if args.format == "markdown":
             print(render_markdown(brief))
         else:
