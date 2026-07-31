@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint
+from lineage import ingest_review, load_graph, review_case_fingerprint
 from lineage.model import graph_heads
-from lineage.resolver import resolve
+
+from tests.lineage_test_support import ref_set
 
 
 class ConversionUxIngressContractTests(unittest.TestCase):
@@ -23,26 +24,17 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "checkout.py").write_text(
-            "def render():\n    return 'checkout'\n", encoding="utf-8"
-        )
         reports = base / "reports"
         reports.mkdir()
         return temporary, root, reports
 
-    def manifest(self, root: Path) -> dict[str, object]:
-        return create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
+    def source_refs(self) -> list[dict[str, str]]:
+        return ref_set(self.repo_id, self.component, "conversion-ux-source")
 
     def ingress(
         self,
         root: Path,
-        manifest: dict[str, object],
+        refs: list[dict[str, str]],
         report: Path,
         *,
         producer: str,
@@ -54,7 +46,8 @@ class ConversionUxIngressContractTests(unittest.TestCase):
     ) -> dict[str, object]:
         return ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -62,7 +55,7 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id=run_id,
             artifact_id=artifact_id,
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{report.name}",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/{report.name}",
             findings=[
                 {
                     "producer_key": producer_key,
@@ -75,12 +68,12 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             expected_graph_heads=expected_graph_heads,
         )
 
-    def test_conversion_sourceable_ingress_is_detached_and_guide_preflightable(
+    def test_conversion_sourceable_ingress_is_detached_from_the_report_bytes(
         self,
     ) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.source_refs()
         report = reports / "conversion-review.md"
         report.write_text(
             "# Conversion Review\n\n## V4 source boundary\n"
@@ -96,7 +89,7 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         }
         result = self.ingress(
             root,
-            manifest,
+            refs,
             report,
             producer="conversion-review",
             producer_key="CONV-01",
@@ -118,33 +111,17 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         mapping = result["case_mapping"]
         self.assertEqual("CONV-01", mapping[0]["producer_key"])
         self.assertNotEqual("CONV-01", mapping[0]["case_id"])
+        self.assertEqual(refs, result["source_ref_set"])
 
-        gate = resolve(
-            root,
-            {
-                "flow": "impl-guide",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": result["graph_heads"],
-                "case_ids": [mapping[0]["case_id"]],
-                "source_artifact_id": result["artifact_id"],
-                "source_artifact_digest": result["artifact_digest"],
-                "source_run_id": result["review_run_id"],
-                "source_ref_set": result["source_ref_set"],
-            },
-        )
-        self.assertEqual("complete", gate["status"])
-        self.assertEqual("create_plan_only", gate["action"])
-
-    def test_external_only_ux_is_source_unavailable_and_cannot_be_planned(self) -> None:
+    def test_external_only_ux_is_source_unavailable_and_appends_nothing(self) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.source_refs()
         conversion_report = reports / "conversion-review.md"
         conversion_report.write_text("# Conversion Review\n", encoding="utf-8")
         conversion = self.ingress(
             root,
-            manifest,
+            refs,
             conversion_report,
             producer="conversion-review",
             producer_key="CONV-01",
@@ -165,7 +142,7 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         )
         unavailable = ingest_review(
             root,
-            snapshot_manifest=None,
+            source_ref_set=None,
             artifact_file=external_report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -173,7 +150,7 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-ux-external-only",
             artifact_id="artifact-ux-external-only",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/ux-external-only.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/ux-external-only.md",
             findings=[],
             expected_graph_heads=before_heads,
             source_available=False,
@@ -187,24 +164,10 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             graph_heads(root),
             "source-unavailable review must append nothing",
         )
-        case_id = conversion["case_mapping"][0]["case_id"]
-        guide_gate = resolve(
-            root,
-            {
-                "flow": "impl-guide",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": list(before_heads),
-                "case_ids": [case_id],
-                "source_artifact_id": "artifact-ux-external-only",
-                "source_artifact_digest": "sha256:" + "0" * 64,
-                "source_run_id": "run-ux-external-only",
-                "source_ref_set": manifest["ref_set"],
-            },
-        )
-        self.assertEqual("unavailable", guide_gate["status"])
-        self.assertIn(
-            "MISSING_REF:artifact:artifact-ux-external-only", guide_gate["reasons"]
+        self.assertNotIn(
+            "artifact-ux-external-only",
+            load_graph(root).artifacts,
+            "an unadmitted external-only review must leave no planning source",
         )
 
     def test_ux_delta_not_observed_at_ref_retains_the_open_case_and_history(
@@ -212,12 +175,12 @@ class ConversionUxIngressContractTests(unittest.TestCase):
     ) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.source_refs()
         initial_report = reports / "ux-review-v1.md"
         initial_report.write_text("# UX Review — v1\n", encoding="utf-8")
         initial = self.ingress(
             root,
-            manifest,
+            refs,
             initial_report,
             producer="ux-review",
             producer_key="UX-01",
@@ -243,7 +206,8 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         )
         delta = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=delta_report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -251,7 +215,7 @@ class ConversionUxIngressContractTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-ux-delta",
             artifact_id="artifact-ux-delta",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/ux-review-v2.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/ux-review-v2.md",
             findings=[],
             expected_graph_heads=initial["graph_heads"],
         )
@@ -268,12 +232,12 @@ class ConversionUxIngressContractTests(unittest.TestCase):
     ) -> None:
         temporary, root, reports = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.source_refs()
         conversion_report = reports / "conversion-review.md"
         conversion_report.write_text("# Conversion Review\n", encoding="utf-8")
         conversion = self.ingress(
             root,
-            manifest,
+            refs,
             conversion_report,
             producer="conversion-review",
             producer_key="CONV-01",
@@ -290,7 +254,7 @@ class ConversionUxIngressContractTests(unittest.TestCase):
         ux_report.write_text("# UX Review\n", encoding="utf-8")
         ux = self.ingress(
             root,
-            manifest,
+            refs,
             ux_report,
             producer="ux-review",
             producer_key="UX-01",

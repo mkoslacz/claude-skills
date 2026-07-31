@@ -28,10 +28,9 @@ jobs:
     runs-on: ubuntu-latest
 
     # Coverage, ruff and mypy all default to a cache path inside the checkout
-    # ($GITHUB_WORKSPACE). `lineage/snapshot.py` deliberately does not read
-    # `.gitignore` (see the Gotcha in CLAUDE.md), so a cache file left there
-    # would enter a snapshot's ref set -- the recorded code head would then
-    # depend on whether this job happened to run before the last snapshot.
+    # ($GITHUB_WORKSPACE). Lean source admission requires a clean git tree
+    # (see the Gotcha in CLAUDE.md), so a cache file left there would make
+    # the tree dirty and an admission refuse with GIT_TREE_DIRTY.
     # `runner.temp` is provisioned outside the checkout, so redirecting every
     # cache there makes that structurally impossible instead of relying on
     # cleanup. Set once at job level because both the plain-test-run cache

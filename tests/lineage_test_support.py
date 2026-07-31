@@ -17,7 +17,7 @@ from typing import Any
 
 from lineage.model import (
     append_event,
-    append_verification_event,
+    append_verification_batch,
     init_ledger,
     load_graph,
     sha256,
@@ -388,22 +388,12 @@ class LedgerHarness:
                     for case_id in graph.attempts[attempt_id]["case_ids"]
                 }
             )
-        proof_run_id, proof_artifact_id = self.run_and_artifact(
-            f"integration-proof-{prefix}",
-            run_type="integration",
-            artifact_type="integration_receipt",
-            refs=result_refs,
-        )
-        proof_artifact = self.graph.artifacts[proof_artifact_id]
         payload: dict[str, Any] = {
             "operation": operation,
             "expected_head_set": expected_refs,
             "result_ref_set": result_refs,
             "attempt_ids": attempt_ids or [],
             "case_ids": selected_case_ids or [],
-            "integration_proof_run_id": proof_run_id,
-            "integration_proof_artifact_id": proof_artifact_id,
-            "integration_proof_digest": proof_artifact["content_digest"],
         }
         if attempt_ids:
             graph = self.graph
@@ -428,6 +418,13 @@ class LedgerHarness:
             scope=self.scope(result_refs),
         )
 
+    def verification_report_file(self, prefix: str) -> Path:
+        """Write deterministic finalized report bytes for one batch closure."""
+
+        path = self.root / f"verification-{prefix}.md"
+        path.write_text(f"# Verification {prefix}\n\nNone.\n", encoding="utf-8")
+        return path
+
     def verify(
         self,
         prefix: str,
@@ -440,12 +437,63 @@ class LedgerHarness:
         legacy_reconciled: bool = False,
         emitted_by: str = "impl-verify",
     ) -> tuple[str, str]:
-        run_id, artifact_id = self.run_and_artifact(
-            prefix,
-            run_type="verification",
-            artifact_type="verification_report",
-            refs=refs,
+        """Close cases through the one journaled verification route."""
+
+        from lineage.digests import file_digest
+
+        run_id = f"run-{prefix}"
+        artifact_id = f"artifact-{prefix}"
+        artifact_file = self.verification_report_file(prefix)
+        run_event = self.raw_event(
+            f"evt-run-{prefix}",
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "verification",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=self.scope(refs),
         )
+        artifact_event = self.raw_event(
+            f"evt-artifact-{prefix}",
+            "artifact_registered",
+            {
+                "artifact_id": artifact_id,
+                "artifact_type": "verification_report",
+                "document_ref": (
+                    f"repo:github.com/acme/web@{refs[0]['head']}:docs/{prefix}.md"
+                ),
+                "content_digest": file_digest(artifact_file),
+                "ref_set": refs,
+                "run_id": run_id,
+                "based_on": [],
+            },
+            scope=self.scope(refs),
+        )
+        observation_status = {
+            "resolved": "not_observed",
+            "unresolved": "persists",
+        }
+        observation_events = [
+            self.raw_event(
+                f"evt-observation-{prefix}-{index}",
+                "observation_recorded",
+                {
+                    "observation_id": f"observation-{prefix}-{index}",
+                    "artifact_id": artifact_id,
+                    "run_id": run_id,
+                    "case_id": case_result["case_id"],
+                    "status": observation_status.get(
+                        case_result["result"], case_result["result"]
+                    ),
+                    "ref_set": refs,
+                },
+                scope=self.scope(refs),
+            )
+            for index, case_result in enumerate(case_results, start=1)
+        ]
         payload: dict[str, Any] = {
             "verify_artifact_id": artifact_id,
             "verification_run_id": run_id,
@@ -458,67 +506,19 @@ class LedgerHarness:
         }
         if legacy_reconciled:
             payload["legacy_reconciled"] = True
-        observation_status = {
-            "resolved": "not_observed",
-            "unresolved": "persists",
-        }
-        for index, case_result in enumerate(case_results, start=1):
-            case_id = case_result["case_id"]
-            self.append(
-                f"evt-observation-{prefix}-{index}",
-                "observation_recorded",
-                {
-                    "observation_id": f"observation-{prefix}-{index}",
-                    "artifact_id": artifact_id,
-                    "run_id": run_id,
-                    "case_id": case_id,
-                    "status": observation_status.get(
-                        case_result["result"], case_result["result"]
-                    ),
-                    "ref_set": refs,
-                },
-                scope=self.scope(refs),
-            )
-        append_verification_event(
+        verification_event = self.raw_event(
+            f"evt-verification-{prefix}",
+            "verification_recorded",
+            payload,
+            scope=self.scope(refs),
+        )
+        append_verification_batch(
             self.root,
-            self.raw_event(
-                f"evt-verification-{prefix}",
-                "verification_recorded",
-                payload,
-                scope=self.scope(refs),
-            ),
-            self.heads,
+            run_event=run_event,
+            artifact_event=artifact_event,
+            observation_events=observation_events,
+            verification_event=verification_event,
+            expected_heads=self.heads,
+            artifact_file=artifact_file,
         )
         return run_id, artifact_id
-
-    def request(self, flow: str, case_ids: list[str], **extra: Any) -> dict[str, Any]:
-        # Resolver requests in the fixtures deliberately use the same public
-        # immutable identities as skills do. Populate known artifact/run pairs
-        # so individual scenarios can stay focused on the invariant under test.
-        graph = self.graph
-        identity_fields = {
-            "source_artifact_id": ("source_artifact_digest", "source_run_id"),
-            "guide_artifact_id": ("guide_artifact_digest", "guide_run_id"),
-            "previous_review_artifact_id": (
-                "previous_review_artifact_digest",
-                "previous_review_run_id",
-            ),
-        }
-        for artifact_field, (digest_field, run_field) in identity_fields.items():
-            artifact_id = extra.get(artifact_field)
-            artifact = graph.artifacts.get(artifact_id)
-            if artifact is not None:
-                extra.setdefault(digest_field, artifact["content_digest"])
-                extra.setdefault(run_field, artifact["run_id"])
-        if flow == "impl-verify":
-            extra.setdefault("verification_phase", "prepare")
-            extra.setdefault("verification_run_id", "run-preflight-verify")
-            extra.setdefault("verify_artifact_id", "artifact-preflight-verify")
-        return {
-            "flow": flow,
-            "project_id": self.project["project_id"],
-            "project_key": self.project["project_key"],
-            "expected_graph_heads": list(self.heads),
-            "case_ids": case_ids,
-            **extra,
-        }

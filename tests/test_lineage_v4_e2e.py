@@ -1,758 +1,446 @@
-"""End-to-end V4 lineage flow over a real temporary repository.
+"""End-to-end lean V4 flow over a real temporary git repository.
 
-This is deliberately broader than unit-level state-machine coverage.  It
-starts with four finalized producer reports, carries their detached receipts
-through an explicit merge and guide, then proves the lifecycle remains sound
-across a subset attempt, mixed verification, retry, regression, byte tamper
-detection, and a single-head recovery receipt.
+This is deliberately broader than unit-level state-machine coverage: it runs
+the whole lean cycle the 2026-07-31 cutover left behind, on a real git
+checkout, with every source admission verified against the actual clean HEAD.
+
+The choreography is the real one a pipeline session performs: commit, admit,
+commit the ledger, work, integrate, verify.  Only source admissions (review /
+proposal ingests) require the clean-tree git proof; lifecycle appends and
+artifact registrations bind to the graph's own refs.
 """
 
 from __future__ import annotations
 
-import hashlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
-from lineage import (
-    append_verification_event,
-    create_snapshot,
-    ingest_merged_review,
-    ingest_review,
+from lineage.cli import main
+from lineage.digests import file_digest
+from lineage.git_head import current_git_ref_set
+from lineage.ingress import ingest_review, review_case_fingerprint
+from lineage.linter import lint
+from lineage.model import (
+    append_lifecycle_event,
+    append_verification_batch,
     load_graph,
     register_finalized_artifact,
-    resolve,
-    review_case_fingerprint,
-    verify_finalized_artifact,
+    sha256,
 )
-from lineage.linter import lint
-
-# `append_event` is package-internal: it refuses only the verification closure,
-# so it is reached through `lineage.model` rather than the package surface. This
-# harness needs that layer deliberately — it appends `integration_recorded`
-# without the receipt-bytes proof, to build states the public writers refuse.
-from lineage.model import append_event, graph_heads
-from lineage.snapshot import file_digest
+from lineage.projection import summarize_cases
 
 
-class LineageV4EndToEndTests(unittest.TestCase):
+@unittest.skipUnless(shutil.which("git"), "the lean flow binds sources to git")
+class LineageLeanEndToEndTests(unittest.TestCase):
     project_id = "project-lineage-e2e"
     project_key = "example/lineage-e2e"
     repo_id = "repo-lineage-e2e"
     repo_key = "github.com/example/lineage-e2e"
     component = "toolkit"
 
-    @staticmethod
-    def digest(value: str) -> str:
-        return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory(prefix="lineage-e2e-")
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        self.git("init", "-q")
 
-    @staticmethod
-    def scope(ref_set: list[dict[str, Any]]) -> list[dict[str, str]]:
+    def git(self, *args: str) -> str:
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.name=lineage-e2e",
+                "-c",
+                "user.email=lineage-e2e@example.invalid",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return completed.stdout.strip()
+
+    def commit_all(self, message: str) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+
+    def refs(self) -> list[dict[str, Any]]:
+        return current_git_ref_set(
+            self.root, repo_id=self.repo_id, component=self.component
+        )
+
+    def scope(self, ref_set: list[dict[str, Any]]) -> list[dict[str, str]]:
         return [
             {"repo_id": ref["repo_id"], "component": ref["component"]}
             for ref in ref_set
         ]
 
-    def event(
-        self,
-        event_id: str,
-        event_type: str,
-        payload: dict[str, Any],
-        ref_set: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        return {
-            "event_id": event_id,
-            "event_type": event_type,
-            "project": {"project_id": self.project_id, "project_key": self.project_key},
-            "scope": self.scope(ref_set),
-            "payload": payload,
-        }
-
     def append(
         self,
-        root: Path,
         event_id: str,
         event_type: str,
         payload: dict[str, Any],
         ref_set: list[dict[str, Any]],
+        heads,
     ) -> dict[str, Any]:
-        return append_event(
-            root, self.event(event_id, event_type, payload, ref_set), graph_heads(root)
+        return append_lifecycle_event(
+            self.root,
+            {
+                "event_id": event_id,
+                "event_type": event_type,
+                "project": {
+                    "project_id": self.project_id,
+                    "project_key": self.project_key,
+                },
+                "scope": self.scope(ref_set),
+                "payload": payload,
+            },
+            heads,
         )
 
-    def record_final_artifact(
-        self,
-        root: Path,
-        artifacts: Path,
-        *,
-        run_id: str,
-        run_type: str,
-        artifact_id: str,
-        artifact_type: str,
-        ref_set: list[dict[str, Any]],
-        contents: str,
-        based_on: list[str] | None = None,
-        case_ids: list[str] | None = None,
-        source_artifact_ids: list[str] | None = None,
-    ) -> tuple[Path, str]:
-        """Finalize a non-review artifact before registering its byte digest."""
+    def write(self, relative: str, text: str) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
 
-        based_on = based_on or []
-        self.append(
-            root,
-            f"evt-{run_id}",
+    def test_full_lean_cycle_on_a_real_git_repository(self) -> None:
+        # ── 1. The reviewed tree: source plus a finalized review report. ──
+        self.write("src/app.py", "def add(a, b):\n    return a - b\n")
+        report = self.write(
+            "docs/review.md",
+            "# Review\n\n"
+            "## Findings\n\n"
+            "| # | Type | Severity | Location | Problem | Recommendation |\n"
+            "|---|------|----------|----------|---------|----------------|\n"
+            "| 1 | bug | high | src/app.py | add subtracts | fix operator |\n"
+            "| 2 | gap | low | src/app.py | no docstring | add one |\n",
+        )
+        self.commit_all("source and review report")
+        review_refs = self.refs()
+
+        # ── 2. Bootstrap admission at GENESIS, git-verified. ──
+        producer = "extended-code-review"
+        findings = [
+            {
+                "producer_key": "art-review:finding-1",
+                "fingerprint": review_case_fingerprint(
+                    producer, {"problem": "add subtracts"}
+                ),
+                "title": "add subtracts",
+            },
+            {
+                "producer_key": "art-review:finding-2",
+                "fingerprint": review_case_fingerprint(
+                    producer, {"problem": "no docstring"}
+                ),
+                "title": "no docstring",
+            },
+        ]
+        admitted = ingest_review(
+            self.root,
+            source_ref_set=review_refs,
+            artifact_file=report,
+            project_id=self.project_id,
+            project_key=self.project_key,
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            review_run_id="run-review",
+            artifact_id="art-review",
+            document_ref=(
+                f"repo:{self.repo_key}@{review_refs[0]['head']}:docs/review.md"
+            ),
+            findings=findings,
+            expected_graph_heads="GENESIS",
+        )
+        self.assertEqual("complete", admitted["status"], admitted)
+        case_ids = sorted(row["case_id"] for row in admitted["case_mapping"])
+        self.assertEqual(2, len(case_ids))
+        defect_case = admitted["case_mapping"][0]["case_id"]
+        other_case = next(cid for cid in case_ids if cid != defect_case)
+        heads = tuple(admitted["graph_heads"])
+
+        # ── 3. Plan: register a guide over both cases from real bytes. ──
+        guide = self.write(
+            "docs/guide.md", "# Guide\n\nFix the operator; add the docstring.\n"
+        )
+        planning_run = self.append(
+            "evt-run-plan",
             "run_recorded",
             {
-                "run_id": run_id,
-                "run_type": run_type,
-                "ref_set": ref_set,
-                "input_artifact_ids": based_on,
+                "run_id": "run-plan",
+                "run_type": "planning",
+                "ref_set": review_refs,
+                "input_artifact_ids": ["art-review"],
                 "status": "completed",
             },
-            ref_set,
+            review_refs,
+            heads,
         )
-        artifact_file = artifacts / f"{artifact_id}.md"
-        artifact_file.write_text(contents, encoding="utf-8")
-        payload: dict[str, Any] = {
-            "artifact_id": artifact_id,
-            "artifact_type": artifact_type,
-            "document_ref": (
-                f"repo:{self.repo_key}@{ref_set[0]['content_digest']}:docs/e2e/{artifact_id}.md"
-            ),
-            "content_digest": file_digest(artifact_file),
-            "ref_set": ref_set,
-            "run_id": run_id,
-            "based_on": based_on,
-        }
-        if case_ids is not None:
-            payload["case_ids"] = case_ids
-        if source_artifact_ids is not None:
-            payload["source_artifact_ids"] = source_artifact_ids
-        register_finalized_artifact(
-            root,
-            self.event(f"evt-{artifact_id}", "artifact_registered", payload, ref_set),
-            graph_heads(root),
-            artifact_file,
-        )
-        return artifact_file, payload["content_digest"]
-
-    def append_attempt(
-        self,
-        root: Path,
-        *,
-        attempt_id: str,
-        guide_id: str,
-        guide_digest: str,
-        guide_run_id: str,
-        case_ids: list[str],
-        ref_set: list[dict[str, Any]],
-        hypothesis: str,
-        root_cause: str,
-    ) -> dict[str, Any]:
-        gate = resolve(
-            root,
+        heads = (planning_run["event_id"],)
+        guide_event = register_finalized_artifact(
+            self.root,
             {
-                "flow": "start-impl",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": list(graph_heads(root)),
-                "guide_artifact_id": guide_id,
-                "guide_artifact_digest": guide_digest,
-                "guide_run_id": guide_run_id,
-                "attempt_id": attempt_id,
-                "mode": "create",
-                "case_ids": case_ids,
-                "expected_head_set": ref_set,
+                "event_id": "evt-artifact-guide",
+                "event_type": "artifact_registered",
+                "project": {
+                    "project_id": self.project_id,
+                    "project_key": self.project_key,
+                },
+                "scope": self.scope(review_refs),
+                "payload": {
+                    "artifact_id": "art-guide",
+                    "artifact_type": "guide",
+                    "document_ref": (
+                        f"repo:{self.repo_key}@{review_refs[0]['head']}:docs/guide.md"
+                    ),
+                    "content_digest": file_digest(guide),
+                    "ref_set": review_refs,
+                    "run_id": "run-plan",
+                    "based_on": ["art-review"],
+                    "source_artifact_ids": ["art-review"],
+                    "case_ids": case_ids,
+                },
             },
+            heads,
+            guide,
         )
-        self.assertEqual("complete", gate["status"], gate)
-        self.append(
-            root,
-            f"evt-{attempt_id}",
+        heads = (guide_event["event_id"],)
+
+        # ── 4. Attempt through the plain lifecycle writer (no header). ──
+        attempt = self.append(
+            "evt-attempt-fix",
             "attempt_started",
             {
-                "attempt_id": attempt_id,
-                "guide_artifact_id": guide_id,
+                "attempt_id": "attempt-fix",
+                "guide_artifact_id": "art-guide",
                 "case_ids": case_ids,
-                "hypothesis_id": hypothesis,
-                "hypothesis_digest": self.digest(hypothesis),
-                "root_cause_digest": self.digest(root_cause),
-                "base_ref_set": ref_set,
-                "head_ref_set": ref_set,
-                "expected_head_set": ref_set,
+                "hypothesis_id": "hypothesis-operator",
+                "hypothesis_digest": sha256({"hypothesis": "wrong operator"}),
+                "root_cause_digest": sha256({"root_cause": "minus for plus"}),
+                "base_ref_set": review_refs,
+                "head_ref_set": review_refs,
+                "expected_head_set": review_refs,
             },
-            ref_set,
+            review_refs,
+            heads,
         )
-        return gate
+        heads = (attempt["event_id"],)
 
-    def append_progress(
-        self,
-        root: Path,
-        *,
-        attempt_id: str,
-        case_ids: list[str],
-        result_ref_set: list[dict[str, Any]],
-        evidence_label: str,
-    ) -> str:
-        evidence_digest = self.digest(evidence_label)
-        self.append(
-            root,
-            f"evt-progress-{attempt_id}",
+        # The implementation lands as a real commit; its refs are the result.
+        self.write("src/app.py", 'def add(a, b):\n    """Add."""\n    return a + b\n')
+        self.commit_all("fix add")
+        implemented_refs = self.refs()
+        progress = self.append(
+            "evt-progress-fix",
             "attempt_progressed",
             {
-                "attempt_id": attempt_id,
+                "attempt_id": "attempt-fix",
                 "case_ids": case_ids,
                 "work_state": "implemented",
-                "result_ref_set": result_ref_set,
+                "result_ref_set": implemented_refs,
                 "evidence_state": "unverified",
-                "evidence_digest": evidence_digest,
+                "evidence_digest": sha256({"evidence": "unit tests pass"}),
             },
-            result_ref_set,
+            implemented_refs,
+            heads,
         )
-        return evidence_digest
+        heads = (progress["event_id"],)
 
-    def append_integration(
-        self,
-        root: Path,
-        artifacts: Path,
-        *,
-        name: str,
-        expected_ref_set: list[dict[str, Any]],
-        result_ref_set: list[dict[str, Any]],
-        attempt_ids: list[str],
-        case_ids: list[str],
-        progress_evidence: dict[str, str],
-        operation: str = "merge",
-    ) -> None:
-        proof_run_id = f"run-e2e-integration-proof-{name}"
-        proof_artifact_id = f"artifact-e2e-integration-proof-{name}"
-        _, proof_digest = self.record_final_artifact(
-            root,
-            artifacts,
-            run_id=proof_run_id,
-            run_type="integration",
-            artifact_id=proof_artifact_id,
-            artifact_type="integration_receipt",
-            ref_set=result_ref_set,
-            contents=f"# Integration proof {name}\n",
-        )
-        payload: dict[str, Any] = {
-            "operation": operation,
-            "expected_head_set": expected_ref_set,
-            "result_ref_set": result_ref_set,
-            "attempt_ids": attempt_ids,
-            "attempt_source_ref_sets": [
-                {
-                    "attempt_id": attempt_id,
-                    "result_ref_set": result_ref_set,
-                    "progress_evidence_digest": progress_evidence[attempt_id],
-                }
-                for attempt_id in attempt_ids
-            ],
-            "case_ids": case_ids,
-            "integration_proof_run_id": proof_run_id,
-            "integration_proof_artifact_id": proof_artifact_id,
-            "integration_proof_digest": proof_digest,
-        }
-        if operation != "merge":
-            payload["reason"] = (
-                "The tested integration intentionally changes the canonical snapshot."
-            )
-        self.append(
-            root,
-            f"evt-e2e-integration-{name}",
+        # ── 5. Integration moves the head; the commit itself is the proof. ──
+        integration = self.append(
+            "evt-integration-fix",
             "integration_recorded",
-            payload,
-            result_ref_set,
-        )
-
-    def record_verification(
-        self,
-        root: Path,
-        artifacts: Path,
-        *,
-        name: str,
-        guide_id: str,
-        guide_digest: str,
-        guide_run_id: str,
-        attempt_ids: list[str],
-        case_results: list[dict[str, str]],
-        ref_set: list[dict[str, Any]],
-    ) -> tuple[str, str]:
-        case_ids = [result["case_id"] for result in case_results]
-        verification_run_id = f"run-e2e-verification-{name}"
-        verification_artifact_id = f"artifact-e2e-verification-{name}"
-        prepare = resolve(
-            root,
             {
-                "flow": "impl-verify",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": list(graph_heads(root)),
-                "guide_artifact_id": guide_id,
-                "guide_artifact_digest": guide_digest,
-                "guide_run_id": guide_run_id,
-                "attempt_ids": attempt_ids,
+                "operation": "merge",
+                "expected_head_set": review_refs,
+                "result_ref_set": implemented_refs,
+                "attempt_ids": ["attempt-fix"],
                 "case_ids": case_ids,
-                "verified_ref_set": ref_set,
-                "verification_phase": "prepare",
-                "verification_run_id": verification_run_id,
-                "verify_artifact_id": verification_artifact_id,
-            },
-        )
-        self.assertEqual("complete", prepare["status"], prepare)
-        _, verification_digest = self.record_final_artifact(
-            root,
-            artifacts,
-            run_id=verification_run_id,
-            run_type="verification",
-            artifact_id=verification_artifact_id,
-            artifact_type="verification_report",
-            ref_set=ref_set,
-            contents=f"# Verification {name}\n",
-        )
-        observation_status = {"resolved": "not_observed", "unresolved": "persists"}
-        for index, result in enumerate(case_results, start=1):
-            self.append(
-                root,
-                f"evt-e2e-observation-{name}-{index}",
-                "observation_recorded",
-                {
-                    "observation_id": f"observation-e2e-{name}-{index}",
-                    "artifact_id": verification_artifact_id,
-                    "run_id": verification_run_id,
-                    "case_id": result["case_id"],
-                    "status": observation_status[result["result"]],
-                    "ref_set": ref_set,
-                },
-                ref_set,
-            )
-        outcome = (
-            "passed"
-            if all(result["result"] == "resolved" for result in case_results)
-            else "partial"
-        )
-        verification_event = self.event(
-            f"evt-e2e-verification-{name}",
-            "verification_recorded",
-            {
-                "verify_artifact_id": verification_artifact_id,
-                "verification_run_id": verification_run_id,
-                "guide_artifact_id": guide_id,
-                "attempt_ids": attempt_ids,
-                "verified_ref_set": ref_set,
-                "outcome": outcome,
-                "case_results": case_results,
-            },
-            ref_set,
-        )
-        appended = append_verification_event(
-            root, verification_event, graph_heads(root)
-        )
-        self.assertEqual("impl-verify", appended["payload"]["emitted_by"])
-        recorded = resolve(
-            root,
-            {
-                "flow": "impl-verify",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": list(graph_heads(root)),
-                "guide_artifact_id": guide_id,
-                "guide_artifact_digest": guide_digest,
-                "guide_run_id": guide_run_id,
-                "attempt_ids": attempt_ids,
-                "case_ids": case_ids,
-                "verified_ref_set": ref_set,
-                "verification_phase": "recorded",
-                "verification_run_id": verification_run_id,
-                "verify_artifact_id": verification_artifact_id,
-                "verify_artifact_digest": verification_digest,
-            },
-        )
-        self.assertEqual("complete", recorded["status"], recorded)
-        return verification_run_id, verification_artifact_id
-
-    def test_full_lifecycle_preserves_authority_and_open_work(self) -> None:
-        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-e2e-")
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name) / "repository"
-        root.mkdir()
-        (root / "src").mkdir()
-        source_file = root / "src" / "service.py"
-        source_file.write_text("def run():\n    return 1\n", encoding="utf-8")
-        artifacts = Path(temporary.name) / "artifacts"
-        artifacts.mkdir()
-
-        initial = create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
-        initial_ref_set = initial["ref_set"]
-        producers = (
-            ("code", "extended-code-review", "CR-1", "Input validation is absent"),
-            ("product", "product-review", "PR-1", "Self-service recovery is absent"),
-            (
-                "conversion",
-                "conversion-review",
-                "CONV-1",
-                "Checkout confirmation loses the next step",
-            ),
-            ("ux", "ux-review", "UX-1", "Recovery state is not explained"),
-        )
-        reports: dict[str, dict[str, Any]] = {}
-        for name, producer, producer_key, title in producers:
-            report = artifacts / f"{name}-review.md"
-            report.write_text(f"# {name.title()} review\n\n{title}\n", encoding="utf-8")
-            fingerprint = review_case_fingerprint(
-                producer, {"title": title, "key": producer_key}
-            )
-            result = ingest_review(
-                root,
-                snapshot_manifest=initial,
-                artifact_file=report,
-                project_id=self.project_id,
-                project_key=self.project_key,
-                repo_id=self.repo_id,
-                repo_key=self.repo_key,
-                review_run_id=f"run-e2e-{name}-review",
-                artifact_id=f"artifact-e2e-{name}-review",
-                document_ref=(
-                    f"repo:{self.repo_key}@{initial['snapshot_digest']}:docs/audits/{name}-review.md"
-                ),
-                findings=[
+                "attempt_source_ref_sets": [
                     {
-                        "producer_key": producer_key,
-                        "fingerprint": fingerprint,
-                        "title": title,
+                        "attempt_id": "attempt-fix",
+                        "result_ref_set": implemented_refs,
+                        "progress_evidence_digest": sha256(
+                            {"evidence": "unit tests pass"}
+                        ),
                     }
                 ],
-                expected_graph_heads=graph_heads(root),
-            )
-            self.assertEqual("complete", result["status"], result)
-            reports[name] = {
-                "result": result,
-                "file": report,
-                "fingerprint": fingerprint,
-            }
-
-        graph = load_graph(root)
-        self.assertEqual(4, len(graph.cases))
-        self.assertEqual(4, len(graph.observations))
-        self.assertTrue(all(case["outcome"] == "open" for case in graph.cases.values()))
-
-        source_artifacts = [
-            {
-                "artifact_id": reports[name]["result"]["artifact_id"],
-                "artifact_digest": reports[name]["result"]["artifact_digest"],
-                "source_run_id": reports[name]["result"]["review_run_id"],
-                "source_ref_set": initial_ref_set,
-                "source_file": str(reports[name]["file"]),
-            }
-            # The caller's explicit set is deliberately not chronological.
-            for name in ("ux", "conversion", "product", "code")
-        ]
-        rows = []
-        for index, name in enumerate(("code", "product", "conversion", "ux"), start=1):
-            mapping = reports[name]["result"]["case_mapping"][0]
-            rows.append(
-                {
-                    "presentation_key": f"MR-{index:02d}",
-                    "source_observations": [
-                        {
-                            "source_artifact_id": reports[name]["result"][
-                                "artifact_id"
-                            ],
-                            "case_id": mapping["case_id"],
-                            "observation_id": mapping["observation_id"],
-                        }
-                    ],
-                }
-            )
-        merged_file = artifacts / "merged-review.md"
-        merged_file.write_text("# Explicit four-source merge\n", encoding="utf-8")
-        merged = ingest_merged_review(
-            root,
-            artifact_file=merged_file,
-            project_id=self.project_id,
-            project_key=self.project_key,
-            merge_run_id="run-e2e-merged-review",
-            artifact_id="artifact-e2e-merged-review",
-            document_ref=(
-                f"repo:{self.repo_key}@{initial['snapshot_digest']}:docs/audits/merged-review.md"
-            ),
-            source_ref_set=initial_ref_set,
-            source_artifacts=source_artifacts,
-            presentation_rows=rows,
-            expected_graph_heads=graph_heads(root),
+            },
+            implemented_refs,
+            heads,
         )
-        self.assertEqual("complete", merged["status"], merged)
-        self.assertEqual(4, len(merged["source_artifact_ids"]))
-
-        case_ids = sorted(
-            reports[name]["result"]["case_mapping"][0]["case_id"]
-            for name in ("code", "product", "conversion", "ux")
+        heads = (integration["event_id"],)
+        graph = load_graph(self.root)
+        self.assertEqual(
+            {ref["head"] for ref in implemented_refs},
+            {ref["head"] for ref in graph.current_refs.values()},
         )
-        guide_gate = resolve(
-            root,
-            {
-                "flow": "impl-guide",
+
+        # ── 6. impl-verify closes through the one journaled batch route. ──
+        verification_report = self.write("docs/verify.md", "# Verification\n\nNone.\n")
+        common = {
+            "project": {
                 "project_id": self.project_id,
                 "project_key": self.project_key,
-                "expected_graph_heads": list(graph_heads(root)),
-                "source_artifact_id": merged["artifact_id"],
-                "source_artifact_digest": merged["artifact_digest"],
-                "source_run_id": merged["merge_run_id"],
-                "source_ref_set": initial_ref_set,
-                "merge_source_artifacts": source_artifacts,
-                "case_ids": case_ids,
             },
-        )
-        self.assertEqual("complete", guide_gate["status"], guide_gate)
-        guide_source_ids = guide_gate["source_artifact_ids"]
-        self.assertEqual(5, len(guide_source_ids))
-        guide_id = "artifact-e2e-guide"
-        guide_run_id = "run-e2e-guide"
-        guide_file, guide_digest = self.record_final_artifact(
-            root,
-            artifacts,
-            run_id=guide_run_id,
-            run_type="planning",
-            artifact_id=guide_id,
-            artifact_type="guide",
-            ref_set=initial_ref_set,
-            contents="# V4 successor guide\n\nAll four explicit review receipts are in scope.\n",
-            based_on=guide_source_ids,
-            case_ids=case_ids,
-            source_artifact_ids=guide_source_ids,
-        )
-        self.assertEqual(
-            "complete", verify_finalized_artifact(root, guide_id, guide_file)["status"]
-        )
-
-        code_case = reports["code"]["result"]["case_mapping"][0]["case_id"]
-        product_case = reports["product"]["result"]["case_mapping"][0]["case_id"]
-        conversion_case = reports["conversion"]["result"]["case_mapping"][0]["case_id"]
-        ux_case = reports["ux"]["result"]["case_mapping"][0]["case_id"]
-        first_attempt_cases = [code_case, product_case]
-
-        first_start = self.append_attempt(
-            root,
-            attempt_id="attempt-e2e-code-product",
-            guide_id=guide_id,
-            guide_digest=guide_digest,
-            guide_run_id=guide_run_id,
-            case_ids=first_attempt_cases,
-            ref_set=initial_ref_set,
-            hypothesis="validate-input-and-explain-recovery",
-            root_cause="missing-boundary-and-recovery-state",
-        )
-        self.assertIn(
-            "GUIDE_CASES_REMAIN_OUTSTANDING:"
-            + ",".join(sorted([conversion_case, ux_case])),
-            first_start["warnings"],
-        )
-        source_file.write_text("def run():\n    return 2\n", encoding="utf-8")
-        after_first_change = create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
-        first_evidence = self.append_progress(
-            root,
-            attempt_id="attempt-e2e-code-product",
-            case_ids=first_attempt_cases,
-            result_ref_set=after_first_change["ref_set"],
-            evidence_label="first subset implementation evidence",
-        )
-        self.append_integration(
-            root,
-            artifacts,
-            name="first-subset",
-            expected_ref_set=initial_ref_set,
-            result_ref_set=after_first_change["ref_set"],
-            attempt_ids=["attempt-e2e-code-product"],
-            case_ids=first_attempt_cases,
-            progress_evidence={"attempt-e2e-code-product": first_evidence},
-        )
-        self.record_verification(
-            root,
-            artifacts,
-            name="mixed-subset",
-            guide_id=guide_id,
-            guide_digest=guide_digest,
-            guide_run_id=guide_run_id,
-            attempt_ids=["attempt-e2e-code-product"],
-            case_results=[
-                {"case_id": code_case, "result": "resolved"},
-                {"case_id": product_case, "result": "unresolved"},
+            "scope": self.scope(implemented_refs),
+        }
+        batch = append_verification_batch(
+            self.root,
+            run_event={
+                "event_id": "evt-run-verify",
+                "event_type": "run_recorded",
+                **common,
+                "payload": {
+                    "run_id": "run-verify",
+                    "run_type": "verification",
+                    "ref_set": implemented_refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+            },
+            artifact_event={
+                "event_id": "evt-artifact-verify",
+                "event_type": "artifact_registered",
+                **common,
+                "payload": {
+                    "artifact_id": "art-verify",
+                    "artifact_type": "verification_report",
+                    "document_ref": (
+                        f"repo:{self.repo_key}@{implemented_refs[0]['head']}:"
+                        "docs/verify.md"
+                    ),
+                    "content_digest": file_digest(verification_report),
+                    "ref_set": implemented_refs,
+                    "run_id": "run-verify",
+                    "based_on": [],
+                },
+            },
+            observation_events=[
+                {
+                    "event_id": f"evt-observation-verify-{index}",
+                    "event_type": "observation_recorded",
+                    **common,
+                    "payload": {
+                        "observation_id": f"observation-verify-{index}",
+                        "artifact_id": "art-verify",
+                        "run_id": "run-verify",
+                        "case_id": case_id,
+                        "status": status,
+                        "ref_set": implemented_refs,
+                    },
+                }
+                for index, (case_id, status) in enumerate(
+                    [(defect_case, "not_observed"), (other_case, "persists")],
+                    start=1,
+                )
             ],
-            ref_set=after_first_change["ref_set"],
+            verification_event={
+                "event_id": "evt-verification",
+                "event_type": "verification_recorded",
+                **common,
+                "payload": {
+                    "verify_artifact_id": "art-verify",
+                    "verification_run_id": "run-verify",
+                    "guide_artifact_id": "art-guide",
+                    "attempt_ids": ["attempt-fix"],
+                    "verified_ref_set": implemented_refs,
+                    "outcome": "partial",
+                    "emitted_by": "impl-verify",
+                    "case_results": [
+                        {"case_id": defect_case, "result": "resolved"},
+                        {"case_id": other_case, "result": "unresolved"},
+                    ],
+                },
+            },
+            expected_heads=heads,
+            artifact_file=verification_report,
         )
-        graph = load_graph(root)
-        self.assertEqual("verified_resolved", graph.cases[code_case]["outcome"])
-        self.assertEqual("open", graph.cases[product_case]["outcome"])
-        self.assertEqual("open", graph.cases[conversion_case]["outcome"])
-        self.assertEqual("open", graph.cases[ux_case]["outcome"])
+        heads = (batch[-1]["event_id"],)
+        graph = load_graph(self.root)
+        self.assertEqual("verified_resolved", graph.cases[defect_case]["outcome"])
+        self.assertEqual("open", graph.cases[other_case]["outcome"])
+        self.assertEqual("failed", graph.cases[other_case]["evidence_state"])
 
-        retry_start = self.append_attempt(
-            root,
-            attempt_id="attempt-e2e-product-retry",
-            guide_id=guide_id,
-            guide_digest=guide_digest,
-            guide_run_id=guide_run_id,
-            case_ids=[product_case],
-            ref_set=after_first_change["ref_set"],
-            hypothesis="retry-product-recovery-with-new-state-model",
-            root_cause="first-attempt-proved-a-separate-product-gap",
+        # ── 7. A delta review admits at the moved head, git-verified again. ──
+        delta = self.write(
+            "docs/review-delta.md",
+            "# Delta review\n\n## Findings\n\nNone.\n",
         )
-        self.assertIn(
-            "GUIDE_CASES_REMAIN_OUTSTANDING:"
-            + ",".join(sorted([conversion_case, ux_case])),
-            retry_start["warnings"],
-        )
-        source_file.write_text("def run():\n    return 3\n", encoding="utf-8")
-        after_retry_change = create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
-        retry_evidence = self.append_progress(
-            root,
-            attempt_id="attempt-e2e-product-retry",
-            case_ids=[product_case],
-            result_ref_set=after_retry_change["ref_set"],
-            evidence_label="product retry evidence",
-        )
-        self.append_integration(
-            root,
-            artifacts,
-            name="product-retry",
-            expected_ref_set=after_first_change["ref_set"],
-            result_ref_set=after_retry_change["ref_set"],
-            attempt_ids=["attempt-e2e-product-retry"],
-            case_ids=[product_case],
-            progress_evidence={"attempt-e2e-product-retry": retry_evidence},
-        )
-        self.record_verification(
-            root,
-            artifacts,
-            name="product-retry",
-            guide_id=guide_id,
-            guide_digest=guide_digest,
-            guide_run_id=guide_run_id,
-            attempt_ids=["attempt-e2e-product-retry"],
-            case_results=[{"case_id": product_case, "result": "resolved"}],
-            ref_set=after_retry_change["ref_set"],
-        )
-        self.assertEqual(
-            "verified_resolved", load_graph(root).cases[product_case]["outcome"]
-        )
-
-        # A later, independently evidenced integration can reintroduce a case
-        # that was properly closed by impl-verify.  It must be a regression,
-        # not an accidental exact match or a hidden state rewrite.
-        source_file.write_text("def run():\n    return 1\n", encoding="utf-8")
-        after_regression_change = create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
-        self.append_integration(
-            root,
-            artifacts,
-            name="regression-inducing-hotfix",
-            expected_ref_set=after_retry_change["ref_set"],
-            result_ref_set=after_regression_change["ref_set"],
-            attempt_ids=[],
-            case_ids=[code_case],
-            progress_evidence={},
-            operation="manual_hotfix",
-        )
-        regression_report = artifacts / "code-regression-review.md"
-        regression_report.write_text(
-            "# Code regression review\n\nInput validation is absent again.\n",
-            encoding="utf-8",
-        )
-        regression = ingest_review(
-            root,
-            snapshot_manifest=after_regression_change,
-            artifact_file=regression_report,
+        self.commit_all("ledger, verification, delta review")
+        delta_refs = self.refs()
+        delta_admitted = ingest_review(
+            self.root,
+            source_ref_set=delta_refs,
+            artifact_file=delta,
             project_id=self.project_id,
             project_key=self.project_key,
             repo_id=self.repo_id,
             repo_key=self.repo_key,
-            review_run_id="run-e2e-code-regression",
-            artifact_id="artifact-e2e-code-regression",
+            review_run_id="run-review-delta",
+            artifact_id="art-review-delta",
             document_ref=(
-                f"repo:{self.repo_key}@{after_regression_change['snapshot_digest']}:docs/audits/code-regression.md"
+                f"repo:{self.repo_key}@{delta_refs[0]['head']}:docs/review-delta.md"
             ),
-            findings=[
-                {
-                    "producer_key": "CR-2",
-                    "fingerprint": reports["code"]["fingerprint"],
-                    "title": "Input validation is absent again",
-                }
-            ],
-            expected_graph_heads=graph_heads(root),
+            findings=[],
+            expected_graph_heads=list(heads),
         )
-        self.assertEqual("complete", regression["status"], regression)
-        self.assertEqual("regression", regression["case_mapping"][0]["match"])
-        self.assertEqual("regressed", load_graph(root).cases[code_case]["outcome"])
-
-        # The graph stores only a detached digest.  A mutable local Markdown
-        # path cannot silently retain authority once its final bytes change.
+        self.assertEqual("complete", delta_admitted["status"], delta_admitted)
+        # The delta head was ahead of the graph's refs: the admission carries
+        # it as an observed movement rather than refusing the fresh tree.
+        graph = load_graph(self.root)
         self.assertEqual(
-            "complete",
-            verify_finalized_artifact(root, merged["artifact_id"], merged_file)[
-                "status"
+            {ref["head"] for ref in delta_refs},
+            {ref["head"] for ref in graph.current_refs.values()},
+        )
+
+        # ── 8. The census and the linter agree about the whole story. ──
+        census = summarize_cases(self.root)
+        self.assertEqual("complete", census["status"])
+        self.assertEqual(2, census["case_count"])
+        self.assertEqual(1, census["active_case_count"])
+        self.assertEqual(
+            [other_case],
+            sorted(
+                case_id
+                for case_ids in census["active_cases"].values()
+                for case_id in case_ids
+            ),
+        )
+        health = lint(self.root)
+        self.assertEqual("complete", health["status"])
+        self.assertEqual([], health["unadmitted_findings_rows"])
+
+        # ── 9. Byte tampering of a registered report is loudly visible. ──
+        report.write_text("# Review\n\nedited after registration\n", encoding="utf-8")
+        tampered = lint(self.root)
+        self.assertIn(
+            "ARTIFACT_BYTES_MUTATED:art-review",
+            [
+                warning
+                for warning in tampered["warnings"]
+                if warning.startswith("ARTIFACT_BYTES_MUTATED")
             ],
         )
-        merged_file.write_text("# Tampered merge\n", encoding="utf-8")
-        tampered = verify_finalized_artifact(root, merged["artifact_id"], merged_file)
-        self.assertEqual("invalid", tampered["status"])
-        self.assertIn("ARTIFACT_BYTES_MUTATED", tampered["reasons"])
 
-        # No missing branch is fabricated: recovery names the surviving head
-        # and records the unavailable one as provenance only.
-        graph = load_graph(root)
-        parent_id = graph.heads[0]
-        parent_event = graph.events[parent_id]
-        recovery = self.append(
-            root,
-            "evt-e2e-single-head-recovery",
-            "reconciliation_recorded",
-            {
-                "mode": "single_head_recovery",
-                "result_ref_set": after_regression_change["ref_set"],
-                "reason": "The E2E fixture retains one verified worktree event head.",
-                "recovery_proof_digest": self.digest("e2e single head recovery proof"),
-                "recovery_provenance": [
-                    {
-                        "event_id": parent_id,
-                        "event_digest": parent_event["event_digest"],
-                        "ref_set": after_regression_change["ref_set"],
-                        "availability": "surviving",
-                    },
-                    {
-                        "event_id": "evt-e2e-unavailable-worktree-head",
-                        "event_digest": self.digest("unavailable e2e worktree head"),
-                        "ref_set": after_regression_change["ref_set"],
-                        "availability": "unavailable",
-                    },
-                ],
-            },
-            after_regression_change["ref_set"],
+        # ── 10. gc clears leftover pending staging and nothing else. ──
+        staging = self.root / ".review-lineage" / "pending" / "leftover.json"
+        staging.parent.mkdir(parents=True, exist_ok=True)
+        staging.write_text("{}", encoding="utf-8")
+        exit_code = main(["gc", "--root", str(self.root)])
+        self.assertEqual(0, exit_code)
+        self.assertFalse(staging.parent.exists())
+        self.assertEqual(
+            "complete", lint(self.root)["status"], "gc must not touch the ledger"
         )
-        self.assertEqual((recovery["event_id"],), load_graph(root).heads)
-        self.assertEqual("regressed", load_graph(root).cases[code_case]["outcome"])
-        self.assertEqual("complete", lint(root)["status"])
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     unittest.main()

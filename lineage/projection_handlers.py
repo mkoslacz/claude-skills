@@ -186,7 +186,6 @@ class ProjectionHandlers:
             "merged_review",
             "guide",
             "implementation_report",
-            "integration_receipt",
             "verification_report",
             "release_receipt",
             "legacy",
@@ -211,7 +210,6 @@ class ProjectionHandlers:
             "merged_review": {"merge"},
             "guide": {"planning"},
             "implementation_report": {"implementation"},
-            "integration_receipt": {"integration"},
             "verification_report": {"verification"},
             "release_receipt": {"release"},
             "legacy": {"review"},
@@ -444,10 +442,10 @@ class ProjectionHandlers:
         somebody typed, so a ledger accumulating them is accumulating unfalsifiable
         prose, and the pressure to skip them is a pressure to lie by omission.
 
-        An ingress already holds strictly better evidence.  It rebuilt a
-        canonical snapshot and compared it to the tree file by file, so it knows
-        precisely what is there.  Recording that is not a weaker claim than a
-        movement record — it is the same claim with a verification behind it.
+        An ingress already holds strictly better evidence.  It compared the
+        stated head against the actual clean checkout, so it knows precisely
+        what is there.  Recording that is not a weaker claim than a movement
+        record — it is the same claim with a verification behind it.
 
         Three conditions keep it narrow, and each rules out a state where
         carrying the head would assert something unknown:
@@ -1231,8 +1229,8 @@ class ProjectionHandlers:
     def _apply_integration(self, payload: dict[str, Any]) -> None:
         """Deliberately left whole: validate and apply one atomic integration projection.
 
-        The proof, ref movement, attempts, and affected-case transitions must
-        agree before any graph state changes; dividing them would introduce a
+        The ref movement, attempts, and affected-case transitions must agree
+        before any graph state changes; dividing them would introduce a
         partial-state handoff into the authoritative projection path.
         """
 
@@ -1263,36 +1261,12 @@ class ProjectionHandlers:
             raise _error("INTEGRATION_SCOPE_MISMATCH")
         if not ref_set_matches_current(expected, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:integration")
-        raw_proof_run_id = payload.get("integration_proof_run_id")
-        raw_proof_artifact_id = payload.get("integration_proof_artifact_id")
-        if raw_proof_run_id is None:
-            raise _error("MISSING_REF:integration.integration_proof_run_id")
-        if raw_proof_artifact_id is None:
-            raise _error("MISSING_REF:integration.integration_proof_artifact_id")
-        proof_run_id = require_id(
-            raw_proof_run_id, "integration.integration_proof_run_id"
-        )
-        proof_artifact_id = require_id(
-            raw_proof_artifact_id, "integration.integration_proof_artifact_id"
-        )
-        proof_digest = validate_digest(
-            payload.get("integration_proof_digest"),
-            "integration.integration_proof_digest",
-        )
-        proof_run = self._run(proof_run_id)
-        proof_artifact = self._artifact(proof_artifact_id)
-        if proof_run["run_type"] != "integration":
-            raise _error("INTEGRATION_PROOF_REQUIRES_INTEGRATION_RUN")
-        if proof_artifact["artifact_type"] != "integration_receipt":
-            raise _error("INTEGRATION_PROOF_REQUIRES_RECEIPT_ARTIFACT")
-        if proof_artifact["run_id"] != proof_run_id:
-            raise _error("INTEGRATION_PROOF_ARTIFACT_RUN_MISMATCH")
-        if proof_artifact["content_digest"] != proof_digest:
-            raise _error("INTEGRATION_PROOF_DIGEST_MISMATCH")
-        if not ref_sets_equal(proof_run["ref_set"], result) or not ref_sets_equal(
-            proof_artifact["ref_set"], result
-        ):
-            raise _error("INTEGRATION_PROOF_REF_MISMATCH")
+        # The manifest-era proof triplet (integration run + receipt artifact +
+        # receipt digest) died in the lean cutover.  `result_ref_set` is a git
+        # commit SHA on a clean tree now, which is itself the revision anyone
+        # can check out and verify; a receipt document restating it carried no
+        # additional evidence.  Historical events still carrying the proof
+        # fields replay unchanged — the fields are simply no longer read.
         attempt_ids = payload.get("attempt_ids", [])
         if not isinstance(attempt_ids, list):
             raise _error("MISSING_REF:integration.attempt_ids")
@@ -1409,9 +1383,6 @@ class ProjectionHandlers:
                     "event_id": self.active_event_id,
                     "operation": operation,
                     "result_ref_set": result,
-                    "proof_run_id": proof_run_id,
-                    "proof_artifact_id": proof_artifact_id,
-                    "proof_digest": proof_digest,
                 }
             )
         affected_cases = set(normalized_cases)
@@ -1639,8 +1610,7 @@ class ProjectionHandlers:
 
         Two shapes qualify and no third: the attempt's own last implemented
         progress landed exactly here, or one of its integration records landed
-        on a head carried into here and still has both its proof run and proof
-        artifact on the graph.
+        on a head carried into here.
         """
 
         carried_heads = self.heads_carried_into(verified_ref_set)
@@ -1661,8 +1631,6 @@ class ProjectionHandlers:
                     ref_sets_equal(record["result_ref_set"], state)
                     for state in carried_heads
                 )
-                and record["proof_run_id"] in self.runs
-                and record["proof_artifact_id"] in self.artifacts
                 for record in attempt["integration_records"]
             )
             if not exact_candidate and not integrated_candidate:

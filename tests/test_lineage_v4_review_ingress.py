@@ -10,7 +10,6 @@ from typing import Any
 from unittest.mock import patch
 
 from lineage import (
-    create_snapshot,
     ingest_merged_review,
     ingest_review,
     load_graph,
@@ -20,6 +19,8 @@ from lineage import (
 )
 from lineage import ingress as ingress_module
 from lineage.model import append_event, events_path, graph_heads, init_ledger
+
+from tests.lineage_test_support import ref_set
 
 
 def event_files(root: Path) -> list[Path]:
@@ -39,25 +40,16 @@ class ReviewIngressTests(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "service.py").write_text(
-            "def run():\n    return 1\n", encoding="utf-8"
-        )
         report_directory = base / "artifacts"
         report_directory.mkdir()
         return temporary, root, report_directory
 
-    def manifest(self, root: Path) -> dict[str, object]:
-        return create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
+    def refs(self) -> list[dict[str, str]]:
+        return ref_set(self.repo_id, self.component, "review-ingress-base")
 
     def request(
         self,
-        manifest: dict[str, object],
+        refs: list[dict[str, str]],
         report: Path,
         *,
         run: str,
@@ -67,7 +59,8 @@ class ReviewIngressTests(unittest.TestCase):
     ):
         return ingest_review(
             report.parent.parent / "repository",
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -75,7 +68,7 @@ class ReviewIngressTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id=run,
             artifact_id=artifact,
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{artifact}.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/{artifact}.md",
             findings=findings,
             expected_graph_heads=expected_graph_heads,
         )
@@ -110,7 +103,7 @@ class ReviewIngressTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         fingerprint = review_case_fingerprint(
             "extended-code-review", {"area": 5, "problem": "input validation"}
         )
@@ -118,7 +111,8 @@ class ReviewIngressTests(unittest.TestCase):
         report_one.write_text("# Code review\n\nFinding CR-1\n", encoding="utf-8")
         result = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report_one,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -126,7 +120,7 @@ class ReviewIngressTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-code-root",
             artifact_id="artifact-code-root",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/code-review.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/code-review.md",
             findings=[
                 {
                     "producer_key": "CR-1",
@@ -153,7 +147,8 @@ class ReviewIngressTests(unittest.TestCase):
         report_two.write_text("# Code review rerun\n\nFinding CR-1\n", encoding="utf-8")
         rerun = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report_two,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -161,7 +156,7 @@ class ReviewIngressTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-code-rerun",
             artifact_id="artifact-code-rerun",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/code-rerun.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/code-rerun.md",
             findings=[
                 {
                     "producer_key": "CR-1",
@@ -179,12 +174,13 @@ class ReviewIngressTests(unittest.TestCase):
     def test_ambiguous_fingerprint_and_source_unavailable_append_nothing(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "report.md"
         report.write_text("# Report\n", encoding="utf-8")
         unavailable = ingest_review(
             root,
-            snapshot_manifest=None,
+            source_ref_set=None,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -203,7 +199,7 @@ class ReviewIngressTests(unittest.TestCase):
 
         fingerprint = review_case_fingerprint("product-review", {"gap": "duplicate"})
         first = self.request(
-            manifest,
+            refs,
             report,
             run="run-product-root",
             artifact="artifact-product-root",
@@ -242,7 +238,7 @@ class ReviewIngressTests(unittest.TestCase):
         second_report = artifacts / "ambiguous.md"
         second_report.write_text("# Ambiguous\n", encoding="utf-8")
         ambiguous = self.request(
-            manifest,
+            refs,
             second_report,
             run="run-product-ambiguous",
             artifact="artifact-product-ambiguous",
@@ -263,11 +259,11 @@ class ReviewIngressTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         seed_report = artifacts / "seed.md"
         seed_report.write_text("# Seed\n", encoding="utf-8")
         seed = self.request(
-            manifest,
+            refs,
             seed_report,
             run="run-postflight-seed",
             artifact="artifact-postflight-seed",
@@ -304,7 +300,7 @@ class ReviewIngressTests(unittest.TestCase):
 
         with patch.object(ingress_module, "lint", side_effect=fail_after_append):
             result = self.request(
-                manifest,
+                refs,
                 report,
                 run=run_id,
                 artifact=artifact_id,
@@ -334,7 +330,7 @@ class ReviewIngressTests(unittest.TestCase):
         events_after = len(event_files(root))
         cases_after = len(graph.cases)
         retry = self.request(
-            manifest,
+            refs,
             report,
             run=run_id,
             artifact=artifact_id,
@@ -350,17 +346,17 @@ class ReviewIngressTests(unittest.TestCase):
     def test_root_preflight_accepts_only_explicit_genesis_authority(self) -> None:
         temporary, root, _ = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         request = {
             "flow": "root-review",
             "project_id": self.project_id,
             "project_key": self.project_key,
             "repo_id": self.repo_id,
             "repo_key": self.repo_key,
-            "source_ref_set": manifest["ref_set"],
+            "source_ref_set": refs,
             "review_run_id": "run-preflight-root",
             "artifact_id": "artifact-preflight-root",
-            "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/root.md",
+            "document_ref": f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/root.md",
             "expected_graph_heads": ["GENESIS"],
         }
         self.assertEqual("complete", root_review_preflight(root, request)["status"])
@@ -370,12 +366,13 @@ class ReviewIngressTests(unittest.TestCase):
     def test_invalid_findings_do_not_initialize_a_graph(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "invalid-findings.md"
         report.write_text("# Invalid findings\n", encoding="utf-8")
         result = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -383,7 +380,7 @@ class ReviewIngressTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-invalid-findings",
             artifact_id="artifact-invalid-findings",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/invalid-findings.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/invalid-findings.md",
             findings=None,  # type: ignore[arg-type]
             expected_graph_heads="GENESIS",
         )
@@ -396,13 +393,13 @@ class ReviewIngressTests(unittest.TestCase):
     def test_event_appended_between_preflight_and_ingest_is_stale(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "first.md"
         report.write_text("# First\n", encoding="utf-8")
         self.assertEqual(
             "complete",
             self.request(
-                manifest,
+                refs,
                 report,
                 run="run-first",
                 artifact="artifact-first",
@@ -438,7 +435,7 @@ class ReviewIngressTests(unittest.TestCase):
         self.addCleanup(setattr, ingress_module, "root_review_preflight", original)
         try:
             raced = self.request(
-                manifest,
+                refs,
                 second,
                 run="run-second",
                 artifact="artifact-second",
@@ -465,7 +462,7 @@ class ReviewIngressTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         original = ingress_module.root_review_preflight
 
         def racing_preflight(
@@ -478,7 +475,7 @@ class ReviewIngressTests(unittest.TestCase):
                 project_key=self.project_key,
                 repo_id=self.repo_id,
                 repo_key=self.repo_key,
-                initial_ref_set=manifest["ref_set"],
+                initial_ref_set=refs,
             )
             self.competing_case_event(
                 root,
@@ -492,7 +489,7 @@ class ReviewIngressTests(unittest.TestCase):
         ingress_module.root_review_preflight = racing_preflight
         try:
             raced = self.request(
-                manifest,
+                refs,
                 report,
                 run="run-genesis-race",
                 artifact="artifact-genesis-race",
@@ -538,11 +535,11 @@ class ReviewIngressTests(unittest.TestCase):
             with self.subTest(malformed=label):
                 temporary, root, artifacts = self.workspace()
                 self.addCleanup(temporary.cleanup)
-                manifest = self.manifest(root)
+                refs = self.refs()
                 report = artifacts / f"{label}.md"
                 report.write_text(f"# {label}\n", encoding="utf-8")
                 result = self.request(
-                    manifest,
+                    refs,
                     report,
                     run="run-malformed",
                     artifact="artifact-malformed",
@@ -561,11 +558,11 @@ class ReviewIngressTests(unittest.TestCase):
         # observation, so it grants no planning authority.
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "clean-review.md"
         report.write_text("# Clean review\n\nNo findings.\n", encoding="utf-8")
         result = self.request(
-            manifest,
+            refs,
             report,
             run="run-clean",
             artifact="artifact-clean",
@@ -582,13 +579,13 @@ class ReviewIngressTests(unittest.TestCase):
     def test_malformed_findings_on_an_existing_graph_stay_structured(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         first = artifacts / "existing.md"
         first.write_text("# Existing\n", encoding="utf-8")
         self.assertEqual(
             "complete",
             self.request(
-                manifest,
+                refs,
                 first,
                 run="run-existing",
                 artifact="artifact-existing",
@@ -608,7 +605,7 @@ class ReviewIngressTests(unittest.TestCase):
         second = artifacts / "broken.md"
         second.write_text("# Broken\n", encoding="utf-8")
         result = self.request(
-            manifest,
+            refs,
             second,
             run="run-broken",
             artifact="artifact-broken",
@@ -639,11 +636,11 @@ class ReviewIngressTests(unittest.TestCase):
     def test_omitted_frontier_returns_missing_ref_and_writes_nothing(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "no-frontier.md"
         report.write_text("# No frontier\n", encoding="utf-8")
         result = self.request(
-            manifest,
+            refs,
             report,
             run="run-no-frontier",
             artifact="artifact-no-frontier",
@@ -663,17 +660,17 @@ class ReviewIngressTests(unittest.TestCase):
     ) -> None:
         temporary, root, _ = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         base_request = {
             "flow": "root-review",
             "project_id": self.project_id,
             "project_key": self.project_key,
             "repo_id": self.repo_id,
             "repo_key": self.repo_key,
-            "source_ref_set": manifest["ref_set"],
+            "source_ref_set": refs,
             "review_run_id": "run-locator",
             "artifact_id": "artifact-locator",
-            "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/locator.md",
+            "document_ref": f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/locator.md",
             "expected_graph_heads": ["GENESIS"],
         }
         self.assertEqual(
@@ -685,10 +682,10 @@ class ReviewIngressTests(unittest.TestCase):
                 f"repo:{self.repo_key}@sha256:{'0' * 64}:docs/audits/locator.md"
             ),
             "DOCUMENT_REF_REPOSITORY_NOT_ADMITTED:document_ref": (
-                f"repo:github.com/example/other-repository@{manifest['snapshot_digest']}:docs/audits/locator.md"
+                f"repo:github.com/example/other-repository@{refs[0]['head']}:docs/audits/locator.md"
             ),
             "HOST_PATH_FORBIDDEN:document_ref": (
-                f"repo:/absolute/example@{manifest['snapshot_digest']}:docs/audits/locator.md"
+                f"repo:/absolute/example@{refs[0]['head']}:docs/audits/locator.md"
             ),
         }
         for reason, document_ref in rejected.items():
@@ -703,12 +700,13 @@ class ReviewIngressTests(unittest.TestCase):
     def test_unadmitted_locator_revision_blocks_the_ingest(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "wrong-revision.md"
         report.write_text("# Wrong revision\n", encoding="utf-8")
         result = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -739,21 +737,15 @@ class MergeIngressAdmissionTests(unittest.TestCase):
 
     def fixture(
         self,
-    ) -> tuple[Path, Path, dict[str, Any], dict[str, Path], dict[str, Any]]:
+    ) -> tuple[Path, Path, list[dict[str, str]], dict[str, Path], dict[str, Any]]:
         temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-merge-admission-")
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "service.py").write_text(
-            "def run():\n    return 1\n", encoding="utf-8"
-        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
-        manifest = create_snapshot(
-            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
-        )
+        refs = ref_set(self.repo_id, self.component, "merge-admission-base")
 
         source_files: dict[str, Path] = {}
         source_artifacts: list[dict[str, Any]] = []
@@ -765,7 +757,8 @@ class MergeIngressAdmissionTests(unittest.TestCase):
             )
             result = ingest_review(
                 root,
-                snapshot_manifest=manifest,
+                source_ref_set=refs,
+                verify_source_head=False,
                 artifact_file=report,
                 project_id=self.project_id,
                 project_key=self.project_key,
@@ -774,7 +767,7 @@ class MergeIngressAdmissionTests(unittest.TestCase):
                 review_run_id=f"run-{name}-review",
                 artifact_id=f"artifact-{name}-review",
                 document_ref=(
-                    f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{name}-review.md"
+                    f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/{name}-review.md"
                 ),
                 findings=[
                     {
@@ -792,7 +785,7 @@ class MergeIngressAdmissionTests(unittest.TestCase):
                     "artifact_id": result["artifact_id"],
                     "artifact_digest": result["artifact_digest"],
                     "source_run_id": result["review_run_id"],
-                    "source_ref_set": manifest["ref_set"],
+                    "source_ref_set": refs,
                     "source_file": str(report),
                 }
             )
@@ -818,14 +811,14 @@ class MergeIngressAdmissionTests(unittest.TestCase):
             "merge_run_id": "run-merged-review",
             "artifact_id": "artifact-merged-review",
             "document_ref": (
-                f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/merged-review.md"
+                f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/merged-review.md"
             ),
-            "source_ref_set": manifest["ref_set"],
+            "source_ref_set": refs,
             "source_artifacts": source_artifacts,
             "presentation_rows": rows,
             "expected_graph_heads": list(graph_heads(root)),
         }
-        return root, merged_file, manifest, source_files, request
+        return root, merged_file, refs, source_files, request
 
     def test_intact_sources_merge_and_a_tampered_source_blocks_the_merge(self) -> None:
         root, merged_file, _, source_files, request = self.fixture()
@@ -978,7 +971,7 @@ class MergeIngressAdmissionTests(unittest.TestCase):
         self.assertNotIn("artifact-merged-review", load_graph(root).artifacts)
 
     def test_merged_locator_must_name_an_admitted_revision(self) -> None:
-        root, merged_file, manifest, _, request = self.fixture()
+        root, merged_file, _refs, _, request = self.fixture()
         before_files = event_files(root)
         wrong = {
             **request,

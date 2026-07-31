@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint
+from lineage import ingest_review, load_graph, review_case_fingerprint
 from lineage.cli import EXIT_BY_STATUS, main
 from lineage.model import (
     LOCK_FILE,
@@ -63,11 +63,11 @@ def case_row(result: dict, case_id: str) -> dict:
 def run_cli(argv: list[str]) -> tuple[int, dict]:
     """Invoke the CLI entry point and capture its only output.
 
-    ``main`` prints its JSON result for the CLI's real callers (``emit`` at
-    ``lineage/cli.py:50``); calling it directly from a test dumps that JSON
-    onto the suite's own stdout instead. Capturing it here keeps the test run
-    readable and hands the printed payload back so callers can assert on what
-    was actually emitted, not only the exit code.
+    ``main`` prints its JSON result for the CLI's real callers (the ``emit``
+    helper in ``lineage/cli.py``); calling it directly from a test dumps that
+    JSON onto the suite's own stdout instead. Capturing it here keeps the test
+    run readable and hands the printed payload back so callers can assert on
+    what was actually emitted, not only the exit code.
     """
     exit_code, raw_stdout = run_cli_raw(argv)
     return exit_code, json.loads(raw_stdout)
@@ -273,23 +273,17 @@ class CaseProjectionObservationTests(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "service.py").write_text(
-            "def run():\n    return 1\n", encoding="utf-8"
-        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
         return temporary, root, artifacts
 
-    def manifest(self, root: Path) -> dict:
-        return create_snapshot(
-            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
-        )
+    def refs(self) -> list[dict[str, str]]:
+        return ref_set(self.repo_id, self.component, "projection-base")
 
     def ingest(
         self,
         root: Path,
-        manifest: dict,
+        refs: list[dict[str, str]],
         report: Path,
         *,
         version: str,
@@ -298,7 +292,8 @@ class CaseProjectionObservationTests(unittest.TestCase):
     ) -> dict:
         return ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -306,7 +301,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id=f"run-review-{version}",
             artifact_id=f"artifact-review-{version}",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-{version}.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/review-{version}.md",
             findings=findings,
             expected_graph_heads=heads,
         )
@@ -314,7 +309,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
     def test_case_observed_in_v1_and_v3_reports_v1_as_earliest(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         long_lived = review_case_fingerprint(
             "extended-code-review", {"area": 5, "problem": "generic writer"}
         )
@@ -326,7 +321,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report_one.write_text("# v1\n", encoding="utf-8")
         first = self.ingest(
             root,
-            manifest,
+            refs,
             report_one,
             version="v1",
             findings=[
@@ -347,7 +342,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
             "complete",
             self.ingest(
                 root,
-                manifest,
+                refs,
                 report_two,
                 version="v2",
                 findings=[
@@ -365,7 +360,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report_three.write_text("# v3\n", encoding="utf-8")
         third = self.ingest(
             root,
-            manifest,
+            refs,
             report_three,
             version="v3",
             findings=[
@@ -394,9 +389,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         self.assertEqual(
             "run-review-v1", long_lived_row["earliest_observation"]["run_id"]
         )
-        self.assertEqual(
-            manifest["ref_set"], long_lived_row["earliest_observation"]["ref_set"]
-        )
+        self.assertEqual(refs, long_lived_row["earliest_observation"]["ref_set"])
         self.assertNotIn(NO_OBSERVATION_RECORDED, long_lived_row["absent"])
 
         # A case first seen in the current run reports that run, never a blank
@@ -410,7 +403,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
     def test_last_ingress_match_is_the_most_recent_verdict_not_the_first(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         fingerprint = review_case_fingerprint(
             "extended-code-review", {"area": 14, "problem": "cas"}
         )
@@ -419,7 +412,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report_one.write_text("# v1\n", encoding="utf-8")
         first = self.ingest(
             root,
-            manifest,
+            refs,
             report_one,
             version="v1",
             findings=[
@@ -441,7 +434,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report_two.write_text("# v2\n", encoding="utf-8")
         second = self.ingest(
             root,
-            manifest,
+            refs,
             report_two,
             version="v2",
             findings=[
@@ -484,7 +477,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
     def test_projection_appends_nothing_and_takes_no_writer_lock(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         fingerprint = review_case_fingerprint(
             "extended-code-review", {"area": 12, "problem": "no readout"}
         )
@@ -492,7 +485,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report.write_text("# v1\n", encoding="utf-8")
         ingested = self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[
@@ -542,7 +535,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         # inside this same process.
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         fingerprint = review_case_fingerprint(
             "extended-code-review", {"area": 12, "problem": "no readout"}
         )
@@ -550,7 +543,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report.write_text("# v1\n", encoding="utf-8")
         self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[
@@ -588,7 +581,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
     def test_cli_exit_codes_follow_the_shared_status_table(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         fingerprint = review_case_fingerprint(
             "extended-code-review", {"area": 12, "problem": "no readout"}
         )
@@ -596,7 +589,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         report.write_text("# v1\n", encoding="utf-8")
         result = self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[
@@ -629,12 +622,12 @@ class CaseProjectionObservationTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         ingested = self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[
@@ -724,12 +717,12 @@ class CaseProjectionObservationTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         ingested = self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[
@@ -1217,12 +1210,12 @@ class CaseProjectionObservationTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         ingested = self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[
@@ -1281,12 +1274,12 @@ class CaseProjectionObservationTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         report = artifacts / "review-v1.md"
         report.write_text("# v1\n", encoding="utf-8")
         ingested = self.ingest(
             root,
-            manifest,
+            refs,
             report,
             version="v1",
             findings=[

@@ -13,11 +13,8 @@ from .model import (
     GraphError,
     LedgerError,
     StaleGraphHead,
-    append_guide_bound_attempt,
-    append_integration_event,
     append_lifecycle_event,
     append_verification_batch,
-    append_verification_event,
     load_graph,
     recover_initialization,
     recover_verification_batch,
@@ -28,8 +25,8 @@ from .model import (
 )
 from .projection import project_cases
 from .active_planning import project_active_planning_set
-from .resolver import resolve
-from .snapshot import SnapshotError, create_snapshot, verify_snapshot
+from .digests import DigestError, file_digest
+from .git_head import GitHeadError, current_git_ref_set, require_ref_set_matches_git
 from .ingress import (
     ingest_findings,
     ingest_merged_review,
@@ -39,15 +36,6 @@ from .ingress import (
     review_case_fingerprint,
     root_review_preflight,
 )
-from .legacy_bootstrap import (
-    LEGACY_PROFILE,
-    bootstrap_legacy_ledger,
-    inspect_legacy_ledger,
-    legacy_bootstrap_preflight,
-    legacy_detached_verify_preflight,
-    recover_legacy_bootstrap,
-    verify_legacy_archive,
-)
 
 __all__ = [
     "GENESIS",
@@ -56,11 +44,8 @@ __all__ = [
     "GraphError",
     "LedgerError",
     "StaleGraphHead",
-    "append_guide_bound_attempt",
-    "append_integration_event",
     "append_lifecycle_event",
     "append_verification_batch",
-    "append_verification_event",
     "load_graph",
     "project_cases",
     "project_active_planning_set",
@@ -70,10 +55,11 @@ __all__ = [
     "verify_finalized_artifact",
     "verification_batch_transaction_path",
     "write_atomic_json",
-    "resolve",
-    "SnapshotError",
-    "create_snapshot",
-    "verify_snapshot",
+    "DigestError",
+    "file_digest",
+    "GitHeadError",
+    "current_git_ref_set",
+    "require_ref_set_matches_git",
     "ingest_review",
     "ingest_findings",
     "ingest_merged_review",
@@ -81,11 +67,4 @@ __all__ = [
     "merge_review_preflight",
     "review_case_fingerprint",
     "root_review_preflight",
-    "LEGACY_PROFILE",
-    "bootstrap_legacy_ledger",
-    "inspect_legacy_ledger",
-    "legacy_bootstrap_preflight",
-    "legacy_detached_verify_preflight",
-    "recover_legacy_bootstrap",
-    "verify_legacy_archive",
 ]

@@ -1,9 +1,9 @@
 """Partial-bootstrap roots: a graph started from what a skill already had.
 
-The routing preflight promises a cheap admission, and the state that needs it
-most is a repository whose only code-observing artifact is a verification or
+Admission is deliberately cheap, and the state that needs it most is a
+repository whose only code-observing artifact is a verification or
 implementation report.  Admitting one is legal and produces an ordinary graph;
-what makes it different is a marker on the root and a warning every skill sees,
+what makes it different is a marker on the root and a `lint` warning,
 recommending the full review that was never run.
 """
 
@@ -14,15 +14,11 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from lineage import (
-    create_snapshot,
-    ingest_review,
-    load_graph,
-    resolve,
-    review_case_fingerprint,
-)
+from lineage import ingest_review, load_graph, review_case_fingerprint
 from lineage.linter import lint
 from lineage.model import ROOT_BOOTSTRAP_SOURCE_KINDS
+
+from tests.lineage_test_support import ref_set
 
 WARNING_PREFIX = "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:"
 
@@ -39,23 +35,17 @@ class PartialBootstrapTests(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "scanner.py").write_text(
-            "def walk():\n    return 1\n", encoding="utf-8"
-        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
         return temporary, root, artifacts
 
-    def manifest(self, root: Path) -> dict[str, Any]:
-        return create_snapshot(
-            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
-        )
+    def refs(self, seed: str = "partial-bootstrap-base") -> list[dict[str, str]]:
+        return ref_set(self.repo_id, self.component, seed)
 
     def ingest(
         self,
         root: Path,
-        manifest: dict[str, Any],
+        refs: list[dict[str, str]],
         report: Path,
         *,
         run: str = "run-verify-root",
@@ -82,7 +72,8 @@ class PartialBootstrapTests(unittest.TestCase):
             ]
         return ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -90,7 +81,7 @@ class PartialBootstrapTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id=run,
             artifact_id=artifact,
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/impl-guides/{artifact}.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/impl-guides/{artifact}.md",
             findings=findings,
             expected_graph_heads=expected_graph_heads,
             bootstrap=bootstrap,
@@ -109,11 +100,11 @@ class PartialBootstrapTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
 
         result = self.ingest(
             root,
-            manifest,
+            refs,
             self.report(artifacts),
             bootstrap={
                 "source_kind": "verification_report",
@@ -127,39 +118,19 @@ class PartialBootstrapTests(unittest.TestCase):
         self.assertEqual(graph.root_bootstrap["source_kind"], "verification_report")
         self.assertEqual(len(graph.cases), 1)
 
+        # The whole point of the marker: the graph stays healthy and workable —
+        # the recommendation is a warning, never an error that blocks it.
         integrity = lint(root)
         self.assertEqual(integrity["status"], "complete", integrity)
+        self.assertEqual(integrity["errors"], [])
         self.assertIn(WARNING_PREFIX + "verification_report", integrity["warnings"])
-
-        case_id = next(iter(graph.cases))
-        planning = resolve(
-            root,
-            {
-                "flow": "impl-guide",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": list(graph.heads),
-                "source_artifact_id": "artifact-verify-root",
-                "source_artifact_digest": graph.artifacts["artifact-verify-root"][
-                    "content_digest"
-                ],
-                "source_run_id": "run-verify-root",
-                "source_ref_set": manifest["ref_set"],
-                "case_ids": [case_id],
-            },
-        )
-        # The whole point of the marker: planning continues on a real case, and
-        # carries the recommendation instead of being blocked by it.
-        self.assertEqual(planning["status"], "complete", planning)
-        self.assertIn(WARNING_PREFIX + "verification_report", planning["warnings"])
 
     def test_full_review_root_stays_silent(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
 
         result = self.ingest(
-            root, manifest, self.report(artifacts, "code-review.md"), bootstrap=None
+            root, self.refs(), self.report(artifacts, "code-review.md"), bootstrap=None
         )
 
         self.assertEqual(result["status"], "complete", result)
@@ -170,11 +141,10 @@ class PartialBootstrapTests(unittest.TestCase):
     def test_unknown_source_kind_is_rejected_and_appends_nothing(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
 
         result = self.ingest(
             root,
-            manifest,
+            self.refs(),
             self.report(artifacts),
             bootstrap={
                 "source_kind": "impl_guide",
@@ -192,11 +162,10 @@ class PartialBootstrapTests(unittest.TestCase):
     def test_reason_is_required_because_the_warning_is_read_by_a_person(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
 
         result = self.ingest(
             root,
-            manifest,
+            self.refs(),
             self.report(artifacts),
             bootstrap={"source_kind": "verification_report"},
         )
@@ -208,16 +177,16 @@ class PartialBootstrapTests(unittest.TestCase):
     def test_marker_cannot_be_added_to_an_existing_graph(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         first = self.ingest(
-            root, manifest, self.report(artifacts, "code-review.md"), bootstrap=None
+            root, refs, self.report(artifacts, "code-review.md"), bootstrap=None
         )
         self.assertEqual(first["status"], "complete", first)
         heads = list(load_graph(root).heads)
 
         later = self.ingest(
             root,
-            manifest,
+            refs,
             self.report(artifacts, "verify-report.md"),
             run="run-verify-later",
             artifact="artifact-verify-later",
@@ -246,10 +215,9 @@ class PartialBootstrapTests(unittest.TestCase):
             with self.subTest(source_kind=source_kind):
                 temporary, root, artifacts = self.workspace()
                 self.addCleanup(temporary.cleanup)
-                manifest = self.manifest(root)
                 result = self.ingest(
                     root,
-                    manifest,
+                    self.refs(f"partial-bootstrap-{source_kind}"),
                     self.report(artifacts),
                     bootstrap={
                         "source_kind": source_kind,
@@ -258,95 +226,6 @@ class PartialBootstrapTests(unittest.TestCase):
                 )
                 self.assertEqual(result["status"], "complete", result)
                 self.assertIn(WARNING_PREFIX + source_kind, lint(root)["warnings"])
-
-    def test_the_recommendation_reaches_the_flows_that_own_their_preflight(
-        self,
-    ) -> None:
-        """`root-review` and `merge-reviews` never reach `resolve_graph`.
-
-        `resolve` routes both to their own root-aware preflights in
-        `lineage/ingress.py`, so a warning attached inside `resolve_graph`
-        skipped exactly the five skills that would *cure* a partial root by
-        running the full review it recommends.  The attachment therefore lives
-        at the public entry point, and this pins it there.
-        """
-
-        temporary, root, artifacts = self.workspace()
-        self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
-        self.ingest(
-            root,
-            manifest,
-            self.report(artifacts),
-            bootstrap={
-                "source_kind": "verification_report",
-                "reason": "only a verify report exists",
-            },
-        )
-        heads = list(load_graph(root).heads)
-        expected = WARNING_PREFIX + "verification_report"
-
-        review = resolve(
-            root,
-            {
-                "flow": "root-review",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "repo_id": self.repo_id,
-                "repo_key": self.repo_key,
-                "expected_graph_heads": heads,
-                "source_ref_set": manifest["ref_set"],
-                "review_run_id": "run-review-2",
-                "artifact_id": "artifact-review-2",
-                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-2.md",
-            },
-        )
-        self.assertEqual(review["status"], "complete", review)
-        self.assertIn(expected, review["warnings"])
-
-        merge = resolve(
-            root,
-            {
-                "flow": "merge-reviews",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": heads,
-                "source_ref_set": manifest["ref_set"],
-                "merge_run_id": "run-merge-1",
-                "artifact_id": "artifact-merge-1",
-                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/merge-1.md",
-                "source_artifacts": [],
-            },
-        )
-        # Its own gate still rejects an empty source set; the recommendation
-        # rides along regardless, because it describes the graph, not the request.
-        self.assertNotEqual(merge["status"], "complete")
-        self.assertIn(expected, merge["warnings"])
-
-    def test_a_full_root_leaves_every_preflight_silent(self) -> None:
-        temporary, root, artifacts = self.workspace()
-        self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
-        self.ingest(root, manifest, self.report(artifacts))
-        review = resolve(
-            root,
-            {
-                "flow": "root-review",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "repo_id": self.repo_id,
-                "repo_key": self.repo_key,
-                "expected_graph_heads": list(load_graph(root).heads),
-                "source_ref_set": manifest["ref_set"],
-                "review_run_id": "run-review-2",
-                "artifact_id": "artifact-review-2",
-                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review-2.md",
-            },
-        )
-        self.assertEqual(review["status"], "complete", review)
-        self.assertEqual(
-            [w for w in review["warnings"] if w.startswith(WARNING_PREFIX)], []
-        )
 
     def test_a_guide_is_not_an_admissible_bootstrap_source(self) -> None:
         # Stated as a test because it is the one exclusion an eager caller will

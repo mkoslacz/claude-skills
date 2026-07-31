@@ -87,9 +87,8 @@ select = ["F", "E4", "E7", "E9", "W", "B", "C4", "UP", "PERF", "PIE", "SIM", "PL
 
 # One rule inside a selected family is turned off, by name and with its reason:
 ignore = [
-  # PLC0415 (import-outside-top-level) — 29 hits, and the pattern is deliberate.
-  # `lineage/model.py` imports `.snapshot` inside functions and
-  # `lineage/resolver.py` imports `.model` and `.ingress` the same way,
+  # PLC0415 (import-outside-top-level) — the pattern is deliberate.
+  # `lineage/model.py` imports `.digests` and `.locator` inside functions,
   # precisely because hoisting them to module scope reintroduces the import
   # cycle those modules are arranged to avoid. The rule cannot see the cycle it
   # would create, so here it argues for a breakage.
@@ -149,20 +148,19 @@ ignore_missing_imports = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-# `cli` and `snapshot` are the argparse entry points, and they account for 32 of
-# the 40 errors mypy reports on this package. Every one is the same shape:
+# `cli` is the argparse entry point, and its errors are all the same shape:
 # `argparse.Namespace` attributes are typed `Any`, `getattr(args, "x", None)`
 # widens that to `Any | None`, and it is then handed to a core function whose
 # signature says `str`. argparse already enforces presence at runtime through
 # `required=`, so these are not latent crashes — they are the checker being
 # unable to see a guarantee that lives in the parser definition.
 #
-# Narrowing them properly means threading ~32 explicit assertions through both
-# modules. That is a real improvement and a card of its own; doing it here would
-# have replaced "install a gate" with "refactor the CLI". Scoped to these two
-# modules by name so `arg-type` and `type-var` stay live everywhere else, which
+# Narrowing them properly means threading explicit assertions through the
+# module. That is a real improvement and a card of its own; doing it here would
+# have replaced "install a gate" with "refactor the CLI". Scoped to this one
+# module by name so `arg-type` and `type-var` stay live everywhere else, which
 # is where they would catch something.
-module = ["lineage.cli", "lineage.snapshot"]
+module = ["lineage.cli"]
 disable_error_code = ["arg-type", "type-var"]
 
 # ---------------------------------------------------------------------------
@@ -185,39 +183,21 @@ omit = ["lineage/__main__.py"]
 # fail_under replaces the deferral this comment used to carry. Before
 # case_9e987f16332f253db77146b3 (art_code_review_v5_20260728, finding 9)
 # nothing had ever measured this package, so any number here would have been a
-# habit rather than a decision. Re-measured while implementing that finding,
-# with `lineage/__main__.py` already omitted above: TOTAL 75.7%,
-# `projection_handlers.py` 69.8%, `legacy_bootstrap.py` 73.2%,
-# `resolver.py` 74.7%.
+# habit rather than a decision.
 #
-# fail_under = 73 — 2.7 points below the measured TOTAL, not at it: a floor
+# fail_under = 73 — deliberately below the measured TOTAL, not at it: a floor
 # pinned to the current number fails on the next honest refactor rather than
-# on a regression. This package has already produced a swing that size in a
-# single round — the model.py split that created `projection_handlers.py`
-# moved roughly 1,650 lines out in one round and left that new file at
-# 69.8%, well below where the extracted code sat inside the monolith. 2.7
-# points is enough room to absorb one more module split without a false
-# failure (see `case_a3cdecf0dc328dfdf46bfea2`'s long functions — `ingest_review`,
-# `cli.parser`, `_apply_artifact`, `_apply_verification` — for what that next
-# split is likely to be), while still catching an actual regression: deleted
-# tests or a materially undertested new module move TOTAL by more than that in
-# one round on a ~4,000-statement package.
+# on a regression. This package has already produced swings that size in a
+# single round — the model.py split that created `projection_handlers.py`, and
+# the 2026-07-31 lean cutover that removed six modules and their dedicated
+# suites at once. The headroom absorbs an honest restructuring while still
+# catching an actual regression: deleted tests or a materially undertested new
+# module move TOTAL by more than that in one round on a package this size.
 #
 # `fail_under` gates the blended TOTAL only; coverage.py has no per-file floor,
 # so a module below this number does not fail the build by itself as long as
-# TOTAL clears it. Three modules sit furthest from the package's typical range
-# and are named here rather than chased individually:
-#   - `legacy_bootstrap.py` (73.2%) serves one archival path that is never on
-#     a normal flow (recorded as tech debt, not a finding, in review area 9).
-#   - `projection_handlers.py` (69.8%) arrived there by being extracted out of
-#     `model.py` this round, not by being tested less — its absolute count of
-#     untested branches did not grow, only its share of a smaller file did.
-#   - `resolver.py` (74.7%) is close to TOTAL and not a special case; named
-#     here only because the source finding called it out by figure.
+# TOTAL clears it.
 show_missing = false
 skip_empty = true
-# Per-module rather than a single package average: `legacy_bootstrap.py` is
-# 1,523 lines serving one archival path and scores far below the rest, so a
-# package-wide number would flatter every other module.
 precision = 1
 fail_under = 73

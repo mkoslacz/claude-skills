@@ -17,47 +17,34 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .digests import DigestError, file_digest
 from .findings_table import (
     COLUMNS_UNREADABLE,
     FindingRow,
     finding_producer_key,
     parse_findings_table,
 )
+from .git_head import GitHeadError, current_git_ref_set
 from .linter import FINDINGS_TABLE_ARTIFACT_TYPES, lint
 from .model import (
     GraphError,
     LedgerError,
     StaleGraphHead,
-    append_integration_event,
     append_lifecycle_event,
     append_verification_batch,
-    append_verification_event,
-    init_ledger,
     load_graph,
     recover_initialization,
     recover_verification_batch,
     register_finalized_artifact,
-    verify_finalized_artifact,
-    write_atomic_json,
 )
 from .projection import project_cases, summarize_cases
 from .active_planning import project_active_planning_set
-from .profile_instrumentation import increment, stage
-from .resolver import resolve
-from .snapshot import SnapshotError, create_snapshot, file_digest, verify_snapshot
 from .ingress import (
     ingest_findings,
     ingest_merged_review,
     ingest_proposal,
     ingest_review,
     review_case_fingerprint,
-)
-from .legacy_bootstrap import (
-    bootstrap_legacy_ledger,
-    legacy_detached_verify_preflight,
-    legacy_bootstrap_preflight,
-    recover_legacy_bootstrap,
-    verify_legacy_archive,
 )
 
 
@@ -132,12 +119,12 @@ def resolve_expected_heads(args: argparse.Namespace) -> str:
 def parser() -> argparse.ArgumentParser:
     """Register every subcommand and its flags. Deliberately left whole.
 
-    This function is long — 22 ``add_parser`` calls and 64 ``add_argument``
-    calls — and it stays long on purpose.  It is a flat declarative
+    This function is long — 12 ``add_parser`` calls and 30 direct
+    ``add_argument`` calls — and it stays long on purpose.  It is a flat declarative
     registration block: one ``return``, no ``if``, no loop, no comprehension,
     so its length is the size of the CLI surface rather than complexity that
     could be factored out.  Splitting it per subcommand would trade one
-    greppable list for twenty-one indirections and introduce a failure this
+    greppable list for a dozen indirections and introduce a failure this
     shape cannot have — a registration helper that is written but never
     called, silently unregistering a subcommand while everything still
     imports and type-checks.
@@ -167,60 +154,15 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="Review-lineage V4 append-only graph")
     subparsers = result.add_subparsers(dest="command", required=True)
 
-    init = subparsers.add_parser(
-        "init",
-        help="recovery only: create project/repository root events outside any review ingest",
+    recover = subparsers.add_parser(
+        "recover",
+        help="finish whichever interrupted journaled transaction is pending",
     )
-    init.add_argument("--root", required=True)
-    init.add_argument(
-        "--confirm-standalone-init",
-        action="store_true",
-        help="required: a review's own ingest initializes the graph atomically; use ingest-review instead",
-    )
-    init.add_argument("--project-id", required=True)
-    init.add_argument("--project-key", required=True)
-    init.add_argument("--initiative-id")
-    init.add_argument("--repo-id", required=True)
-    init.add_argument("--repo-key", required=True)
-    init.add_argument(
-        "--initial-ref-set", required=True, help="JSON file with immutable ref_set"
-    )
-
-    recover_init = subparsers.add_parser(
-        "recover-init", help="finish an interrupted initialization batch"
-    )
-    recover_init.add_argument("--root", required=True)
-
-    recover_verification = subparsers.add_parser(
-        "recover-verification-batch",
-        help="finish only the exact pending verification run/artifact/observation batch",
-    )
-    recover_verification.add_argument("--root", required=True)
-    recover_verification.add_argument(
+    recover.add_argument("--root", required=True)
+    recover.add_argument(
         "--artifact-file",
-        help="verification report bytes required when a pending batch exists",
+        help="verification report bytes, required when a verification batch is pending",
     )
-
-    snapshot = subparsers.add_parser(
-        "snapshot", help="write a canonical dirty-worktree snapshot manifest"
-    )
-    snapshot.add_argument("--root", required=True)
-    snapshot.add_argument("--repo-id", required=True)
-    snapshot.add_argument("--repo-key", required=True)
-    snapshot.add_argument("--component", required=True)
-    snapshot.add_argument("--output", required=True)
-    snapshot.add_argument(
-        "--exclude",
-        action="append",
-        default=None,
-        help="relative directory to exclude; repeatable",
-    )
-
-    verify_snapshot_parser = subparsers.add_parser(
-        "verify-snapshot", help="verify a canonical snapshot manifest"
-    )
-    verify_snapshot_parser.add_argument("--root", required=True)
-    verify_snapshot_parser.add_argument("--manifest", required=True)
 
     append = subparsers.add_parser(
         "append",
@@ -231,23 +173,6 @@ def parser() -> argparse.ArgumentParser:
         "--event", required=True, help="JSON event without parents/event_digest"
     )
     add_expected_heads_argument(append)
-
-    integration_append = subparsers.add_parser(
-        "record-integration",
-        help="append an integration only after re-reading its receipt's raw bytes",
-    )
-    integration_append.add_argument("--root", required=True)
-    integration_append.add_argument(
-        "--event",
-        required=True,
-        help="integration_recorded JSON without parents/event_digest",
-    )
-    add_expected_heads_argument(integration_append)
-    integration_append.add_argument(
-        "--receipt-file",
-        required=True,
-        help="local integration_receipt bytes; re-hashed here, never persisted in the event",
-    )
 
     artifact_append = subparsers.add_parser(
         "register-artifact",
@@ -266,24 +191,14 @@ def parser() -> argparse.ArgumentParser:
         help="local finalized bytes; never persisted in the event",
     )
 
-    artifact_verify = subparsers.add_parser(
-        "verify-artifact", help="detect mutation of a registered artifact"
-    )
-    artifact_verify.add_argument("--root", required=True)
-    artifact_verify.add_argument("--artifact-id", required=True)
-    artifact_verify.add_argument("--artifact-file", required=True)
-
     ingress = subparsers.add_parser(
         "ingest-review", help="atomically ingest one finalized root or re-review source"
     )
     ingress.add_argument("--root", required=True)
     ingress.add_argument(
-        "--snapshot", required=True, help="canonical snapshot manifest JSON"
-    )
-    ingress.add_argument(
         "--request",
         required=True,
-        help="review ingress JSON: IDs, document_ref and findings",
+        help="review ingress JSON: IDs, component, document_ref and findings; the source ref set is derived from the clean git HEAD",
     )
     ingress.add_argument(
         "--artifact-file",
@@ -297,12 +212,9 @@ def parser() -> argparse.ArgumentParser:
     )
     proposal_ingress.add_argument("--root", required=True)
     proposal_ingress.add_argument(
-        "--snapshot", required=True, help="canonical snapshot manifest JSON"
-    )
-    proposal_ingress.add_argument(
         "--request",
         required=True,
-        help="proposal ingress JSON: IDs, document_ref, items and exact graph frontier",
+        help="proposal ingress JSON: IDs, component, document_ref, items and exact graph frontier; the source ref set is derived from the clean git HEAD",
     )
     proposal_ingress.add_argument(
         "--artifact-file",
@@ -344,80 +256,6 @@ def parser() -> argparse.ArgumentParser:
         help="finalized merged-review bytes; path is not persisted",
     )
 
-    legacy_preflight = subparsers.add_parser(
-        "legacy-bootstrap-preflight",
-        help="read-only admission for archiving a recognized incompatible V4 ledger",
-    )
-    legacy_preflight.add_argument("--root", required=True)
-    legacy_preflight.add_argument(
-        "--snapshot", required=True, help="current canonical snapshot manifest JSON"
-    )
-    legacy_preflight.add_argument(
-        "--request", required=True, help="fresh-root identity and legacy profile JSON"
-    )
-
-    legacy_bootstrap = subparsers.add_parser(
-        "bootstrap-legacy-ledger",
-        help="archive a recognized legacy V4 ledger and activate a fresh root",
-    )
-    legacy_bootstrap.add_argument("--root", required=True)
-    legacy_bootstrap.add_argument(
-        "--snapshot", required=True, help="current canonical snapshot manifest JSON"
-    )
-    legacy_bootstrap.add_argument(
-        "--request",
-        required=True,
-        help="pinned legacy inventory and fresh-root identity JSON",
-    )
-    legacy_bootstrap.add_argument(
-        "--confirm-fresh-root",
-        action="store_true",
-        help="required: old guide/attempt/proof authority will not continue",
-    )
-
-    recover_legacy = subparsers.add_parser(
-        "recover-legacy-bootstrap",
-        help="finish only the exact legacy cutover recorded in its recovery journal",
-    )
-    recover_legacy.add_argument("--root", required=True)
-
-    verify_legacy = subparsers.add_parser(
-        "verify-legacy-archive",
-        help="verify archived legacy event bytes and the archive-only receipt",
-    )
-    verify_legacy.add_argument("--root", required=True)
-    verify_legacy.add_argument("--archive-id", required=True)
-
-    detached_verify = subparsers.add_parser(
-        "legacy-detached-verify-preflight",
-        help="read-only admission for a historical guide assessment after a verified fresh-root cutover",
-    )
-    detached_verify.add_argument("--root", required=True)
-    detached_verify.add_argument(
-        "--snapshot", required=True, help="current canonical snapshot manifest JSON"
-    )
-    detached_verify.add_argument(
-        "--guide-file",
-        required=True,
-        help="explicit current guide path; must equal the archived git blob",
-    )
-    detached_verify.add_argument(
-        "--archive-id",
-        help="optional pinned archive; omit only when exactly one byte-proven archive guide matches",
-    )
-
-    verify_append = subparsers.add_parser(
-        "impl-verify-record",
-        help="append the verification-only closure event from impl-verify",
-    )
-    verify_append.add_argument("--root", required=True)
-    verify_append.add_argument(
-        "--event",
-        required=True,
-        help="verification_recorded JSON without parents/event_digest",
-    )
-    add_expected_heads_argument(verify_append)
-
     verify_batch = subparsers.add_parser(
         "impl-verify-batch",
         help="journal one fixed verification run, artifact, observations and closure",
@@ -434,12 +272,6 @@ def parser() -> argparse.ArgumentParser:
         help="finalized verification report bytes; re-hashed under the batch CAS lock",
     )
     add_expected_heads_argument(verify_batch)
-
-    resolve_parser = subparsers.add_parser(
-        "resolve", help="resolve one explicit flow request"
-    )
-    resolve_parser.add_argument("--root", required=True)
-    resolve_parser.add_argument("--request", required=True)
 
     projection_parser = subparsers.add_parser(
         "project-cases",
@@ -473,41 +305,37 @@ def parser() -> argparse.ArgumentParser:
 
     lint_parser = subparsers.add_parser("lint", help="read-only integrity check")
     lint_parser.add_argument("--root", required=True)
+
+    gc_parser = subparsers.add_parser(
+        "gc",
+        help="delete leftover caller-written staging under .review-lineage/pending/",
+    )
+    gc_parser.add_argument("--root", required=True)
     return result
 
 
-def run_init(args: argparse.Namespace) -> int:
-    if not args.confirm_standalone_init:
-        raise ValueError("STANDALONE_INIT_REQUIRES_CONFIRMATION:use ingest-review")
-    project_event, repo_event = init_ledger(
-        args.root,
-        project_id=args.project_id,
-        project_key=args.project_key,
-        initiative_id=args.initiative_id,
-        repo_id=args.repo_id,
-        repo_key=args.repo_key,
-        initial_ref_set=load_json(args.initial_ref_set),
+#: Caller-written staging the ledger never reads.  The manifest era told every
+#: skill to leave its request documents here forever; the lean root treats
+#: them as disposable scratch, and ``gc`` is the shovel.  The event log is
+#: never under this path, so nothing authoritative can be deleted through it.
+PENDING_STAGING_DIRECTORY = Path(".review-lineage") / "pending"
+
+
+def run_recover(args: argparse.Namespace) -> int:
+    """Finish whichever journaled transaction is pending.
+
+    At most one journal can exist: every writer refuses to start while either
+    is durable.  The verification batch is checked first because its recovery
+    needs the report bytes; the initialization journal needs nothing extra.
+    """
+
+    recovered_batch = recover_verification_batch(
+        args.root, artifact_file=args.artifact_file
     )
-    emit(
-        {
-            "status": "complete",
-            "project_event": project_event,
-            "repository_event": repo_event,
-        }
+    recovered_initialization = (
+        recover_initialization(args.root) if recovered_batch is None else None
     )
-    return 0
-
-
-def run_recover_init(args: argparse.Namespace) -> int:
-    recovered = recover_initialization(args.root)
-    emit(
-        {"status": "complete", "recovered": recovered is not None, "events": recovered}
-    )
-    return 0
-
-
-def run_recover_verification_batch(args: argparse.Namespace) -> int:
-    recovered = recover_verification_batch(args.root, artifact_file=args.artifact_file)
+    recovered = recovered_batch or recovered_initialization
     emit(
         {
             "status": "complete",
@@ -518,52 +346,32 @@ def run_recover_verification_batch(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_snapshot(args: argparse.Namespace) -> int:
-    manifest = create_snapshot(
-        args.root,
-        repo_id=args.repo_id,
-        repo_key=args.repo_key,
-        component=args.component,
-        exclusions=args.exclude,
-    )
-    output = Path(args.output)
-    write_atomic_json(
-        output,
-        manifest,
-        error=f"SNAPSHOT_MANIFEST_UNWRITABLE:{output.name}",
-        mode=0o644,
-    )
+def run_gc(args: argparse.Namespace) -> int:
+    staging = Path(args.root) / PENDING_STAGING_DIRECTORY
+    deleted_files = 0
+    deleted_bytes = 0
+    if staging.is_dir():
+        for path in sorted(staging.rglob("*"), reverse=True):
+            if path.is_file() or path.is_symlink():
+                deleted_bytes += path.lstat().st_size
+                path.unlink()
+                deleted_files += 1
+            elif path.is_dir():
+                path.rmdir()
+        staging.rmdir()
     emit(
         {
             "status": "complete",
-            "manifest": str(output),
-            "snapshot_digest": manifest["snapshot_digest"],
-            "ref_set": manifest["ref_set"],
+            "deleted_files": deleted_files,
+            "deleted_bytes": deleted_bytes,
         }
     )
     return 0
 
 
-def run_verify_snapshot(args: argparse.Namespace) -> int:
-    result = verify_snapshot(args.root, load_json(args.manifest))
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
-
-
 def run_append(args: argparse.Namespace) -> int:
     event = append_lifecycle_event(
         args.root, load_json(args.event), resolve_expected_heads(args)
-    )
-    emit({"status": "complete", "event": event})
-    return 0
-
-
-def run_record_integration(args: argparse.Namespace) -> int:
-    event = append_integration_event(
-        args.root,
-        load_json(args.event),
-        resolve_expected_heads(args),
-        args.receipt_file,
     )
     emit({"status": "complete", "event": event})
     return 0
@@ -580,10 +388,42 @@ def run_register_artifact(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_verify_artifact(args: argparse.Namespace) -> int:
-    result = verify_finalized_artifact(args.root, args.artifact_id, args.artifact_file)
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
+def derive_git_source_ref_set(
+    root: str, request: dict[str, Any]
+) -> tuple[list[dict[str, Any]] | None, int | None]:
+    """Read the clean checkout's identity for one admission, or refuse.
+
+    The request states which repository component it observed; the host, not
+    the request, supplies the commit.  A dirty tree or a non-git root is a
+    structured refusal here so the ingress never sees an unverifiable ref.
+    """
+
+    component = request.get("component")
+    repo_id = request.get("repo_id")
+    for label, value in (("component", component), ("repo_id", repo_id)):
+        if not isinstance(value, str) or not value.strip():
+            emit(
+                {
+                    "status": "unavailable",
+                    "reasons": [f"MISSING_REF:{label}"],
+                    "warnings": [],
+                    "appended": False,
+                }
+            )
+            return None, EXIT_BY_STATUS["unavailable"]
+    try:
+        ref_set = current_git_ref_set(root, repo_id=repo_id, component=component)
+    except GitHeadError as exc:
+        emit(
+            {
+                "status": "stale" if "DIRTY" in str(exc) else "unavailable",
+                "reasons": [str(exc)],
+                "warnings": [],
+                "appended": False,
+            }
+        )
+        return None, EXIT_BY_STATUS["stale" if "DIRTY" in str(exc) else "unavailable"]
+    return ref_set, None
 
 
 def run_ingest_review(args: argparse.Namespace) -> int:
@@ -608,9 +448,13 @@ def run_ingest_review(args: argparse.Namespace) -> int:
     unread_keys = review_request_key_reasons(request)
     if unread_keys:
         return emit_unread_request_key_refusal(unread_keys)
+    ref_set, refusal = derive_git_source_ref_set(args.root, request)
+    if ref_set is None:
+        assert refusal is not None
+        return refusal
     result = ingest_review(
         args.root,
-        snapshot_manifest=load_json(args.snapshot),
+        source_ref_set=ref_set,
         artifact_file=args.artifact_file,
         project_id=request.get("project_id"),
         project_key=request.get("project_key"),
@@ -718,6 +562,7 @@ REVIEW_REQUEST_KEYS = frozenset(
     {
         "artifact_id",
         "bootstrap",
+        "component",
         "document_ref",
         "expected_graph_heads",
         "findings",
@@ -759,6 +604,7 @@ PROPOSAL_REQUEST_KEYS = frozenset(
     {
         "artifact_id",
         "bootstrap",
+        "component",
         "document_ref",
         "expect",
         "expected_graph_heads",
@@ -809,9 +655,13 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
     unread_keys = proposal_request_key_reasons(request)
     if unread_keys:
         return emit_unread_request_key_refusal(unread_keys)
+    ref_set, refusal = derive_git_source_ref_set(args.root, request)
+    if ref_set is None:
+        assert refusal is not None
+        return refusal
     result = ingest_proposal(
         args.root,
-        snapshot_manifest=load_json(args.snapshot),
+        source_ref_set=ref_set,
         artifact_file=args.artifact_file,
         project_id=request.get("project_id"),
         project_key=request.get("project_key"),
@@ -995,9 +845,8 @@ def findings_from_registered_document(
             "warnings": [],
         }
     try:
-        with stage("document.hash"):
-            actual_digest = file_digest(artifact_file)
-    except SnapshotError as exc:
+        actual_digest = file_digest(artifact_file)
+    except DigestError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
     if actual_digest != artifact_digest:
         return {
@@ -1023,10 +872,8 @@ def findings_from_registered_document(
             "warnings": [],
         }
     try:
-        with stage("document.findings_parse"):
-            text = Path(artifact_file).read_text(encoding="utf-8")
-            increment("document.findings_bytes", len(text.encode("utf-8")))
-            table = parse_findings_table(text)
+        text = Path(artifact_file).read_text(encoding="utf-8")
+        table = parse_findings_table(text)
     except (OSError, UnicodeDecodeError) as exc:
         return {
             "status": "unavailable",
@@ -1282,60 +1129,6 @@ def run_ingest_merged_review(args: argparse.Namespace) -> int:
     return EXIT_BY_STATUS[result["status"]]
 
 
-def run_legacy_bootstrap_preflight(args: argparse.Namespace) -> int:
-    request = load_json(args.request)
-    result = legacy_bootstrap_preflight(
-        args.root,
-        snapshot_manifest=load_json(args.snapshot),
-        request=request,
-    )
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
-
-
-def run_bootstrap_legacy_ledger(args: argparse.Namespace) -> int:
-    request = load_json(args.request)
-    result = bootstrap_legacy_ledger(
-        args.root,
-        snapshot_manifest=load_json(args.snapshot),
-        request=request,
-        confirmed_fresh_root=args.confirm_fresh_root,
-    )
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
-
-
-def run_recover_legacy_bootstrap(args: argparse.Namespace) -> int:
-    result = recover_legacy_bootstrap(args.root)
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
-
-
-def run_verify_legacy_archive(args: argparse.Namespace) -> int:
-    result = verify_legacy_archive(args.root, args.archive_id)
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
-
-
-def run_legacy_detached_verify_preflight(args: argparse.Namespace) -> int:
-    result = legacy_detached_verify_preflight(
-        args.root,
-        snapshot_manifest=load_json(args.snapshot),
-        guide_file=args.guide_file,
-        archive_id=args.archive_id,
-    )
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
-
-
-def run_impl_verify_record(args: argparse.Namespace) -> int:
-    event = append_verification_event(
-        args.root, load_json(args.event), resolve_expected_heads(args)
-    )
-    emit({"status": "complete", "event": event})
-    return 0
-
-
 def run_impl_verify_batch(args: argparse.Namespace) -> int:
     request = load_json(args.request)
     required = {
@@ -1357,12 +1150,6 @@ def run_impl_verify_batch(args: argparse.Namespace) -> int:
     )
     emit({"status": "complete", "events": events})
     return 0
-
-
-def run_resolve(args: argparse.Namespace) -> int:
-    result = resolve(args.root, load_json(args.request))
-    emit(result)
-    return EXIT_BY_STATUS[result["status"]]
 
 
 PROJECT_CASES_COMPACT_RECEIPT_SCHEMA = "lineage-project-cases-compact-receipt/v1"
@@ -1823,30 +1610,18 @@ def run_lint(args: argparse.Namespace) -> int:
 # importing `Callable` to say so would push `emit` off line 50, which
 # `tests/test_lineage_v4_projection.py` cites by number.
 SUBCOMMAND_HANDLERS = {
-    "init": run_init,
-    "recover-init": run_recover_init,
-    "recover-verification-batch": run_recover_verification_batch,
-    "snapshot": run_snapshot,
-    "verify-snapshot": run_verify_snapshot,
+    "recover": run_recover,
     "append": run_append,
-    "record-integration": run_record_integration,
     "register-artifact": run_register_artifact,
-    "verify-artifact": run_verify_artifact,
     "ingest-review": run_ingest_review,
     "ingest-proposal": run_ingest_proposal,
     "ingest-findings": run_ingest_findings,
     "ingest-merged-review": run_ingest_merged_review,
-    "legacy-bootstrap-preflight": run_legacy_bootstrap_preflight,
-    "bootstrap-legacy-ledger": run_bootstrap_legacy_ledger,
-    "recover-legacy-bootstrap": run_recover_legacy_bootstrap,
-    "verify-legacy-archive": run_verify_legacy_archive,
-    "legacy-detached-verify-preflight": run_legacy_detached_verify_preflight,
-    "impl-verify-record": run_impl_verify_record,
     "impl-verify-batch": run_impl_verify_batch,
-    "resolve": run_resolve,
     "project-cases": run_project_cases,
     "active-planning-set": run_active_planning_set,
     "lint": run_lint,
+    "gc": run_gc,
 }
 
 
@@ -1866,7 +1641,7 @@ def main(argv: list[str] | None = None) -> int:
     except LedgerError as exc:
         emit({"status": "unavailable", "reasons": [str(exc)], "warnings": []})
         return EXIT_BY_STATUS["unavailable"]
-    except (GraphError, SnapshotError, ValueError) as exc:
+    except (GraphError, DigestError, GitHeadError, ValueError) as exc:
         emit({"status": "invalid", "reasons": [str(exc)], "warnings": []})
         return EXIT_BY_STATUS["invalid"]
 

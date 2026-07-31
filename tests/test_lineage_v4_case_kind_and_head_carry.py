@@ -6,8 +6,8 @@ writes. So the graph fell behind after nearly every session and the next flow
 had to append a three-event `manual_hotfix` movement record before doing its
 job. Worse than the ceremony: a movement record's only evidence is a reason
 string somebody typed, so the ledger filled with unfalsifiable prose. An ingress
-already rebuilt a canonical snapshot and compared it to the tree, so it holds
-strictly better evidence and now carries the head in its own atomic event.
+already verifies the stated ref set against the actual clean git checkout, so it
+holds strictly better evidence and now carries the head in its own atomic event.
 
 **One word carried two predicates.** Every case closed as `verified_resolved`,
 so a delivered feature was recorded as a repaired fault, and an attempt over a
@@ -16,18 +16,20 @@ capability had to supply a `root_cause_digest` for a fault that never existed.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from lineage import (
-    create_snapshot,
     ingest_proposal,
     ingest_review,
     load_graph,
     review_case_fingerprint,
 )
 from lineage import GraphError
+from lineage.git_head import current_git_ref_set
 from lineage.model import graph_heads, sha256
 
 from tests.lineage_test_support import LedgerHarness, ref_set
@@ -44,18 +46,10 @@ class Fixture(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-kind-")
         base = Path(temporary.name)
         root = base / "repository"
-        (root / "src").mkdir(parents=True)
-        (root / "src" / "app.py").write_text(
-            "def run():\n    return 1\n", encoding="utf-8"
-        )
+        root.mkdir()
         documents = base / "documents"
         documents.mkdir()
         return temporary, root, documents
-
-    def manifest(self, root: Path) -> dict:
-        return create_snapshot(
-            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
-        )
 
     def item(self, producer: str, seed: str, title: str) -> list[dict]:
         return [
@@ -71,13 +65,14 @@ class CaseKindTests(Fixture):
     def test_a_proposal_opens_a_capability_and_a_review_opens_a_defect(self) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = ref_set(self.repo_id, self.component, "kind-base")
 
         proposal = documents / "proposal.md"
         proposal.write_text("# What to build\n\nCSV export.\n", encoding="utf-8")
         first = ingest_proposal(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=proposal,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -85,7 +80,7 @@ class CaseKindTests(Fixture):
             repo_key=self.repo_key,
             proposal_run_id="run-prop",
             artifact_id="artifact-prop",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/impl-guides/p.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/impl-guides/p.md",
             items=self.item("PROP-1", "csv", "CSV export"),
             expected_graph_heads="GENESIS",
         )
@@ -95,7 +90,8 @@ class CaseKindTests(Fixture):
         report.write_text("# Review\n\nA fault.\n", encoding="utf-8")
         second = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -103,7 +99,7 @@ class CaseKindTests(Fixture):
             repo_key=self.repo_key,
             review_run_id="run-rev",
             artifact_id="artifact-rev",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/r.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/r.md",
             findings=self.item("CR-1", "fault", "A fault"),
             expected_graph_heads=graph_heads(root),
         )
@@ -144,14 +140,61 @@ class CaseKindTests(Fixture):
         self.assertEqual("defect", graph.cases["case-legacy"]["kind"])
 
 
+@unittest.skipUnless(shutil.which("git"), "the head carry binds to git")
 class HeadCarryTests(Fixture):
+    """The carry is only reachable through a git-verified source ref set.
+
+    `verify_source_head=False` keeps the strict equality check, so these tests
+    run against a real repository: the ingress compares the stated head to the
+    actual clean checkout, and only that verification may carry the head.
+    """
+
+    def git_workspace(self) -> tuple[tempfile.TemporaryDirectory[str], Path, Path]:
+        temporary, root, documents = self.workspace()
+        # The ledger lands inside the audited checkout, so it must be ignored
+        # or every ingest would dirty the tree it just verified.
+        (root / ".gitignore").write_text(".review-lineage/\n", encoding="utf-8")
+        (root / "src").mkdir()
+        (root / "src" / "app.py").write_text(
+            "def run():\n    return 1\n", encoding="utf-8"
+        )
+        self.git(root, "init", "-q")
+        self.commit(root, "first commit")
+        return temporary, root, documents
+
+    @staticmethod
+    def git(root: Path, *args: str) -> str:
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=lineage-test",
+                "-c",
+                "user.email=lineage-test@example.invalid",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return completed.stdout.strip()
+
+    def commit(self, root: Path, message: str) -> None:
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", message)
+
+    def current_refs(self, root: Path) -> list[dict]:
+        return current_git_ref_set(root, repo_id=self.repo_id, component=self.component)
+
     def review(self, root: Path, documents: Path, name: str, heads) -> dict:
         report = documents / f"{name}.md"
         report.write_text(f"# Review {name}\n", encoding="utf-8")
-        manifest = self.manifest(root)
+        refs = self.current_refs(root)
         return ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -159,23 +202,25 @@ class HeadCarryTests(Fixture):
             repo_key=self.repo_key,
             review_run_id=f"run-{name}",
             artifact_id=f"artifact-{name}",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{name}.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/{name}.md",
             findings=self.item(f"CR-{name}", name, f"Finding {name}"),
             expected_graph_heads=heads,
         )
 
     def test_a_review_of_a_moved_tree_needs_no_movement_record(self) -> None:
-        temporary, root, documents = self.workspace()
+        temporary, root, documents = self.git_workspace()
         self.addCleanup(temporary.cleanup)
         self.assertEqual(
             "complete", self.review(root, documents, "one", "GENESIS")["status"]
         )
         events_before = len(load_graph(root).events)
 
-        # The ordinary end of any session: a file in the audited tree changed.
+        # The ordinary end of any session: the audited tree moved to a new
+        # commit nobody integrated through the pipeline.
         (root / "src" / "app.py").write_text(
             "def run():\n    return 2\n", encoding="utf-8"
         )
+        self.commit(root, "moved outside the pipeline")
 
         outcome = self.review(root, documents, "two", graph_heads(root))
         self.assertEqual("complete", outcome["status"], outcome.get("reasons"))
@@ -186,12 +231,13 @@ class HeadCarryTests(Fixture):
         self.assertEqual(outcome["source_ref_set"], list(graph.current_refs.values()))
 
     def test_the_carry_is_recorded_as_observed_not_as_an_integration(self) -> None:
-        temporary, root, documents = self.workspace()
+        temporary, root, documents = self.git_workspace()
         self.addCleanup(temporary.cleanup)
         self.review(root, documents, "one", "GENESIS")
         (root / "src" / "app.py").write_text(
             "def run():\n    return 3\n", encoding="utf-8"
         )
+        self.commit(root, "moved again outside the pipeline")
         self.review(root, documents, "two", graph_heads(root))
 
         moves = load_graph(root).head_moves
@@ -203,7 +249,7 @@ class HeadCarryTests(Fixture):
         self.assertIn("observed", CARRY_FORWARD_OPERATIONS)
 
     def test_an_unmoved_tree_records_no_movement_at_all(self) -> None:
-        temporary, root, documents = self.workspace()
+        temporary, root, documents = self.git_workspace()
         self.addCleanup(temporary.cleanup)
         self.review(root, documents, "one", "GENESIS")
         outcome = self.review(root, documents, "two", graph_heads(root))
@@ -215,12 +261,12 @@ class HeadCarryTests(Fixture):
         self.assertEqual([], load_graph(root).head_moves)
 
     def test_a_hand_written_ref_set_still_gets_the_strict_check(self) -> None:
-        # Only a caller that rebuilt the snapshot may carry the head.  A stated
-        # ref set may simply be an old request, and silently retargeting it
-        # would append a move nobody verified.
+        # Only a caller that verified the actual checkout may carry the head.
+        # A stated ref set may simply be an old request, and silently
+        # retargeting it would append a move nobody verified.
         from lineage.ingress import root_review_preflight
 
-        temporary, root, documents = self.workspace()
+        temporary, root, documents = self.git_workspace()
         self.addCleanup(temporary.cleanup)
         self.review(root, documents, "one", "GENESIS")
         stale_ref_set = [

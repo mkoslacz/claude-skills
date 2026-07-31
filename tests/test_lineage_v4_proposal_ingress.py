@@ -19,14 +19,14 @@ import unittest
 from pathlib import Path
 
 from lineage import (
-    create_snapshot,
     ingest_proposal,
     ingest_review,
     load_graph,
-    resolve,
     review_case_fingerprint,
 )
 from lineage.model import graph_heads
+
+from tests.lineage_test_support import ref_set
 
 
 class ProposalIngressTests(unittest.TestCase):
@@ -41,21 +41,12 @@ class ProposalIngressTests(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "service.py").write_text(
-            "def run():\n    return 1\n", encoding="utf-8"
-        )
         documents = base / "artifacts"
         documents.mkdir()
         return temporary, root, documents
 
-    def manifest(self, root: Path) -> dict:
-        return create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
+    def refs(self) -> list[dict[str, str]]:
+        return ref_set(self.repo_id, self.component, "proposal-base")
 
     def proposal_document(
         self, documents: Path, body: str = "Export bookings to CSV.\n"
@@ -65,11 +56,18 @@ class ProposalIngressTests(unittest.TestCase):
         return path
 
     def ingest(
-        self, root: Path, document: Path, manifest: dict, *, items, heads="GENESIS"
+        self,
+        root: Path,
+        document: Path,
+        refs: list[dict[str, str]],
+        *,
+        items,
+        heads="GENESIS",
     ):
         return ingest_proposal(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=document,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -78,8 +76,7 @@ class ProposalIngressTests(unittest.TestCase):
             proposal_run_id="run-proposal-1",
             artifact_id="artifact-proposal-1",
             document_ref=(
-                f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
-                ":docs/impl-guides/proposal.md"
+                f"repo:{self.repo_key}@{refs[0]['head']}:docs/impl-guides/proposal.md"
             ),
             items=items,
             expected_graph_heads=heads,
@@ -100,9 +97,8 @@ class ProposalIngressTests(unittest.TestCase):
     def test_an_operator_proposal_opens_a_case_with_no_review_anywhere(self) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
         result = self.ingest(
-            root, self.proposal_document(documents), manifest, items=self.one_item()
+            root, self.proposal_document(documents), self.refs(), items=self.one_item()
         )
 
         self.assertEqual("complete", result["status"])
@@ -118,41 +114,13 @@ class ProposalIngressTests(unittest.TestCase):
         )
         self.assertEqual({"proposal"}, {run["run_type"] for run in graph.runs.values()})
 
-    def test_the_proposal_is_a_plannable_guide_source(self) -> None:
-        temporary, root, documents = self.workspace()
-        self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
-        result = self.ingest(
-            root, self.proposal_document(documents), manifest, items=self.one_item()
-        )
-        case_id = result["case_mapping"][0]["case_id"]
-
-        # Admission without plannability would be a case nobody can act on —
-        # the exact defect `GUIDE_SOURCE_ARTIFACT_TYPES` was widened to prevent.
-        outcome = resolve(
-            root,
-            {
-                "flow": "impl-guide",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "source_artifact_id": "artifact-proposal-1",
-                "source_artifact_digest": result["artifact_digest"],
-                "source_run_id": "run-proposal-1",
-                "source_ref_set": result["source_ref_set"],
-                "case_ids": [case_id],
-                "expected_graph_heads": graph_heads(root),
-            },
-        )
-        self.assertEqual("complete", outcome["status"], outcome.get("reasons"))
-
     def test_bytes_are_still_bound_so_a_dictated_case_is_not_a_caseless_case(
         self,
     ) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
         document = self.proposal_document(documents)
-        result = self.ingest(root, document, manifest, items=self.one_item())
+        result = self.ingest(root, document, self.refs(), items=self.one_item())
         recorded = load_graph(root).artifacts["artifact-proposal-1"]["content_digest"]
 
         # Editing the proposal after ingest must be detectable, or "the operator
@@ -160,7 +128,7 @@ class ProposalIngressTests(unittest.TestCase):
         document.write_text(
             "# What to build\n\nSomething else entirely.\n", encoding="utf-8"
         )
-        from lineage.snapshot import file_digest
+        from lineage.digests import file_digest
 
         self.assertNotEqual(recorded, file_digest(document))
         self.assertEqual(result["artifact_digest"], recorded)
@@ -168,16 +136,17 @@ class ProposalIngressTests(unittest.TestCase):
     def test_a_stale_frontier_is_refused_exactly_as_it_is_for_a_review(self) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         self.ingest(
-            root, self.proposal_document(documents), manifest, items=self.one_item()
+            root, self.proposal_document(documents), refs, items=self.one_item()
         )
 
         second = documents / "proposal-2.md"
         second.write_text("# What to build\n\nAdd a second thing.\n", encoding="utf-8")
         outcome = ingest_proposal(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=second,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -186,8 +155,7 @@ class ProposalIngressTests(unittest.TestCase):
             proposal_run_id="run-proposal-2",
             artifact_id="artifact-proposal-2",
             document_ref=(
-                f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
-                ":docs/impl-guides/proposal-2.md"
+                f"repo:{self.repo_key}@{refs[0]['head']}:docs/impl-guides/proposal-2.md"
             ),
             items=self.one_item("Add a second thing"),
             expected_graph_heads="GENESIS",
@@ -198,16 +166,17 @@ class ProposalIngressTests(unittest.TestCase):
     def test_a_proposal_and_a_review_coexist_on_one_graph(self) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         self.ingest(
-            root, self.proposal_document(documents), manifest, items=self.one_item()
+            root, self.proposal_document(documents), refs, items=self.one_item()
         )
 
         report = documents / "review.md"
         report.write_text("# Review\n\nA real defect.\n", encoding="utf-8")
         outcome = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id=self.project_id,
             project_key=self.project_key,
@@ -215,7 +184,7 @@ class ProposalIngressTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-review-1",
             artifact_id="artifact-review-1",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/review.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/review.md",
             findings=[
                 {
                     "producer_key": "CR-A01-abc",
@@ -240,10 +209,11 @@ class ProposalIngressTests(unittest.TestCase):
     ) -> None:
         temporary, root, documents = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.manifest(root)
+        refs = self.refs()
         outcome = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=self.proposal_document(documents),
             project_id=self.project_id,
             project_key=self.project_key,
@@ -251,7 +221,7 @@ class ProposalIngressTests(unittest.TestCase):
             repo_key=self.repo_key,
             review_run_id="run-mixed",
             artifact_id="artifact-mixed",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/mixed.md",
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/mixed.md",
             findings=self.one_item(),
             expected_graph_heads="GENESIS",
             artifact_type="proposal",

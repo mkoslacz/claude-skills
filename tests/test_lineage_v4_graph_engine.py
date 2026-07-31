@@ -19,15 +19,14 @@ from lineage import (
     recover_verification_batch,
 )
 from lineage.cli import main as cli_main
+from lineage.digests import file_digest
 from lineage.model import (
     append_lifecycle_event,
     init_ledger,
     initialization_transaction_path,
     verification_batch_transaction_path,
 )
-from lineage.profile_instrumentation import StageCollector, collecting
 from lineage.schema import CarriedHeadIndex, validate_ref_set
-from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, ref_set
 
@@ -373,7 +372,7 @@ class GraphEngineContractsTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             exit_code = cli_main(
                 [
-                    "recover-verification-batch",
+                    "recover",
                     "--root",
                     str(pending.root),
                     "--artifact-file",
@@ -382,6 +381,7 @@ class GraphEngineContractsTests(unittest.TestCase):
             )
         self.assertEqual(0, exit_code)
         recovered = json.loads(output.getvalue())
+        self.assertEqual("complete", recovered["status"])
         self.assertTrue(recovered["recovered"])
         self.assertEqual(4, len(recovered["events"]))
 
@@ -528,31 +528,9 @@ class GraphEngineContractsTests(unittest.TestCase):
         index.add("revert", refs["revert"], refs["b"])
         self.assertIs(unaffected, index.closures[refs["d"].signature])
 
-    def test_carry_telemetry_counts_discoveries_not_stale_heap_entries(self) -> None:
-        refs = {
-            name: validate_ref_set(
-                ref_set("repo-carry-telemetry", "toolkit", name), f"refs_{name}"
-            )
-            for name in ("a", "b", "target", "x")
-        }
-        index = CarriedHeadIndex()
-        # B queues X at sequence four; A then finds its earlier sequence-three
-        # arrival, leaving exactly one stale heap entry for X.
-        index.add("merge", refs["b"], refs["target"])
-        index.add("merge", refs["a"], refs["target"])
-        index.add("merge", refs["x"], refs["a"])
-        index.add("merge", refs["x"], refs["b"])
-        collector = StageCollector()
-
-        with collecting(collector):
-            self.assertEqual(
-                [refs["target"], refs["b"], refs["a"], refs["x"]],
-                index.carried_into(refs["target"]),
-            )
-
-        self.assertEqual(3, collector.values["carry.reached_states"]["calls"])
-
-    def test_graph_cache_hits_per_target_without_cross_load_leakage(self) -> None:
+    def test_graph_carry_memoization_is_per_load_without_cross_load_leakage(
+        self,
+    ) -> None:
         harness = LedgerHarness()
         self.addCleanup(harness.close)
         refs_b = ref_set(harness.primary_repo_id, harness.primary_component, "memo-b")
@@ -572,29 +550,24 @@ class GraphEngineContractsTests(unittest.TestCase):
             reason="second memoized carry move",
         )
         first_graph = load_graph(harness.root)
-        first_collector = StageCollector()
-        with collecting(first_collector):
-            first = first_graph.heads_carried_into(refs_c)
-            traversed_once = first_collector.values["carry.traversal_edges"]["calls"]
-            second = first_graph.heads_carried_into(refs_c)
-
+        self.assertEqual({}, first_graph.carried_head_index.closures)
+        first = first_graph.heads_carried_into(refs_c)
+        # The full chain is reachable, so the answer is not vacuously cached.
+        self.assertEqual(3, len(first))
+        cached = dict(first_graph.carried_head_index.closures)
+        self.assertEqual(1, len(cached))
+        second = first_graph.heads_carried_into(refs_c)
         self.assertEqual(first, second)
-        self.assertEqual(
-            traversed_once,
-            first_collector.values["carry.traversal_edges"]["calls"],
-        )
-        self.assertEqual(1, first_collector.values["carry.closure_misses"]["calls"])
-        self.assertEqual(1, first_collector.values["carry.closure_hits"]["calls"])
+        # The repeat query answered from the one stored closure: nothing new
+        # was cached and the stored closure object is untouched.
+        self.assertEqual(cached, first_graph.carried_head_index.closures)
 
         second_graph = load_graph(harness.root)
         self.assertIsNot(
             first_graph.carried_head_index, second_graph.carried_head_index
         )
         self.assertEqual({}, second_graph.carried_head_index.closures)
-        second_collector = StageCollector()
-        with collecting(second_collector):
-            self.assertEqual(first, second_graph.heads_carried_into(refs_c))
-        self.assertEqual(1, second_collector.values["carry.closure_misses"]["calls"])
+        self.assertEqual(first, second_graph.heads_carried_into(refs_c))
 
     def test_validated_ref_set_mutation_invalidates_its_cached_signature(self) -> None:
         refs = validate_ref_set(ref_set("repo-frozen", "toolkit", "one"), "refs")

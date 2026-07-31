@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint
+from lineage import ingest_review, load_graph, review_case_fingerprint
 from lineage.findings_table import (
     COLUMNS_UNREADABLE,
     FINGERPRINTED_COLUMNS,
@@ -14,6 +14,8 @@ from lineage.findings_table import (
     finding_producer_key,
     parse_findings_table,
 )
+
+from tests.lineage_test_support import ref_set
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -56,9 +58,6 @@ class ReviewFindingsSchemaTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="review-findings-schema-")
         root = Path(temporary.name) / "repository"
         root.mkdir()
-        (root / "subject.py").write_text(
-            "def subject():\n    return 1\n", encoding="utf-8"
-        )
         return temporary, root
 
     def test_both_report_templates_have_the_parser_required_columns_and_derivation(
@@ -129,15 +128,11 @@ class ReviewFindingsSchemaTests(unittest.TestCase):
                 ]
                 temporary, root = self.workspace()
                 self.addCleanup(temporary.cleanup)
-                manifest = create_snapshot(
-                    root,
-                    repo_id=self.repo_id,
-                    repo_key=self.repo_key,
-                    component=self.component,
-                )
+                refs = ref_set(self.repo_id, self.component, f"schema-{name}")
                 result = ingest_review(
                     root,
-                    snapshot_manifest=manifest,
+                    source_ref_set=refs,
+                    verify_source_head=False,
                     artifact_file=report,
                     project_id=self.project_id,
                     project_key=self.project_key,
@@ -146,7 +141,7 @@ class ReviewFindingsSchemaTests(unittest.TestCase):
                     review_run_id=metadata["run_id"],
                     artifact_id=metadata["artifact_id"],
                     document_ref=(
-                        f"repo:{self.repo_key}@{manifest['snapshot_digest']}:"
+                        f"repo:{self.repo_key}@{refs[0]['head']}:"
                         f"docs/audits/{report.name}"
                     ),
                     findings=findings,

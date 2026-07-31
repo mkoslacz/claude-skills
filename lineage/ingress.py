@@ -1,8 +1,8 @@
 """Shared, atomic ingress for root and repeat review producers.
 
 Review skills are deliberately not allowed to invent graph provenance from a
-filename.  They finalize the report, capture/verify a canonical source
-snapshot, then call this module with producer-local keys and normalized
+filename.  They finalize the report at a clean git checkout, then call this
+module with producer-local keys, the git-bound source ref set and normalized
 fingerprints.  The resulting ``review_ingested`` event is one atomic receipt
 which materializes the review run, artifact, cases and observations together.
 """
@@ -41,8 +41,8 @@ from .model import (
     validate_ref_set,
     validate_root_bootstrap,
 )
-from .profile_instrumentation import stage
-from .snapshot import SnapshotError, file_digest, verify_snapshot
+from .digests import DigestError, file_digest
+from .git_head import GitHeadError, require_ref_set_matches_git
 
 
 def review_case_fingerprint(producer: str, normalized_finding: Any) -> str:
@@ -58,10 +58,9 @@ def _stable_id(prefix: str, value: str) -> str:
 
 
 def _postflight_lint(root: Path | str) -> dict[str, Any]:
-    """Run the shared post-write health check under its measured stage."""
+    """Run the shared post-write health check."""
 
-    with stage("ingress.postflight"):
-        return lint(root)
+    return lint(root)
 
 
 def _require_complete_postflight(root: Path | str) -> None:
@@ -230,26 +229,31 @@ def _prepare_case_operations(
     return operations, mapping
 
 
-def _validate_snapshot_identity(
+def _validate_source_identity(
     root: Path | str,
-    snapshot_manifest: dict[str, Any],
+    source_ref_set: Any,
     *,
     repo_id: str,
-    repo_key: str,
+    verify_source_head: bool,
 ) -> list[dict[str, Any]]:
-    verified = verify_snapshot(root, snapshot_manifest)
-    if verified["status"] != "complete":
-        raise GraphError("SOURCE_SNAPSHOT_STALE")
-    repository = snapshot_manifest.get("repository")
-    if (
-        not isinstance(repository, dict)
-        or repository.get("repo_id") != repo_id
-        or repository.get("repo_key") != repo_key
-    ):
-        raise GraphError("SOURCE_SNAPSHOT_REPOSITORY_MISMATCH")
-    ref_set = validate_ref_set(snapshot_manifest.get("ref_set"), "snapshot.ref_set")
-    if snapshot_manifest.get("ref_set_digest") != sha256(ref_set):
-        raise GraphError("SOURCE_SNAPSHOT_REF_SET_DIGEST_MISMATCH")
+    """Validate the stated source ref set and bind it to this checkout.
+
+    Shape first, then scope, then the one check only the host can run: with
+    ``verify_source_head`` the stated head must equal ``git rev-parse HEAD``
+    on a clean tree (:func:`lineage.git_head.require_ref_set_matches_git`).
+    That flag exists for graph-semantics tests that exercise admission with
+    synthetic refs; the CLI never sets it, so every operator admission is
+    git-verified.
+    """
+
+    ref_set = validate_ref_set(source_ref_set, "source_ref_set")
+    if any(ref["repo_id"] != repo_id for ref in ref_set):
+        raise GraphError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
+    if verify_source_head:
+        try:
+            require_ref_set_matches_git(root, ref_set)
+        except GitHeadError as exc:
+            raise GraphError(str(exc)) from exc
     return ref_set
 
 
@@ -262,7 +266,7 @@ def root_review_preflight(
     """Read-only admission gate for a root review before it creates a ledger.
 
     ``source_ref_set_verified`` says the caller did not merely *state* its ref
-    set — it rebuilt a canonical snapshot and compared it to the tree, so the
+    set — it compared the stated head to the actual clean git checkout, so the
     ref set is known to describe what is on disk right now.  Only
     :func:`ingest_review` can honestly claim that, and it is the difference
     between the two states that share ``STALE_CODE_HEAD``: a head the graph has
@@ -605,16 +609,15 @@ def ingest_findings(
     a status.
     """
 
-    with stage("ingress.preflight"), stage("request.checks"):
-        admission = _admit_findings_ingress(
-            root,
-            project_id=project_id,
-            project_key=project_key,
-            artifact_id=artifact_id,
-            artifact_digest=artifact_digest,
-            findings=findings,
-            expected_graph_heads=expected_graph_heads,
-        )
+    admission = _admit_findings_ingress(
+        root,
+        project_id=project_id,
+        project_key=project_key,
+        artifact_id=artifact_id,
+        artifact_digest=artifact_digest,
+        findings=findings,
+        expected_graph_heads=expected_graph_heads,
+    )
     if admission["status"] != "complete":
         return {**admission, "appended": False}
     graph = admission["graph"]
@@ -692,23 +695,23 @@ def ingest_findings(
             "case_mapping": mapping,
             "graph_heads": [appended["event_id"]],
         }
-    with stage("ingress.result_projection"):
-        return {
-            "status": "complete",
-            "reasons": [],
-            "warnings": postflight.get("warnings", []),
-            "appended": True,
-            "event_id": appended["event_id"],
-            "case_mapping": mapping,
-            "graph_heads": [appended["event_id"]],
-            "event_digest": appended["event_digest"],
-        }
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": postflight.get("warnings", []),
+        "appended": True,
+        "event_id": appended["event_id"],
+        "case_mapping": mapping,
+        "graph_heads": [appended["event_id"]],
+        "event_digest": appended["event_digest"],
+    }
 
 
 def _admit_review_ingress(
     root: Path | str,
     *,
-    snapshot_manifest: dict[str, Any] | None,
+    source_ref_set: Any,
+    verify_source_head: bool,
     artifact_file: Path | str,
     project_id: str,
     project_key: str,
@@ -747,10 +750,10 @@ def _admit_review_ingress(
             "reasons": ["SOURCE_UNAVAILABLE"],
             "warnings": [],
         }
-    if snapshot_manifest is None:
+    if source_ref_set is None:
         return {
             "status": "unavailable",
-            "reasons": ["SOURCE_SNAPSHOT_REQUIRED"],
+            "reasons": ["SOURCE_REF_SET_REQUIRED"],
             "warnings": [],
         }
     try:
@@ -791,12 +794,11 @@ def _admit_review_ingress(
             "warnings": [],
         }
     try:
-        ref_set = _validate_snapshot_identity(
-            root, snapshot_manifest, repo_id=repo_id, repo_key=repo_key
+        ref_set = _validate_source_identity(
+            root, source_ref_set, repo_id=repo_id, verify_source_head=verify_source_head
         )
-        with stage("document.hash"):
-            artifact_digest = file_digest(artifact_file)
-    except SnapshotError as exc:
+        artifact_digest = file_digest(artifact_file)
+    except DigestError as exc:
         return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
     except GraphError as exc:
         return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
@@ -811,10 +813,12 @@ def _admit_review_ingress(
         "document_ref": document_ref,
         "expected_graph_heads": normalized_expected_heads,
     }
-    # `ref_set` came out of `_validate_snapshot_identity`, which rebuilt the
-    # manifest against the tree, so this ingress knows its ref set rather than
-    # asserting it.
-    preflight = root_review_preflight(root, request, source_ref_set_verified=True)
+    # `ref_set` came out of `_validate_source_identity`, which compared the
+    # stated head to the actual clean checkout, so this ingress knows its ref
+    # set rather than asserting it.
+    preflight = root_review_preflight(
+        root, request, source_ref_set_verified=verify_source_head
+    )
     if preflight["status"] != "complete":
         return preflight
     # The frontier the caller asserted and the preflight validated is the only
@@ -967,7 +971,7 @@ def _review_ingested_event(
 def ingest_review(
     root: Path | str,
     *,
-    snapshot_manifest: dict[str, Any] | None,
+    source_ref_set: Any,
     artifact_file: Path | str,
     project_id: str,
     project_key: str,
@@ -983,6 +987,7 @@ def ingest_review(
     artifact_type: str = "review",
     run_type: str = "review",
     recorded_at: str | None = None,
+    verify_source_head: bool = True,
 ) -> dict[str, Any]:
     """Deliberately left whole: one admission owns one atomic source receipt.
 
@@ -993,8 +998,8 @@ def ingest_review(
 
     ``source_available=False`` deliberately appends nothing.  It keeps a
     conversion/UX report useful to humans while making it impossible to treat
-    it as V4 planning authority without a repository snapshot or independently
-    verified external build identity.
+    it as V4 planning authority without a git-verified repository head or
+    independently verified external build identity.
 
     ``expected_graph_heads`` has no default.  A frontier is something the
     caller states; a tool that substitutes ``GENESIS`` for a caller who said
@@ -1007,25 +1012,25 @@ def ingest_review(
     atomic write and the mapping from a failed write back to a status.
     """
 
-    with stage("ingress.preflight"), stage("request.checks"):
-        admission = _admit_review_ingress(
-            root,
-            snapshot_manifest=snapshot_manifest,
-            artifact_file=artifact_file,
-            project_id=project_id,
-            project_key=project_key,
-            repo_id=repo_id,
-            repo_key=repo_key,
-            review_run_id=review_run_id,
-            artifact_id=artifact_id,
-            document_ref=document_ref,
-            findings=findings,
-            expected_graph_heads=expected_graph_heads,
-            source_available=source_available,
-            bootstrap=bootstrap,
-            artifact_type=artifact_type,
-            run_type=run_type,
-        )
+    admission = _admit_review_ingress(
+        root,
+        source_ref_set=source_ref_set,
+        verify_source_head=verify_source_head,
+        artifact_file=artifact_file,
+        project_id=project_id,
+        project_key=project_key,
+        repo_id=repo_id,
+        repo_key=repo_key,
+        review_run_id=review_run_id,
+        artifact_id=artifact_id,
+        document_ref=document_ref,
+        findings=findings,
+        expected_graph_heads=expected_graph_heads,
+        source_available=source_available,
+        bootstrap=bootstrap,
+        artifact_type=artifact_type,
+        run_type=run_type,
+    )
     if admission["status"] != "complete":
         return {**admission, "appended": False}
     ref_set = admission["ref_set"]
@@ -1131,25 +1136,24 @@ def ingest_review(
                 "case_mapping": mapping,
                 "graph_heads": [appended["event_id"]],
             }
-    with stage("ingress.result_projection"):
-        graph_heads_after = list(load_graph(root).heads)
-        return {
-            "status": "complete",
-            "reasons": [],
-            # A carried head is surfaced, never swallowed: the admission already
-            # collected it, and suppressing it would hide that this repository's
-            # code arrived without an integration.
-            "warnings": list(admission["warnings"]),
-            "appended": True,
-            "review_run_id": review_run_id,
-            "artifact_id": artifact_id,
-            "artifact_digest": artifact_digest,
-            "source_ref_set": ref_set,
-            "case_mapping": mapping,
-            "graph_heads": graph_heads_after,
-            "event_id": appended["event_id"],
-            "event_digest": appended["event_digest"],
-        }
+    graph_heads_after = list(load_graph(root).heads)
+    return {
+        "status": "complete",
+        "reasons": [],
+        # A carried head is surfaced, never swallowed: the admission already
+        # collected it, and suppressing it would hide that this repository's
+        # code arrived without an integration.
+        "warnings": list(admission["warnings"]),
+        "appended": True,
+        "review_run_id": review_run_id,
+        "artifact_id": artifact_id,
+        "artifact_digest": artifact_digest,
+        "source_ref_set": ref_set,
+        "case_mapping": mapping,
+        "graph_heads": graph_heads_after,
+        "event_id": appended["event_id"],
+        "event_digest": appended["event_digest"],
+    }
 
 
 # The legal (artifact_type, run_type) pairs `ingest_review` may materialize.
@@ -1166,7 +1170,7 @@ INGRESS_SOURCE_KINDS = {
 def ingest_proposal(
     root: Path | str,
     *,
-    snapshot_manifest: dict[str, Any] | None,
+    source_ref_set: Any,
     artifact_file: Path | str,
     project_id: str,
     project_key: str,
@@ -1180,20 +1184,21 @@ def ingest_proposal(
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
     recorded_at: str | None = None,
+    verify_source_head: bool = True,
 ) -> dict[str, Any]:
     """Admit what the operator asked for, as cases, without an audit.
 
     This is the operator's own way onto the graph and it is deliberately not a
     review: no areas, no severities, no findings table, no scoring.  The
     operator says what the product should do; the calling skill writes exactly
-    that down, finalizes the bytes, and this function binds them to a verified
-    snapshot and opens one case per item.
+    that down, finalizes the bytes, and this function binds them to the
+    verified git head and opens one case per item.
 
     Every invariant a review satisfies still holds, because none of them is
     about auditing.  A case must trace to immutable bytes (`artifact_file` is
-    hashed here), bound to an exact tree (`snapshot_manifest`), under a stated
-    frontier (`expected_graph_heads`), with stable per-item identity
-    (`fingerprint`).  What the graph has always refused is a case with no
+    hashed here), bound to an exact tree (`source_ref_set`, git-verified),
+    under a stated frontier (`expected_graph_heads`), with stable per-item
+    identity (`fingerprint`).  What the graph has always refused is a case with no
     artifact behind it at all — a guide minting cases from its own cards — and
     that stays refused.  Dictating the artifact is not a loophole in that rule;
     it is the rule being met by a different author.
@@ -1212,7 +1217,8 @@ def ingest_proposal(
     artifact_type, run_type = INGRESS_SOURCE_KINDS["proposal"]
     return ingest_review(
         root,
-        snapshot_manifest=snapshot_manifest,
+        source_ref_set=source_ref_set,
+        verify_source_head=verify_source_head,
         artifact_file=artifact_file,
         project_id=project_id,
         project_key=project_key,
@@ -1287,9 +1293,8 @@ def _prepare_merge_sources(
             raw.get("source_file"), "source_artifact.source_file"
         )
         try:
-            with stage("document.hash"):
-                actual_digest = file_digest(source_file)
-        except SnapshotError as exc:
+            actual_digest = file_digest(source_file)
+        except DigestError as exc:
             raise GraphError(f"MISSING_REF:source_artifact_file:{artifact_id}") from exc
         if actual_digest != artifact["content_digest"]:
             raise GraphError(f"SOURCE_ARTIFACT_BYTES_MUTATED:{artifact_id}")
@@ -1593,16 +1598,14 @@ def ingest_merged_review(
         "expected_graph_heads": normalized_expected_heads,
         "source_available": source_available,
     }
-    with stage("ingress.preflight"), stage("request.checks"):
-        preflight = merge_review_preflight(root, request)
+    preflight = merge_review_preflight(root, request)
     if preflight["status"] != "complete":
         return {**preflight, "appended": False}
     # As on the root path: the caller's validated frontier authorizes the
     # write, never a frontier re-read after the preflight proved it.
     admission_heads = tuple(normalized_expected_heads)
     try:
-        with stage("document.hash"):
-            artifact_digest = file_digest(artifact_file)
+        artifact_digest = file_digest(artifact_file)
         event = {
             "event_id": _stable_id("evt_", merge_run_id + "\x00" + artifact_id),
             "event_type": "review_merged",
@@ -1633,7 +1636,7 @@ def ingest_merged_review(
         if recorded_at is not None:
             event["recorded_at"] = recorded_at
         appended = append_event(root, event, admission_heads)
-    except SnapshotError as exc:
+    except DigestError as exc:
         return {
             "status": "unavailable",
             "reasons": [str(exc)],
@@ -1676,25 +1679,24 @@ def ingest_merged_review(
             "source_artifact_ids": preflight["source_artifact_ids"],
             "graph_heads": [appended["event_id"]],
         }
-    with stage("ingress.result_projection"):
-        graph = load_graph(root)
-        projection = {
-            key: value
-            for (merged_artifact_id, key), value in graph.merge_projections.items()
-            if merged_artifact_id == artifact_id
-        }
-        return {
-            "status": "complete",
-            "reasons": [],
-            "warnings": [],
-            "appended": True,
-            "merge_run_id": merge_run_id,
-            "artifact_id": artifact_id,
-            "artifact_digest": artifact_digest,
-            "source_ref_set": preflight["source_ref_set"],
-            "source_artifact_ids": preflight["source_artifact_ids"],
-            "presentation_projection": projection,
-            "graph_heads": list(graph.heads),
-            "event_id": appended["event_id"],
-            "event_digest": appended["event_digest"],
-        }
+    graph = load_graph(root)
+    projection = {
+        key: value
+        for (merged_artifact_id, key), value in graph.merge_projections.items()
+        if merged_artifact_id == artifact_id
+    }
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "appended": True,
+        "merge_run_id": merge_run_id,
+        "artifact_id": artifact_id,
+        "artifact_digest": artifact_digest,
+        "source_ref_set": preflight["source_ref_set"],
+        "source_artifact_ids": preflight["source_artifact_ids"],
+        "presentation_projection": projection,
+        "graph_heads": list(graph.heads),
+        "event_id": appended["event_id"],
+        "event_digest": appended["event_digest"],
+    }

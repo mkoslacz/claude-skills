@@ -9,21 +9,21 @@ from typing import Any
 
 from lineage import (
     GraphError,
-    create_snapshot,
     ingest_merged_review,
     ingest_review,
     load_graph,
     merge_review_preflight,
     register_finalized_artifact,
-    resolve,
     review_case_fingerprint,
     verify_finalized_artifact,
 )
+from lineage.digests import file_digest
 
 # `append_event` is package-internal: it refuses only the verification closure,
 # so it is reached through `lineage.model` rather than the package surface.
 from lineage.model import append_event, graph_heads
-from lineage.snapshot import file_digest
+
+from tests.lineage_test_support import ref_set
 
 
 class MergedReviewTests(unittest.TestCase):
@@ -38,24 +38,15 @@ class MergedReviewTests(unittest.TestCase):
         base = Path(temporary.name)
         root = base / "repository"
         root.mkdir()
-        (root / "src").mkdir()
-        (root / "src" / "service.py").write_text(
-            "def run():\n    return 1\n", encoding="utf-8"
-        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
         return temporary, root, artifacts
 
-    def snapshot(self, root: Path) -> dict[str, object]:
-        return create_snapshot(
-            root,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            component=self.component,
-        )
+    def source_refs(self) -> list[dict[str, str]]:
+        return ref_set(self.repo_id, self.component, "merged-review-source")
 
     def source_reports(
-        self, root: Path, artifacts: Path, manifest: dict[str, object]
+        self, root: Path, artifacts: Path, refs: list[dict[str, str]]
     ) -> dict[str, dict[str, object]]:
         reports: dict[str, dict[str, object]] = {}
         for name, producer_key, title in (
@@ -68,7 +59,8 @@ class MergedReviewTests(unittest.TestCase):
             report.write_text(f"# {name.title()} report\n\n{title}\n", encoding="utf-8")
             result = ingest_review(
                 root,
-                snapshot_manifest=manifest,
+                source_ref_set=refs,
+                verify_source_head=False,
                 artifact_file=report,
                 project_id=self.project_id,
                 project_key=self.project_key,
@@ -77,7 +69,7 @@ class MergedReviewTests(unittest.TestCase):
                 review_run_id=f"run-{name}-review",
                 artifact_id=f"artifact-{name}-review",
                 document_ref=(
-                    f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{name}-review.md"
+                    f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/{name}-review.md"
                 ),
                 findings=[
                     {
@@ -94,7 +86,7 @@ class MergedReviewTests(unittest.TestCase):
 
     def merge_request(
         self,
-        manifest: dict[str, object],
+        refs: list[dict[str, str]],
         reports: dict[str, dict[str, object]],
         *,
         artifact_id: str = "artifact-merged-review",
@@ -109,7 +101,7 @@ class MergedReviewTests(unittest.TestCase):
                 "artifact_id": report["result"]["artifact_id"],  # type: ignore[index]
                 "artifact_digest": report["result"]["artifact_digest"],  # type: ignore[index]
                 "source_run_id": report["result"]["review_run_id"],  # type: ignore[index]
-                "source_ref_set": manifest["ref_set"],
+                "source_ref_set": refs,
                 "source_file": str(report["path"]),
             }
             # Deliberately reverse input order: no filename/date/version may
@@ -131,9 +123,9 @@ class MergedReviewTests(unittest.TestCase):
             "merge_run_id": merge_run_id,
             "artifact_id": artifact_id,
             "document_ref": (
-                f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/{artifact_id}.md"
+                f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/{artifact_id}.md"
             ),
-            "source_ref_set": manifest["ref_set"],
+            "source_ref_set": refs,
             "source_artifacts": source_artifacts,
             "presentation_rows": [
                 {
@@ -156,9 +148,9 @@ class MergedReviewTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.snapshot(root)
-        reports = self.source_reports(root, artifacts, manifest)
-        request = self.merge_request(manifest, reports)
+        refs = self.source_refs()
+        reports = self.source_reports(root, artifacts, refs)
+        request = self.merge_request(refs, reports)
         request["expected_graph_heads"] = list(graph_heads(root))
         merged = artifacts / "merged.md"
         merged.write_text("# Merged review\n\nAll four sources.\n", encoding="utf-8")
@@ -191,38 +183,12 @@ class MergedReviewTests(unittest.TestCase):
             result["source_artifact_ids"],
         )
 
-        case_ids = [
-            report["result"]["case_mapping"][0]["case_id"]
-            for report in reports.values()
-        ]  # type: ignore[index]
-        guide_request = {
-            "flow": "impl-guide",
-            "project_id": self.project_id,
-            "project_key": self.project_key,
-            "expected_graph_heads": result["graph_heads"],
-            "source_artifact_id": result["artifact_id"],
-            "source_artifact_digest": result["artifact_digest"],
-            "source_run_id": result["merge_run_id"],
-            "source_ref_set": manifest["ref_set"],
-            "merge_source_artifacts": request["source_artifacts"],
-            "case_ids": case_ids,
-        }
-        gate = resolve(root, guide_request)
-        self.assertEqual("complete", gate["status"])
-        self.assertEqual(5, len(gate["source_artifact_ids"]))
-
-        missing_source = {
-            **guide_request,
-            "merge_source_artifacts": request["source_artifacts"][:-1],
-        }
-        self.assertEqual("stale", resolve(root, missing_source)["status"])
-
     def test_guide_artifact_must_carry_merged_and_full_raw_source_set(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.snapshot(root)
-        reports = self.source_reports(root, artifacts, manifest)
-        request = self.merge_request(manifest, reports)
+        refs = self.source_refs()
+        reports = self.source_reports(root, artifacts, refs)
+        request = self.merge_request(refs, reports)
         request["expected_graph_heads"] = list(graph_heads(root))
         merged = artifacts / "merged.md"
         merged.write_text("# Merged review\n", encoding="utf-8")
@@ -248,7 +214,7 @@ class MergedReviewTests(unittest.TestCase):
                 "payload": {
                     "run_id": "run-plan-merged-review",
                     "run_type": "planning",
-                    "ref_set": manifest["ref_set"],
+                    "ref_set": refs,
                     "input_artifact_ids": source_ids,
                     "status": "completed",
                 },
@@ -265,9 +231,9 @@ class MergedReviewTests(unittest.TestCase):
             "payload": {
                 "artifact_id": "artifact-guide-merged-review",
                 "artifact_type": "guide",
-                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/impl-guides/guide.md",
+                "document_ref": f"repo:{self.repo_key}@{refs[0]['head']}:docs/impl-guides/guide.md",
                 "content_digest": file_digest(guide),
-                "ref_set": manifest["ref_set"],
+                "ref_set": refs,
                 "run_id": "run-plan-merged-review",
                 "based_on": source_ids,
                 "case_ids": case_ids,
@@ -287,7 +253,7 @@ class MergedReviewTests(unittest.TestCase):
                 "payload": {
                     "run_id": "run-plan-missing-raw-source",
                     "run_type": "planning",
-                    "ref_set": manifest["ref_set"],
+                    "ref_set": refs,
                     "input_artifact_ids": source_ids[:-1],
                     "status": "completed",
                 },
@@ -313,7 +279,7 @@ class MergedReviewTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.snapshot(root)
+        refs = self.source_refs()
         graphless = merge_review_preflight(
             root,
             {
@@ -322,8 +288,8 @@ class MergedReviewTests(unittest.TestCase):
                 "project_key": self.project_key,
                 "merge_run_id": "run-graphless-merge",
                 "artifact_id": "artifact-graphless-merge",
-                "document_ref": f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/merged.md",
-                "source_ref_set": manifest["ref_set"],
+                "document_ref": f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/merged.md",
+                "source_ref_set": refs,
                 "source_artifacts": [],
                 "presentation_rows": [],
                 "expected_graph_heads": ["GENESIS"],
@@ -332,8 +298,8 @@ class MergedReviewTests(unittest.TestCase):
         self.assertEqual("unavailable", graphless["status"])
         self.assertEqual("MERGE_REQUIRES_SOURCE_GRAPH", graphless["reasons"][0])
 
-        reports = self.source_reports(root, artifacts, manifest)
-        request = self.merge_request(manifest, reports)
+        reports = self.source_reports(root, artifacts, refs)
+        request = self.merge_request(refs, reports)
         request["expected_graph_heads"] = list(graph_heads(root))
         merged = artifacts / "merged.md"
         merged.write_text("# Merged review\n", encoding="utf-8")
@@ -368,9 +334,9 @@ class MergedReviewTests(unittest.TestCase):
     def test_merge_preflight_rejects_wrong_source_digest_without_append(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.snapshot(root)
-        reports = self.source_reports(root, artifacts, manifest)
-        request = self.merge_request(manifest, reports)
+        refs = self.source_refs()
+        reports = self.source_reports(root, artifacts, refs)
+        request = self.merge_request(refs, reports)
         request["expected_graph_heads"] = list(graph_heads(root))
         request["source_artifacts"][0]["artifact_digest"] = "sha256:" + "0" * 64  # type: ignore[index]
         before = graph_heads(root)
@@ -382,7 +348,7 @@ class MergedReviewTests(unittest.TestCase):
     def test_invalid_merge_request_does_not_append(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        manifest = self.snapshot(root)
+        refs = self.source_refs()
         report = artifacts / "invalid-merge.md"
         report.write_text("# Invalid merge\n", encoding="utf-8")
         result = ingest_merged_review(
@@ -392,8 +358,8 @@ class MergedReviewTests(unittest.TestCase):
             project_key=self.project_key,
             merge_run_id="run-invalid-merge",
             artifact_id="artifact-invalid-merge",
-            document_ref=f"repo:{self.repo_key}@{manifest['snapshot_digest']}:docs/audits/invalid-merge.md",
-            source_ref_set=manifest["ref_set"],
+            document_ref=f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/invalid-merge.md",
+            source_ref_set=refs,
             source_artifacts=None,  # type: ignore[arg-type]
             presentation_rows=[],
             expected_graph_heads=["GENESIS"],

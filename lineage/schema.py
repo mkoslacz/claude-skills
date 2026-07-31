@@ -23,8 +23,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, SupportsIndex
 
-from .profile_instrumentation import increment
-
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{2,127}$")
 SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 GIT_PATTERN = re.compile(r"^git:[0-9a-f]{40}(?:[0-9a-f]{24})?$")
@@ -88,12 +86,12 @@ ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
 # `override` are absent because the first two exist to remove work and the third
 # says only that a rule was set aside.
 #
-# `observed` is the one that is not an integration at all: an ingress verified a
-# snapshot of the tree, found it ahead of `current_refs`, and carried the head in
+# `observed` is the one that is not an integration at all: an ingress verified
+# the tree's identity, found it ahead of `current_refs`, and carried the head in
 # its own atomic event.  It belongs here because the code in that tree is
-# demonstrably present — the snapshot was rebuilt and compared file by file —
-# which is a stronger warrant than `manual_hotfix`, whose only evidence is an
-# operator-typed reason string.
+# demonstrably present — the stated head was compared against the actual clean
+# checkout — which is a stronger warrant than `manual_hotfix`, whose only
+# evidence is an operator-typed reason string.
 CARRY_FORWARD_OPERATIONS = frozenset(
     {"merge", "cherry_pick", "rebase", "manual_hotfix", "observed"}
 )
@@ -110,9 +108,9 @@ CARRY_FORWARD_OPERATIONS = frozenset(
 # `proposal` is the operator's own entry point and deliberately not a review. It
 # carries no audit, no area list and no severity model; it is what the operator
 # said, written down, finalized and hashed against an exact tree. That last part
-# is the whole requirement — a case must trace to immutable bytes bound to a
-# snapshot, and dictating those bytes satisfies it exactly as writing a report
-# does. What the graph refuses is a case with no artifact behind it at all.
+# is the whole requirement — a case must trace to immutable bytes bound to an
+# exact code head, and dictating those bytes satisfies it exactly as writing a
+# report does. What the graph refuses is a case with no artifact behind it at all.
 CASE_OPENING_ARTIFACT_TYPES = frozenset(
     {"review", "verification_report", "implementation_report", "proposal"}
 )
@@ -123,19 +121,19 @@ CASE_OPENING_ARTIFACT_TYPES = frozenset(
 # admits findings it can never act on.  `merged_review` and `legacy` are
 # plannable without opening cases, which is why this set is not simply
 # `CASE_OPENING_ARTIFACT_TYPES`: the containment that matters runs one way, and
-# `tests/test_lineage_v4_planning_window.py` asserts that direction rather than
+# `tests/test_lineage_lean_invariants.py` asserts that direction rather than
 # equality.
 #
-# It lives here, in the layer both readers import, because the decision had
-# drifted into *three* places and the third was never widened.  The resolver
-# admitted a `proposal` and an `implementation_report`; `_apply_artifact` gated
-# the same decision on its own inline literal that knew neither.  A preflight
-# therefore returned `complete` and the write that followed returned
-# `GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH` — so the operator-proposal route could
-# open capability cases and could never register the plan that delivered them.
-# One constant is the fix; `tests/test_lineage_v4_planning_window.py` asserts
-# that no module carries a second literal of these types, because a fix that
-# names its sites is how this happened twice.
+# It lives here, in the layer every reader imports, because the decision had
+# drifted into *three* places and the third was never widened.  The
+# (since-removed) resolver admitted a `proposal` and an `implementation_report`;
+# `_apply_artifact` gated the same decision on its own inline literal that knew
+# neither.  A preflight therefore returned `complete` and the write that
+# followed returned `GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH` — so the
+# operator-proposal route could open capability cases and could never register
+# the plan that delivered them.  One constant is the fix, and
+# `tests/test_lineage_lean_invariants.py` drives the write path once per
+# member, because a fix that names its sites is how this happened twice.
 GUIDE_SOURCE_ARTIFACT_TYPES = frozenset(
     {
         "review",
@@ -238,9 +236,7 @@ class RefSignaturePool:
     def intern(self, value: RefSignature) -> RefSignature:
         existing = self.values.get(value)
         if existing is not None:
-            increment("cache.ref_signature_hits")
             return existing
-        increment("cache.ref_signature_misses")
         self.values[value] = value
         return value
 
@@ -275,7 +271,6 @@ def _intern_ref_signature(value: RefSignature) -> RefSignature:
         # A direct schema helper call has no replay to share with.  It still
         # receives an immutable value, but must not extend a cache beyond the
         # call that owns it.
-        increment("cache.ref_signature_misses")
         return value
     return pool.intern(value)
 
@@ -465,7 +460,6 @@ class ValidatedRefSet(list[dict[str, Any]]):
 class CarriedHeadIndex:
     """Per-projection reverse carry index with memoized closure queries.
 
-    The index deliberately records all moves, including non-carry barriers.
     Only allowed operations enter ``reverse``; this makes a revert, rollback
     or override stop reachability exactly as the historical scan did.  The
     closure cache is invalidated on every appended head movement and is owned
@@ -478,7 +472,6 @@ class CarriedHeadIndex:
     ref_sets: dict[RefSignature, list[dict[str, Any]]] = field(default_factory=dict)
     closures: dict[RefSignature, tuple[RefSignature, ...]] = field(default_factory=dict)
     sequence: int = 0
-    non_carry_edges: int = 0
 
     def _remember(self, ref_set: list[dict[str, Any]]) -> RefSignature:
         signature = revision_signature(ref_set)
@@ -517,8 +510,6 @@ class CarriedHeadIndex:
             ]
             for query in affected:
                 del self.closures[query]
-        else:
-            self.non_carry_edges += 1
 
     def carried_into(self, target: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         """Return the historical closure in its original fixed-point order."""
@@ -526,15 +517,7 @@ class CarriedHeadIndex:
         target_signature = self._remember(target)
         cached = self.closures.get(target_signature)
         if cached is not None:
-            increment("carry.closure_hits")
-            increment("carry.non_carry_edges", self.non_carry_edges)
             return [self.ref_sets[signature] for signature in cached]
-        increment("carry.closure_misses")
-        # The old scan inspected non-carry moves on every query and surfaced
-        # them in the diagnostic counters.  The index does not traverse them,
-        # but retaining this counter makes before/after profile receipts
-        # comparable without reintroducing the scan.
-        increment("carry.non_carry_edges", self.non_carry_edges)
         # The legacy implementation repeatedly scanned ``head_moves`` from
         # left to right.  A predecessor discovered at sequence ``s`` could
         # feed an edge later in that same scan, while an earlier edge waited
@@ -555,12 +538,7 @@ class CarriedHeadIndex:
             if best_arrival.get(current) != (pass_number, arrival_sequence):
                 continue
             reached.append(current)
-            if current != target_signature:
-                # The old fixed-point scan counted one actual discovery, not
-                # every possible path queued before the best arrival won.
-                increment("carry.reached_states")
             for sequence, previous in self.reverse.get(current, []):
-                increment("carry.traversal_edges")
                 arrival = (
                     (pass_number, sequence)
                     if sequence > arrival_sequence
@@ -694,10 +672,7 @@ def revision_key(revision: dict[str, Any]) -> tuple[str, str]:
 def revision_signature(
     ref_set: list[dict[str, Any]],
 ) -> RefSignature:
-    increment("signature.calls")
-    increment("signature.refs", len(ref_set))
     if isinstance(ref_set, ValidatedRefSet):
-        increment("cache.ref_signature_hits")
         return ref_set.signature
     return _intern_ref_signature(
         tuple(

@@ -16,9 +16,7 @@ from typing import Any
 
 from lineage import (
     GraphError,
-    LedgerError,
     StaleGraphHead,
-    create_snapshot,
     ingest_findings,
     ingest_merged_review,
     ingest_proposal,
@@ -26,6 +24,7 @@ from lineage import (
     load_graph,
 )
 from lineage.cli import main as cli_main
+from lineage.digests import file_digest
 from lineage.findings_table import (
     COLUMNS_UNREADABLE,
     FINGERPRINTED_COLUMNS,
@@ -41,17 +40,14 @@ from lineage.model import (
     CASE_OPENING_ARTIFACT_TYPES,
     PROVENANCE_EVENT_WRITERS,
     RFC3339_PATTERN,
-    append_integration_event,
     append_lifecycle_event,
-    append_verification_event,
+    append_verification_batch,
     events_path,
     register_finalized_artifact,
     utc_now,
     validate_document_ref,
     write_unchecked_event,
 )
-from lineage.resolver import resolve
-from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, digest, git_ref, ref_set
 
@@ -122,73 +118,8 @@ class LineageV4HardeningTests(unittest.TestCase):
         raw["recorded_at"] = recorded_at.isoformat().replace("+00:00", "Z")
         return write_unchecked_event(h.root, raw)
 
-    def document_ref(
-        self, h: LedgerHarness, refs: list[dict[str, str]], path: str
-    ) -> str:
-        """Build a locator that binds against the ref set being admitted.
-
-        `register_finalized_artifact` requires the locator's repository key to be
-        a registered `repo_key` and its revision to be the `head` of one of that
-        repository's admitted refs.  Deriving both from the graph rather than
-        spelling them out is what stops a fixture drifting back into recording an
-        artifact at a revision nobody admitted.
-        """
-
-        repo_key = h.graph.repositories[refs[0]["repo_id"]]["repo_key"]
-        return f"repo:{repo_key}@{refs[0]['head']}:{path}"
-
-    def integration_proof(
-        self, h: LedgerHarness, prefix: str, refs: list[dict[str, str]]
-    ) -> tuple[str, str, Path, str]:
-        """Record an integration run and register a receipt from real bytes.
-
-        This is the movement route's step 2 exactly as the contract states it,
-        so the tests below exercise the documented sequence rather than a
-        convenient shortcut.
-        """
-
-        receipt = h.root / f"{prefix}-receipt.md"
-        receipt.write_text(f"# integration receipt {prefix}\n", encoding="utf-8")
-        content_digest = file_digest(receipt)
-        run_id = f"run-{prefix}"
-        artifact_id = f"artifact-{prefix}"
-        h.append(
-            f"evt-run-{prefix}",
-            "run_recorded",
-            {
-                "run_id": run_id,
-                "run_type": "integration",
-                "ref_set": refs,
-                "input_artifact_ids": [],
-                "status": "completed",
-            },
-            scope=h.scope(refs),
-        )
-        register_finalized_artifact(
-            h.root,
-            h.raw_event(
-                f"evt-artifact-{prefix}",
-                "artifact_registered",
-                {
-                    "artifact_id": artifact_id,
-                    "artifact_type": "integration_receipt",
-                    "document_ref": self.document_ref(h, refs, f"docs/{prefix}.md"),
-                    "content_digest": content_digest,
-                    "ref_set": refs,
-                    "run_id": run_id,
-                    "based_on": [],
-                },
-                scope=h.scope(refs),
-            ),
-            h.heads,
-            receipt,
-        )
-        return run_id, artifact_id, receipt, content_digest
-
     def movement_payload(
         self,
-        h: LedgerHarness,
-        proof: tuple[str, str, Path, str],
         *,
         expected_refs: list[dict[str, str]],
         result_refs: list[dict[str, str]],
@@ -196,7 +127,13 @@ class LineageV4HardeningTests(unittest.TestCase):
         attempt_source_ref_sets: list[dict[str, Any]] | None = None,
         case_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        run_id, artifact_id, _, content_digest = proof
+        """The out-of-pipeline movement record, as the lean contract writes it.
+
+        The receipt-proof triplet died with the manifest era:
+        `integration_recorded` is an ordinary lifecycle record now, validated
+        entirely against events the graph already admitted.
+        """
+
         return {
             "operation": "manual_hotfix",
             "expected_head_set": expected_refs,
@@ -204,9 +141,6 @@ class LineageV4HardeningTests(unittest.TestCase):
             "attempt_ids": attempt_ids or [],
             "attempt_source_ref_sets": attempt_source_ref_sets or [],
             "case_ids": case_ids or [],
-            "integration_proof_run_id": run_id,
-            "integration_proof_artifact_id": artifact_id,
-            "integration_proof_digest": content_digest,
             "reason": "movement, not repair: code arrived outside the pipeline",
         }
 
@@ -267,18 +201,9 @@ class LineageV4HardeningTests(unittest.TestCase):
             scope=h.scope(h.base_refs),
         )
         self.assertEqual("complete", lint(h.root)["status"])
-        gate = resolve(
-            h.root,
-            h.request(
-                "start-impl",
-                [shared],
-                guide_artifact_id=guide,
-                attempt_id="attempt-parallel-semantic",
-                mode="resume",
-                expected_head_set=h.base_refs,
-            ),
-        )
-        self.assertEqual("complete", gate["status"])
+        reconciled = h.graph.cases[shared]
+        self.assertEqual("open", reconciled["outcome"])
+        self.assertEqual("in_progress", reconciled["work_state"])
 
     def test_reconciliation_cannot_manufacture_a_terminal_case_state(self) -> None:
         h = self.harness()
@@ -338,41 +263,111 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertEqual("ambiguous", lint(h.root)["status"])
         self.assertNotEqual("verified_resolved", h.graph.cases[shared]["outcome"])
 
-    def test_verification_needs_matching_observations_and_cannot_close_from_a_mismatched_artifact_ref(
-        self,
-    ) -> None:
+    def test_verification_needs_matching_observations_to_close_a_case(self) -> None:
+        """The batch writer refuses a closure its own observations do not back.
+
+        The two-phase route died in the lean cutover, so both refusals now live
+        on `append_verification_batch`: a batch with no observation at all is
+        refused at the batch shape, and one whose observation contradicts the
+        claimed case result is refused by the coverage rule — and neither leaves
+        a single event behind, because the batch is atomic.
+        """
+
         h = self.harness()
         case_id = "case-observation-proof"
         h.open_case(case_id)
         guide = h.guide("guide-observation-proof", h.base_refs, case_ids=[case_id])
         h.start_attempt("attempt-observation-proof", guide, [case_id], h.base_refs)
         h.progress_attempt("attempt-observation-proof", h.base_refs)
-        verify_run, verify_artifact = h.run_and_artifact(
-            "verify-without-observation",
-            run_type="verification",
-            artifact_type="verification_report",
-            refs=h.base_refs,
+        report = h.root / "verify-observation-proof.md"
+        report.write_text("# verification\n\nNone.\n", encoding="utf-8")
+        repo_key = h.graph.repositories[h.primary_repo_id]["repo_key"]
+        run_event = h.raw_event(
+            "evt-run-verify-observation-proof",
+            "run_recorded",
+            {
+                "run_id": "run-verify-observation-proof",
+                "run_type": "verification",
+                "ref_set": h.base_refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(h.base_refs),
+        )
+        artifact_event = h.raw_event(
+            "evt-artifact-verify-observation-proof",
+            "artifact_registered",
+            {
+                "artifact_id": "artifact-verify-observation-proof",
+                "artifact_type": "verification_report",
+                "document_ref": (
+                    f"repo:{repo_key}@{h.base_refs[0]['head']}"
+                    ":docs/verify-observation-proof.md"
+                ),
+                "content_digest": file_digest(report),
+                "ref_set": h.base_refs,
+                "run_id": "run-verify-observation-proof",
+                "based_on": [],
+            },
+            scope=h.scope(h.base_refs),
+        )
+        verification_event = h.raw_event(
+            "evt-verify-observation-proof",
+            "verification_recorded",
+            {
+                "verify_artifact_id": "artifact-verify-observation-proof",
+                "verification_run_id": "run-verify-observation-proof",
+                "guide_artifact_id": guide,
+                "attempt_ids": ["attempt-observation-proof"],
+                "verified_ref_set": h.base_refs,
+                "outcome": "passed",
+                "case_results": [{"case_id": case_id, "result": "resolved"}],
+            },
+            scope=h.scope(h.base_refs),
+        )
+        before = self.event_count(h)
+
+        with self.assertRaisesRegex(
+            GraphError, "VERIFICATION_BATCH_OBSERVATIONS_REQUIRED"
+        ):
+            append_verification_batch(
+                h.root,
+                run_event=run_event,
+                artifact_event=artifact_event,
+                observation_events=[],
+                verification_event=verification_event,
+                expected_heads=h.heads,
+                artifact_file=report,
+            )
+
+        contradicting_observation = h.raw_event(
+            "evt-observation-verify-observation-proof",
+            "observation_recorded",
+            {
+                "observation_id": "observation-verify-observation-proof",
+                "artifact_id": "artifact-verify-observation-proof",
+                "run_id": "run-verify-observation-proof",
+                "case_id": case_id,
+                # `resolved` needs `not_observed`; a `persists` observation says
+                # the report saw the defect still there.
+                "status": "persists",
+                "ref_set": h.base_refs,
+            },
+            scope=h.scope(h.base_refs),
         )
         with self.assertRaisesRegex(GraphError, "VERIFY_OBSERVATION_COVERAGE_MISMATCH"):
-            append_verification_event(
+            append_verification_batch(
                 h.root,
-                h.raw_event(
-                    "evt-verify-without-observation",
-                    "verification_recorded",
-                    {
-                        "verify_artifact_id": verify_artifact,
-                        "verification_run_id": verify_run,
-                        "guide_artifact_id": guide,
-                        "attempt_ids": ["attempt-observation-proof"],
-                        "verified_ref_set": h.base_refs,
-                        "outcome": "passed",
-                        "case_results": [{"case_id": case_id, "result": "resolved"}],
-                    },
-                    scope=h.scope(h.base_refs),
-                ),
-                h.heads,
+                run_event=run_event,
+                artifact_event=artifact_event,
+                observation_events=[contradicting_observation],
+                verification_event=verification_event,
+                expected_heads=h.heads,
+                artifact_file=report,
             )
-        self.assertIn(verify_run, h.graph.runs)
+
+        self.assertEqual(before, self.event_count(h))
+        self.assertNotEqual("verified_resolved", h.graph.cases[case_id]["outcome"])
 
     def test_guide_scope_and_stale_historical_observations_cannot_restart_a_case(
         self,
@@ -470,10 +465,10 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "artifact_registered",
                 "review_ingested",
                 "review_merged",
-                # A guide header's statement is external source material; graph
-                # projection sees only its claimed digest, not the guide bytes.
-                "attempt_started",
-                "integration_recorded",
+                # `attempt_started` and `integration_recorded` left this set in
+                # the lean cutover: the guide-bound attempt header and the
+                # integration receipt were the outside things their writers
+                # checked, and both died with the manifest era.
                 "verification_recorded",
                 # Opening a case makes a finding in an outside document
                 # authoritative inside the graph, and projection cannot check
@@ -542,54 +537,18 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertIn("run-ordinary-lifecycle", graph.runs)
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_integration_writer_rejects_a_receipt_whose_bytes_no_longer_match(
-        self,
-    ) -> None:
-        h = self.harness()
-        moved = ref_set(h.primary_repo_id, h.primary_component, "moved-out-of-pipeline")
-        proof = self.integration_proof(h, "integration-tamper", moved)
-        event = h.raw_event(
-            "evt-integration-tamper",
-            "integration_recorded",
-            self.movement_payload(
-                h, proof, expected_refs=h.base_refs, result_refs=moved
-            ),
-            scope=h.scope(moved),
-        )
-        proof[2].write_text(
-            "# integration receipt edited after registration\n", encoding="utf-8"
-        )
-        before = self.event_count(h)
-        with self.assertRaisesRegex(GraphError, "INTEGRATION_RECEIPT_BYTES_MISMATCH"):
-            append_integration_event(h.root, event, h.heads, proof[2])
-        self.assertEqual(before, self.event_count(h))
-
-        proof[2].unlink()
-        with self.assertRaisesRegex(LedgerError, "ARTIFACT_UNREADABLE"):
-            append_integration_event(h.root, event, h.heads, proof[2])
-        self.assertEqual(before, self.event_count(h))
-
-        with self.assertRaisesRegex(
-            GraphError, "INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT"
-        ):
-            append_integration_event(
-                h.root,
-                h.raw_event("evt-not-an-integration", "run_recorded", {}),
-                h.heads,
-                proof[2],
-            )
-        self.assertEqual(before, self.event_count(h))
-
     def test_out_of_pipeline_movement_route_still_runs_through_the_cli(self) -> None:
-        """The documented movement route, executed as the contract writes it."""
+        """The documented movement route, executed as the lean contract writes it.
+
+        Both steps are ordinary lifecycle appends now — the run record and the
+        movement record go through the one generic `append` subcommand, and no
+        receipt is registered anywhere on the way.
+        """
 
         h = self.harness()
         case_id = "case-movement-untouched"
         h.open_case(case_id)
         moved = ref_set(h.primary_repo_id, h.primary_component, "moved-through-cli")
-        receipt = h.root / "movement-receipt.md"
-        receipt.write_text("# out-of-pipeline movement receipt\n", encoding="utf-8")
-        content_digest = file_digest(receipt)
 
         run_event = self.write_json(
             h.root / "movement-run.json",
@@ -617,36 +576,6 @@ class LineageV4HardeningTests(unittest.TestCase):
         )
         self.assertEqual(0, exit_code)
 
-        artifact_event = self.write_json(
-            h.root / "movement-artifact.json",
-            h.raw_event(
-                "evt-artifact-movement-cli",
-                "artifact_registered",
-                {
-                    "artifact_id": "artifact-movement-cli",
-                    "artifact_type": "integration_receipt",
-                    "document_ref": self.document_ref(h, moved, "docs/movement.md"),
-                    "content_digest": content_digest,
-                    "ref_set": moved,
-                    "run_id": "run-movement-cli",
-                    "based_on": [],
-                },
-                scope=h.scope(moved),
-            ),
-        )
-        exit_code, _ = run_cli(
-            "register-artifact",
-            "--root",
-            str(h.root),
-            "--event",
-            artifact_event,
-            "--expect",
-            ",".join(h.heads),
-            "--artifact-file",
-            str(receipt),
-        )
-        self.assertEqual(0, exit_code)
-
         integration_event = self.write_json(
             h.root / "movement-integration.json",
             h.raw_event(
@@ -659,24 +588,19 @@ class LineageV4HardeningTests(unittest.TestCase):
                     "attempt_ids": [],
                     "attempt_source_ref_sets": [],
                     "case_ids": [],
-                    "integration_proof_run_id": "run-movement-cli",
-                    "integration_proof_artifact_id": "artifact-movement-cli",
-                    "integration_proof_digest": content_digest,
                     "reason": "movement, not repair: the tree advanced outside start-impl",
                 },
                 scope=h.scope(moved),
             ),
         )
         exit_code, output = run_cli(
-            "record-integration",
+            "append",
             "--root",
             str(h.root),
             "--event",
             integration_event,
             "--expect",
             ",".join(h.heads),
-            "--receipt-file",
-            str(receipt),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
@@ -690,40 +614,6 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertEqual("open", graph.cases[case_id]["outcome"])
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_standalone_init_is_not_reachable_without_explicit_confirmation(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory(prefix="lineage-v4-init-") as raw_root:
-            root = Path(raw_root)
-            refs = self.write_json(
-                root / "refs.json", ref_set("repo-init", "web", "init-gate")
-            )
-            arguments = [
-                "init",
-                "--root",
-                str(root),
-                "--project-id",
-                "project-init-gate",
-                "--project-key",
-                "acme/init-gate",
-                "--repo-id",
-                "repo-init",
-                "--repo-key",
-                "github.com/acme/init-gate",
-                "--initial-ref-set",
-                refs,
-            ]
-            exit_code, output = run_cli(*arguments)
-            self.assertEqual(13, exit_code)
-            self.assertIn("STANDALONE_INIT_REQUIRES_CONFIRMATION", output)
-            self.assertIn("ingest-review", output)
-            self.assertFalse(events_path(root).is_dir())
-
-            exit_code, output = run_cli(*arguments, "--confirm-standalone-init")
-            self.assertEqual(0, exit_code)
-            self.assertIn('"status": "complete"', output)
-            self.assertEqual(2, len(list(events_path(root).glob("*.json"))))
-
     # ------------------------------------------------------------------
     # IMPL-7 — an attemptless movement record may name no case
     # ------------------------------------------------------------------
@@ -735,19 +625,15 @@ class LineageV4HardeningTests(unittest.TestCase):
         case_id = "case-attemptless-movement"
         h.open_case(case_id)
         moved = ref_set(h.primary_repo_id, h.primary_component, "attemptless-movement")
-        proof = self.integration_proof(h, "integration-attemptless", moved)
-        append_integration_event(
+        append_lifecycle_event(
             h.root,
             h.raw_event(
                 "evt-integration-attemptless",
                 "integration_recorded",
-                self.movement_payload(
-                    h, proof, expected_refs=h.base_refs, result_refs=moved
-                ),
+                self.movement_payload(expected_refs=h.base_refs, result_refs=moved),
                 scope=h.scope(moved),
             ),
             h.heads,
-            proof[2],
         )
         graph = h.graph
         self.assertEqual(
@@ -766,17 +652,14 @@ class LineageV4HardeningTests(unittest.TestCase):
             h.primary_repo_id, h.primary_component, "attemptless-movement-repaired"
         )
         h.progress_attempt("attempt-attemptless-movement", repaired)
-        repair_proof = self.integration_proof(h, "integration-repair", repaired)
         attempt = h.graph.attempts["attempt-attemptless-movement"]
         with self.assertRaisesRegex(GraphError, "MISSING_REF:integration.case_ids"):
-            append_integration_event(
+            append_lifecycle_event(
                 h.root,
                 h.raw_event(
                     "evt-integration-repair-without-cases",
                     "integration_recorded",
                     self.movement_payload(
-                        h,
-                        repair_proof,
                         expected_refs=moved,
                         result_refs=repaired,
                         attempt_ids=["attempt-attemptless-movement"],
@@ -793,7 +676,6 @@ class LineageV4HardeningTests(unittest.TestCase):
                     scope=h.scope(repaired),
                 ),
                 h.heads,
-                repair_proof[2],
             )
 
     def test_an_attemptless_movement_that_names_a_case_is_still_valid(self) -> None:
@@ -803,15 +685,12 @@ class LineageV4HardeningTests(unittest.TestCase):
         case_id = "case-named-by-old-rule"
         h.open_case(case_id)
         moved = ref_set(h.primary_repo_id, h.primary_component, "old-rule-movement")
-        proof = self.integration_proof(h, "integration-old-rule", moved)
-        append_integration_event(
+        append_lifecycle_event(
             h.root,
             h.raw_event(
                 "evt-integration-old-rule",
                 "integration_recorded",
                 self.movement_payload(
-                    h,
-                    proof,
                     expected_refs=h.base_refs,
                     result_refs=moved,
                     case_ids=[case_id],
@@ -819,7 +698,6 @@ class LineageV4HardeningTests(unittest.TestCase):
                 scope=h.scope(moved),
             ),
             h.heads,
-            proof[2],
         )
         self.assertEqual("manual-hotfix", h.graph.cases[case_id]["integration_state"])
         self.assertEqual("open", h.graph.cases[case_id]["outcome"])
@@ -829,57 +707,6 @@ class LineageV4HardeningTests(unittest.TestCase):
     # IMPL-8 — the CLI answers in statuses, never in tracebacks
     # ------------------------------------------------------------------
 
-    def test_snapshot_manifest_write_is_atomic_and_an_unwritable_target_is_structured(
-        self,
-    ) -> None:
-        h = self.harness()
-        blocker = h.root / "blocker"
-        blocker.write_text("not a directory\n", encoding="utf-8")
-        exit_code, output = run_cli(
-            "snapshot",
-            "--root",
-            str(h.root),
-            "--repo-id",
-            h.primary_repo_id,
-            "--repo-key",
-            "github.com/acme/web",
-            "--component",
-            h.primary_component,
-            "--output",
-            str(blocker / "manifest.json"),
-        )
-        self.assertEqual(12, exit_code)
-        self.assertIn("SNAPSHOT_MANIFEST_UNWRITABLE:manifest.json", output)
-        self.assertIn('"status": "unavailable"', output)
-
-        manifest_path = h.root / "manifest.json"
-        exit_code, output = run_cli(
-            "snapshot",
-            "--root",
-            str(h.root),
-            "--repo-id",
-            h.primary_repo_id,
-            "--repo-key",
-            "github.com/acme/web",
-            "--component",
-            h.primary_component,
-            "--output",
-            str(manifest_path),
-            "--exclude",
-            ".git",
-            "--exclude",
-            ".review-lineage",
-            "--exclude",
-            "manifest.json",
-        )
-        self.assertEqual(0, exit_code)
-        self.assertEqual([], sorted(h.root.glob(".*.tmp")))
-        exit_code, output = run_cli(
-            "verify-snapshot", "--root", str(h.root), "--manifest", str(manifest_path)
-        )
-        self.assertEqual(0, exit_code)
-        self.assertIn('"status": "complete"', output)
-
     def test_the_cli_never_invents_a_graph_frontier_the_caller_did_not_state(
         self,
     ) -> None:
@@ -887,7 +714,6 @@ class LineageV4HardeningTests(unittest.TestCase):
         before = self.event_count(h)
         report = h.root / "review.md"
         report.write_text("# review\n", encoding="utf-8")
-        manifest = self.write_json(h.root / "snapshot.json", {})
         request = self.write_json(
             h.root / "ingress.json",
             {
@@ -895,6 +721,7 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "project_key": h.project["project_key"],
                 "repo_id": h.primary_repo_id,
                 "repo_key": "github.com/acme/web",
+                "component": h.primary_component,
                 "review_run_id": "run-frontier-probe",
                 "artifact_id": "artifact-frontier-probe",
                 "document_ref": f"repo:acme/review-lineage@{git_ref('frontier-probe')}:docs/review.md",
@@ -905,8 +732,6 @@ class LineageV4HardeningTests(unittest.TestCase):
             "ingest-review",
             "--root",
             str(h.root),
-            "--snapshot",
-            manifest,
             "--request",
             request,
             "--artifact-file",
@@ -1129,16 +954,14 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         directory = events_path(root)
         return len(list(directory.glob("*.json"))) if directory.is_dir() else 0
 
-    def real_snapshot_workspace(self, name: str) -> tuple[Path, Path, dict[str, Any]]:
-        """A temp repo with real bytes and its own snapshot manifest.
+    def ingress_workspace(self, name: str) -> tuple[Path, Path, list[dict[str, str]]]:
+        """A temp repo with real document bytes and a stated source ref set.
 
-        ``ingest_review``, ``ingest_proposal`` and ``ingest_merged_review`` each
-        verify a real snapshot against the tree at ``root``
-        (`_validate_snapshot_identity`, `merge_review_preflight`) rather than
-        trusting an artifact's ref set already on the graph, which is what
-        ``ingest_findings`` trusts instead. Driving their future-stamped-head
-        round trip therefore needs a real checkout, not `LedgerHarness`'s
-        synthetic refs.
+        The lean ingresses verify the stated ref set against the actual git
+        checkout by default (`_validate_source_identity`); these tests are
+        about the *clock*, so they state a synthetic ref set and pass
+        ``verify_source_head=False`` — the escape the library keeps for graph-
+        semantics tests exactly like these.
         """
 
         temporary = tempfile.TemporaryDirectory(prefix=f"lineage-v4-hardening-{name}-")
@@ -1148,13 +971,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
         artifacts = Path(temporary.name) / "artifacts"
         artifacts.mkdir()
-        manifest = create_snapshot(
-            root,
-            repo_id=f"repo-clock-{name}",
-            repo_key=f"github.com/acme/clock-{name}",
-            component="web",
-        )
-        return root, artifacts, manifest
+        refs = ref_set(f"repo-clock-{name}", "web", f"clock-{name}")
+        return root, artifacts, refs
 
     def skew_head_ahead_of_utc(
         self,
@@ -1326,19 +1144,19 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
     def test_a_future_stamped_head_refuses_ingest_review_and_the_restatement_is_accepted(
         self,
     ) -> None:
-        """The same outage, for the ingress that verifies its own snapshot.
+        """The same outage, for the ingress that admits its own source ref set.
 
         The test above proves the round trip for an artifact whose ref set is
         already on the graph. ``ingest_review`` is a different code path -- it
-        re-derives its ref set from a real snapshot of the tree
-        (`_validate_snapshot_identity`) rather than trusting one already
-        admitted -- so the escape has to be shown working there by execution,
-        not inferred from the findings case. This was the thin spot: the
-        existing shape tests (signature, CLI passthrough) cover all four
-        ingresses, but only ``ingest_findings`` had a behavioural round trip.
+        admits the *stated* source ref set (`_validate_source_identity`)
+        rather than trusting one already admitted -- so the escape has to be
+        shown working there by execution, not inferred from the findings case.
+        This was the thin spot: the existing shape tests (signature, CLI
+        passthrough) cover all four ingresses, but only ``ingest_findings``
+        had a behavioural round trip.
         """
 
-        root, artifacts, manifest = self.real_snapshot_workspace("ingest-review")
+        root, artifacts, refs = self.ingress_workspace("ingest-review")
         project_id, project_key = (
             "project-clock-ingest-review",
             "acme/clock-ingest-review",
@@ -1353,7 +1171,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         first_report.write_text("# first review\n", encoding="utf-8")
         bootstrap = ingest_review(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=first_report,
             project_id=project_id,
             project_key=project_key,
@@ -1361,7 +1180,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             repo_key=repo_key,
             review_run_id="run-clock-ingest-review-1",
             artifact_id="artifact-clock-ingest-review-1",
-            document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/first.md",
+            document_ref=f"repo:{repo_key}@{refs[0]['head']}:docs/first.md",
             findings=[],
             expected_graph_heads="GENESIS",
         )
@@ -1377,7 +1196,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         def admit(recorded_at: str | None) -> dict[str, Any]:
             return ingest_review(
                 root,
-                snapshot_manifest=manifest,
+                source_ref_set=refs,
+                verify_source_head=False,
                 artifact_file=second_report,
                 project_id=project_id,
                 project_key=project_key,
@@ -1385,7 +1205,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 repo_key=repo_key,
                 review_run_id="run-clock-ingest-review-2",
                 artifact_id="artifact-clock-ingest-review-2",
-                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/second.md",
+                document_ref=f"repo:{repo_key}@{refs[0]['head']}:docs/second.md",
                 findings=[
                     {
                         "producer_key": "CR-CLOCK-1",
@@ -1423,7 +1243,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         is what the ``ingest_review`` test above does not cover.
         """
 
-        root, artifacts, manifest = self.real_snapshot_workspace("ingest-proposal")
+        root, artifacts, refs = self.ingress_workspace("ingest-proposal")
         project_id, project_key = (
             "project-clock-ingest-proposal",
             "acme/clock-ingest-proposal",
@@ -1440,7 +1260,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         )
         bootstrap = ingest_proposal(
             root,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=first_document,
             project_id=project_id,
             project_key=project_key,
@@ -1448,7 +1269,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             repo_key=repo_key,
             proposal_run_id="run-clock-ingest-proposal-1",
             artifact_id="artifact-clock-ingest-proposal-1",
-            document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/first-proposal.md",
+            document_ref=f"repo:{repo_key}@{refs[0]['head']}:docs/first-proposal.md",
             items=[
                 {
                     "producer_key": "PROP-CLOCK-1",
@@ -1472,7 +1293,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         def admit(recorded_at: str | None) -> dict[str, Any]:
             return ingest_proposal(
                 root,
-                snapshot_manifest=manifest,
+                source_ref_set=refs,
+                verify_source_head=False,
                 artifact_file=second_document,
                 project_id=project_id,
                 project_key=project_key,
@@ -1480,7 +1302,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 repo_key=repo_key,
                 proposal_run_id="run-clock-ingest-proposal-2",
                 artifact_id="artifact-clock-ingest-proposal-2",
-                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/second-proposal.md",
+                document_ref=f"repo:{repo_key}@{refs[0]['head']}:docs/second-proposal.md",
                 items=[
                     {
                         "producer_key": "PROP-CLOCK-2",
@@ -1512,12 +1334,13 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         """The same outage, for the presentation-only merge receipt.
 
         Distinct again: `merge_review_preflight` validates two already-admitted
-        source artifacts and their observation coverage rather than a snapshot
-        or an artifact's own ref set, so this is a third, independent shape of
-        admission for the same escape to prove itself against.
+        source artifacts and their observation coverage rather than a stated
+        source head or an artifact's own ref set, so this is a third,
+        independent shape of admission for the same escape to prove itself
+        against.
         """
 
-        root, artifacts, manifest = self.real_snapshot_workspace("ingest-merged-review")
+        root, artifacts, refs = self.ingress_workspace("ingest-merged-review")
         project_id = "project-clock-ingest-merged-review"
         project_key = "acme/clock-ingest-merged-review"
         repo_id, repo_key = (
@@ -1533,7 +1356,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             report.write_text(f"# {name} review\n", encoding="utf-8")
             result = ingest_review(
                 root,
-                snapshot_manifest=manifest,
+                source_ref_set=refs,
+                verify_source_head=False,
                 artifact_file=report,
                 project_id=project_id,
                 project_key=project_key,
@@ -1541,7 +1365,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 repo_key=repo_key,
                 review_run_id=f"run-clock-merge-{name}",
                 artifact_id=f"artifact-clock-merge-{name}",
-                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/{name}.md",
+                document_ref=f"repo:{repo_key}@{refs[0]['head']}:docs/{name}.md",
                 findings=[
                     {
                         "producer_key": f"{name.upper()}-CLOCK-1",
@@ -1572,7 +1396,7 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 "artifact_id": result["artifact_id"],
                 "artifact_digest": result["artifact_digest"],
                 "source_run_id": result["review_run_id"],
-                "source_ref_set": manifest["ref_set"],
+                "source_ref_set": refs,
                 "source_file": str(report),
             }
             for result, report in (
@@ -1605,8 +1429,8 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 project_key=project_key,
                 merge_run_id="run-clock-merged-review",
                 artifact_id="artifact-clock-merged-review",
-                document_ref=f"repo:{repo_key}@{manifest['snapshot_digest']}:docs/merged.md",
-                source_ref_set=manifest["ref_set"],
+                document_ref=f"repo:{repo_key}@{refs[0]['head']}:docs/merged.md",
+                source_ref_set=refs,
                 source_artifacts=source_artifacts,
                 presentation_rows=presentation_rows,
                 expected_graph_heads=load_graph(root).heads,
@@ -2068,17 +1892,13 @@ class WriterClockCeilingTests(unittest.TestCase):
         artifacts.mkdir(parents=True, exist_ok=True)
         report = artifacts / "root-review.md"
         report.write_text("# root review\n", encoding="utf-8")
-        manifest = create_snapshot(
-            directory,
-            repo_id="repo-writer-clock",
-            repo_key="github.com/acme/writer-clock",
-            component="web",
-        )
+        refs = ref_set("repo-writer-clock", "web", "writer-clock")
         ahead = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2)
 
         result = ingest_review(
             directory,
-            snapshot_manifest=manifest,
+            source_ref_set=refs,
+            verify_source_head=False,
             artifact_file=report,
             project_id="project-writer-clock",
             project_key="acme/writer-clock",
@@ -2086,7 +1906,7 @@ class WriterClockCeilingTests(unittest.TestCase):
             repo_key="github.com/acme/writer-clock",
             review_run_id="run-writer-clock",
             artifact_id="artifact-writer-clock",
-            document_ref=f"repo:github.com/acme/writer-clock@{manifest['snapshot_digest']}:docs/root-review.md",
+            document_ref=f"repo:github.com/acme/writer-clock@{refs[0]['head']}:docs/root-review.md",
             findings=[],
             expected_graph_heads="GENESIS",
             recorded_at=ahead.isoformat().replace("+00:00", "Z"),
@@ -2269,12 +2089,14 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
     ) -> tuple[str, Path]:
         """Register an artifact whose document really sits at its locator's path.
 
-        `LineageV4HardeningTests.integration_proof` deliberately does not: its
-        receipt lives beside the ledger while its locator names `docs/…`, which
-        is the *absent* case and is why every other test in this file lints
+        `LedgerHarness.run_and_artifact` deliberately does not build this
+        arrangement: its locators name `docs/…` paths no file sits at, which is
+        the *absent* case and is why every other test in this file lints
         without a document warning. The byte check needs the other arrangement —
         a locator that resolves to a real file under the lint root — so it gets
-        its own constructor instead of a flag on that one.
+        its own constructor. The artifact is an `implementation_report` with no
+        findings table, so the byte census is exercised without the unadmitted-
+        findings census joining in.
         """
 
         document = h.root.joinpath(*relative_path.split("/"))
@@ -2287,7 +2109,7 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
             "run_recorded",
             {
                 "run_id": run_id,
-                "run_type": "integration",
+                "run_type": "implementation",
                 "ref_set": refs,
                 "input_artifact_ids": [],
                 "status": "completed",
@@ -2306,7 +2128,7 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
                 "artifact_registered",
                 {
                     "artifact_id": artifact_id,
-                    "artifact_type": "integration_receipt",
+                    "artifact_type": "implementation_report",
                     "document_ref": f"repo:{key}@{refs[0]['head']}:{relative_path}",
                     "content_digest": file_digest(document),
                     "ref_set": refs,
@@ -2374,8 +2196,8 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
 
         Warning here would fire on every lint of a growing ledger forever and
         train a reader to skim past the one warning that means something, so the
-        absent case is counted and silent. `verify-artifact` already calls this
-        same condition `unavailable` rather than invalid.
+        absent case is counted and silent. `verify_finalized_artifact` already
+        calls this same condition `unavailable` rather than invalid.
         """
 
         h = self.harness()

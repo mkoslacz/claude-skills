@@ -27,7 +27,6 @@ from lineage import (
     ingest_findings,
     load_graph,
     register_finalized_artifact,
-    resolve,
     review_case_fingerprint,
 )
 from lineage import ingress as ingress_module
@@ -37,7 +36,7 @@ from lineage.model import (
     StaleGraphHead,
     append_lifecycle_event,
 )
-from lineage.snapshot import file_digest
+from lineage.digests import file_digest
 
 from tests.lineage_test_support import LedgerHarness, ref_set
 
@@ -175,9 +174,7 @@ class FindingsIngressTests(unittest.TestCase):
         for keys in census_returns:
             self.assertIn("unreadable_findings_artifacts", keys)
 
-    def test_a_verification_report_opens_cases_and_impl_guide_can_plan_them(
-        self,
-    ) -> None:
+    def test_a_verification_report_opens_cases(self) -> None:
         h = self.harness()
         run_id, artifact_id, digest = self.verify_artifact(h)
         result = self.request(
@@ -208,18 +205,6 @@ class FindingsIngressTests(unittest.TestCase):
         self.assertEqual(
             graph.events[result["event_id"]]["event_digest"], result["event_digest"]
         )
-        # The whole point: the cases exist, so planning is a normal continuation
-        # rather than a refusal the caller cannot act on.
-        planning = resolve(
-            h.root,
-            h.request(
-                "impl-guide",
-                opened,
-                source_artifact_id=artifact_id,
-                source_ref_set=h.base_refs,
-            ),
-        )
-        self.assertEqual("complete", planning["status"], planning)
         self.assertEqual("complete", lint(h.root)["status"])
 
     def test_the_same_report_admitted_twice_opens_one_case(self) -> None:
@@ -650,14 +635,9 @@ class FindingsIngressTests(unittest.TestCase):
         self.assertEqual(15, len(graph.cases))
         self.assertEqual({"open"}, {case["outcome"] for case in graph.cases.values()})
         self.assertEqual({"implementation"}, {graph.runs[run_id]["run_type"]})
-        # Planning these cases is a separate gate in the resolver, and it used
-        # to be the half that stayed shut: `_resolve_guide` accepted no
-        # `implementation_report` source and checked `source_ref_set` for strict
-        # currency, so this admission opened cases no guide could name a source
-        # for. Both are fixed and owned by
-        # `tests/test_lineage_v4_planning_window.py`; admission is still what
-        # *this* card unblocks, which is why the assertion here stays scoped to
-        # it.
+        # Planning these cases was a separate, resolver-owned gate in the
+        # manifest era; admission is what *this* card unblocks, which is why
+        # the assertion here stays scoped to it.
         self.assertEqual("complete", lint(h.root)["status"])
 
     def test_the_generic_writer_refuses_the_findings_event(self) -> None:

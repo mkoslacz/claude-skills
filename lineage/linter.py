@@ -21,8 +21,7 @@ from .model import (
     LedgerError,
     load_graph,
 )
-from .profile_instrumentation import increment, stage
-from .snapshot import SnapshotError, file_digest
+from .digests import DigestError, file_digest
 
 # The artifact types whose document is scanned for a findings table.
 #
@@ -49,7 +48,7 @@ def local_repository_keys(graph: Graph) -> frozenset[str]:
     """The repository keys a lint root may be assumed to be a checkout of.
 
     Nothing on the graph records which registered repository the ledger's own
-    directory belongs to: ``snapshot`` is *told* its repository at call time,
+    directory belongs to: an ingress is *told* its repository at call time,
     and ``lint`` is given only ``--root``.  With exactly one registered
     repository there is nothing else the root could be a checkout of, because
     every ref set on that graph names that repository.  With more than one,
@@ -135,8 +134,6 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
         legitimately lack ``docs/``, a finished artifact may have been archived,
         and a ledger only grows — so warning here would fire on ordinary states
         forever and train readers to skim past the warning that matters.
-        ``verify-artifact`` already calls this same condition ``unavailable``
-        rather than invalid.
     ``other_repository``
         The locator names a repository this root is not established to be a
         checkout of (see :func:`local_repository_keys`).  Not checkable here.
@@ -217,15 +214,12 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
             continue
         document_path = root_path.joinpath(*locator.path.split("/"))
         try:
-            with stage("document.hash"):
-                actual_digest = file_digest(document_path)
-        except SnapshotError:
+            actual_digest = file_digest(document_path)
+        except DigestError:
             # One seam for every "the bytes are not here" condition — missing,
             # moved, a directory now, unreadable — because `file_digest` already
-            # wraps every `OSError` and `verify_finalized_artifact` already
-            # answers `unavailable` from exactly this except.  An `is_file()`
-            # pre-check in front of it would be a second branch that no input
-            # can reach separately.
+            # wraps every `OSError`.  An `is_file()` pre-check in front of it
+            # would be a second branch that no input can reach separately.
             census["unavailable"] += 1
             findings_census["unavailable"] += 1
             continue
@@ -267,7 +261,7 @@ def _scan_findings(
     Returns the census bucket this artifact belongs in, and appends one record
     per unadmitted row.  **The digest above is left reading its own bytes.**
     Sharing one read would mean digesting the bytes here instead of through
-    :func:`lineage.snapshot.file_digest`, which is the single definition of what
+    :func:`lineage.digests.file_digest`, which is the single definition of what
     an artifact's digest *is* — a second spelling of it in the linter is the
     restatement this package has been bitten by four times, and it would sit in
     the one function whose entire job is to detect a byte-level difference.  The
@@ -278,10 +272,8 @@ def _scan_findings(
     if artifact["artifact_type"] not in FINDINGS_TABLE_ARTIFACT_TYPES:
         return "not_case_opening"
     try:
-        with stage("document.findings_parse"):
-            text = document_path.read_text(encoding="utf-8")
-            increment("document.findings_bytes", len(text.encode("utf-8")))
-            table = parse_findings_table(text)
+        text = document_path.read_text(encoding="utf-8")
+        table = parse_findings_table(text)
     except (OSError, UnicodeDecodeError):
         # Readable as bytes a moment ago, not readable as text now: a race, or
         # a document that is not UTF-8.  It cannot be scanned, and "cannot be

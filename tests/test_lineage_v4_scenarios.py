@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import unittest
 
+from lineage import GraphError
 from lineage.linter import lint
-from lineage.resolver import resolve
 
-from tests.lineage_test_support import LedgerHarness, combine_ref_sets, fixture, ref_set
+from tests.lineage_test_support import LedgerHarness, fixture, ref_set
 
 
 class LineageV4ScenarioTests(unittest.TestCase):
@@ -27,18 +27,6 @@ class LineageV4ScenarioTests(unittest.TestCase):
         h.open_case(case_id)
         _, audit_v1 = h.observe("review-v1", case_id, refs_a, "open")
         guide_v1 = h.guide("guide-v1", refs_a, inputs=[audit_v1], case_ids=[case_id])
-        planning = resolve(
-            h.root,
-            h.request(
-                "impl-guide",
-                [case_id],
-                source_artifact_id=audit_v1,
-                source_ref_set=refs_a,
-            ),
-        )
-        self.assertEqual("complete", planning["status"])
-        self.assertEqual("create_plan_only", planning["action"])
-
         h.start_attempt("attempt-fix-one", guide_v1, [case_id], refs_a)
         h.progress_attempt("attempt-fix-one", refs_b)
         h.integrate(
@@ -378,10 +366,6 @@ class LineageV4ScenarioTests(unittest.TestCase):
         self.assertEqual(
             expected["regressed_evidence"], graph.cases[regressed]["evidence_state"]
         )
-        accepted_gate = resolve(h.root, h.request("impl-guide", [accepted]))
-        deferred_gate = resolve(h.root, h.request("impl-guide", [deferred]))
-        self.assertEqual("ambiguous", accepted_gate["status"])
-        self.assertEqual("ambiguous", deferred_gate["status"])
 
     def test_legacy_root_is_preserved_without_a_mass_migration(self) -> None:
         vector = fixture("legacy-root.json")
@@ -392,25 +376,16 @@ class LineageV4ScenarioTests(unittest.TestCase):
             history_incomplete=True,
             legacy_root="legacy:pre-v4/code-review-v1",
         )
-        _, review = h.run_and_artifact(
+        h.run_and_artifact(
             "legacy-review", run_type="review", artifact_type="legacy", refs=h.base_refs
-        )
-        result = resolve(
-            h.root,
-            h.request(
-                "impl-guide",
-                [case_id],
-                source_artifact_id=review,
-                source_ref_set=h.base_refs,
-            ),
         )
         lint_result = lint(h.root)
         expected = vector["expected"]
-        self.assertEqual("complete", result["status"])
-        self.assertIn("HISTORY_INCOMPLETE:" + case_id, result["warnings"])
-        self.assertEqual(
-            expected["history_incomplete"], h.graph.cases[case_id]["history_incomplete"]
-        )
+        case = h.graph.cases[case_id]
+        self.assertEqual(expected["history_incomplete"], case["history_incomplete"])
+        self.assertEqual("legacy:pre-v4/code-review-v1", case["legacy_root"])
+        # The incomplete history is a named warning, never an error: the case
+        # stays workable without a mass migration of its pre-V4 record.
         self.assertEqual(expected["lint_status"], lint_result["status"])
         self.assertTrue(
             any(
@@ -466,48 +441,12 @@ class LineageV4ScenarioTests(unittest.TestCase):
         self.assertEqual(
             expected["duplicate"], graph.cases["case-duplicate-source"]["outcome"]
         )
-        relation_gate = resolve(h.root, h.request("impl-guide", ["case-parent"]))
-        self.assertEqual("ambiguous", relation_gate["status"])
-        self.assertIn(
-            "CASE_RELATION_REQUIRES_CANONICAL_TARGET:case-parent",
-            relation_gate["reasons"],
-        )
-
-    def test_multirepository_guide_requires_the_full_explicit_ref_set(self) -> None:
-        vector = fixture("multirepo.json")
-        h = self.harness()
-        api_refs = ref_set("repo-api", "api", "base-api")
-        worker_refs = ref_set("repo-api", "worker", "base-worker")
-        api_monorepo_refs = combine_ref_sets(api_refs, worker_refs)
-        h.register_repository("repo-api", "github.com/acme/api", api_monorepo_refs)
-        case_id = vector["case_id"]
-        h.open_case(case_id)
-        all_refs = combine_ref_sets(h.base_refs, api_monorepo_refs)
-        _, review = h.observe("cross-repo-review", case_id, all_refs, "open")
-        complete = resolve(
-            h.root,
-            h.request(
-                "impl-guide",
-                [case_id],
-                source_artifact_id=review,
-                source_ref_set=all_refs,
-            ),
-        )
-        incomplete = resolve(
-            h.root,
-            h.request(
-                "impl-guide",
-                [case_id],
-                source_artifact_id=review,
-                source_ref_set=h.base_refs,
-            ),
-        )
-        expected = vector["expected"]
-        self.assertEqual(expected["repositories"], len(h.graph.repositories))
-        self.assertEqual(expected["ref_components"], len(all_refs))
-        self.assertEqual(expected["resolver_status"], complete["status"])
-        self.assertEqual("stale", incomplete["status"])
-        self.assertIn("SOURCE_ARTIFACT_REF_MISMATCH", incomplete["reasons"])
+        # A relation is explicit both ways: the non-canonical side cannot keep
+        # accruing open observations as though it were still the case to work.
+        with self.assertRaisesRegex(
+            GraphError, "CASE_RELATION_REQUIRES_CANONICAL_TARGET:case-parent"
+        ):
+            h.observe("relation-parent-reopen", "case-parent", h.base_refs, "open")
 
     def test_manual_hotfix_and_every_integration_transition_stay_in_history(
         self,

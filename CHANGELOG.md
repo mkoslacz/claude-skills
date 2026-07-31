@@ -5,6 +5,98 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-07-31
+
+Lineage diet Step 2 (docs/impl-guides/lineage-diet-plan-20260731.md): the
+graph cutover to a lean root. The CLI and Python contracts change under their
+callers, hence the major version.
+
+### Added
+
+- `lineage/git_head.py`: source admissions now bind to a plain git commit SHA
+  on a clean working tree — `current_git_ref_set` reads the checkout's
+  identity (`git:<sha>` / `git-tree:<sha>`, both forms the schema always
+  admitted), `require_ref_set_matches_git` is the write-time stale-head check,
+  and a dirty tree is refused (`GIT_TREE_DIRTY`), never snapshotted.
+- `lineage/digests.py`: the surviving half of the snapshot module — single-file
+  raw-byte digests (`file_digest`, `DigestError`) for finalized artifacts.
+- `gc` subcommand: deletes leftover caller-written staging under
+  `.review-lineage/pending/`; the ledger is never under that path.
+- `recover` subcommand: one recovery entry point for whichever journaled
+  transaction (initialization or verification batch) is pending.
+- `tests/test_lineage_lean_invariants.py`: one forced negative test per
+  surviving invariant — single-writer closure, unadmitted-row lint, git-bound
+  stale-head — plus the re-homed planning-source containment guards.
+- One-time archive cutover of this repository's own ledger: the complete valid
+  snapshot-manifest-era graph (945 events, 248 cases, lint complete at
+  `evt_session_wrapup_final_movement_20260731`) moved byte-for-byte to
+  `.review-lineage-archive/20260731-v4/` with a tombstone receipt; the 95
+  active cases (+1 deferred) exported to `docs/lineage-backlog-20260731.md`;
+  `.review-lineage/pending/` staging GC'd (780 files; the 555 tracked ones
+  remain in git history). The fresh root starts at GENESIS and initializes at
+  the next review ingest.
+
+### Removed
+
+- **CLI subcommands** (24 → 12): `snapshot`, `verify-snapshot`, `resolve`,
+  `record-integration`, `impl-verify-record`, `verify-artifact`, `init`,
+  `recover-init`, `recover-verification-batch` (the latter two merged into
+  `recover`), and the five `legacy-*` commands. Remaining: `recover`, `append`,
+  `register-artifact`, `ingest-review`, `ingest-proposal`, `ingest-findings`,
+  `ingest-merged-review`, `impl-verify-batch`, `project-cases`,
+  `active-planning-set`, `lint`, `gc`.
+- `lineage/snapshot.py`: the repo-wide canonical manifest walker, exclusion
+  machinery and reuse records. Tree identity is git's; report bytes keep their
+  single-file digest in `lineage/digests.py`.
+- `lineage/resolver.py`: the five-status preflight layer. Every rule it
+  enforced pre-write is enforced at apply time by the projection handlers
+  (`STALE_CODE_HEAD`, scope, guide/case validation), which is where the write
+  path always re-checked it.
+- `lineage/attempt_header.py`, `append_guide_bound_attempt` and
+  `start-impl/tools/attempt_dispatch.py`: attempt headers die;
+  `attempt_started` is an ordinary lifecycle append validated fully by the
+  projection.
+- Integration receipts: `append_integration_event`, the `--receipt-file`
+  proof re-hash, the `integration_proof_*` payload triplet and the
+  `integration_receipt` artifact type. An integration's `result_ref_set` is a
+  git commit on a clean tree — itself the revision anyone can check out —
+  so a receipt document restating it carried no additional evidence.
+  Historical events carrying the proof fields still replay; the fields are no
+  longer read.
+- `append_verification_event`: `impl-verify-batch`'s journaled writer is the
+  one closure route (single-writer invariant unchanged:
+  `VERIFIED_RESOLVED_REQUIRES_IMPL_VERIFY` still enforced at apply time).
+- `lineage/legacy_bootstrap.py` and the pre-hardening cutover machinery,
+  including the writer interlock. The archived world is reachable through git
+  history (tag `v1.32.0`), not through live code.
+- `lineage/profile_instrumentation.py`, `lineage/profile_harness.py`,
+  `references/lineage-profile.py`, `references/lineage-profile.md`,
+  `docs/lineage-profiling.md` and 65 `stage`/`increment` call sites across
+  the package: the disposable diagnostic harness and its counters.
+- `.review-lineage/pending/` as a persistence convention, and the
+  `.review-lineage/receipts/` sidecar copies (archived with the old root).
+
+### Changed
+
+- `ingest_review` / `ingest_proposal` take `source_ref_set` (git-verified by
+  default; `verify_source_head=False` is the synthetic-refs seam for
+  graph-semantics tests) instead of `snapshot_manifest`; their CLI request
+  documents gained a required `component` key and lost `--snapshot` — the
+  handler derives and verifies the ref set from the actual checkout.
+- `PROVENANCE_EVENT_WRITERS` lost the `attempt_started` and
+  `integration_recorded` rows; `verification_recorded` maps to
+  `impl-verify-batch`.
+- `lineage/` shrank from 17,852 to 10,453 lines across 18 → 14 files; the test
+  suite followed — 982 → 858 tests (dedicated suites of removed machinery
+  deleted, fixture plumbing migrated to synthetic git-shaped ref sets, several
+  scenarios re-fixtured onto real git checkouts,
+  `tests/lineage_test_support.py` closes cases through the journaled batch
+  route), with branch coverage rising from 78.2% to 80.0% against the
+  unchanged `fail_under=73` gate.
+- `CLAUDE.md` Known Issues now points at the fresh GENESIS root and the
+  exported backlog; the census commands are unchanged and apply to the next
+  initialized graph.
+
 ## [1.32.0] - 2026-07-31
 
 ### Added

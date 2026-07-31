@@ -8,19 +8,16 @@ Every coding-agent session starts from zero. It doesn't know your project conven
 
 These skills fix that by creating a **review-driven loop**: learn the project, review the code, plan improvements, implement them, verify, repeat. Each step feeds context to the next — across sessions, not just within one. The review lineage graph adds a repo-local, append-only record of cases, so a repeated report is tied to the same logical problem and exact evidence instead of being mistaken for a fresh loop. `V4` is the version of that graph's on-disk format and of the contract it enforces, not the toolkit version — see [what "V4" versions](references/lineage-v4.md#what-v4-versions).
 
-For diagnostic measurements of the V4 public surface, see the [disposable lineage profiling harness](docs/lineage-profiling.md).
+### Upgrading an older V4 ledger
 
-### Upgrading a pre-hardening V4 ledger
-
-A lineage graph already written in the valid V4 on-disk format version continues
-normally. A short-lived earlier V4 shape that lacks the required integration
-proof is deliberately not patched in place: the profile-specific read-only
-bootstrap preflight can authorize an explicit, byte-preserving archive and a
-fresh snapshot-based active root. The archive is historical context, not graph
-authority; no old guide, attempt, proof, verification or `verified_resolved`
-state continues. An explicitly selected, byte-pinned old guide may receive a
-detached code/DoD/test assessment through `/impl-verify`, but that Markdown
-report creates no graph event and cannot plan or implement.
+A lineage graph already written in the current lean V4 on-disk format continues
+normally. An older ledger is deliberately not patched in place: it is archived
+byte-for-byte beside the tree (this repository's own snapshot-manifest-era
+ledger sits at `.review-lineage-archive/20260731-v4/` with its cutover receipt)
+and a fresh root starts at the next review ingest, bound to a plain git commit
+SHA on a clean tree. The archive is historical context, not graph authority; no
+old guide, attempt, verification or `verified_resolved` state continues, and
+still-open work crosses only as a markdown backlog export.
 Run a new root review before planning again.
 
 ## What You Get
@@ -227,7 +224,7 @@ NEW PROJECT                    EXISTING PROJECT           DESIGN ARTIFACT
                 │
           /merge-reviews (optional — when two or more reports exist)
                 │
-  lineage graph resolver + linter (exact cases, artifacts, attempts, immutable refs)
+  lineage graph writers + linter (exact cases, artifacts, attempts, immutable refs)
                 │
            /impl-guide ──→ /start-impl (one exact attempt)
                 │                    │

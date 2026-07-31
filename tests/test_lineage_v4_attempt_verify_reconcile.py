@@ -8,7 +8,6 @@ from pathlib import Path
 from lineage import GraphError
 from lineage.linter import lint
 from lineage.model import heads_carried_into, sha256
-from lineage.resolver import resolve
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
 from tests.start_impl_test_support import read_start_impl_bundle
@@ -91,28 +90,12 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         # Round one's attempt is bound to the head round one produced. Round two
         # advances that head and names only its own attempt, so requiring an
         # exact ref match made every earlier round permanently unverifiable.
-        # The move itself is recorded, so the ledger can already answer this.
+        # The move itself is recorded, so `_apply_verification` walks
+        # `heads_carried_into` at the append and this closes both cases for
+        # real.
         h = self.harness()
         guide, case_a, case_b, _refs_b, refs_c = self._two_rounds(h, "cherry_pick")
 
-        gate = resolve(
-            h.root,
-            h.request(
-                "impl-verify",
-                [case_a, case_b],
-                guide_artifact_id=guide,
-                attempt_ids=["attempt-round-one", "attempt-round-two"],
-                verified_ref_set=refs_c,
-            ),
-        )
-        self.assertEqual("complete", gate["status"], gate)
-        self.assertEqual([case_a, case_b], sorted(gate["case_ids"]))
-        self.assertEqual([], gate["outstanding_if_covered_cases_pass"])
-
-        # The resolver gates the preflight; `_apply_verification` gates the
-        # append. The rule lived in both and only the resolver was exercised,
-        # so a run could pass its preflight and still be refused at the write.
-        # Both now call `heads_carried_into`, and this closes the case for real.
         h.verify(
             "verify-rounds",
             guide_artifact_id=guide,
@@ -128,55 +111,32 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual("verified_resolved", h.graph.cases[case_b]["outcome"])
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_a_stale_ref_set_reports_both_sides_so_movement_is_not_guessed(
-        self,
-    ) -> None:
-        # `STALE_CODE_HEAD` covers two states with opposite remedies: the graph
-        # is behind the tree (record a movement) or the caller's value is behind
-        # the graph (fix the request). Returning only the error string made them
-        # indistinguishable, and following the movement carve-out in the second
-        # state appends an identity movement the model accepts.
-        h = self.harness()
-        guide, case_a, case_b, refs_b, refs_c = self._two_rounds(h, "cherry_pick")
-
-        gate = resolve(
-            h.root,
-            h.request(
-                "impl-verify",
-                [case_a, case_b],
-                guide_artifact_id=guide,
-                attempt_ids=["attempt-round-one", "attempt-round-two"],
-                verified_ref_set=refs_b,
-            ),
-        )
-        self.assertEqual("stale", gate["status"], gate)
-        self.assertIn("STALE_CODE_HEAD:verified_ref_set", gate["reasons"])
-        self.assertEqual(refs_b, gate["expected_ref_set"])
-        self.assertEqual(
-            [ref["head"] for ref in refs_c],
-            [ref["head"] for ref in gate["actual_ref_set"]],
-        )
-
     def test_a_revert_does_not_carry_earlier_work_forward(self) -> None:
         # The conservative half of the same rule. `revert` exists to remove
         # work, so a head reached through one cannot be assumed to still carry
         # what an earlier round integrated — the traversal stops there and the
-        # caller gets the stale it deserves rather than a fabricated pass.
+        # closure is refused at the append rather than fabricating a pass.
         h = self.harness()
         guide, case_a, case_b, _refs_b, refs_c = self._two_rounds(h, "revert")
+        before = h.heads
 
-        gate = resolve(
-            h.root,
-            h.request(
-                "impl-verify",
-                [case_a, case_b],
+        with self.assertRaisesRegex(GraphError, "VERIFY_REF_ATTEMPT_MISMATCH"):
+            h.verify(
+                "verify-after-revert",
                 guide_artifact_id=guide,
                 attempt_ids=["attempt-round-one", "attempt-round-two"],
-                verified_ref_set=refs_c,
-            ),
-        )
-        self.assertEqual("stale", gate["status"], gate)
-        self.assertIn("VERIFY_REF_ATTEMPT_MISMATCH", gate["reasons"])
+                refs=refs_c,
+                outcome="passed",
+                case_results=[
+                    {"case_id": case_a, "result": "resolved"},
+                    {"case_id": case_b, "result": "resolved"},
+                ],
+            )
+        self.assertEqual(before, h.heads)
+        # The refused closure changed nothing: round one's case is still open,
+        # and round two's case keeps the outcome its own revert gave it.
+        self.assertEqual("open", h.graph.cases[case_a]["outcome"])
+        self.assertEqual("reverted", h.graph.cases[case_b]["outcome"])
 
     def _stranded_by_a_concurrent_move(
         self, h: LedgerHarness, suffix: str, *, finish_the_work: bool = True
@@ -393,7 +353,7 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual("open", h.graph.cases[case_early]["outcome"])
         self.assertEqual(case_a, h.graph.attempts["attempt-round-one"]["case_ids"][0])
 
-    def test_subset_attempts_keep_the_rest_of_the_guide_open_and_visible(self) -> None:
+    def test_subset_attempts_keep_the_rest_of_the_guide_open(self) -> None:
         h = self.harness()
         case_a, case_b, case_c = "case-subset-a", "case-subset-b", "case-subset-c"
         for case_id in (case_a, case_b, case_c):
@@ -407,23 +367,6 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         h.start_attempt(
             "attempt-subset-b", guide, [case_b], h.base_refs, hypothesis="subset-b"
         )
-        start_gate = resolve(
-            h.root,
-            h.request(
-                "start-impl",
-                [case_a],
-                guide_artifact_id=guide,
-                attempt_id="attempt-subset-a",
-                mode="resume",
-                expected_head_set=h.base_refs,
-            ),
-        )
-        self.assertEqual("complete", start_gate["status"])
-        self.assertEqual([case_a, case_b, case_c], start_gate["outstanding_case_ids"])
-        self.assertIn(
-            f"GUIDE_CASES_REMAIN_OUTSTANDING:{case_b},{case_c}", start_gate["warnings"]
-        )
-
         h.progress_attempt("attempt-subset-a", h.base_refs)
         h.progress_attempt("attempt-subset-b", h.base_refs)
         h.integrate(
@@ -433,7 +376,7 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             result_refs=refs_after_a,
             attempt_ids=["attempt-subset-a"],
         )
-        verify_run, verify_artifact = h.verify(
+        h.verify(
             "verify-subset-a",
             guide_artifact_id=guide,
             attempt_ids=["attempt-subset-a"],
@@ -441,25 +384,8 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             outcome="passed",
             case_results=[{"case_id": case_a, "result": "resolved"}],
         )
-        postflight = resolve(
-            h.root,
-            h.request(
-                "impl-verify",
-                [case_a],
-                guide_artifact_id=guide,
-                attempt_ids=["attempt-subset-a"],
-                verified_ref_set=refs_after_a,
-                verification_phase="recorded",
-                verification_run_id=verify_run,
-                verify_artifact_id=verify_artifact,
-                verify_artifact_digest=h.graph.artifacts[verify_artifact][
-                    "content_digest"
-                ],
-            ),
-        )
-        self.assertEqual("complete", postflight["status"])
-        self.assertEqual("partial", postflight["verification_completeness"])
-        self.assertEqual([case_b, case_c], postflight["outstanding_case_ids"])
+        # A verification names only the attempts it covered, so a subset pass
+        # closes exactly its own cases and the rest of the guide stays open.
         self.assertEqual("verified_resolved", h.graph.cases[case_a]["outcome"])
         self.assertEqual("open", h.graph.cases[case_b]["outcome"])
         self.assertEqual("open", h.graph.cases[case_c]["outcome"])
@@ -507,22 +433,13 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             hypothesis="retry-after-observation",
             root_cause="retry-new-rca",
         )
-        gate = resolve(
-            h.root,
-            h.request(
-                "start-impl",
-                [case_a],
-                guide_artifact_id=guide,
-                attempt_id="attempt-retry-narrow-new-rca",
-                mode="resume",
-                expected_head_set=h.base_refs,
-            ),
-        )
-        self.assertEqual("complete", gate["status"])
-        self.assertEqual([case_a, case_b], gate["outstanding_case_ids"])
-        self.assertIn(f"GUIDE_CASES_REMAIN_OUTSTANDING:{case_b}", gate["warnings"])
+        # The narrowed retry is on the graph, and narrowing hid nothing: the
+        # case it dropped is still open and still bound to the same guide.
+        self.assertIn("attempt-retry-narrow-new-rca", h.graph.cases[case_a]["attempts"])
+        self.assertEqual("open", h.graph.cases[case_b]["outcome"])
+        self.assertEqual((case_a, case_b), h.graph.artifacts[guide]["case_ids"])
 
-    def test_progress_and_integration_reject_noncanonical_or_incomplete_proof(
+    def test_progress_rejects_misscoped_cases_and_noncanonical_evidence(
         self,
     ) -> None:
         h = self.harness()
@@ -558,24 +475,6 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
                     "result_ref_set": h.base_refs,
                     "evidence_state": "unresolved",
                     "evidence_digest": digest("noncanonical-evidence"),
-                },
-                scope=h.scope(h.base_refs),
-            )
-        self.assertEqual(before, h.heads)
-        with self.assertRaisesRegex(
-            GraphError, "MISSING_REF:integration.integration_proof_run_id"
-        ):
-            h.append(
-                "evt-integration-without-proof",
-                "integration_recorded",
-                {
-                    "operation": "manual_hotfix",
-                    "expected_head_set": h.base_refs,
-                    "result_ref_set": h.base_refs,
-                    "attempt_ids": [],
-                    "attempt_source_ref_sets": [],
-                    "case_ids": [case_a],
-                    "reason": "proof is mandatory even for a manual hotfix",
                 },
                 scope=h.scope(h.base_refs),
             )
@@ -773,27 +672,16 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual("open", graph.cases[case_b]["outcome"])
         self.assertEqual("failed", graph.cases[case_b]["evidence_state"])
         self.assertEqual("failed", graph.attempts["attempt-mixed"]["evidence_state"])
-        postflight = resolve(
-            h.root,
-            h.request(
-                "impl-verify",
-                [case_a, case_b],
-                guide_artifact_id=guide,
-                attempt_ids=["attempt-mixed"],
-                verified_ref_set=refs_result,
-                verification_phase="recorded",
-                verification_run_id=verify_run,
-                verify_artifact_id=verify_artifact,
-                verify_artifact_digest=graph.artifacts[verify_artifact][
-                    "content_digest"
-                ],
-            ),
-        )
-        self.assertEqual("complete", postflight["status"])
+        # The recorded closure names both results: the failing case keeps its
+        # own verification record rather than disappearing behind the pass.
         self.assertEqual(
-            {case_a: "verified_resolved", case_b: "open"}, postflight["case_outcomes"]
+            [(verify_artifact, "unresolved")],
+            [
+                (record["verify_artifact_id"], record["case_result"])
+                for record in graph.cases[case_b]["verification_records"]
+            ],
         )
-        self.assertEqual([case_b], postflight["outstanding_case_ids"])
+        self.assertEqual(verify_run, graph.artifacts[verify_artifact]["run_id"])
 
     def test_single_head_recovery_is_explicit_and_preserves_open_state(self) -> None:
         h = self.harness()

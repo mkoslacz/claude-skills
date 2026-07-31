@@ -1,6 +1,0 @@
-{
-  "scenario": "multirepo",
-  "event_trace": ["web-repository", "api-monorepo-components", "cross-repository-review", "explicit-guide-resolution"],
-  "case_id": "case-checkout-contract",
-  "expected": {"repositories": 2, "ref_components": 3, "resolver_status": "complete"}
-}

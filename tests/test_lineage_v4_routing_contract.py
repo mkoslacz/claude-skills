@@ -29,15 +29,17 @@ import contextlib
 import io
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
 from lineage.cli import main as cli_main
+from lineage.git_head import current_git_ref_set
 from lineage.ingress import review_case_fingerprint
 from lineage.model import GraphError, canonical_json, load_graph, sha256
-from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
 from tests.start_impl_test_support import (
@@ -790,15 +792,18 @@ class SkillDescriptionCapabilityContractTests(ContractTextAssertions):
                 )
 
 
+@unittest.skipUnless(shutil.which("git"), "the movement route binds to git heads")
 class AttemptlessMovementRouteTests(unittest.TestCase):
     """Drive `### Out-of-pipeline code movement` end to end through the CLI.
 
     The rule this test is written against is the one in the tree after IMPL-7:
     ``lineage/model.py`` rejects an empty ``integration.case_ids`` **only** when
     ``attempt_ids`` is non-empty, so a pure movement record may name no case at
-    all.  ``references/lineage-v4.md`` step 4 now states that rule, and IMPL-17
-    states its other half beside ``integration_recorded`` — with attempts
-    attached, ``case_ids`` is their exact union.
+    all.  IMPL-17 states its other half beside ``integration_recorded`` — with
+    attempts attached, ``case_ids`` is their exact union.  Since the lean
+    cutover the movement is an ordinary ``append``: the manifest-era proof
+    triplet died with the snapshotter, because a git commit on a clean tree is
+    itself the revision anyone can check out and verify.
     """
 
     project_id = "project-routing-movement"
@@ -813,12 +818,45 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
         base = Path(temporary.name)
         self.root = base / "repository"
         self.root.mkdir()
+        self.git("init", "-q")
+        # The ledger lives inside the repository but outside the audited
+        # commit: ignoring it keeps `git status` clean, which is what the lean
+        # ref-set derivation requires of the tree it describes.
+        (self.root / ".gitignore").write_text(".review-lineage/\n", encoding="utf-8")
         self.source = self.root / "service.py"
         self.source.write_text("def run():\n    return 1\n", encoding="utf-8")
-        # Manifests and receipts live outside the audited tree so writing them
-        # does not perturb the snapshot they describe.
+        self.commit("initial tree")
+        # Requests and reports live outside the audited tree so writing them
+        # does not perturb the clean checkout they describe.
         self.workspace = base / "workspace"
         self.workspace.mkdir()
+
+    def git(self, *args: str) -> str:
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.name=lineage-test",
+                "-c",
+                "user.email=lineage-test@example.invalid",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return completed.stdout.strip()
+
+    def commit(self, message: str) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+
+    def current_refs(self) -> list[dict[str, Any]]:
+        return current_git_ref_set(
+            self.root, repo_id=self.repo_id, component=self.component
+        )
 
     def run_cli(self, *argv: str) -> tuple[int, dict[str, Any]]:
         captured = io.StringIO()
@@ -831,32 +869,10 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
         path.write_text(json.dumps(value), encoding="utf-8")
         return str(path)
 
-    def snapshot(self, name: str) -> dict[str, Any]:
-        output = self.workspace / f"{name}.json"
-        exit_code, result = self.run_cli(
-            "snapshot",
-            "--root",
-            str(self.root),
-            "--repo-id",
-            self.repo_id,
-            "--repo-key",
-            self.repo_key,
-            "--component",
-            self.component,
-            "--output",
-            str(output),
-        )
-        self.assertEqual(0, exit_code, result)
-        verify_code, verified = self.run_cli(
-            "verify-snapshot", "--root", str(self.root), "--manifest", str(output)
-        )
-        self.assertEqual(0, verify_code, verified)
-        return json.loads(output.read_text(encoding="utf-8"))
-
     def graph_heads(self) -> list[str]:
         return list(load_graph(self.root).heads)
 
-    def ingest_root_review(self, manifest: dict[str, Any]) -> dict[str, Any]:
+    def ingest_root_review(self, refs: list[dict[str, Any]]) -> dict[str, Any]:
         report = self.workspace / "code-review.md"
         report.write_text(
             "# Root review\n\nThe error path is unhandled.\n", encoding="utf-8"
@@ -868,11 +884,11 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
                 "project_key": self.project_key,
                 "repo_id": self.repo_id,
                 "repo_key": self.repo_key,
+                "component": self.component,
                 "review_run_id": "run-routing-root-review",
                 "artifact_id": "artifact-routing-root-review",
                 "document_ref": (
-                    f"repo:{self.repo_key}@{manifest['snapshot_digest']}"
-                    ":docs/audits/code-review.md"
+                    f"repo:{self.repo_key}@{refs[0]['head']}:docs/audits/code-review.md"
                 ),
                 "findings": [
                     {
@@ -894,8 +910,6 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
             "ingest-review",
             "--root",
             str(self.root),
-            "--snapshot",
-            str(self.workspace / "initial.json"),
             "--request",
             request,
             "--artifact-file",
@@ -904,117 +918,12 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
         self.assertEqual(0, exit_code, result)
         return result
 
-    def redo_review_preflight(
-        self, label: str, review: dict[str, Any], ref_set: list[dict[str, Any]]
-    ) -> tuple[int, dict[str, Any]]:
-        request = self.write_json(
-            f"redo-preflight-{label}.json",
-            {
-                "flow": "redo-code-review",
-                "project_id": self.project_id,
-                "project_key": self.project_key,
-                "expected_graph_heads": self.graph_heads(),
-                "previous_review_artifact_id": review["artifact_id"],
-                "previous_review_artifact_digest": review["artifact_digest"],
-                "previous_review_run_id": review["review_run_id"],
-                "audited_ref_set": ref_set,
-                "case_ids": [review["case_mapping"][0]["case_id"]],
-            },
-        )
-        return self.run_cli("resolve", "--root", str(self.root), "--request", request)
-
-    def record_integration_proof(
-        self, name: str, ref_set: list[dict[str, Any]]
-    ) -> tuple[str, str, Path, str]:
-        """Movement step 2: an integration run plus a receipt from real bytes."""
-
-        run_id = f"run-{name}"
-        artifact_id = f"artifact-{name}"
-        scope = [
-            {"repo_id": ref["repo_id"], "component": ref["component"]}
-            for ref in ref_set
-        ]
-        run_event = self.write_json(
-            f"{name}-run.json",
-            {
-                "event_id": f"evt-{name}-run",
-                "event_type": "run_recorded",
-                "project": {
-                    "project_id": self.project_id,
-                    "project_key": self.project_key,
-                },
-                "scope": scope,
-                "payload": {
-                    "run_id": run_id,
-                    "run_type": "integration",
-                    "ref_set": ref_set,
-                    "input_artifact_ids": [],
-                    "status": "completed",
-                },
-            },
-        )
-        exit_code, result = self.run_cli(
-            "append",
-            "--root",
-            str(self.root),
-            "--event",
-            run_event,
-            "--expect",
-            ",".join(self.graph_heads()),
-        )
-        self.assertEqual(0, exit_code, result)
-
-        receipt = self.workspace / f"{name}-receipt.md"
-        receipt.write_text(
-            f"# Movement receipt {name}\n\nThe working tree moved outside the pipeline.\n",
-            encoding="utf-8",
-        )
-        receipt_digest = file_digest(receipt)
-        artifact_event = self.write_json(
-            f"{name}-artifact.json",
-            {
-                "event_id": f"evt-{name}-artifact",
-                "event_type": "artifact_registered",
-                "project": {
-                    "project_id": self.project_id,
-                    "project_key": self.project_key,
-                },
-                "scope": scope,
-                "payload": {
-                    "artifact_id": artifact_id,
-                    "artifact_type": "integration_receipt",
-                    "document_ref": (
-                        f"repo:{self.repo_key}@{ref_set[0]['content_digest']}"
-                        f":docs/impl-guides/{name}-receipt.md"
-                    ),
-                    "content_digest": receipt_digest,
-                    "ref_set": ref_set,
-                    "run_id": run_id,
-                    "based_on": [],
-                },
-            },
-        )
-        exit_code, result = self.run_cli(
-            "register-artifact",
-            "--root",
-            str(self.root),
-            "--event",
-            artifact_event,
-            "--expect",
-            ",".join(self.graph_heads()),
-            "--artifact-file",
-            str(receipt),
-        )
-        self.assertEqual(0, exit_code, result)
-        return run_id, artifact_id, receipt, receipt_digest
-
     def movement_event(
         self,
         name: str,
         *,
         expected_ref_set: list[dict[str, Any]],
         result_ref_set: list[dict[str, Any]],
-        proof: dict[str, Any],
     ) -> str:
         payload: dict[str, Any] = {
             "operation": "manual_hotfix",
@@ -1028,7 +937,6 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
                 "pipeline; this event asserts only that the code arrived."
             ),
         }
-        payload.update(proof)
         return self.write_json(
             f"{name}-integration.json",
             {
@@ -1047,58 +955,49 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
         )
 
     def test_attemptless_movement_advances_the_head_and_closes_nothing(self) -> None:
-        initial = self.snapshot("initial")
+        initial = self.current_refs()
         review = self.ingest_root_review(initial)
         case_id = review["case_mapping"][0]["case_id"]
         before = load_graph(self.root)
         self.assertEqual("open", before.cases[case_id]["outcome"])
         self.assertEqual({}, before.attempts)
+        self.assertEqual(
+            {(ref["repo_id"], ref["component"]): ref for ref in initial},
+            before.current_refs,
+        )
 
         # Work happens outside the pipeline: no attempt, no integration, just a
-        # changed tree.  The graph's head is now behind it.
+        # changed tree committed by hand.  The graph's head is now behind it.
         self.source.write_text(
             "def run():\n    try:\n        return 1\n    except OSError:\n        return 0\n",
             encoding="utf-8",
         )
-        moved = self.snapshot("moved")
-        self.assertNotEqual(initial["snapshot_digest"], moved["snapshot_digest"])
+        self.commit("moved outside the pipeline")
+        moved = self.current_refs()
+        self.assertNotEqual(initial[0]["head"], moved[0]["head"])
 
-        stale_code, stale = self.redo_review_preflight(
-            "before-movement", review, moved["ref_set"]
-        )
-        self.assertEqual(11, stale_code, stale)
-        self.assertEqual("stale", stale["status"])
-        self.assertIn("STALE_CODE_HEAD:audited_ref_set", stale["reasons"])
-
-        run_id, artifact_id, receipt, receipt_digest = self.record_integration_proof(
-            "movement", moved["ref_set"]
-        )
         event = self.movement_event(
             "movement",
-            expected_ref_set=initial["ref_set"],
-            result_ref_set=moved["ref_set"],
-            proof={
-                "integration_proof_run_id": run_id,
-                "integration_proof_artifact_id": artifact_id,
-                "integration_proof_digest": receipt_digest,
-            },
+            expected_ref_set=initial,
+            result_ref_set=moved,
         )
+        # Since the lean cutover the movement record is an ordinary lifecycle
+        # append: no dedicated writer, no proof triplet, no receipt re-read.
         exit_code, recorded = self.run_cli(
-            "record-integration",
+            "append",
             "--root",
             str(self.root),
             "--event",
             event,
             "--expect",
             ",".join(self.graph_heads()),
-            "--receipt-file",
-            str(receipt),
         )
         self.assertEqual(0, exit_code, recorded)
+        self.assertEqual("complete", recorded["status"])
 
         moved_graph = load_graph(self.root)
         self.assertEqual(
-            {(ref["repo_id"], ref["component"]): ref for ref in moved["ref_set"]},
+            {(ref["repo_id"], ref["component"]): ref for ref in moved},
             moved_graph.current_refs,
         )
         # The point of the whole test: the movement moved the head and nothing
@@ -1113,37 +1012,18 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
         self.assertEqual(
             {}, moved_graph.attempts, "the movement record created an attempt"
         )
-
-        complete_code, complete = self.redo_review_preflight(
-            "after-movement", review, moved["ref_set"]
-        )
-        self.assertEqual(0, complete_code, complete)
-        self.assertEqual("complete", complete["status"])
-
-        after = load_graph(self.root)
-        self.assertEqual("open", after.cases[case_id]["outcome"])
-        self.assertEqual({}, after.attempts)
         self.assertEqual(0, self.run_cli("lint", "--root", str(self.root))[0])
 
-    def test_the_generic_writer_refuses_the_movement_event(self) -> None:
-        initial = self.snapshot("initial")
+    def test_a_movement_that_restates_a_stale_expected_head_is_refused(self) -> None:
+        initial = self.current_refs()
         self.ingest_root_review(initial)
         self.source.write_text("def run():\n    return 2\n", encoding="utf-8")
-        moved = self.snapshot("moved")
-        run_id, artifact_id, _, receipt_digest = self.record_integration_proof(
-            "generic", moved["ref_set"]
-        )
+        self.commit("first move")
+        first_move = self.current_refs()
         event = self.movement_event(
-            "generic",
-            expected_ref_set=initial["ref_set"],
-            result_ref_set=moved["ref_set"],
-            proof={
-                "integration_proof_run_id": run_id,
-                "integration_proof_artifact_id": artifact_id,
-                "integration_proof_digest": receipt_digest,
-            },
+            "first-move", expected_ref_set=initial, result_ref_set=first_move
         )
-        exit_code, refused = self.run_cli(
+        exit_code, recorded = self.run_cli(
             "append",
             "--root",
             str(self.root),
@@ -1152,121 +1032,33 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
             "--expect",
             ",".join(self.graph_heads()),
         )
-        self.assertEqual(13, exit_code, refused)
-        self.assertIn(
-            "PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:integration_recorded:record-integration",
-            refused["reasons"],
-        )
-        self.assertEqual(
-            {(ref["repo_id"], ref["component"]): ref for ref in initial["ref_set"]},
-            load_graph(self.root).current_refs,
-        )
+        self.assertEqual(0, exit_code, recorded)
 
-    def assert_movement_rejected_without(
-        self, name: str, omitted_field: str, expected_reason: str
-    ) -> None:
-        """Record a movement whose proof is complete except for one field."""
-
-        initial = self.snapshot("initial")
-        self.ingest_root_review(initial)
-        self.source.write_text(
-            f"def run():\n    return len({name!r})\n", encoding="utf-8"
-        )
-        moved = self.snapshot("moved")
-        run_id, artifact_id, receipt, receipt_digest = self.record_integration_proof(
-            name, moved["ref_set"]
-        )
-        proof = {
-            "integration_proof_run_id": run_id,
-            "integration_proof_artifact_id": artifact_id,
-            "integration_proof_digest": receipt_digest,
-        }
-        del proof[omitted_field]
-        event = self.movement_event(
-            name,
-            expected_ref_set=initial["ref_set"],
-            result_ref_set=moved["ref_set"],
-            proof=proof,
-        )
-        exit_code, rejected = self.run_cli(
-            "record-integration",
-            "--root",
-            str(self.root),
-            "--event",
-            event,
-            "--expect",
-            ",".join(self.graph_heads()),
-            "--receipt-file",
-            str(receipt),
-        )
-        self.assertNotEqual(0, exit_code, rejected)
-        self.assertIn(expected_reason, rejected["reasons"])
-        # A rejected movement leaves the head exactly where it was.
-        self.assertEqual(
-            {(ref["repo_id"], ref["component"]): ref for ref in initial["ref_set"]},
-            load_graph(self.root).current_refs,
-        )
-
-    def test_movement_without_an_integration_run_is_rejected(self) -> None:
-        self.assert_movement_rejected_without(
-            "no-run",
-            "integration_proof_run_id",
-            "MISSING_REF:integration.integration_proof_run_id",
-        )
-
-    def test_movement_without_a_receipt_artifact_is_rejected(self) -> None:
-        self.assert_movement_rejected_without(
-            "no-receipt",
-            "integration_proof_artifact_id",
-            "MISSING_REF:integration.integration_proof_artifact_id",
-        )
-
-    def test_movement_without_a_proof_digest_is_rejected(self) -> None:
-        self.assert_movement_rejected_without(
-            "no-digest",
-            "integration_proof_digest",
-            "MISSING_REF:integration.integration_proof_digest",
-        )
-
-    def test_movement_with_a_receipt_edited_after_registration_is_rejected(
-        self,
-    ) -> None:
-        initial = self.snapshot("initial")
-        self.ingest_root_review(initial)
+        # A second movement restating the already-left head must fail closed:
+        # `expected_head_set` is compared against `current_refs`, so the stale
+        # statement is a refused write, never a silent overwrite.
         self.source.write_text("def run():\n    return 3\n", encoding="utf-8")
-        moved = self.snapshot("moved")
-        run_id, artifact_id, receipt, receipt_digest = self.record_integration_proof(
-            "tampered", moved["ref_set"]
+        self.commit("second move")
+        second_move = self.current_refs()
+        stale_event = self.movement_event(
+            "stale-restate", expected_ref_set=initial, result_ref_set=second_move
         )
-        event = self.movement_event(
-            "tampered",
-            expected_ref_set=initial["ref_set"],
-            result_ref_set=moved["ref_set"],
-            proof={
-                "integration_proof_run_id": run_id,
-                "integration_proof_artifact_id": artifact_id,
-                "integration_proof_digest": receipt_digest,
-            },
-        )
-        receipt.write_text(
-            "# Movement receipt, rewritten after registration\n", encoding="utf-8"
-        )
-        exit_code, rejected = self.run_cli(
-            "record-integration",
+        exit_code, refused = self.run_cli(
+            "append",
             "--root",
             str(self.root),
             "--event",
-            event,
+            stale_event,
             "--expect",
             ",".join(self.graph_heads()),
-            "--receipt-file",
-            str(receipt),
         )
-        self.assertNotEqual(0, exit_code, rejected)
-        self.assertIn("INTEGRATION_RECEIPT_BYTES_MISMATCH", rejected["reasons"])
+        self.assertEqual(11, exit_code, refused)
+        self.assertEqual("stale", refused["status"])
+        self.assertIn("STALE_CODE_HEAD:integration", refused["reasons"])
         self.assertEqual(
-            {(ref["repo_id"], ref["component"]): ref for ref in initial["ref_set"]},
+            {(ref["repo_id"], ref["component"]): ref for ref in first_move},
             load_graph(self.root).current_refs,
+            "a refused movement left the recorded head where it was",
         )
 
 
@@ -2274,11 +2066,10 @@ class RoundAttemptLifecycleContractTests(ContractTextAssertions):
 class SnapshotOrderingContractTests(ContractTextAssertions):
     """IMPL-12 — the run's last snapshot follows the run's last in-scope write.
 
-    The rule is prose, but the file list it depends on is not: it is derived
-    from `DEFAULT_EXCLUSIONS`, which is code.  So the exact-string pins here are
-    paired with a check that the tuple the prose enumerates is the tuple
-    `lineage/snapshot.py` actually holds — the pairing that stops the skill from
-    listing an exclusion set the snapshotter has since changed.
+    Everything left here is a prose pin on the deliberately unchanged phase
+    documents.  The paired code checks against `lineage/snapshot.py` died with
+    that module in the lean cutover; when the phase prose is rewritten off the
+    snapshot ritual, these pins go with it.
     """
 
     RULE = (
@@ -2375,70 +2166,10 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             "the second-snapshot alternative is no longer refused, or not explained",
         )
 
-    def test_the_enumerated_exclusions_are_the_ones_the_snapshotter_holds(self) -> None:
-        # The half prose cannot carry: the skill names the default exclusions to
-        # derive its file list, so a change to the tuple must break this test
-        # rather than silently leave the skill describing an older audited tree.
-        from lineage.snapshot import DEFAULT_EXCLUSIONS
-
-        self.assertEqual(
-            (
-                ".git",
-                ".review-lineage",
-                "__pycache__",
-                ".pytest_cache",
-                ".claude/worktrees",
-                ".DS_Store",
-            ),
-            DEFAULT_EXCLUSIONS,
-        )
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache`, "
-            "`.claude/worktrees` and `.DS_Store` from the defaults, plus "
-            "`.claude/settings.local.json`, `docs/audits`, `docs/impl-guides` and bare "
-            "`node_modules` directories from the recorded set",
-            "the enumerated union drifted from DEFAULT_EXCLUSIONS",
-        )
-        # The second half the prose above now depends on: the recorded paths it
-        # attributes to the recorded set must actually be in the recorded set,
-        # or the sentence is pinned to a source that no longer says it.  Read
-        # by containment, never by equality — the file is a project convention
-        # and a fourth entry is a legitimate edit, not a regression.
-        recorded = json.loads(
-            read_repository_file(".review-lineage/snapshot-exclusions.json")
-        )
-        recorded_paths = {entry["path"] for entry in recorded["exclusions"]}
-        self.assertLessEqual(
-            {
-                ".claude/settings.local.json",
-                "docs/audits",
-                "docs/impl-guides",
-                "node_modules",
-            },
-            recorded_paths,
-        )
-
-    def test_the_run_exclusions_really_leave_the_reports_outside_the_tree(self) -> None:
-        # `docs/impl-guides` must be excludable, or the implementation report
-        # would itself be an in-scope write and the stated order unachievable.
-        from lineage.snapshot import _normalise_exclusions
-
-        union = set(_normalise_exclusions(["docs/audits", "docs/impl-guides"]))
-        self.assertLessEqual(
-            {
-                ".git",
-                ".review-lineage",
-                "__pycache__",
-                ".pytest_cache",
-                ".claude/worktrees",
-                ".DS_Store",
-                "docs/audits",
-                "docs/impl-guides",
-            },
-            union,
-        )
+    # The paired code checks that compared the prose's enumerated exclusion
+    # union against `lineage/snapshot.py`'s `DEFAULT_EXCLUSIONS` and
+    # `_normalise_exclusions` died with that module in the lean cutover; the
+    # prose pins above stay until the phase documents are rewritten.
 
     # IMPL-3 — the same section stated a rule and then generalized from this
     # repository's own union.  Everything below is scoped to the section, since
@@ -2509,16 +2240,6 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             f"{START_IMPL_PATH}: the variant no longer says which steps move and which stay",
         )
 
-    def test_registration_really_cannot_enter_any_audited_tree(self) -> None:
-        # The half prose cannot carry.  The variant leaves the registrations
-        # where they are *because* `.review-lineage` is undroppable; if a caller
-        # could drop it, the variant would be wrong rather than merely unproven.
-        from lineage.snapshot import _normalise_exclusions
-
-        for attempt in ([], ["docs"], [".review-lineage"], ["src", "docs/audits"]):
-            with self.subTest(exclusions=attempt):
-                self.assertIn(".review-lineage", _normalise_exclusions(attempt))
-
     def test_the_self_reference_trap_of_the_variant_is_named(self) -> None:
         self.assertIn(
             "**A document inside the audited tree cannot print the digest of the "
@@ -2568,11 +2289,6 @@ class WorktreeTeardownContractTests(ContractTextAssertions):
             "this step exists because worktrees otherwise accumulate across rounds",
             "the reason for the teardown drifted back to snapshot correctness",
         )
-
-    def test_the_snapshotter_still_excludes_worktrees_itself(self) -> None:
-        from lineage.snapshot import DEFAULT_EXCLUSIONS
-
-        self.assertIn(".claude/worktrees", DEFAULT_EXCLUSIONS)
 
 
 class MergePreconditionContractTests(ContractTextAssertions):
@@ -3813,13 +3529,10 @@ class ProcessFindingCollectionContractTests(ContractTextAssertions):
 class StartImplPostflightWindowContractTests(ContractTextAssertions):
     """IMPL-7 — `start-impl`'s postflight `resolve` has a window, now stated.
 
-    Route (a) of the card: documentation, not a third resolver mode.  The prose
-    pins are paired with a run against the real resolver, because a sentence
-    claiming a window and a window are different artifacts — and because the
-    sentence has to be derived from the code rather than the other way round.
-    `_resolve_start` gates `expected_head_set` against `current_refs` *and*
-    against the attempt's own recorded head, and the round's integration is
-    exactly what separates those two values.
+    Route (a) of the card: documentation, not a third resolver mode.  Only the
+    prose pins on the deliberately unchanged phase documents remain: the runs
+    that paired them with the real resolver died with `lineage/resolver.py` in
+    the lean cutover, and the prose cut that follows it takes these pins too.
     """
 
     def setUp(self) -> None:
@@ -3829,35 +3542,6 @@ class StartImplPostflightWindowContractTests(ContractTextAssertions):
             read_repository_file(CONTRACT_PATH),
             "## Required preflight and postflight",
             "### Artifact document names",
-        )
-
-    def harness(self) -> LedgerHarness:
-        result = LedgerHarness()
-        self.addCleanup(result.close)
-        return result
-
-    def _round(self, h: LedgerHarness) -> tuple[str, str]:
-        case_id = "case-postflight-window"
-        h.open_case(case_id)
-        guide = h.guide("guide-postflight-window", h.base_refs, case_ids=[case_id])
-        h.start_attempt("attempt-postflight-window", guide, [case_id], h.base_refs)
-        return guide, case_id
-
-    def _resolve(
-        self, h: LedgerHarness, guide: str, case_id: str, refs: list
-    ) -> dict[str, Any]:
-        from lineage.resolver import resolve
-
-        return resolve(
-            h.root,
-            h.request(
-                "start-impl",
-                [case_id],
-                guide_artifact_id=guide,
-                attempt_id="attempt-postflight-window",
-                mode="resume",
-                expected_head_set=refs,
-            ),
         )
 
     def test_the_contract_states_the_window_and_the_event_that_closes_it(self) -> None:
@@ -3946,42 +3630,6 @@ class StartImplPostflightWindowContractTests(ContractTextAssertions):
             finalization,
             f"{START_IMPL_PATH}: the agent is left with no postflight it can actually run",
         )
-
-    def test_inside_the_window_the_postflight_really_returns_complete(self) -> None:
-        h = self.harness()
-        guide, case_id = self._round(h)
-
-        opened = self._resolve(h, guide, case_id, h.base_refs)
-        self.assertEqual("complete", opened["status"], opened)
-
-        # `attempt_progressed` does not move `current_refs`, so the window is
-        # still open after it — which is what lets the skill run it at step 8.
-        h.progress_attempt("attempt-postflight-window", h.base_refs)
-        progressed = self._resolve(h, guide, case_id, h.base_refs)
-        self.assertEqual("complete", progressed["status"], progressed)
-
-    def test_after_the_integration_no_ref_set_returns_complete(self) -> None:
-        h = self.harness()
-        guide, case_id = self._round(h)
-        h.progress_attempt("attempt-postflight-window", h.base_refs)
-        integrated_refs = ref_set(
-            h.primary_repo_id, h.primary_component, "postflight-integrated"
-        )
-        h.integrate(
-            "postflight-window",
-            operation="merge",
-            expected_refs=h.base_refs,
-            result_refs=integrated_refs,
-            attempt_ids=["attempt-postflight-window"],
-        )
-
-        current = self._resolve(h, guide, case_id, integrated_refs)
-        self.assertEqual("stale", current["status"], current)
-        self.assertIn("ATTEMPT_EXPECTED_HEAD_MISMATCH", current["reasons"])
-
-        opening = self._resolve(h, guide, case_id, h.base_refs)
-        self.assertEqual("stale", opening["status"], opening)
-        self.assertIn("STALE_CODE_HEAD:expected_head_set", opening["reasons"])
 
 
 class FinalizationFindingHomeContractTests(ContractTextAssertions):
@@ -4691,8 +4339,9 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
 
     The 2026-07-28 round's implementation report listed files per card, taken
     from each card's own stated scope, and two files the round actually
-    changed appeared in neither: `lineage/legacy_bootstrap.py` (an ownership
-    collision) and `merge-reviews/SKILL.md` (a round-3 merge edit).
+    changed appeared in neither: the legacy-bootstrap module (an ownership
+    collision; the module itself has since left the lean `lineage/` package)
+    and `merge-reviews/SKILL.md` (a round-3 merge edit).
     `impl-verify/SKILL.md` §3e scopes coverage and mutation from that same
     column, so the gap was not cosmetic. Pinned here against the subsection
     that replaces card-scope attribution with a real `git diff`.

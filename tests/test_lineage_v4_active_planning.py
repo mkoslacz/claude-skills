@@ -16,7 +16,6 @@ from lineage.active_planning import (
 )
 from lineage.cli import main as cli_main
 from lineage.projection import project_cases
-from lineage.resolver import resolve
 
 from .lineage_test_support import LedgerHarness, digest, ref_set
 
@@ -826,38 +825,13 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
             partitions.setdefault(key, []).append(row)
         self.assertEqual(2, len(partitions))
         self.assertEqual([3, 3], sorted(len(rows) for rows in partitions.values()))
-        for rows in partitions.values():
-            source = rows[0]["source"]
-            response = resolve(
-                self.h.root,
-                self.h.request(
-                    "impl-guide",
-                    sorted(row["case_id"] for row in rows),
-                    source_artifact_id=source["artifact_id"],
-                    source_ref_set=source["ref_set"],
-                ),
-            )
-            self.assertEqual("complete", response["status"], response)
-
-        old_rows = [
-            row
-            for rows in partitions.values()
-            for row in rows
-            if row["source"]["artifact_id"] == self.old_source
-        ]
-        mixed = resolve(
-            self.h.root,
-            self.h.request(
-                "impl-guide",
-                sorted([*self.new_from_old, *self.new_from_current]),
-                source_artifact_id=old_rows[0]["source"]["artifact_id"],
-                source_ref_set=old_rows[0]["source"]["ref_set"],
-            ),
-        )
-        self.assertEqual("unavailable", mixed["status"])
-        self.assertIn(
-            f"MISSING_REF:source_observation:{self.new_from_current[0]}",
-            mixed["reasons"],
+        partition_artifacts = {
+            rows[0]["source"]["artifact_id"] for rows in partitions.values()
+        }
+        self.assertEqual(
+            {self.old_source, self.current_source},
+            partition_artifacts,
+            "each new-guide partition must bind exactly one review source",
         )
 
         after_cases_exit, after_cases = run_cli_bytes(

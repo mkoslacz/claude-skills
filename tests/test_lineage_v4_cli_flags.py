@@ -1,10 +1,10 @@
 """CLI flag-vocabulary tests: --expect and --expected-heads on every CAS writer.
 
-`append`, `record-integration`, `register-artifact` and `impl-verify-record`
-all gate their CAS append on the same precondition that the contract, every
-request schema and every error string call `expected_graph_heads`, while the
-CLI itself only ever accepted the abbreviated `--expect`
-(docs/audits/pipeline-review-20260727.md#8). These tests prove the new
+`append`, `register-artifact` and `impl-verify-batch` all gate their CAS
+append on the same precondition that the contract, every request schema and
+every error string call `expected_graph_heads`, while the CLI itself
+originally accepted only the abbreviated `--expect`
+(docs/audits/pipeline-review-20260727.md#8). These tests prove the
 `--expected-heads` alias actually reaches each writer and advances the graph
 -- not just that argparse accepts the flag -- that `--expect` keeps working,
 that passing both spellings with the same value is accepted, and that passing
@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from lineage.cli import main as cli_main
+from lineage.digests import file_digest
 from lineage.linter import lint
-from lineage.snapshot import file_digest
 
 from tests.lineage_test_support import LedgerHarness, ref_set
 
@@ -115,9 +115,9 @@ class LineageV4CliFlagsTests(unittest.TestCase):
     def test_expect_and_expected_heads_are_interchangeable_across_a_real_cas_chain(
         self,
     ) -> None:
-        """Walk append -> register-artifact -> record-integration with a
-        different spelling at each step, proving all three writers accept
-        both names and genuinely advance the graph, not just argparse.
+        """Walk append -> register-artifact -> append with a different spelling
+        at each step, proving both writers accept both names and genuinely
+        advance the graph, not just argparse.
 
         Step 3 passes both flags together with the *same* value: the two
         flags name one field, so stating it twice consistently is treated as
@@ -140,7 +140,7 @@ class LineageV4CliFlagsTests(unittest.TestCase):
                 "run_recorded",
                 {
                     "run_id": "run-cli-flags",
-                    "run_type": "integration",
+                    "run_type": "implementation",
                     "ref_set": moved,
                     "input_artifact_ids": [],
                     "status": "completed",
@@ -161,9 +161,9 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         self.assertIn('"status": "complete"', output)
 
         # Step 2 -- register-artifact, using --expected-heads alone.
-        receipt = h.root / "flags-receipt.md"
-        receipt.write_text("# cli flags integration receipt\n", encoding="utf-8")
-        content_digest = file_digest(receipt)
+        report = h.root / "flags-report.md"
+        report.write_text("# cli flags implementation report\n", encoding="utf-8")
+        content_digest = file_digest(report)
         artifact_event = self.write_json(
             h.root / "flags-artifact.json",
             h.raw_event(
@@ -171,7 +171,7 @@ class LineageV4CliFlagsTests(unittest.TestCase):
                 "artifact_registered",
                 {
                     "artifact_id": "artifact-cli-flags",
-                    "artifact_type": "integration_receipt",
+                    "artifact_type": "implementation_report",
                     # `register_finalized_artifact` binds the locator: its
                     # repository key must be a registered `repo_key` and its
                     # revision the `head` of one admitted ref.
@@ -196,12 +196,14 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             "--expected-heads",
             ",".join(h.heads),
             "--artifact-file",
-            str(receipt),
+            str(report),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
 
-        # Step 3 -- record-integration, using both spellings with the same value.
+        # Step 3 -- the movement record through the generic append, using both
+        # spellings with the same value. `integration_recorded` is an ordinary
+        # lifecycle event in the lean root, so the same subcommand carries it.
         frontier = ",".join(h.heads)
         integration_event = self.write_json(
             h.root / "flags-integration.json",
@@ -215,16 +217,13 @@ class LineageV4CliFlagsTests(unittest.TestCase):
                     "attempt_ids": [],
                     "attempt_source_ref_sets": [],
                     "case_ids": [],
-                    "integration_proof_run_id": "run-cli-flags",
-                    "integration_proof_artifact_id": "artifact-cli-flags",
-                    "integration_proof_digest": content_digest,
                     "reason": "cli flag alias coverage, both spellings, same value",
                 },
                 scope=h.scope(moved),
             ),
         )
         exit_code, output = run_cli(
-            "record-integration",
+            "append",
             "--root",
             str(h.root),
             "--event",
@@ -233,8 +232,6 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             frontier,
             "--expected-heads",
             frontier,
-            "--receipt-file",
-            str(receipt),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
@@ -250,8 +247,8 @@ class LineageV4CliFlagsTests(unittest.TestCase):
     def test_expected_heads_alias_reaches_the_dedicated_impl_verify_writer(
         self,
     ) -> None:
-        """The fourth subcommand carrying this flag was not named by the
-        source finding's three, but it is the identical flag in the same
+        """The third subcommand carrying this flag was not named by the
+        source finding's list, but it is the identical flag in the same
         file, so it gets the same alias rather than being left the one
         writer where --expected-heads still fails.
         """
@@ -262,34 +259,62 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         guide = h.guide("guide-cli-flag-alias", h.base_refs, case_ids=[case_id])
         h.start_attempt("attempt-cli-flag-alias", guide, [case_id], h.base_refs)
         h.progress_attempt("attempt-cli-flag-alias", h.base_refs)
-        verify_run, verify_artifact = h.run_and_artifact(
-            "verify-cli-flag-alias",
-            run_type="verification",
-            artifact_type="verification_report",
-            refs=h.base_refs,
-        )
-        h.append(
-            "evt-observation-cli-flag-alias",
-            "observation_recorded",
+        report = h.root / "verify-cli-flag-alias.md"
+        report.write_text("# verification\n\nNone.\n", encoding="utf-8")
+        repo_key = h.graph.repositories[h.primary_repo_id]["repo_key"]
+        request_file = self.write_json(
+            h.root / "verify-cli-flag-alias-batch.json",
             {
-                "observation_id": "observation-cli-flag-alias",
-                "artifact_id": verify_artifact,
-                "run_id": verify_run,
-                "case_id": case_id,
-                "status": "not_observed",
-                "ref_set": h.base_refs,
-            },
-            scope=h.scope(h.base_refs),
-        )
-        event_file = h.root / "verify-cli-flag-alias-event.json"
-        event_file.write_text(
-            json.dumps(
-                h.raw_event(
+                "run_event": h.raw_event(
+                    "evt-run-cli-flag-alias-verify",
+                    "run_recorded",
+                    {
+                        "run_id": "run-cli-flag-alias-verify",
+                        "run_type": "verification",
+                        "ref_set": h.base_refs,
+                        "input_artifact_ids": [],
+                        "status": "completed",
+                    },
+                    scope=h.scope(h.base_refs),
+                ),
+                "artifact_event": h.raw_event(
+                    "evt-artifact-cli-flag-alias-verify",
+                    "artifact_registered",
+                    {
+                        "artifact_id": "artifact-cli-flag-alias-verify",
+                        "artifact_type": "verification_report",
+                        "document_ref": (
+                            f"repo:{repo_key}@{h.base_refs[0]['head']}"
+                            ":docs/verify-cli-flag-alias.md"
+                        ),
+                        "content_digest": file_digest(report),
+                        "ref_set": h.base_refs,
+                        "run_id": "run-cli-flag-alias-verify",
+                        "based_on": [],
+                    },
+                    scope=h.scope(h.base_refs),
+                ),
+                "observation_events": [
+                    h.raw_event(
+                        "evt-observation-cli-flag-alias",
+                        "observation_recorded",
+                        {
+                            "observation_id": "observation-cli-flag-alias",
+                            "artifact_id": "artifact-cli-flag-alias-verify",
+                            "run_id": "run-cli-flag-alias-verify",
+                            "case_id": case_id,
+                            "status": "not_observed",
+                            "ref_set": h.base_refs,
+                        },
+                        scope=h.scope(h.base_refs),
+                    )
+                ],
+                "verification_event": h.raw_event(
                     "evt-cli-flag-alias-verify",
                     "verification_recorded",
                     {
-                        "verify_artifact_id": verify_artifact,
-                        "verification_run_id": verify_run,
+                        "verify_artifact_id": "artifact-cli-flag-alias-verify",
+                        "verification_run_id": "run-cli-flag-alias-verify",
                         "guide_artifact_id": guide,
                         "attempt_ids": ["attempt-cli-flag-alias"],
                         "verified_ref_set": h.base_refs,
@@ -297,16 +322,17 @@ class LineageV4CliFlagsTests(unittest.TestCase):
                         "case_results": [{"case_id": case_id, "result": "resolved"}],
                     },
                     scope=h.scope(h.base_refs),
-                )
-            ),
-            encoding="utf-8",
+                ),
+            },
         )
         exit_code, output = run_cli(
-            "impl-verify-record",
+            "impl-verify-batch",
             "--root",
             str(h.root),
-            "--event",
-            str(event_file),
+            "--request",
+            request_file,
+            "--artifact-file",
+            str(report),
             "--expected-heads",
             ",".join(h.heads),
         )
@@ -372,16 +398,15 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             self.assertIn("CONFLICTING_EXPECTED_HEADS", output)
 
     def test_help_text_names_the_canonical_field_on_every_cas_subcommand(self) -> None:
-        """`--help` on each of the four writers must name `expected_graph_heads`
+        """`--help` on each of the three writers must name `expected_graph_heads`
         so an operator reading only the CLI, not the contract, still learns
         the canonical spelling.
         """
 
         for command in (
             "append",
-            "record-integration",
             "register-artifact",
-            "impl-verify-record",
+            "impl-verify-batch",
         ):
             captured = io.StringIO()
             with (

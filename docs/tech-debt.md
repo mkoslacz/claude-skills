@@ -19,22 +19,18 @@ never from this file.
   erroring. It was a bare fall-through off the end of an `if`/`elif` chain until
   that chain became the handler table; the default was kept deliberately so the
   extraction changed no behaviour, which means this item is unchanged too — low
-- **Durable atomic JSON write has two implementations**: shared
-  `write_atomic_json` in `lineage/model.py` and a private copy in
-  `lineage/legacy_bootstrap.py`. Same shape, different error vocabulary — low
-- **`StaleGraphHead` subclasses `GraphError`**, so any `except GraphError` not
-  preceded by `except StaleGraphHead` reports a CAS failure as `invalid` rather
-  than `stale`. Fixed in `ingress.py`; `legacy_bootstrap.py` unchecked — low
-- **`lineage/legacy_bootstrap.py:1286` `_document_ref_parts` re-implements the
-  locator decomposition `parse_document_ref` owns.** Binding to the *current*
-  ref set would be wrong there — an archived guide lives at an archived revision
-  — but the parsing should still be shared — low
 - **Unconsumed action key:** the root-review preflight returns
-  `"action": "initialize_and_ingest_review"` at `lineage/ingress.py:195` and
-  nothing in `lineage/`, `tests/` or any skill reads it. Informational or
-  half-wired is undecidable from the code; this is for a code review with the
-  graph as its subject, not a doc fix — low
-- **`lineage/ingress.py` imports `canonical_json` and never uses it** — cosmetic
+  `"action": "initialize_and_ingest_review"` (`root_review_preflight` in
+  `lineage/ingress.py`) and nothing in `lineage/`, `tests/` or any skill reads
+  it. Informational or half-wired is undecidable from the code; this is for a
+  code review with the graph as its subject, not a doc fix — low
+- **Skill and reference prose still describes the pre-cutover machinery**
+  (snapshot commands, resolver preflights, attempt headers, `pending/`
+  persistence, `.review-lineage/receipts/`). Deliberate inter-step state of the
+  lineage diet: Step 2 (2.0.0) cut the code, Steps 3–4 rewrite the contract and
+  the skill prose. Until then a skill following its own prose against the lean
+  CLI fails loudly on the removed subcommands — tracked by the plan
+  (`docs/impl-guides/lineage-diet-plan-20260731.md`), not here — noted
 
 ## Skills
 
