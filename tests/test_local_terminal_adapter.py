@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from tests.test_terminal_continuation_router import ROUTER, facts
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 ADAPTER_PATH = REPOSITORY_ROOT / "start-impl" / "tools" / "local_terminal_adapter.py"
+CONTRACT_PATH = REPOSITORY_ROOT / "start-impl" / "tools" / "execution_contract.py"
 
 
 def load_adapter() -> Any:
@@ -39,6 +41,55 @@ def load_adapter() -> Any:
 
 
 ADAPTER = load_adapter()
+
+
+def load_contract() -> Any:
+    """Load ready-layer fixture helpers without package installation."""
+
+    spec = importlib.util.spec_from_file_location(
+        "local_terminal_adapter_contract_test", CONTRACT_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+CONTRACT = load_contract()
+
+
+def digest(letter: str) -> str:
+    return f"sha256:{letter * 64}"
+
+
+def one_ready_manifest() -> dict[str, object]:
+    """Build a legal one-process ready layer for adapter passthrough tests."""
+
+    return CONTRACT.compile_round_manifest(
+        {
+            "guide_digest": digest("b"),
+            "base_ref_set": [
+                {
+                    "repo_id": "repo_fixture",
+                    "component": "fixture",
+                    "head": digest("a"),
+                    "tree": f"tree:{digest('a')}",
+                    "content_digest": digest("a"),
+                }
+            ],
+            "workstreams": [
+                {
+                    "id": "A",
+                    "cards": ["IMPL-1"],
+                    "ownership": ["adapter.py"],
+                    "depends_on": [],
+                }
+            ],
+            "planned_ready_layer": ["A"],
+            "expected_launch_count": 1,
+        }
+    )
 
 
 class CapturingBinaryStdout(BytesIO):
@@ -341,6 +392,147 @@ class LocalTerminalAdapterTests(unittest.TestCase):
             self.assertEqual(2, status)
             self.assertEqual(b"", stdout.getvalue())
             self.assertFalse(receipt.exists())
+
+
+class LocalTerminalAdapterReadyLayerTests(unittest.TestCase):
+    """`run-ready` remains a transparent boundary around the existing runner."""
+
+    def test_run_ready_forwards_exact_argv_and_exit_code(self) -> None:
+        argv = [
+            "run-ready",
+            "--root",
+            "/private/tmp/adapter-root",
+            "--manifest",
+            "/private/tmp/adapter-manifest.json",
+            "--request",
+            "/private/tmp/adapter-request.json",
+            "--output",
+            "/private/tmp/adapter-output.json",
+        ]
+        rendered = StringIO()
+        with (
+            patch.object(ADAPTER.local_ready_runner, "main", return_value=17) as runner,
+            redirect_stdout(rendered),
+        ):
+            status = ADAPTER.main(argv)
+
+        self.assertEqual(17, status)
+        self.assertEqual("", rendered.getvalue())
+        runner.assert_called_once_with(argv[1:])
+
+    def test_parser_accepts_only_the_two_declared_flag_sets_once(self) -> None:
+        ready = ADAPTER.parse_args(
+            [
+                "run-ready",
+                "--root",
+                ".",
+                "--manifest",
+                "/private/tmp/manifest.json",
+                "--request",
+                "/private/tmp/request.json",
+                "--output",
+                "/private/tmp/output.json",
+            ]
+        )
+        self.assertEqual("run-ready", ready.mode)
+        self.assertEqual("/private/tmp/manifest.json", ready.manifest)
+        self.assertEqual("/private/tmp/request.json", ready.request)
+        self.assertEqual("/private/tmp/output.json", ready.output)
+
+        invalid_invocations = (
+            ["unknown"],
+            ["run-ready", "--prepared", "/private/tmp/prepared.json"],
+            [
+                "run-ready",
+                "--manifest",
+                "/private/tmp/one.json",
+                "--manifest",
+                "/private/tmp/two.json",
+                "--request",
+                "/private/tmp/request.json",
+                "--output",
+                "/private/tmp/output.json",
+            ],
+            [
+                "render",
+                "--prepared",
+                "/private/tmp/prepared.json",
+                "--session-id",
+                "session-1",
+                "--receipt",
+                "/private/tmp/one.json",
+                "--receipt=/private/tmp/two.json",
+            ],
+        )
+        for invocation in invalid_invocations:
+            with (
+                self.subTest(invocation=invocation),
+                redirect_stderr(StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                ADAPTER.parse_args(invocation)
+
+    def test_run_ready_keeps_the_process_receipt_separate_from_render_receipts(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "repo"
+            root.mkdir()
+            worktree = base / "worktree"
+            worktree.mkdir()
+            worktree.joinpath(".git").mkdir()
+            manifest = one_ready_manifest()
+            manifest_path = base / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            request_path = base / "request.json"
+            request_path.write_text(
+                json.dumps(
+                    {
+                        "schema": CONTRACT.LOCAL_READY_LAUNCH_REQUEST_SCHEMA,
+                        "manifest_digest": CONTRACT.sha256_digest(manifest),
+                        "launches": [
+                            {
+                                "workstream_id": "A",
+                                "argv": [sys.executable, "-c", "pass"],
+                                "worktree": str(worktree),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            receipt_path = base / "ready-receipt.json"
+            runner_stdout = StringIO()
+
+            with redirect_stdout(runner_stdout):
+                status = ADAPTER.main(
+                    [
+                        "run-ready",
+                        "--root",
+                        str(root),
+                        "--manifest",
+                        str(manifest_path),
+                        "--request",
+                        str(request_path),
+                        "--output",
+                        str(receipt_path),
+                    ]
+                )
+
+            self.assertEqual(0, status, runner_stdout.getvalue())
+            self.assertTrue(receipt_path.is_file())
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                CONTRACT.LOCAL_READY_PROCESS_RECEIPT_SCHEMA, receipt["schema"]
+            )
+            self.assertEqual("succeeded", receipt["outcome"])
+            self.assertEqual(["exited"], [row["state"] for row in receipt["processes"]])
+            self.assertNotIn("local_terminal_written", receipt)
+            self.assertNotIn(
+                ADAPTER.LOCAL_TERMINAL_RENDER_RECEIPT_SCHEMA,
+                receipt_path.read_text(encoding="utf-8"),
+            )
 
 
 if __name__ == "__main__":  # pragma: no cover

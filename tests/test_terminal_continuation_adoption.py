@@ -23,6 +23,62 @@ from tests.test_terminal_continuation_router import CONTENT_B, ROUTER, facts, re
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 WRITER = REPOSITORY_ROOT / "brain-memory" / "tools" / "record-terminal-continuation.py"
+ADAPTER_REFERENCE = (
+    REPOSITORY_ROOT / "references" / "start-impl-local-terminal-adapter.md"
+)
+TERMINAL_REFERENCE = REPOSITORY_ROOT / "references" / "terminal-continuation.md"
+START_IMPL_KERNEL = REPOSITORY_ROOT / "start-impl" / "SKILL.md"
+TERMINAL_MARKER = "<!-- terminal-continuation:v2 -->"
+
+EXACT_RENDER_CLI = (
+    "python3 start-impl/tools/local_terminal_adapter.py render --root . --prepared "
+    "/private/tmp/prepared-terminal-continuation.json --session-id local-session-1 "
+    "--receipt /private/tmp/local-terminal-render-receipt.json"
+)
+EXACT_READY_CLI = (
+    "python3 start-impl/tools/local_terminal_adapter.py run-ready --root . --manifest "
+    "/private/tmp/round-manifest.json --request "
+    "/private/tmp/local-ready-launch-request.json --output "
+    "/private/tmp/local-ready-process-receipt.json"
+)
+FORBIDDEN_ADAPTER_EVIDENCE_CLAIMS = (
+    "the receipt proves user-interface presentation",
+    "the receipt proves external transmission",
+    "the receipt proves graph mutation",
+    "the receipt proves verification",
+    "the receipt proves release",
+    "the receipt proves deployment",
+)
+
+
+def normalise(text: str) -> str:
+    """Compare wrapped command snippets as their public argv spellings."""
+
+    return " ".join(text.replace("\\\n", " ").split())
+
+
+def assert_local_adapter_reference_contract(text: str) -> None:
+    """Reject stale mode spelling and any receipt-evidence promotion."""
+
+    rendered = normalise(text)
+    for command in (EXACT_RENDER_CLI, EXACT_READY_CLI):
+        if command not in rendered:
+            raise AssertionError(f"local terminal adapter CLI is stale: {command}")
+    for literal in (
+        '"schema": "start-impl/local-terminal-render-receipt/v1"',
+        "`start-impl/local-ready-launch-request/v1`",
+        "`start-impl/local-ready-process-receipt/v1`",
+        "complete result of `prepare_terminal_continuation`",
+        "does not read, transform, validate, or wrap",
+        "all child starts before any wait",
+        "They have different schemas and are never",
+    ):
+        if literal not in rendered:
+            raise AssertionError(f"local terminal adapter contract omits {literal}")
+    lowered = text.lower()
+    for claim in FORBIDDEN_ADAPTER_EVIDENCE_CLAIMS:
+        if claim in lowered:
+            raise AssertionError(f"adapter receipt is promoted into evidence: {claim}")
 
 
 class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
@@ -281,6 +337,50 @@ class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
                 for path in events.glob("*.json")
             }
             self.assertEqual(graph_before, graph_after)
+
+
+class LocalTerminalAdapterAdoptionTests(unittest.TestCase):
+    """All terminal-marked skills reach one local adapter reference."""
+
+    def test_reference_pins_both_modes_schemas_and_evidence_boundary(self) -> None:
+        reference = ADAPTER_REFERENCE.read_text(encoding="utf-8")
+        assert_local_adapter_reference_contract(reference)
+
+        with self.assertRaisesRegex(AssertionError, "CLI is stale"):
+            assert_local_adapter_reference_contract(
+                reference.replace("--manifest", "--stale", 1)
+            )
+        with self.assertRaisesRegex(AssertionError, "promoted into evidence"):
+            assert_local_adapter_reference_contract(
+                reference.replace(
+                    "Neither receipt establishes user-interface\n"
+                    "presentation, external transmission, graph mutation, implementation quality,\n"
+                    "verification, release, or deployment.",
+                    "The receipt proves user-interface presentation.",
+                    1,
+                )
+            )
+
+    def test_terminal_marker_resolves_the_single_shared_local_procedure(self) -> None:
+        terminal_reference = TERMINAL_REFERENCE.read_text(encoding="utf-8")
+        kernel = START_IMPL_KERNEL.read_text(encoding="utf-8")
+        self.assertIn(
+            "[\u0060start-impl-local-terminal-adapter.md\u0060]"
+            "(start-impl-local-terminal-adapter.md)",
+            terminal_reference,
+        )
+        self.assertIn("references/start-impl-local-terminal-adapter.md", kernel)
+        self.assertNotIn("local_terminal_adapter.py render", kernel)
+        self.assertNotIn("local_terminal_adapter.py run-ready", kernel)
+
+        skills = sorted(REPOSITORY_ROOT.glob("*/SKILL.md"))
+        self.assertTrue(skills)
+        for skill in skills:
+            text = skill.read_text(encoding="utf-8")
+            with self.subTest(skill=skill.parent.name):
+                self.assertEqual(1, text.count(TERMINAL_MARKER))
+                self.assertNotIn("local_terminal_adapter.py render", text)
+                self.assertNotIn("local_terminal_adapter.py run-ready", text)
 
 
 if __name__ == "__main__":  # pragma: no cover

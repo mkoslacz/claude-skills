@@ -83,6 +83,11 @@ Use the executable contracts rather than recreating their schemas:
   route for a compiled ready layer. Read the reference rather than copying its
   procedure here; its external receipt is process-only and never graph,
   verification, or delivery evidence.
+- `references/start-impl-local-terminal-adapter.md` and
+  `start-impl/tools/local_terminal_adapter.py` define the two-mode local
+  terminal entrypoint. It keeps a rendered local-write receipt separate from
+  the ready runner's process-only receipt; read the shared reference rather
+  than copying either command or promoting either local fact.
 - `references/start-impl-worker-brief.md` and
   `start-impl/tools/worker_brief.py` compile the minimal structured worker
   brief. Do not paste an entire guide, report, or unrelated phase into a

@@ -16,6 +16,18 @@ The marker is repository instruction. The rendered handoff and persisted
 continuation are intentional Polish operator-facing output under
 [`polish-output-profile.md`](polish-output-profile.md).
 
+## Local terminal adapter
+
+When a completed invocation needs a local terminal operation, every adopted
+skill reaches the one shared procedure through this reference:
+[`start-impl-local-terminal-adapter.md`](start-impl-local-terminal-adapter.md).
+It owns the exact commands for rendering a complete prepared continuation and
+for passing a compiled ready layer to the existing local process runner. Do not
+copy either command into an individual `SKILL.md`, and do not combine the two
+receipt schemas: a local stdout-write fact and a process-lifecycle fact remain
+separate from presentation, transmission, graph, verification, release, and
+deployment facts.
+
 ## Boundary
 
 `brain-memory/tools/terminal_continuation.py` is pure standard-library code.

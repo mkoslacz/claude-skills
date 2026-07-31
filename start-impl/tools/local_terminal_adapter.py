@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Render one verified terminal handoff as local stdout bytes.
+"""Run the two local terminal-adapter modes without upgrading their evidence.
 
-This is a local process boundary.  It neither writes the lineage graph nor
-upgrades a successful local write into host, delivery, UI, or verification
-evidence.
+``render`` writes one verified terminal handoff as local stdout bytes and
+creates a distinct local-terminal receipt.  ``run-ready`` is deliberately a
+thin argv bridge to the existing local ready runner, which keeps ownership of
+its process-only receipt.  Neither mode writes the lineage graph or upgrades a
+local fact into host, delivery, UI, or verification evidence.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from execution_contract import (
     prepare_external_output,
     write_prepared_json,
 )
+import local_ready_runner
 
 
 TOOLS_DIRECTORY = Path(__file__).resolve().parent
@@ -38,6 +41,8 @@ ADAPTER_ID = "start-impl/local_terminal_adapter.py"
 ADAPTER_VERSION = 1
 MAX_PREPARED_BYTES = router.MAX_PREPARED_PAYLOAD_BYTES
 _SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+RENDER_FLAGS = ("--root", "--prepared", "--session-id", "--receipt")
+RUN_READY_FLAGS = ("--root", "--manifest", "--request", "--output")
 
 
 @dataclass(frozen=True)
@@ -52,16 +57,44 @@ class LocalTerminalAdapterError(ValueError):
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    """Parse the frozen render interface without accepting shorthand inputs."""
+    """Parse only the two frozen interfaces and reject duplicate option names."""
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_subparsers(dest="mode", required=True)
-    render = modes.add_parser("render", help="write one validated handoff locally")
+    render = modes.add_parser(
+        "render", help="write one validated handoff locally", allow_abbrev=False
+    )
     render.add_argument("--root", default=".", help="repository root")
     render.add_argument("--prepared", type=Path, required=True)
     render.add_argument("--session-id", required=True)
     render.add_argument("--receipt", type=Path, required=True)
+    run_ready = modes.add_parser(
+        "run-ready",
+        help="delegate one compiled ready layer without changing its receipt",
+        allow_abbrev=False,
+    )
+    run_ready.add_argument("--root", default=".", help="repository root")
+    run_ready.add_argument("--manifest", required=True)
+    run_ready.add_argument("--request", required=True)
+    run_ready.add_argument("--output", required=True)
+    _reject_duplicate_options(argv, parser)
     return parser.parse_args(argv)
+
+
+def _reject_duplicate_options(argv: list[str], parser: argparse.ArgumentParser) -> None:
+    """Keep the public surface one value per named flag, including ``--x=y``."""
+
+    known = frozenset((*RENDER_FLAGS, *RUN_READY_FLAGS))
+    seen: set[str] = set()
+    for token in argv:
+        if token == "--":
+            break
+        option = token.partition("=")[0]
+        if option not in known:
+            continue
+        if option in seen:
+            parser.error(f"duplicate option is not allowed: {option}")
+        seen.add(option)
 
 
 def _no_follow_flags() -> int:
@@ -220,6 +253,35 @@ def render_prepared_continuation(
     return receipt
 
 
+def run_ready_layer(
+    *,
+    root: str,
+    manifest: str,
+    request: str,
+    output: str,
+) -> int:
+    """Pass the ready-layer argv through without inspecting or wrapping it.
+
+    In particular, this function does not open the manifest or request, prepare
+    the output path, intercept stdout, or construct a new receipt.  Those are
+    all responsibilities of ``local_ready_runner.main`` and keeping them there
+    is what preserves its process-only evidence contract.
+    """
+
+    return local_ready_runner.main(
+        [
+            "--root",
+            root,
+            "--manifest",
+            manifest,
+            "--request",
+            request,
+            "--output",
+            output,
+        ]
+    )
+
+
 def _binary_stdout() -> BinaryIO:
     stream = getattr(sys.stdout, "buffer", None)
     if stream is None:
@@ -238,6 +300,14 @@ def main(
     """Run the local renderer while reserving stdout exclusively for handoff bytes."""
 
     args = parse_args(argv if argv is not None else sys.argv[1:])
+    if args.mode == "run-ready":
+        return run_ready_layer(
+            root=args.root,
+            manifest=args.manifest,
+            request=args.request,
+            output=args.output,
+        )
+
     error_stream = stderr if stderr is not None else sys.stderr
     try:
         if args.mode != "render":  # pragma: no cover - argparse enforces this today.
