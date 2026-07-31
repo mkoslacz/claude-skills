@@ -27,8 +27,8 @@ step 1, the resolve in step 2, the `attempt_started` append in step 4, the
 progress append in step 5, and one entry each in the implementation report's
 Lineage block.
 
-`references/lineage-v4.md` > `## Case-scoped attempts, integration proof, and
-partial verification` owns this definition and the exact bytes each attempt's
+`references/lineage-v4-artifacts.md` > `## Attempts, integration, and
+verification` owns this definition and the exact bytes each attempt's
 hypothesis, strategy, and evidence digests cover. Read the digest inputs there
 and reproduce none of them here.
 
@@ -72,9 +72,11 @@ Neither of the other two units survives contact with the code:
    capture the resolver's `guide_case_ids` and `outstanding_case_ids` rather than
    silently treating the subset as the whole guide. The guide path is a locator;
    IDs and refs are authority.
-2. Run `python3 references/lineage-v4.py resolve --root . --request preflight.json`
-   with `flow: start-impl` and `mode: create` or `mode: resume`, then run the
-   shared `lint`. Continue only on `complete`.
+2. There is no separate preflight command: every rule a preflight layer once
+   enforced is enforced at apply time by the projection handlers, so a bad
+   frontier, scope or guide is refused by the append itself. Read the graph's
+   state with `flow: start-impl` in mind — `mode: create` or `mode: resume` —
+   then run the shared `lint`. Continue only on `complete`.
 3. `ambiguous`, `stale`, `unavailable`, or `invalid` means **BLOCKED**. Do not
    substitute a newer guide, use `HEAD`, or choose an attempt from a directory
    listing. Reconcile the graph/head conflict or ask for the missing immutable
@@ -92,7 +94,7 @@ Neither of the other two units survives contact with the code:
    `MISSING_REF:integration.integration_proof_run_id`, this is not a missing
    continuation reference. Before reading the supplied guide, source report,
    code, or tests, do not append/edit an event or reconstruct a proof. Run the
-   read-only `legacy-bootstrap-preflight` from `references/lineage-v4.md`
+   archive → fresh-root route in `references/lineage-v4-recovery.md`
    against a current verified snapshot. Its recognized
    `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is intentionally still BLOCKED:
    only a separately confirmed archive → fresh-root cutover may follow, and

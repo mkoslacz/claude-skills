@@ -134,11 +134,7 @@ fresh snapshot and live/build evidence.
    manifest outside the source tree or in an already excluded location.
 
    ```text
-   python3 references/lineage-v4.py snapshot \
-     --root {implementation-repo} --repo-id {repo-id} --repo-key {repo-key} \
-     --component {component} --exclude docs/audits --output {canonical-snapshot.json}
-   python3 references/lineage-v4.py verify-snapshot \
-     --root {implementation-repo} --manifest {canonical-snapshot.json}
+   git status --porcelain   # must be empty before ingress
    ```
 
    Omit `--exclude docs/audits` when that directory contains in-scope source;

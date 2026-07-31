@@ -1703,6 +1703,13 @@ class CaseCensusCommandTests(unittest.TestCase):
             self.assertFalse(output.exists())
 
 
+def ingress_reference() -> str:
+    """The on-demand ingress companion `references/lineage-v4.md` points at."""
+
+    root = Path(__file__).resolve().parents[1]
+    return (root / "references" / "lineage-v4-ingress.md").read_text(encoding="utf-8")
+
+
 def census_section(raw: str) -> str:
     """Slice `#### The bounded census` out of the contract.
 
@@ -1713,7 +1720,7 @@ def census_section(raw: str) -> str:
     """
 
     start = raw.index("\n#### The bounded census\n")
-    end = raw.index("\n#### Active-planning set\n", start)
+    end = raw.index("\n## Routing preflight\n", start)
     return raw[start:end]
 
 
@@ -1773,7 +1780,7 @@ class CensusContractTests(unittest.TestCase):
         # but the refusal itself must sit in the section that runs that check —
         # or a reader arriving from the Known Issues re-derivation never sees it.
         refusal = "**The bounded census cannot stand in here.**"
-        self.assertIn(refusal, subject_matching_section(self.raw))
+        self.assertIn(refusal, subject_matching_section(ingress_reference()))
         self.assertNotIn(refusal, self.section)
 
 
@@ -1795,7 +1802,8 @@ class CensusConsumerContractTests(unittest.TestCase):
         for fragment in (
             "Do not read the full-graph projection for this",
             "~480 KB to answer what the census answers in ~5 KB",
-            "`#### Matching a described subject to a case`, which the census cannot answer",
+            "`## Matching a described subject to a case`"
+            " (`references/lineage-v4-ingress.md`), which the census cannot answer",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.bullets)
@@ -1808,15 +1816,17 @@ class CensusConsumerContractTests(unittest.TestCase):
 
 
 def subject_matching_section(raw: str) -> str:
-    """Slice `#### Matching a described subject to a case` out of the contract.
+    """Slice `## Matching a described subject to a case` out of the companion.
 
-    Scoped between the heading and the next one, because the enumeration above
-    it cross-references this subsection by name — an unscoped `assertIn` would
-    be satisfied by that pointer while the rule itself was gone.
+    The check moved to `references/lineage-v4-ingress.md` in the contract diet;
+    it is a read a skill performs when it arrives without a case ID, not part of
+    the entry-point contract. Still scoped between the heading and the end of
+    the file, because the operating contract cross-references this section by
+    name — an unscoped `assertIn` would be satisfied by that pointer while the
+    rule itself was gone.
     """
-    start = raw.index("\n#### Matching a described subject to a case\n")
-    end = raw.index("\n## Routing preflight\n", start)
-    return raw[start:end]
+    start = raw.index("\n## Matching a described subject to a case\n")
+    return raw[start:]
 
 
 class SubjectToCaseMatchingTests(unittest.TestCase):
@@ -1924,17 +1934,21 @@ class SubjectToCaseMatchingTests(unittest.TestCase):
 
 
 class SubjectMatchingContractTests(unittest.TestCase):
-    """`references/lineage-v4.md` states the check the graph can actually run."""
+    """`references/lineage-v4-ingress.md` states the check the graph can run."""
 
     def setUp(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        self.raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        self.raw = ingress_reference()
         self.section = subject_matching_section(self.raw)
 
     def test_title_is_named_in_the_project_cases_enumeration(self) -> None:
+        # The enumeration stayed in the operating contract; the check that reads
+        # it moved. Both halves must survive the split, so this one asserts
+        # across the boundary on purpose.
+        root = Path(__file__).resolve().parents[1]
+        contract = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
         self.assertIn(
             "It returns,\nper case, the case `title`, the current `outcome`, `attempt_count` and the",
-            self.raw,
+            contract,
         )
 
     def test_the_graph_stores_no_problem_or_location_text(self) -> None:
@@ -1985,8 +1999,10 @@ class SubjectMatchingContractTests(unittest.TestCase):
         # name. That pointer must sit outside the scoped slice, or every
         # assertion above could be satisfied by the cross-reference alone —
         # the exact failure this repository has hit twice.
-        pointer = "Asking the reverse question — does a case already\nexist for this described subject"
-        self.assertIn(pointer, self.raw)
+        root = Path(__file__).resolve().parents[1]
+        contract = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        pointer = "Asking the reverse\nquestion — does a case already exist for this described subject"
+        self.assertIn(pointer, contract)
         self.assertNotIn(pointer, self.section)
 
 

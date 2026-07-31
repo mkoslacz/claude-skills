@@ -76,22 +76,12 @@ deliberately separate. A filename, report version, branch, path, or header is
 never planning authority. The authority after a successful ingress is the
 immutable `review_ingested` graph event and its detached CLI receipt.
 
-1. **Capture and verify one source snapshot.** Use the identity and snapshot
-   prepared above, for example:
-
-   ```text
-   python3 references/lineage-v4.py snapshot --root . \
-     --repo-id <repo_id> --repo-key <repo_key> --component <component> \
-     --output .review-lineage/pending/<artifact_id>.snapshot.json \
-     --exclude docs/audits
-   ```
-
-   Include `--exclude docs/audits` only when that directory is explicitly
-   generated, non-source report output. The manifest records the exclusion.
-   Never use it to hide audited source; in that case capture the final
-   in-scope tree instead. A changed or unavailable snapshot means this report
-   is non-plannable — do not silently resnapshot a different tree after the
-   findings have been written.
+1. **Confirm the source head.** Commit or stash everything first: the ingress
+   derives the ref set from the checkout itself and refuses a dirty tree with
+   `GIT_TREE_DIRTY:<n>`. Redirect tool caches and coverage data outside the
+   working tree rather than deleting them afterwards. A tree that moves after
+   the findings are written makes this report non-plannable — do not re-point it
+   at a different commit instead.
 
 2. **Write one canonical row for each finding.** Every actionable code finding
    must use the explicit `Type`, `Severity`, `Location`, and `Problem` columns
@@ -232,7 +222,7 @@ this post-ingress step; it does not alter the report template, the read-only
 2. At that post-ingress frontier, make
    `.review-lineage/pending/<artifact_id>.active-planning.request.json` using
    the normative `lineage-active-planning-set/v1` schema in
-   `references/lineage-v4.md` (`#### Active-planning set`). Set
+   `references/lineage-v4-ingress.md` (`## Active-planning set`). Set
    `producer` to `extended-code-review`, enumerate **every** current active
    case once, and record for every row its source observation, measured target
    root (or explicit unavailability/external boundary), one disposition and

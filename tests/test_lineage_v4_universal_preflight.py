@@ -90,7 +90,7 @@ class UniversalPreflightCoverageTests(unittest.TestCase):
             encoding="utf-8"
         )
         start = raw.index("### Who runs this")
-        end = raw.index("\n## Graph vocabulary", start)
+        end = raw.index("\n## Immutable references", start)
         self.assertIn(OPERATOR_GUARANTEE, " ".join(raw[start:end].split()))
 
 

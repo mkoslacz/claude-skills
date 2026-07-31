@@ -63,7 +63,7 @@ Open the existing CLAUDE.md. Read `references/claude-md-template.md` (relative t
 - **Remove** resolved items — if you fixed something this session, remove it.
 - **Add** new issues discovered this session with impact (high/medium/low).
 - **Harvest** from reports: check `docs/audits/` and `docs/impl-guides/` for "Known Issues Updates", "Known Issues Additions", or "Technical Debt" sections that suggest additions or removals. Apply them here.
-- **Re-derive graph outcomes; never restate the numbers already written here.** Where the project uses `references/lineage-v4.md`, read the bounded census `python3 references/lineage-v4.py project-cases --root . --summary` — counts per outcome plus every active case ID — and write the numbers it measured, with the frontier event it was taken at. Do not read the full-graph projection for this: it costs ~480 KB to answer what the census answers in ~5 KB. `--case-id` is for a case you are about to describe individually; the full projection is for the title comparison in `#### Matching a described subject to a case`, which the census cannot answer. A non-`complete` census blocks the update and is reported as its own status.
+- **Re-derive graph outcomes; never restate the numbers already written here.** Where the project uses `references/lineage-v4.md`, read the bounded census `python3 references/lineage-v4.py project-cases --root . --summary` — counts per outcome plus every active case ID — and write the numbers it measured, with the frontier event it was taken at. Do not read the full-graph projection for this: it costs ~480 KB to answer what the census answers in ~5 KB. `--case-id` is for a case you are about to describe individually; the full projection is for the title comparison in `## Matching a described subject to a case` (`references/lineage-v4-ingress.md`), which the census cannot answer. A non-`complete` census blocks the update and is reported as its own status.
 - Target: max 10 items. If overflowing, move lowest-impact items to `docs/tech-debt.md` backlog.
 
 **Project Intelligence** — The crown jewel. Use the sub-categories from the template as headers. Maintenance rules:
@@ -348,7 +348,7 @@ implements, closes a case, or opens an attempt.**
    root was admitted from material narrower than a review of the code, so debt
    nobody wrote into a findings table has no case on this graph.
 2. **No graph, and this session finalized a report.** Admit it through
-   `### Partial-bootstrap ingress`, using the `source_kind` its row in that
+   `## Partial-bootstrap ingress`, using the `source_kind` its row in that
    table names. Do not commission a review in order to end a session.
 3. **No graph and no report.** Admit the session note as `session_note`. It
    opens no case — it registers the project, repository and the exact tree this

@@ -51,6 +51,11 @@ from tests.start_impl_test_support import (
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = "references/lineage-v4.md"
+# The contract diet split the on-demand halves out of the entry-point file.
+# Each pin below follows the rule it pins to whichever file now owns it.
+INGRESS_PATH = "references/lineage-v4-ingress.md"
+ARTIFACTS_PATH = "references/lineage-v4-artifacts.md"
+RECOVERY_PATH = "references/lineage-v4-recovery.md"
 START_IMPL_ROUTING_PATH = START_IMPL_PHASE_PATHS["routing"]
 START_IMPL_DISPATCH_PATH = START_IMPL_PHASE_PATHS["dispatch"]
 START_IMPL_EXECUTION_PATH = START_IMPL_PHASE_PATHS["execution"]
@@ -130,8 +135,9 @@ ROUTING_TABLE_ROWS = (
     (
         "No graph or no matching case, and a **finalized report exists** for this "
         "scope \u2014 review, verification, implementation, delta, or a session note",
-        "Ingest that report (`### Partial start from what the invocation has`, "
-        "`### Partial-bootstrap ingress`). "
+        "Ingest that report (`## Partial start from what the invocation has` "
+        "and `## Partial-bootstrap ingress`, both in "
+        "[`lineage-v4-ingress.md`](lineage-v4-ingress.md)). "
         "It is the same atomic ingest a review performs, so it also initializes "
         "the graph, marking the root when the source is narrower than a review. "
         "Then continue the original request.",
@@ -153,8 +159,9 @@ ROUTING_TABLE_ROWS = (
         "(`### Out-of-pipeline code movement`), then continues on the new frontier.",
     ),
     (
-        "Incompatible pre-hardening ledger",
-        "Archive → fresh root (`### Incompatible pre-hardening V4 ledgers`).",
+        "A ledger this toolkit's code cannot read",
+        "Stop. It is an archived world, not a repairable one "
+        "(`lineage-v4-recovery.md`).",
     ),
     (
         "Nothing to review yet — empty greenfield repo",
@@ -221,8 +228,7 @@ REFERENCE_ONLY_SENTENCES = (
     "`current_refs` is the last code head the graph actually recorded, and only "
     "four events move it",
     "It is not a deadlock, and the state is ordinary.",
-    "Take a canonical snapshot of the current tree in the active root's exact "
-    "repository/component scope and `verify-snapshot` it.",
+    "Record the `integration` run with `append` at the checkout's git ref set.",
     "The code moved outside the pipeline. An ingress carries the head itself",
 )
 
@@ -497,6 +503,10 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
     def setUp(self) -> None:
         self.raw = read_repository_file(CONTRACT_PATH)
         self.text = normalized(self.raw)
+        # The triage that separates movement from its three look-alikes is an
+        # error path, so the diet moved it to the recovery companion. The route
+        # itself, which the routing table names, stayed in the contract.
+        self.triage = normalized(read_repository_file(RECOVERY_PATH))
 
     def test_the_movement_route_is_one_named_section(self) -> None:
         # Raw and unique for the same reason as the routing heading: every
@@ -507,18 +517,18 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
 
     def test_one_head_and_a_differing_snapshot_is_movement(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
-            self.text,
-            "**Exactly one graph head, and a verified snapshot of the working "
-            "tree differs from `current_refs`** → out-of-pipeline movement. "
-            "Record it, below.",
+            RECOVERY_PATH,
+            self.triage,
+            "**Exactly one graph head, and the checkout's git ref set differs "
+            "from `current_refs`** → out-of-pipeline movement. Record it with "
+            "the procedure in the operating contract.",
             "the state that qualifies as movement is no longer stated",
         )
 
     def test_more_than_one_head_is_reconciliation_not_movement(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
-            self.text,
+            RECOVERY_PATH,
+            self.triage,
             "**More than one graph head** → competing worktrees. That is "
             "reconciliation (`## CAS, worktrees, and manual changes`), not "
             "movement, and this route does not apply.",
@@ -527,11 +537,11 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
 
     def test_any_other_stale_stays_blocked(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
-            self.text,
-            "**`stale` for any other reason** — a wrong `expected_graph_heads`, "
-            "a superseded artifact, an identity mismatch — stays BLOCKED. Only "
-            "`STALE_CODE_HEAD` on a ref-set field qualifies.",
+            RECOVERY_PATH,
+            self.triage,
+            "**`STALE_CODE_HEAD` for any other reason** — a wrong "
+            "`expected_graph_heads`, a superseded artifact, an identity "
+            "mismatch — stays BLOCKED.",
             "the carve-out no longer confines itself to STALE_CODE_HEAD",
         )
 
@@ -547,11 +557,9 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
         self.assert_states(
             CONTRACT_PATH,
             self.text,
-            "Append `integration_recorded` with `record-integration`, passing that same "
-            "receipt file — the writer re-reads its raw bytes immediately before the head "
-            "moves, which is the one check the graph cannot run for itself. Use "
+            "Append `integration_recorded` with `append`, using "
             "`operation: manual_hotfix`, `expected_head_set` equal to the graph's current "
-            "refs, `result_ref_set` equal to the verified snapshot refs, an empty "
+            "refs, `result_ref_set` equal to the checkout's ref set, an empty "
             "`attempt_ids`, and a `reason` naming what moved the code.",
             "the movement event's own shape is no longer specified",
         )
@@ -561,7 +569,9 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
         self.assert_states(
             CONTRACT_PATH,
             self.text,
-            "It claims no implementation, closes no case, and is not an attempt.",
+            "It "
+            "must never stand in for work — it claims no implementation, closes no "
+            "case, and is not an attempt.",
             "the movement record no longer disclaims repair",
         )
 
@@ -672,11 +682,20 @@ class SkillDescriptionCapabilityContractTests(ContractTextAssertions):
     # -- impl-verify: detached legacy assessment -----------------------------
 
     def test_impl_verify_description_names_the_detached_legacy_assessment(self) -> None:
+        # The mode's gate died in the lean cutover, so the description now says
+        # it is unavailable rather than advertising it. Naming it is still the
+        # point: an operator who asks for it must read why it cannot run here.
         self.assert_states(
             skill_path("impl-verify"),
             frontmatter_description(self.impl_verify_raw),
-            "detached legacy assessment",
+            "detached legacy assessment of an",
             "frontmatter description no longer names the detached legacy assessment mode",
+        )
+        self.assert_states(
+            skill_path("impl-verify"),
+            frontmatter_description(self.impl_verify_raw),
+            "unavailable on the lean root",
+            "frontmatter description advertises a mode with no admission gate",
         )
 
     def test_impl_verify_description_denies_graph_closure_for_the_detached_mode(
@@ -695,9 +714,7 @@ class SkillDescriptionCapabilityContractTests(ContractTextAssertions):
         # the closing fence, the two pins above would keep passing without the
         # frontmatter naming anything — the vacuous-pin failure mode this
         # module's own docstring and `references/lineage-v4.md` both warn about.
-        body_only_heading = (
-            "Detached legacy fallback — explicit historical assessment only"
-        )
+        body_only_heading = "Detached legacy fallback — unavailable on a lean root"
         self.assert_silent_on(
             skill_path("impl-verify"),
             frontmatter_description(self.impl_verify_raw),
@@ -1072,12 +1089,12 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(CONTRACT_PATH)
+        self.raw = read_repository_file(INGRESS_PATH)
         self.text = normalized(self.raw)
 
     def test_carrying_a_finding_forward_is_defined_as_writing_a_row(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            INGRESS_PATH,
             self.text,
             "**Carrying a finding forward means writing it as a row in the "
             "receiving artifact's own findings table**, under the columns pinned "
@@ -1087,7 +1104,7 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
 
     def test_prose_outside_the_table_is_named_as_carrying_nothing(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            INGRESS_PATH,
             self.text,
             "A `Next step` paragraph, a recommendation, a bullet list or an "
             "appendix is prose this ingress never reads",
@@ -1106,7 +1123,7 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
 
     def test_paraphrasing_is_explained_by_the_fingerprint_not_by_style(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            INGRESS_PATH,
             self.text,
             "**Paraphrasing is not carrying.** The fingerprint covers the "
             "producer plus those four values, so a reworded location or problem "
@@ -1120,7 +1137,7 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
         # A rule that mentioned only the four columns would read as though a
         # verbatim copy re-opens the original case.  It does not.
         self.assert_states(
-            CONTRACT_PATH,
+            INGRESS_PATH,
             self.text,
             "a defect first observed by `extended-code-review` and re-observed in "
             "an `impl-verify` report cannot fingerprint-match, so the carried row "
@@ -1159,7 +1176,7 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
         self.assert_states(
             "impl-verify/SKILL.md",
             skill,
-            "`### Partial-bootstrap ingress` (`references/lineage-v4.md`)",
+            "`## Partial-bootstrap ingress` (`references/lineage-v4-ingress.md`)",
             "no longer names the contract section that owns the rule",
         )
 
@@ -1220,7 +1237,7 @@ class CarryingAFindingForwardContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_FINALIZATION_PATH,
             skill,
-            "`### Partial-bootstrap ingress` (`references/lineage-v4.md`)",
+            "`## Partial-bootstrap ingress` (`references/lineage-v4-ingress.md`)",
             "no longer names the contract section that owns the rule",
         )
         self.assert_states(
@@ -1265,7 +1282,7 @@ class DigestInputContractTests(ContractTextAssertions):
     )
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(CONTRACT_PATH)
+        self.raw = read_repository_file(ARTIFACTS_PATH)
         self.text = normalized(self.raw)
 
     def test_each_digest_states_one_input(self) -> None:
@@ -1283,7 +1300,7 @@ class DigestInputContractTests(ContractTextAssertions):
         ):
             with self.subTest(definition=definition[:40]):
                 self.assert_states(
-                    CONTRACT_PATH,
+                    ARTIFACTS_PATH,
                     self.text,
                     definition,
                     "a digest lost its stated input",
@@ -1291,7 +1308,7 @@ class DigestInputContractTests(ContractTextAssertions):
 
     def test_the_string_that_is_hashed_is_pinned_down_to_its_markers(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            ARTIFACTS_PATH,
             self.text,
             "A statement is the sentence as the guide or report prints it with "
             "its label and markers removed — `**Hypothesis:** `, `**Root cause:** `, "
@@ -1303,7 +1320,7 @@ class DigestInputContractTests(ContractTextAssertions):
 
     def test_the_double_encoding_trap_is_named(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            ARTIFACTS_PATH,
             self.text,
             "**`sha256` already applies `canonical_json` to its argument**, so "
             "passing `canonical_json(…)` into it digests the JSON text a second "
@@ -1314,7 +1331,7 @@ class DigestInputContractTests(ContractTextAssertions):
     def test_the_worked_example_reproduces_from_the_document(self) -> None:
         match = self.WORKED_EXAMPLE.search(self.text)
         self.assertIsNotNone(
-            match, f"{CONTRACT_PATH}: the worked example is gone or reshaped"
+            match, f"{ARTIFACTS_PATH}: the worked example is gone or reshaped"
         )
         statement = match.group("statement")
 
@@ -1334,7 +1351,7 @@ class DigestInputContractTests(ContractTextAssertions):
     def test_the_capability_worked_example_reproduces_from_the_document(self) -> None:
         match = self.APPROACH_WORKED_EXAMPLE.search(self.text)
         self.assertIsNotNone(
-            match, f"{CONTRACT_PATH}: the approach example is gone or reshaped"
+            match, f"{ARTIFACTS_PATH}: the approach example is gone or reshaped"
         )
         statement = match.group("statement")
 
@@ -1355,13 +1372,13 @@ class DigestInputContractTests(ContractTextAssertions):
 
     def test_the_unit_is_the_attempt_and_case_ids_stay_out(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            ARTIFACTS_PATH,
             self.text,
             "**The unit is the attempt, not the card.**",
             "no longer states which unit the hypothesis digests belong to",
         )
         self.assert_states(
-            CONTRACT_PATH,
+            ARTIFACTS_PATH,
             self.text,
             "**`case_ids` is deliberately not digested.**",
             "no longer records that the case set is excluded on purpose",
@@ -1398,12 +1415,12 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.raw = read_repository_file(CONTRACT_PATH)
+        self.raw = read_repository_file(ARTIFACTS_PATH)
         self.text = normalized(self.raw)
 
     def test_the_union_rule_is_stated_beside_integration_recorded(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            ARTIFACTS_PATH,
             self.text,
             "**`case_ids` is the exact union of the attached attempts' case "
             "scopes** — not a subset, not a superset, and not a hand-written "
@@ -1413,19 +1430,11 @@ class IntegrationCaseScopeContractTests(ContractTextAssertions):
 
     def test_the_attemptless_case_is_distinguished_rather_than_forgotten(self) -> None:
         self.assert_states(
-            CONTRACT_PATH,
+            ARTIFACTS_PATH,
             self.text,
             "With `attempt_ids` empty there is no union to match and the check "
             "does not run",
             "no longer separates the movement record from a repair integration",
-        )
-
-    def test_the_ordering_consequence_is_stated(self) -> None:
-        self.assert_states(
-            CONTRACT_PATH,
-            self.text,
-            "**So compute the union first, then write the receipt from it.**",
-            "no longer orders the union before the receipt it describes",
         )
 
     def test_the_executing_skill_states_the_union_at_its_integration_step(self) -> None:
@@ -1599,8 +1608,8 @@ class AttemptUnitContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_ROUTING_PATH,
             self.routing_text,
-            "`references/lineage-v4.md` > `## Case-scoped attempts, integration "
-            "proof, and partial verification` owns this definition and the exact "
+            "`references/lineage-v4-artifacts.md` > `## Attempts, integration, and "
+            "verification` owns this definition and the exact "
             "bytes each attempt's hypothesis, strategy, and evidence digests cover.",
             "no longer names the contract that owns the digest inputs",
         )
@@ -3442,7 +3451,7 @@ class ProcessFindingCollectionContractTests(ContractTextAssertions):
             self.text,
             "Then write each one as a row in this report's `## Findings` table, "
             "under the four columns `**Producer keys and fingerprints**` pins in "
-            "`### Partial-bootstrap ingress` (`references/lineage-v4.md`).",
+            "`## Partial-bootstrap ingress` (`references/lineage-v4-ingress.md`).",
             "the collected findings have no stated destination",
         )
         self.assert_states(
@@ -3526,112 +3535,6 @@ class ProcessFindingCollectionContractTests(ContractTextAssertions):
         )
 
 
-class StartImplPostflightWindowContractTests(ContractTextAssertions):
-    """IMPL-7 — `start-impl`'s postflight `resolve` has a window, now stated.
-
-    Route (a) of the card: documentation, not a third resolver mode.  Only the
-    prose pins on the deliberately unchanged phase documents remain: the runs
-    that paired them with the real resolver died with `lineage/resolver.py` in
-    the lean cutover, and the prose cut that follows it takes these pins too.
-    """
-
-    def setUp(self) -> None:
-        self.raw = read_start_impl("dispatch")
-        self.finalization = read_start_impl("finalization")
-        self.contract = section(
-            read_repository_file(CONTRACT_PATH),
-            "## Required preflight and postflight",
-            "### Artifact document names",
-        )
-
-    def test_the_contract_states_the_window_and_the_event_that_closes_it(self) -> None:
-        self.assertIn(
-            "**`start-impl`'s postflight `resolve` has a window, and the round's "
-            "integration closes it.**",
-            self.contract,
-            f"{CONTRACT_PATH}: the postflight window is unstated again",
-        )
-        self.assertIn(
-            "**after the round's `attempt_started` and `attempt_progressed` events "
-            "and before its `integration_recorded`**",
-            self.contract,
-            f"{CONTRACT_PATH}: the window has no stated bounds",
-        )
-
-    def test_the_contract_names_both_gates_that_produce_the_window(self) -> None:
-        for reason in (
-            "`STALE_CODE_HEAD:expected_head_set`",
-            "`ATTEMPT_EXPECTED_HEAD_MISMATCH`",
-        ):
-            with self.subTest(reason=reason):
-                self.assertIn(
-                    reason,
-                    self.contract,
-                    f"{CONTRACT_PATH}: the window is asserted without naming the gate",
-                )
-
-    def test_the_rejected_route_is_recorded_with_its_reason(self) -> None:
-        # Route (b) was a third resolver mode.  Saying why it was not taken is
-        # half the card; without it the next reader re-proposes it.
-        self.assertIn(
-            "Verifying a closed attempt against a carried-forward ref set is "
-            "`impl-verify`'s flow and its `verified_ref_set`; `start-impl` may not "
-            "verify",
-            self.contract,
-            f"{CONTRACT_PATH}: no reason is given for not adding a closed-attempt mode",
-        )
-
-    def test_the_contract_names_the_checks_that_work_outside_the_window(self) -> None:
-        self.assertIn(
-            "`lint`, `verify-artifact` on the registered bytes, and `project-cases` "
-            "for the affected cases",
-            self.contract,
-            f"{CONTRACT_PATH}: the real postflight outside the window is unnamed",
-        )
-
-    def test_the_skill_runs_its_postflight_inside_the_window(self) -> None:
-        protocol = section(
-            self.raw,
-            "**After merging all agents in a round:**",
-            "### Worktree loss incident reporting",
-        )
-        self.assertIn(
-            "**Run the postflight `resolve` here, before the integration**",
-            protocol,
-            f"{START_IMPL_PATH}: the postflight is not ordered into its window",
-        )
-        window = protocol.index(
-            "**Run the postflight `resolve` here, before the integration**"
-        )
-        integration = protocol.index("Then append the event with `record-integration`")
-        self.assertLess(
-            window,
-            integration,
-            f"{START_IMPL_PATH}: the postflight is ordered after the integration again",
-        )
-
-    def test_the_finalization_step_stops_demanding_a_resolve_that_always_fails(
-        self,
-    ) -> None:
-        finalization = section(
-            self.finalization,
-            "### Implementation report and lineage postflight",
-            "```markdown\n# Lineage\n",
-        )
-        self.assertIn(
-            "**The order's last step is `resolve`, and for this flow it already ran.**",
-            finalization,
-            f"{START_IMPL_PATH}: the finalization step still ends on a resolve that cannot pass",
-        )
-        self.assertIn(
-            "the read-only three that work at any frontier: `lint`, "
-            "`verify-artifact` on the bytes just registered, and `project-cases` "
-            "for the cases this run touched",
-            finalization,
-            f"{START_IMPL_PATH}: the agent is left with no postflight it can actually run",
-        )
-
-
 class FinalizationFindingHomeContractTests(ContractTextAssertions):
     """IMPL-8 — the finalization order and the collection deadline, reconciled.
 
@@ -3643,11 +3546,11 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
     """
 
     def setUp(self) -> None:
-        self.contract = section(
-            read_repository_file(CONTRACT_PATH),
-            "### Artifact finalization order",
-            "## CAS, worktrees, and manual changes",
-        )
+        artifacts = read_repository_file(ARTIFACTS_PATH)
+        # The order is the last section of its file, so the slice runs to the
+        # end rather than to a following heading.
+        start = artifacts.index("### Artifact finalization order")
+        self.contract = normalized(artifacts[start:])
         self.skill = section(
             read_start_impl("finalization"),
             "### Collect the process findings before you finalize",
@@ -3656,35 +3559,35 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
 
     def test_the_contract_names_the_contradiction_it_resolves(self) -> None:
         self.assertIn(
-            "**`lint` and the postflight `resolve` run after the bytes are bound, "
-            "so nothing they surface can enter the artifact that surfaced it.**",
+            "**The closing `lint` runs after the bytes are bound, so nothing it "
+            "surfaces can enter the artifact that surfaced it.**",
             self.contract,
-            f"{CONTRACT_PATH}: the order no longer admits what its last two steps cost",
+            f"{ARTIFACTS_PATH}: the order no longer admits what its last step costs",
         )
 
     def test_the_contract_gives_those_findings_a_home(self) -> None:
         self.assertIn(
-            "**A finding either step surfaces belongs to the next artifact this "
+            "**A finding it surfaces belongs to the next artifact this "
             "loop produces that has a `## Findings` table**",
             self.contract,
-            f"{CONTRACT_PATH}: findings from lint and the postflight have no destination",
+            f"{ARTIFACTS_PATH}: findings the closing lint surfaces have no destination",
         )
         self.assertIn(
             "a scoped review commissioned to observe it",
             self.contract,
-            f"{CONTRACT_PATH}: the case where the loop closes first is unhandled",
+            f"{ARTIFACTS_PATH}: the case where the loop closes first is unhandled",
         )
 
     def test_the_contract_says_a_read_only_step_may_move_earlier(self) -> None:
         self.assertIn(
-            "**Both steps are read-only, so a flow that can run one earlier should.**",
+            "**It is read-only, so a flow that can run it earlier should.**",
             self.contract,
-            f"{CONTRACT_PATH}: the read-only escape is gone",
+            f"{ARTIFACTS_PATH}: the read-only escape is gone",
         )
         self.assertIn(
-            "against that frontier before its document's bytes are finalized",
+            "against that frontier **before** its document's bytes are finalized",
             self.contract,
-            f"{CONTRACT_PATH}: says a step may move but not against which frontier",
+            f"{ARTIFACTS_PATH}: says a step may move but not against which frontier",
         )
 
     def test_the_contract_states_the_direction_rather_than_the_tension(self) -> None:
@@ -3692,7 +3595,7 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
             "The deadline governs what a run observed **while executing**; this "
             "order governs what the graph **confirms after the append**.",
             self.contract,
-            f"{CONTRACT_PATH}: the two texts are left contradicting each other",
+            f"{ARTIFACTS_PATH}: the two texts are left contradicting each other",
         )
 
     def test_the_skill_carries_the_same_resolution(self) -> None:
@@ -3711,8 +3614,9 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
 
     def test_the_skill_says_its_own_postflight_is_not_in_that_position(self) -> None:
         self.assertIn(
-            "it runs per round in its own window, before the integration, so its "
-            "result is already in hand when this report is written",
+            "`start-impl` runs it per round, before that round's "
+            "`integration_recorded`, so its result is already in hand while this "
+            "report is still editable",
             self.skill,
             f"{START_IMPL_PATH}: the collection step and the postflight window disagree",
         )
@@ -3722,11 +3626,11 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
         # `tests/test_lineage_v4_code_product_contract.py` owns the exact string;
         # this asserts only that the reconciliation did not quietly rewrite it.
         self.assertIn(
-            "preflight complete → finalize the bytes → record the run → register "
+            "lint complete → finalize the bytes → record the run → register "
             "those exact bytes on the frontier the run left → append the events "
-            "that resolve the artifact → lint → postflight resolve",
+            "that resolve the artifact → lint",
             self.contract,
-            f"{CONTRACT_PATH}: the finalization order was rewritten instead of reconciled",
+            f"{ARTIFACTS_PATH}: the finalization order was rewritten instead of reconciled",
         )
 
 
@@ -3907,7 +3811,7 @@ class OrchestratorOwnedDoDContractTests(ContractTextAssertions):
             START_IMPL_PATH,
             self.merge_procedure(),
             "An item whose state **this round's own appends produce** — the ledger "
-            "`lint`, the postflight `resolve` — runs at the step below that "
+            "`lint`, the postflight `lint` — runs at the step below that "
             "produces it",
             "an item is run before the state it reads exists",
         )

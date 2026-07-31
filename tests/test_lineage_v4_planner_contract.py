@@ -273,7 +273,9 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
         # Both documents are read and compared on the one thing that has to
         # agree — the key set of every digested object — so a future edit to
         # either side that reintroduces a divergence fails here.
-        contract = normalized(read_repository_file("references/lineage-v4.md"))
+        contract = normalized(
+            read_repository_file("references/lineage-v4-artifacts.md")
+        )
         for field, expected_key in (
             ("hypothesis_digest", "hypothesis"),
             ("root_cause_digest", "root_cause"),
@@ -288,7 +290,8 @@ class AttemptGroupHypothesisContractTests(SkillTextAssertions):
                     skill_key, f"{SKILL_PATH}: {field} formula is gone"
                 )
                 self.assertIsNotNone(
-                    contract_key, f"references/lineage-v4.md: {field} formula is gone"
+                    contract_key,
+                    f"references/lineage-v4-artifacts.md: {field} formula is gone",
                 )
                 self.assertEqual(
                     expected_key,

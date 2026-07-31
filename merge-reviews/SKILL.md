@@ -85,9 +85,8 @@ graphless merge.
    snapshot/build identity, or exact compatible ref set, stop with its reason.
 4. Build the merge request with every chosen source and an exact expected graph
    head. Do not invent a root event or substitute a graphless bootstrap guide.
-5. Run `python3 references/lineage-v4.py resolve --root . --request merge-preflight.json`
-   where `flow` is `merge-reviews`, then run `... lint --root .`. Continue only
-   if both are `complete`.
+5. Run `python3 references/lineage-v4.py lint --root .`. Continue only if it
+   is `complete`.
    One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
    ref-set field, with exactly one graph head, means the code moved outside the
    pipeline. Record it via `## Out-of-pipeline code movement` in

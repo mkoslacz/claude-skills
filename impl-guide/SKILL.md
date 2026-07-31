@@ -94,7 +94,7 @@ that changes what gets built.
 
 1. **Write it down, in the operator's terms.** Save
    `docs/impl-guides/{subject-slug}-{artifact_id}.md` (`### Artifact document
-   names` in `references/lineage-v4.md`) with a `# What to build` heading and one
+   names` in `references/lineage-v4-artifacts.md`) with a `# What to build` heading and one
    `## {outcome}` section per wanted thing, each stating the outcome in one
    sentence plus any constraint the operator gave. Add nothing they did not say —
    no severity, no area, no invented rationale, no scope you liked better. Where
@@ -111,12 +111,12 @@ that changes what gets built.
 
    Normalize case and whitespace only. Restating one outcome in two phrasings
    opens two cases for one piece of work, so merge before ingress.
-3. **Snapshot, finalize, ingest.** Capture a canonical snapshot at the active
-   repository/component scope, finalize the document's bytes, then:
+3. **Commit, finalize, ingest.** The ingress derives the source ref set from
+   the checkout and refuses a dirty tree, so commit or stash first, then
+   finalize the document's bytes:
 
    ```text
    python3 references/lineage-v4.py ingest-proposal --root . \
-     --snapshot .review-lineage/pending/<artifact_id>.snapshot.json \
      --request .review-lineage/pending/<artifact_id>.proposal-ingress.json \
      --artifact-file docs/impl-guides/<document>.md
    python3 references/lineage-v4.py lint --root .
@@ -135,7 +135,7 @@ that changes what gets built.
 
    **At `GENESIS` — when this ingest roots a brand-new graph — the request
    must also carry `bootstrap: {"source_kind": "proposal", "reason": <why>}`**
-   (`### Partial-bootstrap ingress` in `references/lineage-v4.md`). A proposal
+   (`## Partial-bootstrap ingress` in `references/lineage-v4-ingress.md`). A proposal
    observes no code at all, so the root it starts needs a marker stronger than
    the four report-based kinds carry — nothing forces this field, and an
    ingest that omits it produces a graph that looks exactly as healthy as a
@@ -191,28 +191,24 @@ any `/start-impl` on it is a graphless root run too.
    for this continuation and this skill must not initialize a ledger or invent
    events from it. A new root is always a finalized, snapshot-verified artifact
    admitted through `ingest-review`: a root review, or one of the narrower
-   sources under `### Partial-bootstrap ingress` in `references/lineage-v4.md`,
+   sources under `## Partial-bootstrap ingress` in `references/lineage-v4-ingress.md`,
    which fixes each type's producer scheme and marks the root so every later
    invocation carries the warning. Import a historical root only as
    `history_incomplete: true`; do not mass-migrate reports.
-   A ledger left in the incompatible pre-hardening V4 event-format version is
-   not this historical-case bridge: preserve it unchanged and use only the
-   read-only `legacy-bootstrap-preflight` plus explicit archive → fresh-root
-   cutover in `references/lineage-v4.md`. Never turn its old guide, attempt,
+   A ledger this toolkit's code cannot read is not this historical-case bridge:
+   preserve it unchanged and follow the archive → fresh-root route in
+   `references/lineage-v4-recovery.md`. Never turn its old guide, attempt,
    integration, or cases into a planning source or a bulk `history_incomplete`
    import.
-   The sole post-cutover exception is `impl-verify`'s explicit detached,
-   report-only historical assessment; its Markdown output is never an
-   `impl-guide` source or graph authority.
-2. For a continuation, prepare a resolver request with `flow: impl-guide`,
+2. For a continuation, assemble the exact identity the plan will carry:
    `project_id`, `project_key`, `expected_graph_heads`, `source_artifact_id`,
    `source_artifact_digest`, `source_run_id`, `source_ref_set`, and explicit
-   active `case_ids`. When the source type is `merged_review`, also supply
-   `merge_source_artifacts`: every raw source artifact ID/digest/run/ref set.
-   The resolver returns the full `source_artifact_ids` set; use that exact set
-   in the planning run, guide `based_on`, and guide `source_artifact_ids`.
-3. Run the shared launcher: `python3 references/lineage-v4.py resolve --root . --request preflight.json`, then `... lint --root .`.
-   Continue only when both return `complete`. `ambiguous`, `stale`,
+   active `case_ids`. When the source type is `merged_review`, also carry
+   `merge_source_artifacts`: every raw source artifact ID/digest/run/ref set,
+   and use that exact set in the planning run, guide `based_on`, and guide
+   `source_artifact_ids`.
+3. Run the shared launcher: `python3 references/lineage-v4.py lint --root .`.
+   Continue only when it returns `complete`. `ambiguous`, `stale`,
    `unavailable`, or `invalid` is a BLOCKED result with its exact reason — never
    a prompt to use a newer report.
    One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
@@ -459,7 +455,7 @@ evidence.
    cards.** Where the source report's findings table names findings the graph
    holds no case for, admit them with `ingest-findings` — one atomic
    `findings_observed` event against that already-registered artifact, using
-   the producer scheme its type owns in `### Partial-bootstrap ingress`. Run it
+   the producer scheme its type owns in `## Partial-bootstrap ingress`. Run it
    **before** the planning preflight, so the plan names cases that exist rather
    than cases it is about to invent. **The key is `findings`, and the run key is
    `run_id`** — a request naming the table `items` is refused with
@@ -551,10 +547,10 @@ carry them there in that section's required structure.
      `document_ref` binding it.
 3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
 4. Put a compact `## Semantic retrieval` block immediately below the header. It must name the system and intended change, why it is planned, the source report/provenance, 3–8 discriminating retrieval terms, and the explicit delivery state `planned`. A guide is never evidence that implementation, verification, merge, or deployment happened.
-5. Follow `### Artifact finalization order` in `references/lineage-v4.md`
+5. Follow `### Artifact finalization order` in `references/lineage-v4-artifacts.md`
    (relative to this skill), which is:
 
-   preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+   lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
 
    Here the run is a `run_recorded` planning event and the artifact is the
    guide, registered from its finalized file so its raw bytes are bound. Both
@@ -609,7 +605,7 @@ ingest opens the cases, and a later `/impl-guide` plans on them.
 
 **Required structure.** Reproduce each Step 6 observation **verbatim as a row in
 that review's findings table**, under `Type | Severity | Location | Problem |
-Recommendation`. Nothing else carries it: `### Partial-bootstrap ingress` reads
+Recommendation`. Nothing else carries it: `## Partial-bootstrap ingress` reads
 the findings table and only the findings table, so an observation left in a
 `Next step` paragraph, a recommendation, or a bullet list reaches no case — and
 by the time anyone notices, the artifact that could have admitted it is

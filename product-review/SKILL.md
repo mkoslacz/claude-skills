@@ -153,10 +153,7 @@ immutable `review_ingested` graph event and its detached CLI receipt.
    prepared above, for example:
 
    ```text
-   python3 references/lineage-v4.py snapshot --root . \
-     --repo-id <repo_id> --repo-key <repo_key> --component <component> \
-     --output .review-lineage/pending/<artifact_id>.snapshot.json \
-     --exclude docs/audits
+   git status --porcelain   # must be empty before ingress
    ```
 
    Include `--exclude docs/audits` only when that directory is explicitly

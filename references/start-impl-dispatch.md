@@ -92,7 +92,7 @@ For each round in the execution plan:
 6. Wait for ALL agents in the layer to complete.
 7. **Merge worktree results** (see Worktree merge protocol below). That protocol
    applies the round's cross-file deferrals, commits, appends one
-   `attempt_progressed` per attempt, runs this flow's postflight `resolve` in the
+   `attempt_progressed` per attempt, runs this flow's postflight `lint` in the
    one window that returns `complete`, and then appends one
    `integration_recorded` for the round — in that order, for the reasons it
    gives.
@@ -131,7 +131,7 @@ The same equality also closes a window: any writer advancing the head between an
 moment, and no value then satisfies both halves of the gate. Relaxing it is not
 the remedy — that would repeal the ordering rule above. Re-bind at the current
 head instead, following the numbered procedure under `### A concurrent head move
-strands every open attempt` in `references/lineage-v4.md`, and do not close out a
+strands every open attempt` in `references/lineage-v4-recovery.md`, and do not close out a
 stranded attempt before its replacement has integrated.
 
 #### Cross-file work an agent could not apply
@@ -529,7 +529,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    instead of an unchecked box with no owner.
 
    Two kinds do not run at this point. An item whose state **this round's own
-   appends produce** — the ledger `lint`, the postflight `resolve` — runs at the
+   appends produce** — the ledger `lint`, the postflight `lint` — runs at the
    step below that produces it, and your record names that step. An item whose
    state **this run has none of** — a graphless root has no ledger at all — is
    recorded `not applicable` with that reason, and counts as neither met nor
@@ -589,7 +589,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    the evidence is the only place the correction can land, and without it the
    graph keeps describing the attempt by a strategy that execution disproved
    (`## Case-scoped attempts, integration proof, and partial verification` in
-   `references/lineage-v4.md`). Three things are fixed here rather than left to
+   `references/lineage-v4-artifacts.md`). Three things are fixed here rather than left to
    judgement. *Last* progress event, because that is the one the integration
    binds as `progress_evidence_digest` — an attempt appending only one has
    appended its last, so a route change settled before any progress event still
@@ -603,34 +603,22 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    the clause verbatim in the report's Lineage block. A v1 graph stores its
    literal evidence with the bound digest; legacy progress stores only its
    historical digest, so the report remains its surviving text carrier.
-10. **Run the postflight `resolve` here, before the integration** — one per
-   attempt, `flow: start-impl`, `mode: resume`, `expected_head_set` equal to the
-   graph's current refs. This is the only window in which it can return
-   `complete`, and `## Required preflight and postflight`
-   (`references/lineage-v4.md`) says why: the next step advances `current_refs`
-   away from the head every attempt of this round opened at, and `_resolve_start`
-   requires those two values to be equal. Record the result now; after the
-   integration below no ref set returns `complete` and asking again produces a
-   `stale` that describes the check rather than the round.
+10. **Run the postflight `lint` here, before the integration** — it is
+   read-only and works at any frontier, so running it now puts its result in
+   hand while this round's report is still editable. Record what it returned,
+   warnings included.
 11. Compute that union before you write anything: `case_ids` must equal it exactly
    — not a subset, not a superset (`INTEGRATION_CASE_SCOPE_MISMATCH`) — and the
-   receipt is registered from finalized bytes before the event is appended, so a
-   receipt authored from a guess states a scope its own event contradicts,
-   permanently. The rule is in `## Case-scoped attempts, integration proof, and
-   partial verification` (`references/lineage-v4.md`).
+   union is what the projection checks. The rule is in
+   `## Attempts, integration, and verification`
+   (`references/lineage-v4-artifacts.md`).
    Before appending `integration_recorded`, create an immutable integration
-   `run_recorded` and an `integration_receipt` artifact at the exact result ref
-   set, in the `### Artifact finalization order` of `references/lineage-v4.md`
-   — the receipt is registered from its finalized file, so its raw bytes are
-   bound. The integration event must carry its matching
-   `integration_proof_run_id`, `integration_proof_artifact_id`, and
-   `integration_proof_digest`, `case_ids` equal to the exact union of the
-   attached attempts' case scopes, and (for every attached
-   attempt) its exact implemented `result_ref_set` plus the latest
-   `progress_evidence_digest`. Then append the event with `record-integration`,
-   passing the receipt file whose bytes you just registered — the generic
-   `append` command refuses integration events and this dedicated writer
-   re-reads that receipt immediately before the code head moves. Use
+   `run_recorded` at the exact result ref set. The integration event must carry
+   `case_ids` equal to the exact union of the attached attempts' case scopes,
+   and (for every attached attempt) its exact implemented `result_ref_set` plus
+   the latest `progress_evidence_digest`. Then append the event with `append`:
+   an integration's `result_ref_set` is a git commit on a clean tree, itself the
+   revision anyone can check out, so it needs no separate receipt document. Use
    `operation: merge` or
    `cherry_pick`, exact `expected_head_set`, `result_ref_set`, and affected
    attempts/cases. If the expected head no longer matches, append no integration

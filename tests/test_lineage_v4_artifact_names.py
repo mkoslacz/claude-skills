@@ -8,8 +8,8 @@ The instruction then went both stale *and* unfollowed: `start-impl`'s naming
 line would have produced a 115-character report name, and the run that wrote
 that line quietly wrote a 52-character one instead, recording no deviation.
 
-So the rule moved to `references/lineage-v4.md` and the three skills point at
-it.  The load-bearing test here is the absence one: `test_no_skill_composes_a
+So the rule moved to `references/lineage-v4-artifacts.md` and the three skills
+point at it.  The load-bearing test here is the absence one: `test_no_skill_composes_a
 _name_out_of_a_source_filename` fails the moment a seventh site appears, which
 is the failure mode this whole finding is an instance of.
 """
@@ -24,7 +24,7 @@ from tests.start_impl_test_support import read_start_impl_bundle
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
-CONTRACT_PATH = "references/lineage-v4.md"
+CONTRACT_PATH = "references/lineage-v4-artifacts.md"
 NAMING_SECTION = "### Artifact document names"
 
 # The skills that write a pipeline artifact, plus the shared goal-loop reference

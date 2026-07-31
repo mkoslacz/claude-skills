@@ -12,21 +12,30 @@ from lineage.model import heads_carried_into, sha256
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
 from tests.start_impl_test_support import read_start_impl_bundle
 
-CAS_SECTION_START = "\n## CAS, worktrees, and manual changes\n"
-CAS_SECTION_END = "\n## Legacy, split, merge, and duplicate\n"
+# The stranding window moved to the recovery companion in the contract diet: it
+# is an error path, not something a skill reads at entry.  The pins follow the
+# rule to its new home rather than being loosened.
+RECOVERY_REFERENCE = "references/lineage-v4-recovery.md"
+CAS_SECTION_START = "\n## A concurrent head move strands every open attempt\n"
+CAS_SECTION_END = "\n## Route change\n"
+
+
+def recovery_reference() -> str:
+    root = Path(__file__).resolve().parents[1]
+    return (root / RECOVERY_REFERENCE).read_text(encoding="utf-8")
 
 
 def cas_worktree_section(raw: str) -> str:
-    """The `## CAS, worktrees, and manual changes` body, and nothing else.
+    """The stranded-attempt body, and nothing else.
 
-    The carry-forward traversal is described in three places in this contract,
-    so an unscoped `assertIn` on any sentence about it would be satisfied by one
-    of the other two. Every pin below reads this slice.
+    The carry-forward traversal is described in three places across the
+    contract set, so an unscoped `assertIn` on any sentence about it would be
+    satisfied by one of the other two. Every pin below reads this slice.
 
     Both anchors carry their surrounding newlines deliberately. This heading is
-    also cited by name from `### Out-of-pipeline code movement`, and matching the
-    bare string picked that citation up instead — which made the slice most of
-    the document and both cross-references fall inside it.
+    also cited by name from the operating contract, and matching the bare string
+    picked that citation up instead — which made the slice most of the document
+    and both cross-references fall inside it.
     """
 
     start = raw.index(CAS_SECTION_START)
@@ -728,13 +737,12 @@ class IntegrationAttemptWindowContractTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        self.raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        self.raw = recovery_reference()
         self.section = cas_worktree_section(self.raw)
 
     def test_the_window_is_stated_as_closed_rather_than_as_a_defect(self) -> None:
         for fragment in (
-            "### A concurrent head move strands every open attempt",
+            "## A concurrent head move strands every open attempt",
             "separates those two values permanently, and from then on **no value satisfies\nboth**",
             "Every attempt open at that moment is stranded at\n`integration_state: candidate`",
         ):
@@ -781,12 +789,18 @@ class IntegrationAttemptWindowContractTests(unittest.TestCase):
         # already earned its place once: the section heading is cited by name
         # from `### Out-of-pipeline code movement`, the first anchor matched
         # that citation, and the resulting slice was most of the document.
-        for elsewhere in (
-            "**An attempt stays verifiable after a later round moves the head.**",
-            "A registered report admits its findings while the head chain carries its ref set",
-        ):
+        root = Path(__file__).resolve().parents[1]
+        elsewhere_files = {
+            "**An attempt stays verifiable after a later round moves the head.**": (
+                "references/lineage-v4-artifacts.md"
+            ),
+            "A registered report admits its findings while the head chain carries its ref set": (
+                "references/lineage-v4-ingress.md"
+            ),
+        }
+        for elsewhere, home in elsewhere_files.items():
             with self.subTest(elsewhere=elsewhere):
-                self.assertIn(elsewhere, self.raw)
+                self.assertIn(elsewhere, (root / home).read_text(encoding="utf-8"))
                 self.assertNotIn(elsewhere, self.section)
 
 
@@ -801,18 +815,14 @@ class RouteChangeProvenanceContractTests(unittest.TestCase):
     the shape `IntegrationAttemptWindowContractTests` above uses.
     """
 
-    CONTRACT_START = (
-        "\n## Case-scoped attempts, integration proof, and partial verification\n"
-    )
-    CONTRACT_END = "\n## Required preflight and postflight\n"
+    CONTRACT_START = "\n## Route change\n"
+    CONTRACT_END = "\n## A skewed or future `recorded_at`\n"
     MERGE_START = "\n**After merging all agents in a round:**\n"
     MERGE_END = "\n### Worktree loss incident reporting\n"
 
     def setUp(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        self.contract_raw = (root / "references" / "lineage-v4.md").read_text(
-            encoding="utf-8"
-        )
+        self.contract_raw = (root / RECOVERY_REFERENCE).read_text(encoding="utf-8")
         self.impl_raw = read_start_impl_bundle(root)
         self.contract = self._slice(
             self.contract_raw, self.CONTRACT_START, self.CONTRACT_END

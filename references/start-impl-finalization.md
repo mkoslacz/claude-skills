@@ -186,8 +186,8 @@ something at the time:
 - **Anything this run had to invent** because no skill or contract stated it.
 
 Then write each one as a row in this report's `## Findings` table, under the four
-columns `**Producer keys and fingerprints**` pins in `### Partial-bootstrap
-ingress` (`references/lineage-v4.md`). That table is the only part of this report
+columns `**Producer keys and fingerprints**` pins in `## Partial-bootstrap
+ingress` (`references/lineage-v4-ingress.md`). That table is the only part of this report
 a later `ingest-findings` can read, so a process finding written into
 `## Warnings`, `## Deviations from plan` or the summary reaches no case and is
 lost at the same moment the bytes are bound. Rows there become cases like any
@@ -220,17 +220,18 @@ follows the last in-scope write` and does not move in the ordering that section
 fixes. It has one deadline and it is the finalization below.
 
 **This deadline and `### Artifact finalization order` do not contradict each
-other, and this is the reconciliation.** That order ends `… → lint → postflight
-resolve`, so both steps run after this report's bytes are bound and nothing they
-surface can reach its `## Findings` table. Deliberate: they confirm the append
-that just happened, while this step collects what the run observed **while
-executing** — every category above is available long before the report exists. A
-defect only `lint` can surface belongs to the next artifact with a findings
-table, which `### Artifact finalization order` (`references/lineage-v4.md`) names
+other, and this is the reconciliation.** That order ends `… → lint`, so its last
+step runs after this report's bytes are bound and nothing it surfaces can reach
+its `## Findings` table. Deliberate: it confirms the append that just happened,
+while this step collects what the run observed **while executing** — every
+category above is available long before the report exists. A defect only `lint`
+can surface belongs to the next artifact with a findings table, which
+`### Artifact finalization order` (`references/lineage-v4-artifacts.md`) names
 and which this run must say out loud rather than let drop. And the postflight
-`resolve` is not in that position for this skill at all: it runs per round in its
-own window, before the integration, so its result is already in hand when this
-report is written (`### Implementation report and lineage postflight`).
+`lint` is not in that position for this skill at all: `start-impl` runs it per
+round, before that round's `integration_recorded`, so its result is already in
+hand while this report is still editable
+(`### Implementation report and lineage postflight`).
 
 Measured on this toolkit's own run: eighteen such observations by the time this
 section was written, each one something the run worked around rather than
@@ -246,13 +247,13 @@ inventing a SHA.
 
 Create a new immutable report artifact on every run:
 `docs/impl-guides/{subject-slug}-{artifact_id}.md`, following
-`### Artifact document names` in `references/lineage-v4.md` (relative to this
+`### Artifact document names` in `references/lineage-v4-artifacts.md` (relative to this
 skill) — three words at most, naming what the run was about, never composed out
 of the guide's filename. Do not overwrite the prior report. Follow
 `### Artifact finalization order` in
-`references/lineage-v4.md` (relative to this skill), which is:
+`references/lineage-v4-artifacts.md` (relative to this skill), which is:
 
-preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
 
 Here the run is an implementation `run_recorded` event, the artifact is the
 finished report registered from its finalized file so its raw bytes are bound,
@@ -260,20 +261,14 @@ and the events that resolve it are each exact attempt plus all
 integration/reconciliation events. Write the whole summary before that
 registration, never after it: the digest covers what is on disk.
 
-**The order's last step is `resolve`, and for this flow it already ran.**
-`start-impl`'s postflight `resolve` belongs in the window
-`## Required preflight and postflight` (`references/lineage-v4.md`) states — after
-each round's attempt events and **before** that round's `integration_recorded` —
-because `_resolve_start` requires the request's `expected_head_set` to equal both
-the graph's `current_refs` and the attempt's own recorded head, and the
-integration is precisely what separates those two values. Run it per round, in
-that window, and record its `complete` there. Re-running it here returns `stale`
-whichever ref set you pass, and reporting that as this run's postflight result
-would call a correct round stale.
+**The order's last step is `lint`, and it is read-only.** `start-impl` runs it
+per round, before that round's `integration_recorded`, so its result is already
+in hand while this report is still editable — see step 10 of
+`**After merging all agents in a round:**`. Record what it returned there.
 
-So the checks that close a `start-impl` run are the read-only three that work at
-any frontier: `lint`, `verify-artifact` on the bytes just registered, and
-`project-cases` for the cases this run touched. Report those as the postflight.
+The checks that close a `start-impl` run are the read-only pair that works at
+any frontier: `lint`, and `project-cases` for the cases this run touched. Report
+those as the postflight.
 
 A passing linter proves graph integrity only; it does not make the attempt
 verified or released.
@@ -432,7 +427,7 @@ table, command output, or exact ref below.
 Every finding this run wants to reach the graph belongs in `## Findings` and
 nowhere else. Carrying a finding forward means writing it as a row there, under
 the columns `**Producer keys and fingerprints**` pins in
-`### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
+`## Partial-bootstrap ingress` (`references/lineage-v4-ingress.md`); prose carries
 nothing and a paraphrase opens a different case. `## Warnings`,
 `## Deviations from plan` and `## Continuation facts` state no finding of their
 own.

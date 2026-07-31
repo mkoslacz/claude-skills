@@ -38,8 +38,8 @@ review in one confirmation, then return to this delta.
    IDs, and graph frontier. A directory scan may list candidates only for a
    graphless legacy root; it must not select a highest version, newer file, or
    semantic-search hit as authority.
-2. Run `references/lineage-v4.py resolve` with `flow: redo-code-review`, then
-   run `lint`. Continue only on `complete`; otherwise report the exact
+2. Run `references/lineage-v4.py lint --root .`.
+   Continue only on `complete`; otherwise report the exact
    `ambiguous`, `stale`, `unavailable`, or `invalid` gate as BLOCKED.
    One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
    ref-set field, with exactly one graph head, means the code moved outside the
@@ -141,7 +141,7 @@ the report template from this repository; it is a read-only current-graph
 readout, not a delta copied from the previous audit.
 
 Before treating this delta as a planning source, run the same finalized-review
-receipt as `### Root-review ingress` in `references/lineage-v4.md`: capture and
+receipt as `## Root-review ingress` in `references/lineage-v4-ingress.md`: capture and
 verify the exact source snapshot, then use `ingest-review` with the final delta
 bytes, table-derived producer keys/fingerprints and expected graph heads. After
 the final bytes are written, parse the exact `## Findings` table through
@@ -170,7 +170,7 @@ ordinary source-only planning.
 2. At that post-ingress frontier, make
    `.review-lineage/pending/<artifact_id>.active-planning.request.json` in the
    normative `lineage-active-planning-set/v1` format from
-   `references/lineage-v4.md` (`#### Active-planning set`). Set `producer` to
+   `references/lineage-v4-ingress.md` (`## Active-planning set`). Set `producer` to
    `redo-code-review`, enumerate **every** active case exactly once, and record
    for each its graph source observation, measured target root (or explicit
    unavailable/external boundary), one disposition and the mandatory receipt.

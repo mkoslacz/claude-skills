@@ -11,10 +11,14 @@ from tests.start_impl_test_support import read_start_impl_bundle
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 ARTIFACT_FINALIZATION_ORDER = (
-    "preflight complete → finalize the bytes → record the run → register those "
+    "lint complete → finalize the bytes → record the run → register those "
     "exact bytes on the frontier the run left → append the events that resolve "
-    "the artifact → lint → postflight resolve"
+    "the artifact → lint"
 )
+
+# The order moved out of the entry-point contract in the diet: it binds a flow
+# that produces a document, which is not every graph skill.
+FINALIZATION_REFERENCE = "references/lineage-v4-artifacts.md"
 
 
 class CodeAndProductReviewContractTests(unittest.TestCase):
@@ -102,13 +106,13 @@ class ArtifactFinalizationOrderContractTests(unittest.TestCase):
         return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
     def test_reference_states_the_order_once(self) -> None:
-        text = self.read_file("references/lineage-v4.md")
+        text = self.read_file(FINALIZATION_REFERENCE)
 
         self.assertIn("### Artifact finalization order", text)
         self.assertEqual(text.count(ARTIFACT_FINALIZATION_ORDER), 1)
 
     def test_reference_binds_the_sequence_not_the_command_spelling(self) -> None:
-        text = self.read_file("references/lineage-v4.md")
+        text = self.read_file(FINALIZATION_REFERENCE)
 
         self.assertIn(
             "The sequence is the contract, not the command spelling",
@@ -116,10 +120,14 @@ class ArtifactFinalizationOrderContractTests(unittest.TestCase):
         )
 
     def test_reference_exempts_the_atomic_review_ingresses(self) -> None:
-        text = self.read_file("references/lineage-v4.md")
+        text = self.read_file(FINALIZATION_REFERENCE)
 
+        # The lean cutover made `impl-verify-batch` atomic too, so the exemption
+        # covers four commands now. Derived from the code rather than copied:
+        # every command whose handler journals its own multi-event batch.
         self.assertIn(
-            "**This does not apply to `ingest-review` or `ingest-merged-review`.**",
+            "**This does not apply to `ingest-review`, `ingest-proposal`,\n"
+            "`ingest-merged-review` or `impl-verify-batch`.**",
             text,
         )
         self.assertIn(
@@ -132,7 +140,7 @@ class ArtifactFinalizationOrderContractTests(unittest.TestCase):
             with self.subTest(skill=relative_path):
                 self.assertIn(ARTIFACT_FINALIZATION_ORDER, text)
                 self.assertIn("`### Artifact finalization order`", text)
-                self.assertIn("`references/lineage-v4.md`", text)
+                self.assertIn(f"`{FINALIZATION_REFERENCE}`", text)
 
     def test_no_skill_registers_an_artifact_before_its_run(self) -> None:
         text = self.read_file("impl-guide/SKILL.md")

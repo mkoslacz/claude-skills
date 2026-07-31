@@ -2489,7 +2489,9 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
     provably cannot satisfy the pin.
     """
 
-    CONTRACT = Path(__file__).resolve().parents[1] / "references" / "lineage-v4.md"
+    ROOT = Path(__file__).resolve().parents[1]
+    CONTRACT = ROOT / "references" / "lineage-v4-ingress.md"
+    ARTIFACTS = ROOT / "references" / "lineage-v4-artifacts.md"
     COUNT_WORDS = {
         1: "One",
         2: "Two",
@@ -2500,8 +2502,8 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         7: "Seven",
     }
 
-    def slice_between(self, start: str, end: str) -> str:
-        text = self.CONTRACT.read_text(encoding="utf-8")
+    def slice_between(self, start: str, end: str, source: Path | None = None) -> str:
+        text = (source or self.CONTRACT).read_text(encoding="utf-8")
         self.assertEqual(1, text.count(start), f"anchor is not unique: {start!r}")
         self.assertEqual(1, text.count(end), f"anchor is not unique: {end!r}")
         head = text.index(start)
@@ -2511,10 +2513,10 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
 
     def test_the_chosen_route_is_stated_in_its_own_subsection(self) -> None:
         region = self.slice_between(
-            "\n#### Reading the rows out of the registered document\n",
+            "\n### Reading the rows out of the registered document\n",
             "**Boundary — what a partial bootstrap never does.**",
         )
-        self.assertLess(len(region), 4000, "slice grew past the subsection it pins")
+        self.assertLess(len(region), 4500, "slice grew past the subsection it pins")
         self.assertIn(
             "`ingest-findings --artifact-file <the registered document>` closes that. The\n"
             "request then carries `producer` and **no** `findings` key, and the command reads\n"
@@ -2525,7 +2527,7 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
 
     def test_the_rejected_route_is_recorded_with_its_reason(self) -> None:
         region = self.slice_between(
-            "\n#### Reading the rows out of the registered document\n",
+            "\n### Reading the rows out of the registered document\n",
             "**Boundary — what a partial bootstrap never does.**",
         )
         self.assertIn(
@@ -2556,7 +2558,7 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
     def test_the_authority_boundary_names_the_skills_and_why_it_is_safe(self) -> None:
         region = self.slice_between(
             "**The findings admission in the `start-impl` and `impl-verify` rows is the one",
-            "For every flow, run:",
+            "\n### Later admission: producer reproduction",
         )
         self.assertLess(len(region), 2500, "slice grew past the paragraph it pins")
         self.assertIn(
@@ -2573,7 +2575,7 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         # A pointer must not be able to satisfy the pin: the subsection that
         # states the route in full is cross-referenced from elsewhere and its
         # own text must not be inside this slice.
-        self.assertNotIn("#### Reading the rows out of the registered document", region)
+        self.assertNotIn("### Reading the rows out of the registered document", region)
 
     def test_every_dedicated_writer_the_code_holds_is_named_in_the_contract_table(
         self,
@@ -2589,7 +2591,8 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
 
         region = self.slice_between(
             "\n### Which events the generic writer may emit\n",
-            "\n## Independent state axes\n",
+            "\n## Attempts, integration, and verification\n",
+            source=self.ARTIFACTS,
         )
         for event_type, writer in PROVENANCE_EVENT_WRITERS.items():
             self.assertIn(
@@ -2597,14 +2600,12 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
                 region,
                 f"{event_type} has a writer and no contract row",
             )
-            if event_type == "verification_recorded":
-                # The lean cutover renamed this row's writer from
-                # `impl-verify-record` to `impl-verify-batch`, and
-                # `references/lineage-v4.md` is deliberately frozen until the
-                # prose step of the same plan. Step 3 re-tightens this branch
-                # back into the unconditional writer assertion below.
-                continue
-            self.assertIn(f"`{writer}`", region)
+            self.assertIn(
+                f"`{writer}`",
+                region,
+                f"{event_type}'s writer is named {writer} in the code and not in"
+                " the table",
+            )
 
     def test_the_case_opening_set_is_named_rather_than_re_listed(self) -> None:
         """The stale sentence this card was told to fix, guarded by derivation.
@@ -2614,7 +2615,7 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         """
 
         region = self.slice_between(
-            "`CASE_OPENING_ARTIFACT_TYPES` in\n`lineage/schema.py`",
+            "`CASE_OPENING_ARTIFACT_TYPES`\nin `lineage/schema.py`",
             "\nA registered report admits its findings",
         )
         self.assertIn("named here and deliberately not re-listed", region)
@@ -2628,7 +2629,8 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
 
         region = self.slice_between(
             "### A case does not have to come from an audit",
-            "\n## Immutable references\n",
+            "\n## Event envelope\n",
+            source=self.ARTIFACTS,
         )
         self.assertIn(
             f"{self.COUNT_WORDS[len(CASE_OPENING_ARTIFACT_TYPES)]} artifact types open cases",

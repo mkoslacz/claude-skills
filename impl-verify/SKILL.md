@@ -9,10 +9,11 @@ description: >
   "is everything implemented", "verify the plan", "check implementation",
   "is the plan done", "implementation audit", "implementation check".
   Argument: an explicitly selected impl-guide path; a continued flow on the
-  lineage graph never auto-detects `latest`. Also supports a detached legacy
-  assessment of one explicitly supplied old guide after an archive-to-fresh-root
-  cutover, with its own preflight, delivery states and artifact naming —
-  historical evidence only, never lineage-graph closure or `verified_resolved`.
+  lineage graph never auto-detects `latest`. A detached legacy assessment of an
+  archived guide is unavailable on the lean root: the preflight that proved the
+  archived-guide binding was removed with the pre-cutover machinery, so that
+  answer comes from the toolkit at tag `v1.32.0` — historical evidence only,
+  never lineage-graph closure or `verified_resolved`.
 ---
 
 # Implementation Verification
@@ -93,9 +94,10 @@ request with:
 - a new immutable `verification_run_id` and `verify_artifact_id`, with
   `verification_phase: prepare`.
 
-Run `python3 references/lineage-v4.py resolve --root . --request preflight.json`
-and `... lint --root .`. Only `complete` authorizes a normal graph-flow
-verification. If the result is `ambiguous`, `stale`, `unavailable`, or
+Run `python3 references/lineage-v4.py lint --root .`. There is no separate
+preflight command: every rule a preflight layer once enforced is enforced at
+apply time by `impl-verify-batch` itself. Only `complete` authorizes a normal
+graph-flow verification. If the result is `ambiguous`, `stale`, `unavailable`, or
 `invalid`, print a BLOCKED report with the exact reason unless the explicit
 detached-legacy fallback below is admitted. Do not inspect a newer-looking
 guide, use a symbolic branch, or infer an attempt from an implementation report.
@@ -118,96 +120,48 @@ the active `lint`, then evaluate only the detached admission below. A generic
 invalid, stale, or ambiguous resolver result is still BLOCKED; the detached
 command itself must independently prove the one recognized archived-guide shape.
 
-If both read-only checks expose
-`MISSING_REF:integration.integration_proof_run_id`, this is not repairable
-continuity. Before reading the guide, source report, code, or tests, do not
-create verification events/reports, invoke `impl-verify-record`, reconstruct a
-proof, or set `verified_resolved`. Run the read-only
-`legacy-bootstrap-preflight` from `references/lineage-v4.md` against a current
-verified snapshot. A recognized `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is
-intentionally still BLOCKED: only a separately confirmed archive → fresh-root
-cutover may follow, and the old guide/attempt can neither resume nor receive a
-verification on the lineage graph. The successor begins with a fresh root review
-and a new guide.
+If `lint` cannot read the ledger at all, this is not repairable continuity.
+Before reading the guide, source report, code, or tests, do not create
+verification events or reports, invoke `impl-verify-batch`, reconstruct a proof,
+or set `verified_resolved`. Follow the archive → fresh-root route in
+`references/lineage-v4-recovery.md`: it is a deliberate, operator-confirmed move
+plus a written tombstone, and the old guide/attempt can neither resume nor
+receive a verification on the lineage graph. The successor begins with a fresh
+root review and a new guide.
 
-#### Detached legacy fallback — explicit historical assessment only
+#### Detached legacy fallback — unavailable on a lean root
 
-After a completed archive → fresh-root cutover, a user may still need the
-ordinary, useful answer “does this explicitly selected old guide match the
-current code and tests?” That assessment is allowed only as a **detached
-legacy verification**, never as continuity or closure on the lineage graph.
+After a completed archive → fresh-root cutover, a user may still want the
+ordinary, useful answer "does this explicitly selected old guide match the
+current code and tests?" That assessment used to run behind a dedicated
+read-only preflight that proved the one recognized archived-guide shape — the
+same canonical path, raw bytes, digest and Git blob against a sealed archive
+record — before any file was read.
 
-Use this narrow fallback only when all of these are true:
+**That command was removed with the rest of the pre-cutover machinery
+(2026-07-31).** The lean CLI has twelve subcommands and none of them can prove
+that binding, so the mode has no admission gate on this toolkit. Do not
+improvise one: reading an archived guide and reporting against current code
+without that proof is exactly the "renamed report as evidence" failure the graph
+exists to prevent.
 
-- the user supplied one exact local guide path; do not discover or choose one;
-- the active graph `lint` is `complete`, but the normal graph-flow request is
-  unavailable because its archived guide/cases/attempts are absent from the
-  fresh graph;
-- the repository has already completed a recognized archive → fresh-root
-  cutover; do not use this before or instead of `legacy-bootstrap-preflight`;
-- the current source can be represented by a fresh canonical snapshot.
+Answer the request in one of these two honest ways, and say which:
 
-Before reading the guide body, source report, code, or tests, create that
-snapshot in a temporary directory using the active root's exact repository
-identity/component, then run:
+- **Historical, with the toolkit that had the gate.** The archived world and the
+  contract it was written under are reachable through git history at tag
+  `v1.32.0`; run the assessment there, against the archive it was sealed
+  against. Its output is historical evidence, never lineage-graph closure and
+  never `verified_resolved`.
+- **Current, on the live graph.** Plan the still-open work through a new review
+  or proposal ingest, then verify it the ordinary way. This is the route that
+  produces graph authority.
 
-```text
-python3 references/lineage-v4.py snapshot --root . --repo-id <repo-id> --repo-key <repo-key> --component <component> --output <temporary-snapshot.json>
-python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --snapshot <temporary-snapshot.json> --guide-file <the-explicit-guide-path>
-```
-
-Use the snapshot command exactly as shown: this flow accepts only the canonical
-default exclusions (`DEFAULT_EXCLUSIONS` in `lineage/snapshot.py` — today
-`.git`, `.review-lineage`, `__pycache__`, `.pytest_cache`,
-`.claude/worktrees`), never a hand-picked `--exclude` list or another component
-scope.
-
-Pin `--archive-id <archive-id>` when the operator supplied it. Without it, the
-preflight may admit exactly one archive only when its sealed historical guide
-record has the same canonical document path, exact bytes, digest, and Git blob
-as the supplied file. It stops on no match, a changed guide, an unavailable
-blob, archive tampering, identity mismatch, or ambiguity. It also proves that
-the active graph still contains the receipt's fresh-root events. Do not fall
-through for a generic invalid, stale, or ambiguous resolver request.
-
-Only a `complete` result with all of the following exact fields admits the
-detached assessment: `lineage_mode: detached-legacy-verification`,
-`v4_authority: none`, `allowed_v4_writes: []`, and
-`may_set_verified_resolved: false`. It authorizes reading and testing only.
-It does **not** authorize `impl-verify-record`, a graph run/artifact/observation,
+Neither route authorizes `impl-verify-batch`, a graph run/artifact/observation,
 `verified_resolved`, a `history_incomplete` import, Known Issues closure, or a
-handoff to `/impl-guide` or `/start-impl`.
+handoff to `/impl-guide` or `/start-impl` on the strength of an archived guide.
 
-When admitted, continue with the full per-card and holistic checks below, but:
-
-1. Keep working notes in memory or a temporary directory **outside the
-   repository**. Do not create a report under `docs/` yet, because the
-   canonical snapshot includes that directory.
-2. Reuse the Dashboard, every card's DoD/test/architecture checks, holistic
-   audit, and findings table. Label its delivery state `verified-detached`,
-   `partial-detached`, or `blocked-detached` — never `verified` in the graph
-   sense.
-3. Immediately before writing the report, rerun
-   `verify-snapshot --root . --manifest <temporary-snapshot.json>` and active
-   `lint`. If either is non-complete, label it `blocked-detached` and do not
-   claim that the completed checks describe the current source snapshot.
-4. Only after that postflight, write one new unregistered report named
-   `docs/impl-guides/{subject-slug}-legacy-detached-{UTC-timestamp}.md`
-   (`### Artifact document names`, `references/lineage-v4.md`; the timestamp
-   stands in for the artifact ID because this report is deliberately
-   unregistered).
-   Start it as `# Detached Legacy Implementation Verification` and include a
-   `## Detached legacy boundary` block with the archive ID/receipt digest,
-   historical guide document ref/digest, current verification snapshot/ref,
-   active graph heads, exact commands/results, and the statement “no V4 events
-   appended; no case was set to verified_resolved; not deploy/live proof”.
-5. Skip the graph-flow steps 8–9, `## Case outcomes`, and all graph-flow Known
-   Issues closure / post-report application. The only legal next authority
-   remains a new current root review → ingress → a new guide on the lineage
-   graph.
-
-If this preflight is not complete, preserve the BLOCKED result. Do not inspect
-the old guide or create a detached report.
+A BLOCKED result stays BLOCKED. Do not inspect an archived guide and report
+against it as though the removed gate had passed.
 
 This skill is the **only** writer to the lineage graph allowed to emit
 `verified_resolved`, and only after its own evidence passes on that exact
@@ -216,7 +170,7 @@ merge, deployment, or live URL cannot substitute for that transition.
 
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
-3. Read the implementation report resolved through the attempt under verification — take its `implementation_report` artifact ID from the graph and open the path in that artifact's `document_ref`. Never guess it from a filename pattern and never take whichever file a `*-impl-report-*.md` glob sorts last: a document name is a locator, not authority (`### Artifact document names`, `references/lineage-v4.md`), and every run writes its own immutable report. Its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
+3. Read the implementation report resolved through the attempt under verification — take its `implementation_report` artifact ID from the graph and open the path in that artifact's `document_ref`. Never guess it from a filename pattern and never take whichever file a `*-impl-report-*.md` glob sorts last: a document name is a locator, not authority (`### Artifact document names`, `references/lineage-v4-artifacts.md`), and every run writes its own immutable report. Its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
 4. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 5. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 6. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
@@ -225,16 +179,16 @@ merge, deployment, or live URL cannot substitute for that transition.
    artifact whose run is exactly `verification_run_id`; do not overwrite a prior
    `*-verify-report.md`.
    Both events follow `### Artifact finalization order` in
-   `references/lineage-v4.md` (relative to this skill), which is:
+   `references/lineage-v4-artifacts.md` (relative to this skill), which is:
 
-   preflight complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint → postflight resolve
+   lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
 
    So the verification report is finalized before anything is hashed and then
    registered from that finalized file, binding its raw bytes. A digest named
    in the closure payload but never bound to bytes on disk proves nothing.
 9. **Normal graph flow only:** Append one exact `observation_recorded` per covered case for that same
    verification artifact/run/ref, then append `verification_recorded` only via
-   `python3 references/lineage-v4.py impl-verify-record --root . --event
+   `python3 references/lineage-v4.py impl-verify-batch --root . --request
    verification-event.json --expect <exact-frontier>`. The generic `append`
    command emits ordinary lifecycle events only and refuses every
    provenance-establishing one, closure included; this dedicated writer stamps the
@@ -255,8 +209,8 @@ merge, deployment, or live URL cannot substitute for that transition.
     impl-verify`, and `expected_graph_heads`. It carries **no `findings` key** —
     the rows are read out of the registered bytes by the same parser `lint` uses,
     so nothing is transcribed and no fingerprint is composed by hand
-    (`#### Reading the rows out of the registered document`,
-    `references/lineage-v4.md`). A report whose findings section is the prose
+    (`### Reading the rows out of the registered document`,
+    `references/lineage-v4-ingress.md`). A report whose findings section is the prose
     "None." returns `FINDINGS_DOCUMENT_HAS_NO_ROWS` and opens nothing; re-running
     returns `FINDINGS_ALREADY_ADMITTED` and appends nothing. This opens cases and
     closes none — a case opened here has no attempt, so nothing this run appends
@@ -342,7 +296,7 @@ Check whether the implementation missed aspects from SOURCE REPORTS that may not
 #### 3e. Quality metrics
 If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
 
-**Determine scope:** get the list of files changed during implementation from the implementation report of the attempt under verification — the `implementation_report` artifact whose `# Lineage` block names that exact attempt (`start-impl/SKILL.md`), opened through its registered `document_ref` — > Results table > Files changed. Resolve it by artifact ID, never by filename pattern or glob (`### Artifact document names`, `references/lineage-v4.md`); every run writes its own immutable report. If that report is unavailable, scope from the graph instead: `git diff {base}..{verified} --name-only`, where `{base}` is the attempt's `base_ref_set` head and `{verified}` the `verified_ref_set` head for the repo/component under review — the same anchors the report prints on its `**Base / expected / result refs:**` line. A detached legacy assessment has no attempt and no implementation report; scope it from the guide's own scope of changes. If neither an identified report nor a base ref set is available, note "Implementation scope unavailable" in the dashboard and skip the scoped metrics below — do not fall back to an unscoped diff.
+**Determine scope:** get the list of files changed during implementation from the implementation report of the attempt under verification — the `implementation_report` artifact whose `# Lineage` block names that exact attempt (`start-impl/SKILL.md`), opened through its registered `document_ref` — > Results table > Files changed. Resolve it by artifact ID, never by filename pattern or glob (`### Artifact document names`, `references/lineage-v4-artifacts.md`); every run writes its own immutable report. If that report is unavailable, scope from the graph instead: `git diff {base}..{verified} --name-only`, where `{base}` is the attempt's `base_ref_set` head and `{verified}` the `verified_ref_set` head for the repo/component under review — the same anchors the report prints on its `**Base / expected / result refs:**` line. A detached legacy assessment has no attempt and no implementation report; scope it from the guide's own scope of changes. If neither an identified report nor a base ref set is available, note "Implementation scope unavailable" in the dashboard and skip the scoped metrics below — do not fall back to an unscoped diff.
 
 - Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
 - Run coverage scoped to those files. Report branch coverage %.
@@ -364,7 +318,7 @@ Quick check of new code specifically:
 ## REPORT FORMAT — NORMAL GRAPH FLOW ONLY
 
 Save as `docs/impl-guides/{subject-slug}-{artifact_id}.md`, following
-`### Artifact document names` in `references/lineage-v4.md` (relative to this
+`### Artifact document names` in `references/lineage-v4-artifacts.md` (relative to this
 skill) — three words at most, naming what was verified, never composed out of
 the guide's filename — and display in chat. This creates a new immutable
 revision, not an overwrite.
@@ -576,7 +530,7 @@ from tests, a commit, or a green dashboard.
 Every finding this run wants to reach the graph belongs in `## Findings` and
 nowhere else. Carrying a finding forward means writing it as a row there, under
 the columns `**Producer keys and fingerprints**` pins in
-`### Partial-bootstrap ingress` (`references/lineage-v4.md`); prose carries
+`## Partial-bootstrap ingress` (`references/lineage-v4-ingress.md`); prose carries
  nothing and a paraphrase opens a different case. `## Continuation facts`
  contains no finding or action selection. Step 10 then admits that table without
  reading it again, so a row written correctly is a case before this run ends; a

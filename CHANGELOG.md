@@ -5,6 +5,80 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-07-31
+
+Lineage diet Step 3 (docs/impl-guides/lineage-diet-plan-20260731.md): the
+contract rewrite. `references/lineage-v4.md` stops being one 130 KB file every
+graph skill loads at entry, and becomes an operating contract plus three
+on-demand companions. Section names and heading levels move under their
+callers, so the major version.
+
+### Added
+
+- `references/lineage-v4-ingress.md` (33,724 B) — read when *admitting* a
+  document: root-review and partial-bootstrap ingress, the partial-start table,
+  producer keys and fingerprints, reading rows out of a registered document and
+  the route this repository rejected, later admission with its expiry window,
+  explicit review merge, the active-planning companion, and matching a described
+  subject to a case.
+- `references/lineage-v4-artifacts.md` (23,760 B) — read when *writing*: the
+  graph vocabulary and case kinds, the event envelope, which events need a
+  dedicated writer, attempts and the exact digest formulas, integration,
+  verification, artifact document names, and the finalization order.
+- `references/lineage-v4-recovery.md` (13,306 B) — read when a check has already
+  *failed*: an interrupted journal, which stale state you are actually in, two
+  graph heads and single-head recovery, a concurrent head move stranding every
+  open attempt with its re-bind procedure, route change, a skewed `recorded_at`,
+  and a ledger this toolkit's code cannot read.
+- `.review-lineage-archive/20260731-v4/lineage-v4-contract.md` — the predecessor
+  contract, byte-for-byte, beside the ledger it governed.
+
+### Changed
+
+- **`references/lineage-v4.md`: 130,267 → 40,103 bytes.** Every graph skill's
+  mandatory read at entry drops by **90,164 B** (measured per skill; the plan's
+  DoD is ≥ 90 KB). It keeps what all eleven skills need to decide what to do —
+  storage and the git-bound code head, how the graph is read including the
+  bounded census, the whole routing preflight, immutable references, the four
+  ingress rules, the twelve-command CLI surface, the state axes and the single
+  closure writer, the per-flow preflight/postflight table, CAS, legacy relations
+  and the V3 vault boundary.
+- **The contract is true to the lean code again.** Step 2 deliberately froze
+  prose while it cut machinery; this step removes what no longer exists —
+  canonical snapshots and manifests, exclusion sets, the five-status `resolve`
+  preflight, integration receipts and the `integration_proof_*` triplet,
+  `record-integration`, `impl-verify-record`, `verify-artifact`, `init`,
+  `recover-init` and the five `legacy-*` commands — and states what replaced
+  them: a clean git checkout, apply-time validation, and `impl-verify-batch`.
+- `PROVENANCE_EVENT_WRITERS` is now asserted unconditionally against the
+  contract table, closing the branch `tests/test_lineage_v4_validation.py`
+  carried with a "Step 3 re-tightens this" note since the cutover.
+- Eleven skills and four `start-impl` phase documents follow the moved sections
+  and drop the deleted commands: the review skills confirm a clean checkout
+  instead of taking a snapshot, `impl-guide`/`merge-reviews`/`redo-code-review`/
+  `impl-verify` run `lint` instead of `resolve`, and `start-impl` runs its
+  postflight `lint` per round in place of the removed resolver window.
+- **`impl-verify`'s detached legacy assessment is unavailable on a lean root**,
+  in the body and in the frontmatter `description`. Its admission gate —
+  `legacy-detached-verify-preflight`, which proved an archived guide's canonical
+  path, bytes, digest and Git blob against a sealed archive record — went with
+  the pre-cutover machinery, and no surviving subcommand can prove that binding.
+  The skill now names the two honest answers: run the assessment with the
+  toolkit at tag `v1.32.0`, or plan the work onto the live graph.
+- The artifact finalization order loses its resolver step:
+  `lint complete → finalize the bytes → record the run → register those exact
+  bytes on the frontier the run left → append the events that resolve the
+  artifact → lint`, quoted identically by `impl-guide`, `start-impl` and
+  `impl-verify`.
+
+### Removed
+
+- `StartImplPostflightWindowContractTests` and the receipt-ordering pin in
+  `IntegrationCaseScopeContractTests` (851 tests, from 858): both pinned rules
+  whose subject — the `resolve` window and the `integration_receipt` artifact —
+  no longer exists. Every other assertion followed its rule to the file that now
+  owns it; none was widened.
+
 ## [2.0.0] - 2026-07-31
 
 Lineage diet Step 2 (docs/impl-guides/lineage-diet-plan-20260731.md): the
