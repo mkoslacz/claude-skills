@@ -88,36 +88,50 @@ test('the Node coverage wrapper stores byte-exact external evidence before a bou
   const retained = fs.readFileSync(evidenceFile);
   const summary = summaries.join('');
   const expectedDigest = `sha256:${crypto.createHash('sha256').update(expected).digest('hex')}`;
+  const receipt = JSON.parse(summary);
   assert.equal(report.tests, 52);
+  assert.deepEqual(receipt, {
+    schema: 'design-prototype/node-coverage-receipt/v1',
+    status: 'passed',
+    tests: 52,
+    evidence_path: fs.realpathSync(evidenceFile),
+    evidence_digest: expectedDigest,
+    evidence_bytes: expected.length,
+  });
   assert.deepEqual(retained, expected);
-  assert.match(summary, new RegExp(expectedDigest));
-  assert.match(summary, /[0-9]+ bytes retained externally/);
-  assert.doesNotMatch(summary, new RegExp(evidenceFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.doesNotMatch(summary, /child warning/);
+  assert.ok(Buffer.byteLength(summary) < 1024, Buffer.byteLength(summary));
 });
 
 test('the Node coverage wrapper defaults to a fresh external temporary evidence file', t => {
-  const transcript = passingCoverageTranscript();
+  const childStdout = passingCoverageTranscript();
+  const childStderr = Buffer.from('temporary child warning\n', 'utf8');
+  const transcript = Buffer.concat([childStdout, childStderr]);
   const summaries = [];
   const report = runNodeCoverage([], {
     root: TOOLS_ROOT,
-    spawnSync: () => ({ status: 0, stderr: Buffer.alloc(0), stdout: transcript }),
+    spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
     stdout: { write: value => summaries.push(String(value)) },
     stderr: { write: () => assert.fail('a passing wrapper run must not write stderr') },
   });
   const summary = summaries.join('');
-  const candidates = fs
-    .readdirSync(os.tmpdir(), { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && entry.name.startsWith('design-prototype-node-coverage-'))
-    .map(entry => path.join(os.tmpdir(), entry.name, 'transcript.log'))
-    .filter(candidate => fs.existsSync(candidate))
-    .filter(candidate => fs.readFileSync(candidate).equals(transcript));
-  assert.equal(candidates.length, 1, candidates.join('\n'));
-  t.after(() => fs.rmSync(path.dirname(candidates[0]), { force: true, recursive: true }));
+  const receipt = JSON.parse(summary);
+  const evidenceFile = receipt.evidence_path;
+  t.after(() => fs.rmSync(path.dirname(evidenceFile), { force: true, recursive: true }));
 
   assert.equal(report.tests, 52);
-  assert.ok(path.relative(REPOSITORY_ROOT, candidates[0]).startsWith('..'));
-  assert.doesNotMatch(summary, /design-prototype-node-coverage-/);
+  assert.deepEqual(receipt, {
+    schema: 'design-prototype/node-coverage-receipt/v1',
+    status: 'passed',
+    tests: 52,
+    evidence_path: evidenceFile,
+    evidence_digest: `sha256:${crypto.createHash('sha256').update(transcript).digest('hex')}`,
+    evidence_bytes: transcript.length,
+  });
+  assert.ok(path.relative(REPOSITORY_ROOT, evidenceFile).startsWith('..'));
+  assert.deepEqual(fs.readFileSync(evidenceFile), transcript);
+  assert.doesNotMatch(summary, /temporary child warning/);
+  assert.ok(Buffer.byteLength(summary) < 1024, Buffer.byteLength(summary));
 });
 
 test('the Node coverage wrapper rejects unsafe evidence paths before starting the child', () => {
@@ -165,5 +179,6 @@ test('the Node coverage wrapper retains and replays a failed child transcript wi
   assert.match(diagnostic, /showing last 2048 transcript bytes/);
   assert.match(diagnostic, /ENDING-MARKER/);
   assert.doesNotMatch(diagnostic, /BEGINNING-MARKER/);
+  assert.doesNotMatch(diagnostic, /"status":"passed"/);
   assert.ok(Buffer.byteLength(diagnostic) <= 2300, Buffer.byteLength(diagnostic));
 });
