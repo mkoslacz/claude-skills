@@ -23,6 +23,7 @@ from .schema import (
     ATTEMPT_WORK_STATES,
     CASE_KINDS,
     CASE_OPENING_ARTIFACT_TYPES,
+    EVIDENCE_DIGEST_CONTRACT_V1,
     EVIDENCE_STATES,
     GUIDE_SOURCE_ARTIFACT_TYPES,
     INACTIVE_OUTCOMES,
@@ -32,8 +33,7 @@ from .schema import (
     VERIFY_OUTCOMES,
     StaleGraphHead,
     _error,
-    heads_carried_into,
-    ref_set_is_current_or_carried_forward,
+    attempt_progress_evidence_digest,
     ref_set_matches_current,
     ref_sets_equal,
     ref_snapshot_signature,
@@ -88,6 +88,18 @@ class ProjectionHandlers:
         def _validate_single_head_recovery(
             self, payload: dict[str, Any], result: list[dict[str, Any]]
         ) -> None: ...
+        def _record_head_move(
+            self,
+            operation: str,
+            previous: list[dict[str, Any]],
+            target: list[dict[str, Any]],
+        ) -> None: ...
+        def heads_carried_into(
+            self, verified_ref_set: list[dict[str, Any]]
+        ) -> list[list[dict[str, Any]]]: ...
+        def ref_set_is_current_or_carried_forward(
+            self, ref_set: list[dict[str, Any]]
+        ) -> bool: ...
 
     def _apply_run(self, payload: dict[str, Any]) -> None:
         run_id = require_id(payload.get("run_id"), "run_id")
@@ -129,20 +141,27 @@ class ProjectionHandlers:
             raise _error(f"DUPLICATE_ID:repo:{repo_id}")
         repo_key = require_string(payload.get("repo_key"), "repo_key")
         reject_dynamic(repo_key, "repo_key")
-        initial_ref_set = validate_ref_set(payload.get("initial_ref_set"), "initial_ref_set")
+        initial_ref_set = validate_ref_set(
+            payload.get("initial_ref_set"), "initial_ref_set"
+        )
         self._require_scope_for_ref_set(initial_ref_set, "initial_ref_set")
         for ref in initial_ref_set:
             if ref["repo_id"] != repo_id:
                 raise _error("REPO_SCOPE_MISMATCH")
             self.current_refs[revision_key(ref)] = ref
-        self.repositories[repo_id] = {"repo_key": repo_key, "initial_ref_set": initial_ref_set}
+        self.repositories[repo_id] = {
+            "repo_key": repo_key,
+            "initial_ref_set": initial_ref_set,
+        }
 
     def _apply_repository_component(self, payload: dict[str, Any]) -> None:
         repo_id = require_id(payload.get("repo_id"), "repository_component.repo_id")
         repository = self.repositories.get(repo_id)
         if repository is None:
             raise _error(f"MISSING_REF:registered_repo:{repo_id}")
-        ref_set = validate_ref_set(payload.get("initial_ref_set"), "repository_component.initial_ref_set")
+        ref_set = validate_ref_set(
+            payload.get("initial_ref_set"), "repository_component.initial_ref_set"
+        )
         self._require_scope_for_ref_set(ref_set, "repository_component.initial_ref_set")
         existing_keys = {revision_key(ref) for ref in repository["initial_ref_set"]}
         for ref in ref_set:
@@ -155,7 +174,9 @@ class ProjectionHandlers:
             [*repository["initial_ref_set"], *ref_set], key=revision_key
         )
 
-    def _apply_artifact(self, payload: dict[str, Any], *, allow_merged_review: bool = False) -> None:
+    def _apply_artifact(
+        self, payload: dict[str, Any], *, allow_merged_review: bool = False
+    ) -> None:
         artifact_id = require_id(payload.get("artifact_id"), "artifact_id")
         if artifact_id in self.artifacts:
             raise _error(f"DUPLICATE_ID:artifact:{artifact_id}")
@@ -174,8 +195,12 @@ class ProjectionHandlers:
             raise _error("INVALID_ARTIFACT_TYPE")
         if artifact_type == "merged_review" and not allow_merged_review:
             raise _error("MERGED_REVIEW_REQUIRES_INGRESS")
-        document_ref = validate_document_ref(payload.get("document_ref"), "document_ref")
-        content_digest = validate_digest(payload.get("content_digest"), "content_digest")
+        document_ref = validate_document_ref(
+            payload.get("document_ref"), "document_ref"
+        )
+        content_digest = validate_digest(
+            payload.get("content_digest"), "content_digest"
+        )
         ref_set = validate_ref_set(payload.get("ref_set"), "artifact.ref_set")
         self._require_registered_ref_set(ref_set, "artifact.ref_set")
         self._require_scope_for_ref_set(ref_set, "artifact.ref_set")
@@ -223,8 +248,10 @@ class ProjectionHandlers:
                 payload, run=run, based_on_ids=based_on_ids, ref_set=ref_set
             )
         elif artifact_type == "guide":
-            guide_case_ids, guide_source_artifact_ids = self._guide_cases_and_source_artifact_ids(
-                payload, run=run, based_on_ids=based_on_ids, ref_set=ref_set
+            guide_case_ids, guide_source_artifact_ids = (
+                self._guide_cases_and_source_artifact_ids(
+                    payload, run=run, based_on_ids=based_on_ids, ref_set=ref_set
+                )
             )
         self.artifact_edges[artifact_id] = set(targets)
         self.artifacts[artifact_id] = {
@@ -235,7 +262,9 @@ class ProjectionHandlers:
             "based_on": tuple(targets),
             "run_id": run_id,
             "case_ids": guide_case_ids,
-            "source_artifact_ids": source_artifact_ids if artifact_type == "merged_review" else guide_source_artifact_ids,
+            "source_artifact_ids": source_artifact_ids
+            if artifact_type == "merged_review"
+            else guide_source_artifact_ids,
             "retrieval_handle": payload.get("retrieval_handle"),
         }
 
@@ -258,20 +287,31 @@ class ProjectionHandlers:
         if not isinstance(raw_source_ids, list) or len(raw_source_ids) < 2:
             raise _error("MISSING_REF:merged_review.source_artifact_ids")
         source_artifact_ids = tuple(
-            sorted({require_id(item, "merged_review.source_artifact_ids") for item in raw_source_ids})
+            sorted(
+                {
+                    require_id(item, "merged_review.source_artifact_ids")
+                    for item in raw_source_ids
+                }
+            )
         )
         if len(source_artifact_ids) != len(raw_source_ids):
             raise _error("DUPLICATE_MERGED_SOURCE_ARTIFACT")
         if tuple(sorted(based_on_ids)) != source_artifact_ids:
             raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_MISMATCH")
-        if run is None or tuple(sorted(run["input_artifact_ids"])) != source_artifact_ids:
+        if (
+            run is None
+            or tuple(sorted(run["input_artifact_ids"])) != source_artifact_ids
+        ):
             raise _error("MERGED_REVIEW_INPUT_MISMATCH")
         for source_artifact_id in source_artifact_ids:
             source_artifact = self._artifact(source_artifact_id)
             if source_artifact["artifact_type"] != "review":
                 raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_TYPE_MISMATCH")
             source_run_id = source_artifact.get("run_id")
-            if source_run_id is None or self._run(source_run_id)["run_type"] != "review":
+            if (
+                source_run_id is None
+                or self._run(source_run_id)["run_type"] != "review"
+            ):
                 raise _error("MERGED_REVIEW_SOURCE_RUN_TYPE_MISMATCH")
             if not ref_sets_equal(source_artifact["ref_set"], ref_set):
                 raise _error("MERGED_REVIEW_SOURCE_REF_MISMATCH")
@@ -295,7 +335,9 @@ class ProjectionHandlers:
         raw_case_ids = payload.get("case_ids")
         if not isinstance(raw_case_ids, list) or not raw_case_ids:
             raise _error("MISSING_REF:guide.case_ids")
-        guide_case_ids = tuple(sorted({require_id(case_id, "guide.case_ids") for case_id in raw_case_ids}))
+        guide_case_ids = tuple(
+            sorted({require_id(case_id, "guide.case_ids") for case_id in raw_case_ids})
+        )
         if len(guide_case_ids) != len(raw_case_ids):
             raise _error("DUPLICATE_CASE_IN_GUIDE")
         for case_id in guide_case_ids:
@@ -305,12 +347,22 @@ class ProjectionHandlers:
         raw_source_ids = payload.get("source_artifact_ids")
         if not isinstance(raw_source_ids, list) or not raw_source_ids:
             raise _error("MISSING_REF:guide.source_artifact_ids")
-        guide_source_artifact_ids = tuple(sorted({require_id(item, "guide.source_artifact_ids") for item in raw_source_ids}))
+        guide_source_artifact_ids = tuple(
+            sorted(
+                {
+                    require_id(item, "guide.source_artifact_ids")
+                    for item in raw_source_ids
+                }
+            )
+        )
         if len(guide_source_artifact_ids) != len(raw_source_ids):
             raise _error("DUPLICATE_SOURCE_ARTIFACT_IN_GUIDE")
         if tuple(sorted(based_on_ids)) != guide_source_artifact_ids:
             raise _error("GUIDE_SOURCE_ARTIFACT_MISMATCH")
-        if run is None or tuple(sorted(run["input_artifact_ids"])) != guide_source_artifact_ids:
+        if (
+            run is None
+            or tuple(sorted(run["input_artifact_ids"])) != guide_source_artifact_ids
+        ):
             raise _error("GUIDE_PLANNING_INPUT_MISMATCH")
         for source_artifact_id in guide_source_artifact_ids:
             source_artifact = self._artifact(source_artifact_id)
@@ -355,7 +407,8 @@ class ProjectionHandlers:
             observed = any(
                 observation["case_id"] == case_id
                 and observation["artifact_id"] in guide_source_artifact_ids
-                and self._artifact(observation["artifact_id"])["artifact_type"] != "merged_review"
+                and self._artifact(observation["artifact_id"])["artifact_type"]
+                != "merged_review"
                 and ref_sets_equal(observation["ref_set"], ref_set)
                 for observation in self.observations.values()
             )
@@ -365,7 +418,8 @@ class ProjectionHandlers:
                 projections = [
                     projection
                     for (artifact_id, _), projection in self.merge_projections.items()
-                    if artifact_id == merged_artifact_id and case_id in projection["case_ids"]
+                    if artifact_id == merged_artifact_id
+                    and case_id in projection["case_ids"]
                 ]
                 if not projections and not case["history_incomplete"]:
                     raise _error("GUIDE_CASE_MERGE_PROJECTION_MISSING")
@@ -377,9 +431,7 @@ class ProjectionHandlers:
                 ):
                     raise _error("GUIDE_CASE_MERGE_SOURCE_OBSERVATION_MISSING")
 
-    def _apply_observed_movement(
-        self, movement: Any, source_ref_set: Any
-    ) -> None:
+    def _apply_observed_movement(self, movement: Any, source_ref_set: Any) -> None:
         """Carry the head onto a tree this ingress verified, in the same event.
 
         This exists because `current_refs` moved only on integration, while
@@ -418,14 +470,22 @@ class ProjectionHandlers:
             return
         if not isinstance(movement, dict):
             raise _error("INVALID_OBSERVED_MOVEMENT")
-        expected = validate_ref_set(movement.get("expected_head_set"), "observed_movement.expected_head_set")
-        result = validate_ref_set(movement.get("result_ref_set"), "observed_movement.result_ref_set")
+        expected = validate_ref_set(
+            movement.get("expected_head_set"), "observed_movement.expected_head_set"
+        )
+        result = validate_ref_set(
+            movement.get("result_ref_set"), "observed_movement.result_ref_set"
+        )
         # What the movement *claims* is checked before where it points.  These
         # two say the block is not a movement at all; a registration error would
         # otherwise mask them and report the wrong problem.
-        if not isinstance(source_ref_set, list) or not ref_sets_equal(result, source_ref_set):
+        if not isinstance(source_ref_set, list) or not ref_sets_equal(
+            result, source_ref_set
+        ):
             raise _error("OBSERVED_MOVEMENT_MUST_EQUAL_VERIFIED_SOURCE")
-        self._require_registered_ref_set(expected, "observed_movement.expected_head_set")
+        self._require_registered_ref_set(
+            expected, "observed_movement.expected_head_set"
+        )
         self._require_registered_ref_set(result, "observed_movement.result_ref_set")
         self._require_scope_for_ref_set(result, "observed_movement.result_ref_set")
         if ref_sets_equal(expected, result):
@@ -438,7 +498,7 @@ class ProjectionHandlers:
             raise StaleGraphHead("STALE_CODE_HEAD:observed_movement.expected_head_set")
         for ref in result:
             self.current_refs[revision_key(ref)] = ref
-        self.head_moves.append({"operation": "observed", "from": expected, "to": result})
+        self._record_head_move("observed", expected, result)
 
     def _apply_review_ingested(self, payload: dict[str, Any]) -> None:
         """Apply one atomic root/re-review ingress receipt.
@@ -455,23 +515,32 @@ class ProjectionHandlers:
         bootstrap = payload.get("bootstrap_provenance")
         if bootstrap is not None:
             if self.root_bootstrap is not None or any(
-                artifact["artifact_type"] in {"review", "merged_review"} for artifact in self.artifacts.values()
+                artifact["artifact_type"] in {"review", "merged_review"}
+                for artifact in self.artifacts.values()
             ):
                 raise _error("BOOTSTRAP_PROVENANCE_ONLY_ON_ROOT_INGEST")
-            self.root_bootstrap = validate_root_bootstrap(bootstrap, "review_ingress.bootstrap_provenance")
+            self.root_bootstrap = validate_root_bootstrap(
+                bootstrap, "review_ingress.bootstrap_provenance"
+            )
 
         run_payload = payload.get("run")
         artifact_payload = payload.get("artifact")
         if not isinstance(run_payload, dict) or not isinstance(artifact_payload, dict):
             raise _error("INVALID_REVIEW_INGRESS")
-        self._apply_observed_movement(payload.get("observed_movement"), run_payload.get("ref_set"))
+        self._apply_observed_movement(
+            payload.get("observed_movement"), run_payload.get("ref_set")
+        )
         self._apply_run(run_payload)
         if artifact_payload.get("run_id") != run_payload.get("run_id"):
             raise _error("REVIEW_INGRESS_ARTIFACT_RUN_MISMATCH")
         self._apply_artifact(artifact_payload)
-        artifact_id = require_id(artifact_payload.get("artifact_id"), "review_ingress.artifact_id")
+        artifact_id = require_id(
+            artifact_payload.get("artifact_id"), "review_ingress.artifact_id"
+        )
         run_id = require_id(run_payload.get("run_id"), "review_ingress.run_id")
-        self._apply_case_operations(payload.get("case_operations", []), artifact_id=artifact_id, run_id=run_id)
+        self._apply_case_operations(
+            payload.get("case_operations", []), artifact_id=artifact_id, run_id=run_id
+        )
 
     def _apply_case_operations(
         self, raw_operations: Any, *, artifact_id: str, run_id: str
@@ -491,7 +560,9 @@ class ProjectionHandlers:
         for raw in raw_operations:
             if not isinstance(raw, dict):
                 raise _error("INVALID_REVIEW_INGRESS_CASE_OPERATION")
-            producer_key = require_string(raw.get("producer_key"), "review_ingress.producer_key")
+            producer_key = require_string(
+                raw.get("producer_key"), "review_ingress.producer_key"
+            )
             if producer_key in seen_keys:
                 raise _error("DUPLICATE_REVIEW_PRODUCER_KEY")
             seen_keys.add(producer_key)
@@ -499,14 +570,21 @@ class ProjectionHandlers:
             if match not in {"new", "exact", "related", "regression"}:
                 raise _error("INVALID_REVIEW_MATCH")
             case_id = require_id(raw.get("case_id"), "review_ingress.case_id")
-            fingerprint = validate_digest(raw.get("fingerprint"), "review_ingress.fingerprint")
+            fingerprint = validate_digest(
+                raw.get("fingerprint"), "review_ingress.fingerprint"
+            )
             if match in {"new", "related"}:
                 case_payload = raw.get("case")
-                if not isinstance(case_payload, dict) or case_payload.get("case_id") != case_id:
+                if (
+                    not isinstance(case_payload, dict)
+                    or case_payload.get("case_id") != case_id
+                ):
                     raise _error("REVIEW_INGRESS_CASE_PAYLOAD_MISMATCH")
                 if case_payload.get("fingerprint") != fingerprint:
                     raise _error("REVIEW_INGRESS_FINGERPRINT_MISMATCH")
-                if any(case["fingerprint"] == fingerprint for case in self.cases.values()):
+                if any(
+                    case["fingerprint"] == fingerprint for case in self.cases.values()
+                ):
                     raise _error("CASE_FINGERPRINT_ALREADY_EXISTS")
                 self._apply_case_opened(case_payload)
                 related_case_ids = raw.get("related_case_ids", [])
@@ -514,7 +592,12 @@ class ProjectionHandlers:
                     if not isinstance(related_case_ids, list) or not related_case_ids:
                         raise _error("RELATED_CASE_TARGET_REQUIRED")
                     for related_case_id in related_case_ids:
-                        if require_id(related_case_id, "review_ingress.related_case_id") == case_id:
+                        if (
+                            require_id(
+                                related_case_id, "review_ingress.related_case_id"
+                            )
+                            == case_id
+                        ):
                             raise _error("INVALID_RELATED_CASE_TARGET")
                         self._case(related_case_id)
                 elif related_case_ids:
@@ -531,9 +614,15 @@ class ProjectionHandlers:
             if not isinstance(observation, dict):
                 raise _error("REVIEW_INGRESS_OBSERVATION_REQUIRED")
             expected_status = "regressed" if match == "regression" else "open"
-            if observation.get("artifact_id") != artifact_id or observation.get("run_id") != run_id:
+            if (
+                observation.get("artifact_id") != artifact_id
+                or observation.get("run_id") != run_id
+            ):
                 raise _error("REVIEW_INGRESS_OBSERVATION_PROVENANCE_MISMATCH")
-            if observation.get("case_id") != case_id or observation.get("status") != expected_status:
+            if (
+                observation.get("case_id") != case_id
+                or observation.get("status") != expected_status
+            ):
                 raise _error("REVIEW_INGRESS_OBSERVATION_STATE_MISMATCH")
             self._apply_observation(observation)
             self.review_projections[(artifact_id, producer_key)] = {
@@ -560,7 +649,9 @@ class ProjectionHandlers:
         case, because nobody observed them against code.
         """
 
-        artifact_id = require_id(payload.get("artifact_id"), "findings_observed.artifact_id")
+        artifact_id = require_id(
+            payload.get("artifact_id"), "findings_observed.artifact_id"
+        )
         artifact = self._artifact(artifact_id)
         if artifact["artifact_type"] not in CASE_OPENING_ARTIFACT_TYPES:
             raise _error(f"ARTIFACT_TYPE_CANNOT_OPEN_CASES:{artifact['artifact_type']}")
@@ -570,7 +661,9 @@ class ProjectionHandlers:
         run = self._run(run_id)
         if run["run_type"] not in OBSERVING_RUN_TYPES:
             raise _error("FINDINGS_OBSERVED_REQUIRES_OBSERVING_RUN")
-        digest = validate_digest(payload.get("artifact_digest"), "findings_observed.artifact_digest")
+        digest = validate_digest(
+            payload.get("artifact_digest"), "findings_observed.artifact_digest"
+        )
         if artifact["content_digest"] != digest:
             raise _error("FINDINGS_OBSERVED_ARTIFACT_DIGEST_MISMATCH")
         ref_set = validate_ref_set(payload.get("ref_set"), "findings_observed.ref_set")
@@ -578,10 +671,16 @@ class ProjectionHandlers:
         self._require_scope_for_ref_set(ref_set, "findings_observed.ref_set")
         if not ref_sets_equal(artifact["ref_set"], ref_set):
             raise _error("FINDINGS_OBSERVED_REF_MISMATCH")
-        self._apply_case_operations(payload.get("case_operations", []), artifact_id=artifact_id, run_id=run_id)
+        self._apply_case_operations(
+            payload.get("case_operations", []), artifact_id=artifact_id, run_id=run_id
+        )
 
     def _apply_review_merged(self, payload: dict[str, Any]) -> None:
-        """Materialize an immutable merge presentation without changing cases.
+        """Deliberately left whole: materialize one immutable merge presentation without changing cases.
+
+        Validation and projection share a single no-partial-state boundary;
+        splitting them would require staging untrusted row state outside the
+        graph mutation that consumes it.
 
         A merge is a review of already-recorded review evidence, not a fresh
         observation.  Its rows therefore point back to exact source
@@ -605,13 +704,22 @@ class ProjectionHandlers:
         run_id = require_id(run_payload.get("run_id"), "merged_review.run_id")
         if run_payload.get("run_type") != "merge":
             raise _error("MERGED_REVIEW_RUN_TYPE_MISMATCH")
-        merge_ref_set = validate_ref_set(run_payload.get("ref_set"), "merged_review.run.ref_set")
+        merge_ref_set = validate_ref_set(
+            run_payload.get("ref_set"), "merged_review.run.ref_set"
+        )
         if not ref_set_matches_current(merge_ref_set, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:merged_review")
         raw_input_ids = run_payload.get("input_artifact_ids")
         if not isinstance(raw_input_ids, list):
             raise _error("MISSING_REF:merged_review.run.input_artifact_ids")
-        input_ids = tuple(sorted({require_id(item, "merged_review.run.input_artifact_ids") for item in raw_input_ids}))
+        input_ids = tuple(
+            sorted(
+                {
+                    require_id(item, "merged_review.run.input_artifact_ids")
+                    for item in raw_input_ids
+                }
+            )
+        )
         if len(input_ids) != len(raw_input_ids):
             raise _error("DUPLICATE_MERGED_SOURCE_ARTIFACT")
 
@@ -619,22 +727,30 @@ class ProjectionHandlers:
         for raw in raw_receipts:
             if not isinstance(raw, dict):
                 raise _error("INVALID_MERGED_REVIEW_SOURCE_RECEIPT")
-            source_artifact_id = require_id(raw.get("artifact_id"), "merged_review.source_receipt.artifact_id")
+            source_artifact_id = require_id(
+                raw.get("artifact_id"), "merged_review.source_receipt.artifact_id"
+            )
             if source_artifact_id in receipts:
                 raise _error("DUPLICATE_MERGED_SOURCE_ARTIFACT")
             source_artifact = self._artifact(source_artifact_id)
             if source_artifact["artifact_type"] != "review":
                 raise _error("MERGED_REVIEW_SOURCE_ARTIFACT_TYPE_MISMATCH")
-            source_digest = validate_digest(raw.get("content_digest"), "merged_review.source_receipt.content_digest")
+            source_digest = validate_digest(
+                raw.get("content_digest"), "merged_review.source_receipt.content_digest"
+            )
             if source_digest != source_artifact["content_digest"]:
                 raise _error("MERGED_REVIEW_SOURCE_DIGEST_MISMATCH")
-            source_run_id = require_id(raw.get("run_id"), "merged_review.source_receipt.run_id")
+            source_run_id = require_id(
+                raw.get("run_id"), "merged_review.source_receipt.run_id"
+            )
             if source_run_id != source_artifact.get("run_id"):
                 raise _error("MERGED_REVIEW_SOURCE_RUN_MISMATCH")
             source_run = self._run(source_run_id)
             if source_run["run_type"] != "review":
                 raise _error("MERGED_REVIEW_SOURCE_RUN_TYPE_MISMATCH")
-            source_ref_set = validate_ref_set(raw.get("ref_set"), "merged_review.source_receipt.ref_set")
+            source_ref_set = validate_ref_set(
+                raw.get("ref_set"), "merged_review.source_receipt.ref_set"
+            )
             if not ref_sets_equal(source_ref_set, source_artifact["ref_set"]):
                 raise _error("MERGED_REVIEW_SOURCE_REF_MISMATCH")
             if not ref_sets_equal(source_ref_set, source_run["ref_set"]):
@@ -654,7 +770,9 @@ class ProjectionHandlers:
         if artifact_payload.get("run_id") != run_id:
             raise _error("MERGED_REVIEW_ARTIFACT_RUN_MISMATCH")
         self._apply_artifact(artifact_payload, allow_merged_review=True)
-        artifact_id = require_id(artifact_payload.get("artifact_id"), "merged_review.artifact_id")
+        artifact_id = require_id(
+            artifact_payload.get("artifact_id"), "merged_review.artifact_id"
+        )
         artifact = self._artifact(artifact_id)
         if artifact["artifact_type"] != "merged_review":
             raise _error("MERGED_REVIEW_ARTIFACT_TYPE_MISMATCH")
@@ -696,11 +814,17 @@ class ProjectionHandlers:
                     raw_observation.get("observation_id"),
                     "merged_review.source_observation.observation_id",
                 )
-                case_id = require_id(raw_observation.get("case_id"), "merged_review.source_observation.case_id")
+                case_id = require_id(
+                    raw_observation.get("case_id"),
+                    "merged_review.source_observation.case_id",
+                )
                 observation = self.observations.get(observation_id)
                 if observation is None:
                     raise _error(f"MISSING_REF:observation:{observation_id}")
-                if observation["artifact_id"] != source_artifact_id or observation["case_id"] != case_id:
+                if (
+                    observation["artifact_id"] != source_artifact_id
+                    or observation["case_id"] != case_id
+                ):
                     raise _error("MERGED_REVIEW_SOURCE_OBSERVATION_MISMATCH")
                 source_key = (source_artifact_id, observation_id)
                 if source_key in seen_observations:
@@ -717,7 +841,13 @@ class ProjectionHandlers:
             self.merge_projections[(artifact_id, presentation_key)] = {
                 "case_ids": tuple(sorted(case_ids)),
                 "source_observations": tuple(
-                    sorted(source_observations, key=lambda item: (item["source_artifact_id"], item["observation_id"]))
+                    sorted(
+                        source_observations,
+                        key=lambda item: (
+                            item["source_artifact_id"],
+                            item["observation_id"],
+                        ),
+                    )
                 ),
             }
         if seen_observations != expected_observations:
@@ -763,7 +893,9 @@ class ProjectionHandlers:
         raw_targets = payload.get("target_case_ids")
         if not isinstance(raw_targets, list) or not raw_targets:
             raise _error("MISSING_REF:case.target_case_ids")
-        target_ids = [require_id(target, "case.target_case_ids") for target in raw_targets]
+        target_ids = [
+            require_id(target, "case.target_case_ids") for target in raw_targets
+        ]
         if len(set(target_ids)) != len(target_ids) or source_id in target_ids:
             raise _error("INVALID_CASE_RELATION")
         for target_id in target_ids:
@@ -822,7 +954,9 @@ class ProjectionHandlers:
             raise _error("OBSERVATION_ARTIFACT_REF_MISMATCH")
         if not ref_sets_equal(run["ref_set"], ref_set):
             raise _error("OBSERVATION_RUN_REF_MISMATCH")
-        if status in {"open", "persists", "regressed"} and not ref_set_matches_current(ref_set, self.current_refs):
+        if status in {"open", "persists", "regressed"} and not ref_set_matches_current(
+            ref_set, self.current_refs
+        ):
             # An observation claims a defect is present in code that still
             # exists, and carry-forward — not equality with the head — is what
             # makes that claim true. The walk stops at `revert`, `rollback` and
@@ -842,7 +976,7 @@ class ProjectionHandlers:
             # This applies to every route into this handler — `findings_observed`,
             # `review_ingested` and a standalone `observation_recorded` — because
             # the claim being checked is the same claim in all three.
-            carried_forward = ref_set_is_current_or_carried_forward(ref_set, self.current_refs, self.head_moves)
+            carried_forward = self.ref_set_is_current_or_carried_forward(ref_set)
             if not carried_forward or case["outcome"] in VERIFIED_OUTCOMES:
                 raise StaleGraphHead("STALE_CODE_HEAD:observation")
         self.observations[observation_id] = {
@@ -856,21 +990,29 @@ class ProjectionHandlers:
         if status == "regressed":
             case["outcome"] = "regressed"
             case["evidence_state"] = "failed"
-        elif status in {"open", "persists"} and case["outcome"] not in {"split", "merged", "duplicate"}:
+        elif status in {"open", "persists"} and case["outcome"] not in {
+            "split",
+            "merged",
+            "duplicate",
+        }:
             case["outcome"] = "open"
 
     def _apply_attempt_started(self, payload: dict[str, Any]) -> None:
         attempt_id = require_id(payload.get("attempt_id"), "attempt_id")
         if attempt_id in self.attempts:
             raise _error(f"DUPLICATE_ID:attempt:{attempt_id}")
-        guide_artifact_id = require_id(payload.get("guide_artifact_id"), "attempt.guide_artifact_id")
+        guide_artifact_id = require_id(
+            payload.get("guide_artifact_id"), "attempt.guide_artifact_id"
+        )
         guide = self._artifact(guide_artifact_id)
         if guide["artifact_type"] != "guide":
             raise _error("ATTEMPT_REQUIRES_GUIDE")
         raw_cases = payload.get("case_ids")
         if not isinstance(raw_cases, list) or not raw_cases:
             raise _error("MISSING_REF:attempt.case_ids")
-        case_ids = tuple(sorted({require_id(item, "attempt.case_ids") for item in raw_cases}))
+        case_ids = tuple(
+            sorted({require_id(item, "attempt.case_ids") for item in raw_cases})
+        )
         if len(case_ids) != len(raw_cases):
             raise _error("DUPLICATE_CASE_IN_ATTEMPT")
         guide_case_ids = tuple(guide["case_ids"] or ())
@@ -880,8 +1022,12 @@ class ProjectionHandlers:
             case = self._case(case_id)
             if case["outcome"] in INACTIVE_OUTCOMES:
                 raise _error(f"CASE_NOT_ACTIVE:{case_id}")
-        hypothesis_id = require_id(payload.get("hypothesis_id"), "attempt.hypothesis_id")
-        hypothesis_digest = validate_digest(payload.get("hypothesis_digest"), "attempt.hypothesis_digest")
+        hypothesis_id = require_id(
+            payload.get("hypothesis_id"), "attempt.hypothesis_id"
+        )
+        hypothesis_digest = validate_digest(
+            payload.get("hypothesis_digest"), "attempt.hypothesis_digest"
+        )
         # One slot, two honest names.  The digest's job is to discriminate
         # retries — `BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS` below refuses a repeat
         # of a strategy that already failed — and that job is identical whether
@@ -905,12 +1051,31 @@ class ProjectionHandlers:
         if "capability" not in kinds and "approach_digest" in supplied:
             raise _error("DEFECT_ATTEMPT_REQUIRES_ROOT_CAUSE")
         root_cause_digest = validate_digest(
-            payload.get("approach_digest") if "approach_digest" in supplied else payload.get("root_cause_digest"),
-            "attempt.approach_digest" if kinds == {"capability"} else "attempt.root_cause_digest",
+            payload.get("approach_digest")
+            if "approach_digest" in supplied
+            else payload.get("root_cause_digest"),
+            "attempt.approach_digest"
+            if kinds == {"capability"}
+            else "attempt.root_cause_digest",
         )
-        base_ref_set = validate_ref_set(payload.get("base_ref_set"), "attempt.base_ref_set")
-        head_ref_set = validate_ref_set(payload.get("head_ref_set"), "attempt.head_ref_set")
-        expected_head_set = validate_ref_set(payload.get("expected_head_set"), "attempt.expected_head_set")
+        if "evidence_digest_contract" not in payload:
+            evidence_digest_contract = "legacy"
+        else:
+            raw_evidence_contract = payload["evidence_digest_contract"]
+            evidence_digest_contract = require_string(
+                raw_evidence_contract, "attempt.evidence_digest_contract"
+            )
+            if evidence_digest_contract != EVIDENCE_DIGEST_CONTRACT_V1:
+                raise _error("INVALID_EVIDENCE_DIGEST_CONTRACT")
+        base_ref_set = validate_ref_set(
+            payload.get("base_ref_set"), "attempt.base_ref_set"
+        )
+        head_ref_set = validate_ref_set(
+            payload.get("head_ref_set"), "attempt.head_ref_set"
+        )
+        expected_head_set = validate_ref_set(
+            payload.get("expected_head_set"), "attempt.expected_head_set"
+        )
         self._require_registered_ref_set(base_ref_set, "attempt.base_ref_set")
         self._require_registered_ref_set(head_ref_set, "attempt.head_ref_set")
         self._require_registered_ref_set(expected_head_set, "attempt.expected_head_set")
@@ -929,7 +1094,8 @@ class ProjectionHandlers:
                 and prior["root_cause_digest"] == root_cause_digest
                 and (
                     prior["work_state"] in {"blocked", "abandoned"}
-                    or prior["evidence_state"] in {"failed", "flaky", "environmental", "inconclusive"}
+                    or prior["evidence_state"]
+                    in {"failed", "flaky", "environmental", "inconclusive"}
                 )
             ):
                 raise _error("BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS")
@@ -939,6 +1105,7 @@ class ProjectionHandlers:
             "hypothesis_id": hypothesis_id,
             "hypothesis_digest": hypothesis_digest,
             "root_cause_digest": root_cause_digest,
+            "evidence_digest_contract": evidence_digest_contract,
             "base_ref_set": base_ref_set,
             "head_ref_set": head_ref_set,
             "expected_head_set": expected_head_set,
@@ -947,7 +1114,9 @@ class ProjectionHandlers:
             "integration_records": [],
             "progress_history": [],
             "guide_case_ids": guide_case_ids,
-            "outstanding_case_ids": tuple(case_id for case_id in guide_case_ids if case_id not in case_ids),
+            "outstanding_case_ids": tuple(
+                case_id for case_id in guide_case_ids if case_id not in case_ids
+            ),
             "work_state": "planned",
             "integration_state": "candidate",
             "evidence_state": "unverified",
@@ -959,20 +1128,30 @@ class ProjectionHandlers:
             self.cases[case_id]["work_state"] = "in_progress"
 
     def _apply_attempt_progressed(self, payload: dict[str, Any]) -> None:
-        attempt_id = require_id(payload.get("attempt_id"), "attempt_progress.attempt_id")
+        attempt_id = require_id(
+            payload.get("attempt_id"), "attempt_progress.attempt_id"
+        )
         attempt = self._attempt(attempt_id)
-        work_state = require_string(payload.get("work_state"), "attempt_progress.work_state")
+        work_state = require_string(
+            payload.get("work_state"), "attempt_progress.work_state"
+        )
         if work_state not in ATTEMPT_WORK_STATES - {"planned"}:
             raise _error("INVALID_WORK_STATE")
         raw_case_ids = payload.get("case_ids")
         if not isinstance(raw_case_ids, list) or not raw_case_ids:
             raise _error("MISSING_REF:attempt_progress.case_ids")
-        progress_case_ids = tuple(sorted({require_id(item, "attempt_progress.case_ids") for item in raw_case_ids}))
+        progress_case_ids = tuple(
+            sorted(
+                {require_id(item, "attempt_progress.case_ids") for item in raw_case_ids}
+            )
+        )
         if len(progress_case_ids) != len(raw_case_ids):
             raise _error("DUPLICATE_CASE_IN_ATTEMPT_PROGRESS")
         if progress_case_ids != attempt["case_ids"]:
             raise _error("ATTEMPT_PROGRESS_SCOPE_MISMATCH")
-        evidence_state = require_string(payload.get("evidence_state"), "attempt_progress.evidence_state")
+        evidence_state = require_string(
+            payload.get("evidence_state"), "attempt_progress.evidence_state"
+        )
         if evidence_state not in EVIDENCE_STATES:
             raise _error("INVALID_EVIDENCE_STATE")
         if evidence_state == "verified":
@@ -980,12 +1159,35 @@ class ProjectionHandlers:
         permitted_evidence = {
             "in_progress": {"unverified"},
             "implemented": {"unverified"},
-            "blocked": {"unverified", "failed", "flaky", "environmental", "inconclusive"},
-            "abandoned": {"unverified", "failed", "flaky", "environmental", "inconclusive"},
+            "blocked": {
+                "unverified",
+                "failed",
+                "flaky",
+                "environmental",
+                "inconclusive",
+            },
+            "abandoned": {
+                "unverified",
+                "failed",
+                "flaky",
+                "environmental",
+                "inconclusive",
+            },
         }
         if evidence_state not in permitted_evidence[work_state]:
             raise _error("ATTEMPT_PROGRESS_EVIDENCE_STATE_MISMATCH")
-        evidence_digest = validate_digest(payload.get("evidence_digest"), "attempt_progress.evidence_digest")
+        evidence_digest = validate_digest(
+            payload.get("evidence_digest"), "attempt_progress.evidence_digest"
+        )
+        evidence: str | None = None
+        if attempt["evidence_digest_contract"] == EVIDENCE_DIGEST_CONTRACT_V1:
+            evidence = require_string(
+                payload.get("evidence"), "attempt_progress.evidence"
+            )
+            if evidence_digest != attempt_progress_evidence_digest(
+                attempt_id, work_state, evidence
+            ):
+                raise _error("ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH")
         allowed_transitions = {
             "planned": {"in_progress", "implemented", "blocked", "abandoned"},
             "in_progress": {"in_progress", "implemented", "blocked", "abandoned"},
@@ -995,9 +1197,15 @@ class ProjectionHandlers:
         }
         if work_state not in allowed_transitions[attempt["work_state"]]:
             raise _error("INVALID_WORK_STATE_TRANSITION")
-        normalized_result = validate_ref_set(payload.get("result_ref_set"), "attempt_progress.result_ref_set")
-        self._require_registered_ref_set(normalized_result, "attempt_progress.result_ref_set")
-        self._require_scope_for_ref_set(normalized_result, "attempt_progress.result_ref_set")
+        normalized_result = validate_ref_set(
+            payload.get("result_ref_set"), "attempt_progress.result_ref_set"
+        )
+        self._require_registered_ref_set(
+            normalized_result, "attempt_progress.result_ref_set"
+        )
+        self._require_scope_for_ref_set(
+            normalized_result, "attempt_progress.result_ref_set"
+        )
         if {revision_key(ref) for ref in normalized_result} != {
             revision_key(ref) for ref in attempt["expected_head_set"]
         }:
@@ -1006,30 +1214,52 @@ class ProjectionHandlers:
             attempt["result_ref_set"] = normalized_result
         attempt["work_state"] = work_state
         attempt["evidence_state"] = evidence_state
-        attempt["progress_history"].append(
-            {
-                "event_id": self.active_event_id,
-                "case_ids": progress_case_ids,
-                "work_state": work_state,
-                "result_ref_set": normalized_result,
-                "evidence_state": evidence_state,
-                "evidence_digest": evidence_digest,
-            }
-        )
+        progress = {
+            "event_id": self.active_event_id,
+            "case_ids": progress_case_ids,
+            "work_state": work_state,
+            "result_ref_set": normalized_result,
+            "evidence_state": evidence_state,
+            "evidence_digest": evidence_digest,
+        }
+        if evidence is not None:
+            progress["evidence"] = evidence
+        attempt["progress_history"].append(progress)
         for case_id in attempt["case_ids"]:
             self.cases[case_id]["work_state"] = work_state
 
     def _apply_integration(self, payload: dict[str, Any]) -> None:
+        """Deliberately left whole: validate and apply one atomic integration projection.
+
+        The proof, ref movement, attempts, and affected-case transitions must
+        agree before any graph state changes; dividing them would introduce a
+        partial-state handoff into the authoritative projection path.
+        """
+
         operation = require_string(payload.get("operation"), "integration.operation")
-        valid_operations = {"merge", "cherry_pick", "rebase", "manual_hotfix", "revert", "rollback", "override"}
+        valid_operations = {
+            "merge",
+            "cherry_pick",
+            "rebase",
+            "manual_hotfix",
+            "revert",
+            "rollback",
+            "override",
+        }
         if operation not in valid_operations:
             raise _error("INVALID_INTEGRATION_OPERATION")
-        expected = validate_ref_set(payload.get("expected_head_set"), "integration.expected_head_set")
-        result = validate_ref_set(payload.get("result_ref_set"), "integration.result_ref_set")
+        expected = validate_ref_set(
+            payload.get("expected_head_set"), "integration.expected_head_set"
+        )
+        result = validate_ref_set(
+            payload.get("result_ref_set"), "integration.result_ref_set"
+        )
         self._require_registered_ref_set(expected, "integration.expected_head_set")
         self._require_registered_ref_set(result, "integration.result_ref_set")
         self._require_scope_for_ref_set(result, "integration.result_ref_set")
-        if {revision_key(item) for item in expected} != {revision_key(item) for item in result}:
+        if {revision_key(item) for item in expected} != {
+            revision_key(item) for item in result
+        }:
             raise _error("INTEGRATION_SCOPE_MISMATCH")
         if not ref_set_matches_current(expected, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:integration")
@@ -1039,9 +1269,16 @@ class ProjectionHandlers:
             raise _error("MISSING_REF:integration.integration_proof_run_id")
         if raw_proof_artifact_id is None:
             raise _error("MISSING_REF:integration.integration_proof_artifact_id")
-        proof_run_id = require_id(raw_proof_run_id, "integration.integration_proof_run_id")
-        proof_artifact_id = require_id(raw_proof_artifact_id, "integration.integration_proof_artifact_id")
-        proof_digest = validate_digest(payload.get("integration_proof_digest"), "integration.integration_proof_digest")
+        proof_run_id = require_id(
+            raw_proof_run_id, "integration.integration_proof_run_id"
+        )
+        proof_artifact_id = require_id(
+            raw_proof_artifact_id, "integration.integration_proof_artifact_id"
+        )
+        proof_digest = validate_digest(
+            payload.get("integration_proof_digest"),
+            "integration.integration_proof_digest",
+        )
         proof_run = self._run(proof_run_id)
         proof_artifact = self._artifact(proof_artifact_id)
         if proof_run["run_type"] != "integration":
@@ -1052,12 +1289,16 @@ class ProjectionHandlers:
             raise _error("INTEGRATION_PROOF_ARTIFACT_RUN_MISMATCH")
         if proof_artifact["content_digest"] != proof_digest:
             raise _error("INTEGRATION_PROOF_DIGEST_MISMATCH")
-        if not ref_sets_equal(proof_run["ref_set"], result) or not ref_sets_equal(proof_artifact["ref_set"], result):
+        if not ref_sets_equal(proof_run["ref_set"], result) or not ref_sets_equal(
+            proof_artifact["ref_set"], result
+        ):
             raise _error("INTEGRATION_PROOF_REF_MISMATCH")
         attempt_ids = payload.get("attempt_ids", [])
         if not isinstance(attempt_ids, list):
             raise _error("MISSING_REF:integration.attempt_ids")
-        normalized_attempt_ids = [require_id(item, "integration.attempt_ids") for item in attempt_ids]
+        normalized_attempt_ids = [
+            require_id(item, "integration.attempt_ids") for item in attempt_ids
+        ]
         if len(set(normalized_attempt_ids)) != len(normalized_attempt_ids):
             raise _error("DUPLICATE_ATTEMPT_ID")
         attempts = [self._attempt(item) for item in normalized_attempt_ids]
@@ -1069,7 +1310,10 @@ class ProjectionHandlers:
         # abandoned head — repeals that ordering rule silently. The stranding it
         # causes has a sanctioned recovery instead; the contract states it.
         for attempt in attempts:
-            if attempt["work_state"] != "implemented" or attempt["result_ref_set"] is None:
+            if (
+                attempt["work_state"] != "implemented"
+                or attempt["result_ref_set"] is None
+            ):
                 raise _error("INTEGRATION_REQUIRES_IMPLEMENTED_ATTEMPT")
             if not ref_sets_equal(attempt["expected_head_set"], expected):
                 raise _error("INTEGRATION_ATTEMPT_HEAD_MISMATCH")
@@ -1080,15 +1324,20 @@ class ProjectionHandlers:
         for item in raw_attempt_sources:
             if not isinstance(item, dict):
                 raise _error("INVALID_INTEGRATION_ATTEMPT_SOURCE")
-            attempt_id = require_id(item.get("attempt_id"), "integration.attempt_source.attempt_id")
+            attempt_id = require_id(
+                item.get("attempt_id"), "integration.attempt_source.attempt_id"
+            )
             if attempt_id in source_by_attempt:
                 raise _error("DUPLICATE_ATTEMPT_ID")
             source_ref_set = validate_ref_set(
                 item.get("result_ref_set"), "integration.attempt_source.result_ref_set"
             )
-            self._require_registered_ref_set(source_ref_set, "integration.attempt_source.result_ref_set")
+            self._require_registered_ref_set(
+                source_ref_set, "integration.attempt_source.result_ref_set"
+            )
             evidence_digest = validate_digest(
-                item.get("progress_evidence_digest"), "integration.attempt_source.progress_evidence_digest"
+                item.get("progress_evidence_digest"),
+                "integration.attempt_source.progress_evidence_digest",
             )
             source_by_attempt[attempt_id] = (source_ref_set, evidence_digest)
         if set(source_by_attempt) != set(normalized_attempt_ids):
@@ -1103,7 +1352,10 @@ class ProjectionHandlers:
             if not attempt["progress_history"]:
                 raise _error("MISSING_REF:attempt_progress_evidence")
             latest_progress = attempt["progress_history"][-1]
-            if latest_progress["work_state"] != "implemented" or latest_progress["evidence_digest"] != source_evidence_digest:
+            if (
+                latest_progress["work_state"] != "implemented"
+                or latest_progress["evidence_digest"] != source_evidence_digest
+            ):
                 raise _error("INTEGRATION_ATTEMPT_EVIDENCE_MISMATCH")
         case_ids = payload.get("case_ids", [])
         if not isinstance(case_ids, list):
@@ -1116,15 +1368,26 @@ class ProjectionHandlers:
         # was repaired.
         if not case_ids and normalized_attempt_ids:
             raise _error("MISSING_REF:integration.case_ids")
-        normalized_cases = [require_id(item, "integration.case_ids") for item in case_ids]
+        normalized_cases = [
+            require_id(item, "integration.case_ids") for item in case_ids
+        ]
         if len(set(normalized_cases)) != len(normalized_cases):
             raise _error("DUPLICATE_CASE_IN_INTEGRATION")
         for case_id in normalized_cases:
             self._case(case_id)
-        attempt_cases = {case_id for attempt in attempts for case_id in attempt["case_ids"]}
+        attempt_cases = {
+            case_id for attempt in attempts for case_id in attempt["case_ids"]
+        }
         if attempts and set(normalized_cases) != attempt_cases:
             raise _error("INTEGRATION_CASE_SCOPE_MISMATCH")
-        if operation in {"manual_hotfix", "cherry_pick", "rebase", "revert", "rollback", "override"}:
+        if operation in {
+            "manual_hotfix",
+            "cherry_pick",
+            "rebase",
+            "revert",
+            "rollback",
+            "override",
+        }:
             require_string(payload.get("reason"), "integration.reason")
         state = {
             "merge": "merged",
@@ -1137,7 +1400,7 @@ class ProjectionHandlers:
         }[operation]
         for ref in result:
             self.current_refs[revision_key(ref)] = ref
-        self.head_moves.append({"operation": operation, "from": expected, "to": result})
+        self._record_head_move(operation, expected, result)
         for attempt in attempts:
             attempt["integration_state"] = state
             attempt["integrated_ref_sets"].append(result)
@@ -1160,7 +1423,9 @@ class ProjectionHandlers:
                 self.cases[case_id]["outcome"] = "reverted"
 
     def _apply_reconciliation(self, payload: dict[str, Any]) -> None:
-        result = validate_ref_set(payload.get("result_ref_set"), "reconciliation.result_ref_set")
+        result = validate_ref_set(
+            payload.get("result_ref_set"), "reconciliation.result_ref_set"
+        )
         self._require_registered_ref_set(result, "reconciliation.result_ref_set")
         self._require_scope_for_ref_set(result, "reconciliation.result_ref_set")
         require_string(payload.get("reason"), "reconciliation.reason")
@@ -1169,16 +1434,24 @@ class ProjectionHandlers:
             parallel_ref_sets = payload.get("parallel_head_sets")
             if not isinstance(parallel_ref_sets, list) or len(parallel_ref_sets) < 2:
                 raise _error("RECONCILIATION_REQUIRES_PARALLEL_HEADS")
-            decoded = [validate_ref_set(item, "reconciliation.parallel_head_sets") for item in parallel_ref_sets]
+            decoded = [
+                validate_ref_set(item, "reconciliation.parallel_head_sets")
+                for item in parallel_ref_sets
+            ]
             for ref_set in decoded:
-                self._require_registered_ref_set(ref_set, "reconciliation.parallel_head_sets")
-            declared_keys = set().union(*({revision_key(ref) for ref in item} for item in decoded))
+                self._require_registered_ref_set(
+                    ref_set, "reconciliation.parallel_head_sets"
+                )
+            declared_keys = set().union(
+                *({revision_key(ref) for ref in item} for item in decoded)
+            )
             if {revision_key(ref) for ref in result} != declared_keys:
                 raise _error("RECONCILIATION_SCOPE_MISMATCH")
             if len(self.active_parent_ref_snapshots) < 2:
                 raise _error("RECONCILIATION_REQUIRES_PARALLEL_EVENT_HEADS")
             parent_signatures = {
-                ref_snapshot_signature(snapshot) for snapshot in self.active_parent_ref_snapshots
+                ref_snapshot_signature(snapshot)
+                for snapshot in self.active_parent_ref_snapshots
             }
             declared_signatures = {revision_signature(ref_set) for ref_set in decoded}
             if declared_signatures != parent_signatures:
@@ -1196,13 +1469,17 @@ class ProjectionHandlers:
 
         raw_case_resolutions = payload.get("case_resolutions", [])
         raw_attempt_resolutions = payload.get("attempt_resolutions", [])
-        if not isinstance(raw_case_resolutions, list) or not isinstance(raw_attempt_resolutions, list):
+        if not isinstance(raw_case_resolutions, list) or not isinstance(
+            raw_attempt_resolutions, list
+        ):
             raise _error("INVALID_RECONCILIATION_RESOLUTIONS")
         case_resolutions: dict[str, dict[str, Any]] = {}
         for item in raw_case_resolutions:
             if not isinstance(item, dict):
                 raise _error("INVALID_RECONCILIATION_CASE_RESOLUTION")
-            case_id = require_id(item.get("case_id"), "reconciliation.case_resolution.case_id")
+            case_id = require_id(
+                item.get("case_id"), "reconciliation.case_resolution.case_id"
+            )
             self._case(case_id)
             states = item.get("states")
             if not isinstance(states, dict) or not states:
@@ -1214,7 +1491,9 @@ class ProjectionHandlers:
         for item in raw_attempt_resolutions:
             if not isinstance(item, dict):
                 raise _error("INVALID_RECONCILIATION_ATTEMPT_RESOLUTION")
-            attempt_id = require_id(item.get("attempt_id"), "reconciliation.attempt_resolution.attempt_id")
+            attempt_id = require_id(
+                item.get("attempt_id"), "reconciliation.attempt_resolution.attempt_id"
+            )
             self._attempt(attempt_id)
             states = item.get("states")
             if not isinstance(states, dict) or not states:
@@ -1233,7 +1512,9 @@ class ProjectionHandlers:
             if kind == "PARALLEL_CASE_STATE_CONFLICT":
                 states = case_resolutions.get(subject_id, {})
                 value = states.get(field)
-                options = self.state_conflict_options.get(f"case:{subject_id}:{field}", set())
+                options = self.state_conflict_options.get(
+                    f"case:{subject_id}:{field}", set()
+                )
                 if not isinstance(value, str) or value not in options:
                     unresolved.append(conflict)
                     continue
@@ -1242,7 +1523,9 @@ class ProjectionHandlers:
             elif kind == "PARALLEL_ATTEMPT_STATE_CONFLICT":
                 states = attempt_resolutions.get(subject_id, {})
                 value = states.get(field)
-                options = self.state_conflict_options.get(f"attempt:{subject_id}:{field}", set())
+                options = self.state_conflict_options.get(
+                    f"attempt:{subject_id}:{field}", set()
+                )
                 if not isinstance(value, str) or value not in options:
                     unresolved.append(conflict)
                     continue
@@ -1253,26 +1536,34 @@ class ProjectionHandlers:
         self.errors = unresolved
 
     def _apply_verification(self, payload: dict[str, Any]) -> None:
-        verify_artifact_id = require_id(payload.get("verify_artifact_id"), "verify_artifact_id")
+        verify_artifact_id = require_id(
+            payload.get("verify_artifact_id"), "verify_artifact_id"
+        )
         verify_artifact = self._artifact(verify_artifact_id)
         if verify_artifact["artifact_type"] != "verification_report":
             raise _error("VERIFY_REQUIRES_VERIFICATION_ARTIFACT")
         if not verify_artifact.get("run_id"):
             raise _error("VERIFY_ARTIFACT_REQUIRES_RUN")
-        verification_run_id = require_id(payload.get("verification_run_id"), "verification_run_id")
+        verification_run_id = require_id(
+            payload.get("verification_run_id"), "verification_run_id"
+        )
         if verify_artifact["run_id"] != verification_run_id:
             raise _error("VERIFY_ARTIFACT_RUN_MISMATCH")
         verify_run = self._run(verification_run_id)
         if verify_run["run_type"] != "verification":
             raise _error("VERIFY_ARTIFACT_REQUIRES_VERIFICATION_RUN")
-        guide_artifact_id = require_id(payload.get("guide_artifact_id"), "verify.guide_artifact_id")
+        guide_artifact_id = require_id(
+            payload.get("guide_artifact_id"), "verify.guide_artifact_id"
+        )
         guide = self._artifact(guide_artifact_id)
         if guide["artifact_type"] != "guide":
             raise _error("VERIFY_REQUIRES_GUIDE")
         raw_attempt_ids = payload.get("attempt_ids")
         if not isinstance(raw_attempt_ids, list) or not raw_attempt_ids:
             raise _error("MISSING_REF:verify.attempt_ids")
-        normalized_attempt_ids = [require_id(item, "verify.attempt_ids") for item in raw_attempt_ids]
+        normalized_attempt_ids = [
+            require_id(item, "verify.attempt_ids") for item in raw_attempt_ids
+        ]
         if len(set(normalized_attempt_ids)) != len(normalized_attempt_ids):
             raise _error("DUPLICATE_ATTEMPT_ID")
         attempts = [self._attempt(item) for item in normalized_attempt_ids]
@@ -1281,7 +1572,9 @@ class ProjectionHandlers:
                 raise _error("VERIFY_GUIDE_ATTEMPT_MISMATCH")
             if attempt["work_state"] != "implemented":
                 raise _error("VERIFY_REQUIRES_IMPLEMENTED_ATTEMPT")
-        verified_ref_set = validate_ref_set(payload.get("verified_ref_set"), "verify.verified_ref_set")
+        verified_ref_set = validate_ref_set(
+            payload.get("verified_ref_set"), "verify.verified_ref_set"
+        )
         self._require_registered_ref_set(verified_ref_set, "verify.verified_ref_set")
         self._require_scope_for_ref_set(verified_ref_set, "verify.verified_ref_set")
         if not ref_sets_equal(verify_artifact["ref_set"], verified_ref_set):
@@ -1291,7 +1584,9 @@ class ProjectionHandlers:
         if not ref_set_matches_current(verified_ref_set, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:verify")
         self._require_attempts_delivered(attempts, verified_ref_set)
-        outcome, results, legacy_reconciled = self._verified_case_results(payload, attempts)
+        outcome, results, legacy_reconciled = self._verified_case_results(
+            payload, attempts
+        )
         self._require_verify_observation_coverage(
             results,
             verify_artifact_id=verify_artifact_id,
@@ -1348,13 +1643,11 @@ class ProjectionHandlers:
         artifact on the graph.
         """
 
-        carried_heads = heads_carried_into(self.head_moves, verified_ref_set)
+        carried_heads = self.heads_carried_into(verified_ref_set)
         for attempt in attempts:
             exact_attempt_ref = attempt["result_ref_set"]
             direct_progress = (
-                attempt["progress_history"][-1]
-                if attempt["progress_history"]
-                else None
+                attempt["progress_history"][-1] if attempt["progress_history"] else None
             )
             exact_candidate = (
                 exact_attempt_ref is not None
@@ -1364,7 +1657,10 @@ class ProjectionHandlers:
                 and ref_sets_equal(direct_progress["result_ref_set"], verified_ref_set)
             )
             integrated_candidate = any(
-                any(ref_sets_equal(record["result_ref_set"], state) for state in carried_heads)
+                any(
+                    ref_sets_equal(record["result_ref_set"], state)
+                    for state in carried_heads
+                )
                 and record["proof_run_id"] in self.runs
                 and record["proof_artifact_id"] in self.artifacts
                 for record in attempt["integration_records"]
@@ -1390,7 +1686,9 @@ class ProjectionHandlers:
         raw_results = payload.get("case_results")
         if not isinstance(raw_results, list) or not raw_results:
             raise _error("MISSING_REF:verify.case_results")
-        expected_case_ids = {case_id for attempt in attempts for case_id in attempt["case_ids"]}
+        expected_case_ids = {
+            case_id for attempt in attempts for case_id in attempt["case_ids"]
+        }
         result_ids: set[str] = set()
         results: list[tuple[str, str]] = []
         for item in raw_results:
@@ -1399,7 +1697,13 @@ class ProjectionHandlers:
             case_id = require_id(item.get("case_id"), "verify.case_result.case_id")
             self._case(case_id)
             result = require_string(item.get("result"), "verify.case_result.result")
-            if result not in {"resolved", "unresolved", "flaky", "environmental", "inconclusive"}:
+            if result not in {
+                "resolved",
+                "unresolved",
+                "flaky",
+                "environmental",
+                "inconclusive",
+            }:
                 raise _error("INVALID_VERIFY_CASE_RESULT")
             result_ids.add(case_id)
             results.append((case_id, result))
@@ -1420,7 +1724,10 @@ class ProjectionHandlers:
             expected_outcome = "inconclusive"
         if outcome != expected_outcome:
             raise _error("VERIFY_OUTCOME_CASE_RESULT_MISMATCH")
-        if any(result == "resolved" for _, result in results) and emitted_by != "impl-verify":
+        if (
+            any(result == "resolved" for _, result in results)
+            and emitted_by != "impl-verify"
+        ):
             raise _error("VERIFIED_RESOLVED_REQUIRES_IMPL_VERIFY")
         legacy_reconciled = payload.get("legacy_reconciled", False)
         if not isinstance(legacy_reconciled, bool):
@@ -1454,7 +1761,10 @@ class ProjectionHandlers:
             for case_id, _ in results
         }
         for case_id, result in results:
-            expected_observation = {"resolved": "not_observed", "unresolved": "persists"}.get(result, result)
+            expected_observation = {
+                "resolved": "not_observed",
+                "unresolved": "persists",
+            }.get(result, result)
             if observation_statuses[case_id] != [expected_observation]:
                 raise _error("VERIFY_OBSERVATION_COVERAGE_MISMATCH")
 
@@ -1467,7 +1777,9 @@ class ProjectionHandlers:
             raise _error("MISSING_REF:case_outcome.case_ids")
         if outcome in {"accepted-risk", "deferred"}:
             require_string(payload.get("reason"), "case_outcome.reason")
-            review_after = require_string(payload.get("review_after"), "case_outcome.review_after")
+            review_after = require_string(
+                payload.get("review_after"), "case_outcome.review_after"
+            )
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", review_after):
                 raise _error("INVALID_REVIEW_AFTER")
         for item in raw_case_ids:
@@ -1475,7 +1787,9 @@ class ProjectionHandlers:
             case["outcome"] = outcome
 
     def _apply_release(self, payload: dict[str, Any]) -> None:
-        release_state = require_string(payload.get("release_state"), "release.release_state")
+        release_state = require_string(
+            payload.get("release_state"), "release.release_state"
+        )
         if release_state not in {"deployed", "live-verified"}:
             raise _error("INVALID_RELEASE_STATE")
         ref_set = validate_ref_set(payload.get("ref_set"), "release.ref_set")

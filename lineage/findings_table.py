@@ -161,19 +161,24 @@ def _is_separator(cells: list[str]) -> bool:
 
 
 def _column_positions(header: list[str]) -> dict[str, int] | None:
-    """Map each fingerprinted column to its index, or `None` if one is missing.
+    """Map required fingerprint columns after rejecting every ambiguous header.
 
-    First occurrence wins on a duplicated header, which no committed table has;
-    the alternative — refusing the whole table — would hide real rows over a
-    formatting slip.
+    Every heading, including an optional one, must be unique after trim/case
+    normalization.  ``FindingRow.cells`` is a dictionary, so accepting an
+    optional duplicate would silently overwrite its earlier physical cell even
+    when all fingerprint columns remained unambiguous.  That is not a safe
+    secondary contract: the whole table is unreadable instead.
     """
 
     lowered = [cell.strip().lower() for cell in header]
+    if len(set(lowered)) != len(lowered):
+        return None
     positions: dict[str, int] = {}
     for column in FINGERPRINTED_COLUMNS:
-        if column not in lowered:
+        matches = [index for index, value in enumerate(lowered) if value == column]
+        if len(matches) != 1:
             return None
-        positions[column] = lowered.index(column)
+        positions[column] = matches[0]
     return positions
 
 
@@ -205,7 +210,9 @@ def parse_findings_table(text: str) -> FindingsTable:
             return table
         if table.state == COLUMNS_UNREADABLE:
             unreadable_seen = True
-    return FindingsTable(state=COLUMNS_UNREADABLE if unreadable_seen else NO_FINDINGS_TABLE)
+    return FindingsTable(
+        state=COLUMNS_UNREADABLE if unreadable_seen else NO_FINDINGS_TABLE
+    )
 
 
 def _read_section_table(lines: list[str], start: int) -> FindingsTable:
@@ -217,7 +224,9 @@ def _read_section_table(lines: list[str], start: int) -> FindingsTable:
             index += 1
             continue
         header = split_table_row(lines[index])
-        if index + 1 >= len(lines) or not _is_separator(split_table_row(lines[index + 1])):
+        if index + 1 >= len(lines) or not _is_separator(
+            split_table_row(lines[index + 1])
+        ):
             # A `|` line that is not a table header — a fenced example, a
             # continuation — is skipped rather than read as data.
             index += 1
@@ -225,7 +234,9 @@ def _read_section_table(lines: list[str], start: int) -> FindingsTable:
         positions = _column_positions(header)
         if positions is None:
             return FindingsTable(state=COLUMNS_UNREADABLE)
-        return FindingsTable(state=PARSED, rows=_read_rows(lines, index + 2, header, positions))
+        return FindingsTable(
+            state=PARSED, rows=_read_rows(lines, index + 2, header, positions)
+        )
     return FindingsTable(state=NO_FINDINGS_TABLE)
 
 
@@ -250,7 +261,10 @@ def _read_rows(
         row_number += 1
         if len(cells) <= max(positions.values()):
             continue
-        normalized = {column: cells[position].strip().lower() for column, position in positions.items()}
+        normalized = {
+            column: cells[position].strip().lower()
+            for column, position in positions.items()
+        }
         if not any(normalized.values()):
             continue
         rows.append(

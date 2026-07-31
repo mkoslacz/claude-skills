@@ -10,11 +10,31 @@ the same unit and checked the same way, with `wc -c`.
 - Multi-area review skill (18-28 areas), after the per-area split: ~40,000-50,000 bytes
 - **Hard cap: 88,000 bytes** (~22,000 tokens). Past it, move per-area material to
   `references/` — see the overflow target below.
+- **`start-impl` execution kernel cap: 35,000 bytes.** This is a separate raw
+  UTF-8 ceiling for `start-impl/SKILL.md`, enforced by
+  `tools/skill_payload_budget.py` after all profiles are built. It is
+  non-waivable: no transition-policy record may name `start-impl`.
 
-At the ref where this budget was written, 13 of the 17 skills measured inside the
+At the historical ref where this budget was written, 13 of the then-17 skills measured inside the
 first band, `ux-review` 39,854 and `legal-review` 46,337 inside the second, and
 `conversion-review` 82,473 — the only file the cap actually binds, which is the
 point: it is the one that was 166,391 before the split.
+
+## Cross-cutting terminal marker
+
+Every discovered `SKILL.md` carries the one literal terminal-continuation
+marker owned by [`terminal-continuation.md`](terminal-continuation.md). It is a
+small, intentional shared footprint: do not paraphrase or duplicate its router,
+writer, handoff, or action-selection procedure in a skill body. The dynamic
+contract test extracts that marker from the reference and requires it exactly
+once in every present and future skill.
+
+When a skill needs a terminal-specific fact, keep it short and local in its
+terminal facts/constraints section. Graph-touching skills cite the shared
+refresh proof and confirmation boundary; graphless skills do not invent graph
+facts. Move any longer explanation to the shared reference or
+`docs/pipeline-notes.md`, never by growing a second terminal algorithm in all
+skills.
 
 ## Why bytes, and why this number
 
@@ -91,33 +111,25 @@ was verified: take the set difference of area headings between the pre-change
 file and the union of `SKILL.md` plus its new reference files, and require zero.
 Rewriting a checklist while relocating it is how a review silently loses a check.
 
-## Named exception: `start-impl`
+## Start-impl execution kernel
 
-`start-impl/SKILL.md` is **deliberately not split**, and the exemption rests on
-its body's shape, not a byte count: it has no area list. Its body is one
-continuous procedure: worktree isolation, base-commit verification, per-card
-agent dispatch, model routing, the merge and the lineage record, each step
-depending on the one before it. The per-area overflow target has nothing to
-bite on, and cutting a linear procedure into reference files would put a
-mid-procedure step behind a second file read. The criterion holds regardless of
-size — it stays true as long as the body remains one procedure rather than
-growing an area list — so it needs no edit when the file grows again. A second
-named exception, should one ever be needed, extends the same test rather than
-inventing a different one: procedure-only body, no area list.
+Start-impl keeps its invocation kernel at or below its separate 35,000-byte
+ceiling and moves detailed operations into named phase references. The checker
+discovers every skill dynamically, builds every profile before evaluating that
+ceiling, and reports both the raw kernel size and a deterministic static profile
+containing its direct shared Markdown references. A generic 88,000-byte policy
+exception cannot exempt this kernel cap.
 
-**Every byte count below is history, and this paragraph is the reason the
-criterion above is what carries the exemption.** The first version of this
-section quoted 69,474 bytes and was 7,214 stale by the time anyone corrected it.
-The correction quoted 76,688 and was 8,318 stale **within the same
-implementation round**, because a sibling workstream grew the file between the
-measurement and the merge. That correction's own replacement was stale again
-before the round committed. Three successive attempts to state a live size
-failed; `wc -c start-impl/SKILL.md` is the only answer that stays true.
+Static references are not substituted for the real dispatch payload. For
+start-impl, tools/skill_payload_budget.py loads the checked-in worker-brief
+fixture through the real compiler and reports the exact canonical JSON bytes
+emitted by the standard worker dispatch command. The fixture has only the
+attempt header, selected cards, ownership, exact base, quality ladder, ledger
+prohibition, bounded evidence, safeguards, execution branch, and output
+contract; it is never a whole guide or source report.
 
-It is named here rather than left as an unexplained large file. If it approaches
-the cap, the remedy is a different one — split by execution phase (dispatch /
-merge / record), not by area — and that split should be argued on its own
-measurements when it is needed, not pre-emptively. **That condition is now met**:
-measure the file and the cap, and if the head room is under about 5% the next
-round which adds a procedure step should expect to argue the split rather than
-absorb it. It crossed that line during the 2026-07-28 process-debt round.
+Machine-readable transition records remain available for a future genuinely
+oversized skill, but start-impl is forbidden from using them. The checker
+rejects a transition for an under-cap skill and rejects two byte-identical direct
+reference payloads inside one static profile. Ordinary reuse of one named shared
+reference across skills is reported as inventory, not treated as duplication.

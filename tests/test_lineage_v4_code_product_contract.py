@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from tests.start_impl_test_support import read_start_impl_bundle
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,27 +44,45 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
                 self.assertIn(required, text)
 
         self.assertIn("Never exclude audited source", text)
-        self.assertIn("Do not initialize a graph or append\n   a partial event by hand.", text)
+        self.assertIn(
+            "Do not initialize a graph or append\n   a partial event by hand.", text
+        )
         self.assertIn("new / exact / related / regression", text)
 
-    def test_extended_code_review_uses_stable_findings_and_observational_closure(self) -> None:
+    def test_extended_code_review_uses_stable_findings_and_observational_closure(
+        self,
+    ) -> None:
         text = self.read_skill("extended-code-review/SKILL.md")
 
         self.assert_common_ingress_contract(text)
         self.assertIn('"extended-code-review"', text)
-        self.assertIn('producer_key = "CR-A{area:02d}-{first-12-hex-of-fingerprint}"', text)
-        self.assertIn("The rendered\n   `#` column", text)
+        self.assertIn("finding_producer_key(artifact_id, row.row_number)", text)
+        self.assertIn(
+            'review_case_fingerprint("extended-code-review", row.normalized)', text
+        )
+        self.assertNotIn('"kind": "code-finding"', text)
+        self.assertIn("The rendered `#`", text)
         self.assertIn("not observed at this precise source\n   ref", text)
         self.assertNotIn("RESOLVED → remove", text)
 
-    def test_product_review_projects_proposals_and_gaps_without_closing_cases(self) -> None:
+    def test_product_review_projects_proposals_and_gaps_without_closing_cases(
+        self,
+    ) -> None:
         text = self.read_skill("product-review/SKILL.md")
 
         self.assert_common_ingress_contract(text)
         self.assertIn('"product-review"', text)
-        self.assertIn('producer_key = "PR-{PROPOSAL|GAP}-{first-12-hex-of-fingerprint}"', text)
-        self.assertIn("A feature-map row, roadmap repetition, Product Quick Win, or statistic is\n   not another case.", text)
-        self.assertIn("A feature's `complete`/`partial` inventory label is not evidence that a V4\n   case was resolved.", text)
+        self.assertIn(
+            'producer_key = "PR-{PROPOSAL|GAP}-{first-12-hex-of-fingerprint}"', text
+        )
+        self.assertIn(
+            "A feature-map row, roadmap repetition, Product Quick Win, or statistic is\n   not another case.",
+            text,
+        )
+        self.assertIn(
+            "A feature's `complete`/`partial` inventory label is not evidence that a V4\n   case was resolved.",
+            text,
+        )
         self.assertIn("not observed at this precise\n   source ref", text)
         self.assertNotIn("RESOLVED → remove", text)
 
@@ -77,6 +97,8 @@ class ArtifactFinalizationOrderContractTests(unittest.TestCase):
     )
 
     def read_file(self, relative_path: str) -> str:
+        if relative_path == "start-impl/SKILL.md":
+            return read_start_impl_bundle(REPOSITORY_ROOT)
         return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
     def test_reference_states_the_order_once(self) -> None:
@@ -100,7 +122,9 @@ class ArtifactFinalizationOrderContractTests(unittest.TestCase):
             "**This does not apply to `ingest-review` or `ingest-merged-review`.**",
             text,
         )
-        self.assertIn("Do not change\neither ingress to match the sequence above.", text)
+        self.assertIn(
+            "Do not change\neither ingress to match the sequence above.", text
+        )
 
     def test_pipeline_skills_quote_the_order_and_name_its_source(self) -> None:
         for relative_path in self.PIPELINE_SKILLS:

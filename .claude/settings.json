@@ -39,6 +39,15 @@
       "Bash(git merge-base*)",
       "Bash(python3 -m unittest*)",
       "Bash(python3 --version*)",
+      "Bash(python3 -m ruff*)",
+      "Bash(npm run test*)",
+      "Bash(npm run lint*)",
+      "Bash(npm run build*)",
+      "Bash(npm run dev*)",
+      "Bash(npm run ci*)",
+      "Bash(npm audit*)",
+      "Bash(node --version*)",
+      "Bash(npm --version*)",
       "Bash(python3 references/lineage-v4.py*)"
     ]
   }

@@ -21,7 +21,7 @@ Shared operational memory for every AI assistant working with Mateusz — Claude
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `*claude-skills v{version}*` at the start of output.
 
-**Routing preflight: not run.** This skill operates on the configured Obsidian vault rather than a repository artifact, writes only a V3 pointer receipt, and creates no lineage event.
+**Routing preflight: not run.** This skill operates on the configured Obsidian vault rather than a repository artifact, writes a qualifying V3 session receipt only when warranted, and produces one separate advisory terminal continuation after completion.
 
 ## Resolve the local vault first
 
@@ -44,8 +44,29 @@ The local root contains the following shared `AI/` area:
 | `AI/Vault-Map.md` | Where things live, where writing is allowed |
 | `AI/Environment.md` | Hosts, sync, OpenClaw, MCP |
 | `AI/Sessions/` | Session log — one file per session, append-only |
+| `AI/Continuations/` | Compact terminal handoffs — one append-only pointer per completed top-level invocation |
 
 This skill is the **procedure**. Those files are the **content** — do not restate their contents here or in your answers; link to them.
+
+## Terminal continuation boundary
+
+The terminal marker at the end of this skill runs only after recall, routing,
+and any qualifying V3 work are complete. It writes one compact continuation
+through the shared contract in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+That pointer is not a V3 session note and never changes whether the session
+earned one: a qualifying session still receives at most one `AI/Sessions/`
+receipt, while every completed top-level invocation receives its own
+`AI/Continuations/` pointer.
+
+The continuation is local-only, append-only, advisory, and non-recursive. It
+does not contact MCP, SSH, a network service, or `Bot/Inbox`; the same
+digest-bound handoff remains available beside an independent `memory_write`
+result. Repository code records `handoff_delivery` only as `unobserved` or
+`host_required`: stdout, a hook, and a successful local write are not proof
+that any client rendered it. Inspect this channel without writing through
+`setup/doctor.sh --continuation-quality` (or `--continuation-quality-only`
+before the first record).
 
 ---
 
@@ -199,7 +220,7 @@ machine's bare absolute path where possible. Do not retrofit historical append-o
 notes solely to make them match a newer contract. Skip empty conditional sections
 rather than leaving a heading with "none".
 
-**Write in Polish**, densely and factually — this is material for a model to read, not a status report for a human. Absolute dates only.
+**Write session records in Polish under [`references/polish-output-profile.md`](references/polish-output-profile.md). Preserve commands, paths, opaque IDs, and exact machine status values verbatim; do not translate or inflect them.** Keep records dense and factual — this is material for a model to read, not a status report for a human. Absolute dates only.
 
 Write at the *end*, not during — mid-session you would be recording hypotheses instead of results.
 
@@ -255,3 +276,13 @@ cd brain-memory/setup
 ```
 
 If the SSH host key or Tailscale endpoint has not been independently verified, add `--skip-mcp` to both setup commands. The local read/write memory still works; configure MCP later by rerunning the same setup without that flag. Full operator guidance and the paste-ready second-machine prompt live in `setup/README.md` and `setup/PROMPT-OTHER-MACHINE.md`.
+
+## NEXT STEP FACTS AND CONSTRAINTS
+
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this
+section. State the local-vault availability, intentional V3 routing decision,
+and any network or trust boundary; the shared terminal contract below makes the
+single advisory recommendation after its gates.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

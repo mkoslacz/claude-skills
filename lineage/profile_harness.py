@@ -44,6 +44,7 @@ from .model import (
     StaleGraphHead,
     append_integration_event,
     append_lifecycle_event,
+    append_verification_batch,
     append_verification_event,
     graph_heads,
     init_ledger,
@@ -57,13 +58,35 @@ from .profile_instrumentation import StageCollector, collecting
 from .projection import project_cases
 from .active_planning import ACTIVE_PLANNING_SCHEMA, project_active_planning_set
 from .resolver import VALID_FLOWS, resolve
-from .schema import INACTIVE_OUTCOMES
+from .schema import (
+    INACTIVE_OUTCOMES,
+    heads_carried_into,
+    ref_sets_equal,
+    validate_ref_set,
+)
 from .snapshot import create_snapshot, file_digest, verify_snapshot
 
 
 PROFILE_SCHEMA = "lineage-profile/v1"
+PROFILE_OBSERVATION_SCHEMA = "lineage-profile-observation/v1"
 DEFAULT_LINEAR_EVENT_COUNT = 512
 MIN_LINEAR_EVENT_COUNT = 6
+# The real-shape fixture is deliberately independent from the scalable linear
+# fixture.  The latter remains useful for a cheap growth curve, while this one
+# preserves the topology observed during the throughput investigation.
+REAL_SHAPE_EVENT_COUNT = 664
+REAL_SHAPE_HEAD_MOVEMENT_COUNT = 61
+REAL_SHAPE_PRE_NON_CARRY_MOVES = 54
+REAL_SHAPE_NON_CARRY_OPERATIONS = ("revert", "rollback", "override")
+# Three observations of the original ref are enough to prove repeat carry
+# semantics.  Making one observation per movement turns fixture replay into an
+# artificial quadratic workload before the graph engine is optimized.
+REAL_SHAPE_CARRIED_OBSERVATION_COUNT = 3
+MAX_OBSERVATION_BYTES = 256 * 1024
+MAX_OBSERVATION_COMMAND_PARTS = 64
+MAX_OBSERVATION_COMMAND_PART_BYTES = 512
+MAX_OBSERVATION_OPERATIONS = 64
+MAX_OBSERVATION_STAGES_PER_OPERATION = 64
 
 OperationKind = Literal["read", "write"]
 OperationGroup = Literal["routine", "recovery"]
@@ -98,10 +121,19 @@ class OperationSpec:
 # disposition is consciously named here.
 COMMAND_CLASSIFICATIONS: dict[str, CommandClassification] = {
     "init": CommandClassification(
-        "init", "recovery", "Standalone genesis is a recovery escape hatch; normal roots use ingest-review."
+        "init",
+        "recovery",
+        "Standalone genesis is a recovery escape hatch; normal roots use ingest-review.",
     ),
     "recover-init": CommandClassification(
-        "recover-init", "recovery", "Completes only an interrupted initialization transaction."
+        "recover-init",
+        "recovery",
+        "Completes only an interrupted initialization transaction.",
+    ),
+    "recover-verification-batch": CommandClassification(
+        "recover-verification-batch",
+        "recovery",
+        "Completes only the durable fixed verification batch.",
     ),
     "snapshot": CommandClassification("snapshot", "routine"),
     "verify-snapshot": CommandClassification("verify-snapshot", "routine"),
@@ -114,16 +146,24 @@ COMMAND_CLASSIFICATIONS: dict[str, CommandClassification] = {
     "ingest-findings": CommandClassification("ingest-findings", "routine"),
     "ingest-merged-review": CommandClassification("ingest-merged-review", "routine"),
     "legacy-bootstrap-preflight": CommandClassification(
-        "legacy-bootstrap-preflight", "recovery", "Prepares the one archive-to-fresh-root recovery route."
+        "legacy-bootstrap-preflight",
+        "recovery",
+        "Prepares the one archive-to-fresh-root recovery route.",
     ),
     "bootstrap-legacy-ledger": CommandClassification(
-        "bootstrap-legacy-ledger", "recovery", "Archives an incompatible legacy ledger and changes roots."
+        "bootstrap-legacy-ledger",
+        "recovery",
+        "Archives an incompatible legacy ledger and changes roots.",
     ),
     "recover-legacy-bootstrap": CommandClassification(
-        "recover-legacy-bootstrap", "recovery", "Completes only the recorded legacy cutover journal."
+        "recover-legacy-bootstrap",
+        "recovery",
+        "Completes only the recorded legacy cutover journal.",
     ),
     "verify-legacy-archive": CommandClassification(
-        "verify-legacy-archive", "recovery", "Checks an archive-only legacy receipt, not normal pipeline work."
+        "verify-legacy-archive",
+        "recovery",
+        "Checks an archive-only legacy receipt, not normal pipeline work.",
     ),
     "legacy-detached-verify-preflight": CommandClassification(
         "legacy-detached-verify-preflight",
@@ -131,6 +171,7 @@ COMMAND_CLASSIFICATIONS: dict[str, CommandClassification] = {
         "Read-only assessment of a byte-pinned pre-hardening guide after cutover.",
     ),
     "impl-verify-record": CommandClassification("impl-verify-record", "routine"),
+    "impl-verify-batch": CommandClassification("impl-verify-batch", "routine"),
     "resolve": CommandClassification("resolve", "routine"),
     "project-cases": CommandClassification("project-cases", "routine"),
     "active-planning-set": CommandClassification("active-planning-set", "routine"),
@@ -156,7 +197,11 @@ WRITER_STAGES = (
     "writer.candidate_replay",
     "writer.atomic_write_fsync",
 )
-INGRESS_STAGES = ("ingress.preflight", "ingress.postflight", "ingress.result_projection")
+INGRESS_STAGES = (
+    "ingress.preflight",
+    "ingress.postflight",
+    "ingress.result_projection",
+)
 
 
 def _operation(
@@ -185,7 +230,16 @@ def _operation(
 # a one-case projection still replays today, both findings admission forms read
 # different inputs, and each resolver flow owns a distinct preflight.
 ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
-    _operation("load-graph", None, "read", "linear", "complete", 0, READ_STAGES, "lineage.model.load_graph"),
+    _operation(
+        "load-graph",
+        None,
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        READ_STAGES,
+        "lineage.model.load_graph",
+    ),
     _operation(
         "load-graph-branch-reconcile",
         None,
@@ -206,12 +260,66 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         READ_STAGES,
         "lineage.model.load_graph",
     ),
-    _operation("graph-heads", None, "read", "linear", "complete", 0, READ_STAGES, "lineage.model.graph_heads"),
-    _operation("snapshot-create", "snapshot", "read", "linear", "complete", 0, SNAPSHOT_STAGES, "lineage.snapshot.create_snapshot"),
-    _operation("snapshot-verify", "verify-snapshot", "read", "linear", "complete", 0, SNAPSHOT_STAGES, "lineage.snapshot.verify_snapshot"),
-    _operation("lint-document-heavy", "lint", "read", "document-heavy", "complete", 0, (*READ_STAGES, *DOCUMENT_STAGES), "lineage.linter.lint"),
-    _operation("project-cases-all", "project-cases", "read", "wide", "complete", 0, READ_STAGES, "lineage.projection.project_cases"),
-    _operation("project-cases-one", "project-cases", "read", "wide", "complete", 0, READ_STAGES, "lineage.projection.project_cases"),
+    _operation(
+        "graph-heads",
+        None,
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        READ_STAGES,
+        "lineage.model.graph_heads",
+    ),
+    _operation(
+        "snapshot-create",
+        "snapshot",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        SNAPSHOT_STAGES,
+        "lineage.snapshot.create_snapshot",
+    ),
+    _operation(
+        "snapshot-verify",
+        "verify-snapshot",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        SNAPSHOT_STAGES,
+        "lineage.snapshot.verify_snapshot",
+    ),
+    _operation(
+        "lint-document-heavy",
+        "lint",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        (*READ_STAGES, *DOCUMENT_STAGES),
+        "lineage.linter.lint",
+    ),
+    _operation(
+        "project-cases-all",
+        "project-cases",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        READ_STAGES,
+        "lineage.projection.project_cases",
+    ),
+    _operation(
+        "project-cases-one",
+        "project-cases",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        READ_STAGES,
+        "lineage.projection.project_cases",
+    ),
     _operation(
         "active-planning-set",
         "active-planning-set",
@@ -222,24 +330,196 @@ ROUTINE_OPERATIONS: tuple[OperationSpec, ...] = (
         READ_STAGES,
         "lineage.active_planning.project_active_planning_set",
     ),
-    _operation("resolve-root-review", "resolve", "read", "fresh-root", "complete", 0, ("request.checks",), "lineage.resolver.resolve"),
-    _operation("resolve-merge-reviews", "resolve", "read", "document-heavy", "complete", 0, ("request.checks", *READ_STAGES, *DOCUMENT_STAGES), "lineage.resolver.resolve"),
-    _operation("resolve-impl-guide", "resolve", "read", "document-heavy", "complete", 0, ("request.checks", *READ_STAGES), "lineage.resolver.resolve"),
-    _operation("resolve-start-impl", "resolve", "read", "wide", "complete", 0, ("request.checks", *READ_STAGES), "lineage.resolver.resolve"),
-    _operation("resolve-impl-verify", "resolve", "read", "retry-regression", "complete", 0, ("request.checks", *READ_STAGES), "lineage.resolver.resolve"),
-    _operation("resolve-redo-code-review", "resolve", "read", "document-heavy", "complete", 0, ("request.checks", *READ_STAGES), "lineage.resolver.resolve"),
-    _operation("verify-artifact", "verify-artifact", "read", "document-heavy", "complete", 0, (*READ_STAGES, "document.hash"), "lineage.model.verify_finalized_artifact"),
-    _operation("append", "append", "write", "linear", "complete", 1, WRITER_STAGES, "lineage.model.append_lifecycle_event"),
-    _operation("append-conflict", "append", "write", "linear", "stale", 1, WRITER_STAGES, "lineage.model.append_lifecycle_event"),
-    _operation("record-integration", "record-integration", "write", "retry-regression", "complete", 1, (*WRITER_STAGES, "document.hash"), "lineage.model.append_integration_event"),
-    _operation("register-artifact", "register-artifact", "write", "document-heavy", "complete", 1, (*WRITER_STAGES, "document.hash"), "lineage.model.register_finalized_artifact"),
-    _operation("impl-verify-record", "impl-verify-record", "write", "retry-regression", "complete", 1, WRITER_STAGES, "lineage.model.append_verification_event"),
-    _operation("ingest-review-fresh", "ingest-review", "write", "fresh-root", "complete", 3, (*INGRESS_STAGES, *DOCUMENT_STAGES, *SNAPSHOT_STAGES), "lineage.ingress.ingest_review"),
-    _operation("ingest-review-existing", "ingest-review", "write", "document-heavy", "complete", 1, (*WRITER_STAGES, *INGRESS_STAGES, *DOCUMENT_STAGES), "lineage.ingress.ingest_review"),
-    _operation("ingest-proposal", "ingest-proposal", "write", "document-heavy", "complete", 1, (*WRITER_STAGES, *INGRESS_STAGES, "document.hash"), "lineage.ingress.ingest_proposal"),
-    _operation("ingest-findings-request", "ingest-findings", "write", "document-heavy", "complete", 1, (*WRITER_STAGES, *INGRESS_STAGES), "lineage.ingress.ingest_findings"),
-    _operation("ingest-findings-document", "ingest-findings", "write", "document-heavy", "complete", 1, (*WRITER_STAGES, *INGRESS_STAGES, *DOCUMENT_STAGES), "lineage.ingress.ingest_findings"),
-    _operation("ingest-merged-review", "ingest-merged-review", "write", "document-heavy", "complete", 1, (*WRITER_STAGES, *INGRESS_STAGES, *DOCUMENT_STAGES), "lineage.ingress.ingest_merged_review"),
+    _operation(
+        "resolve-root-review",
+        "resolve",
+        "read",
+        "fresh-root",
+        "complete",
+        0,
+        ("request.checks",),
+        "lineage.resolver.resolve",
+    ),
+    _operation(
+        "resolve-merge-reviews",
+        "resolve",
+        "read",
+        "document-heavy",
+        "complete",
+        0,
+        ("request.checks", *READ_STAGES, *DOCUMENT_STAGES),
+        "lineage.resolver.resolve",
+    ),
+    _operation(
+        "resolve-impl-guide",
+        "resolve",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        ("request.checks", *READ_STAGES),
+        "lineage.resolver.resolve",
+    ),
+    _operation(
+        "resolve-start-impl",
+        "resolve",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        ("request.checks", *READ_STAGES),
+        "lineage.resolver.resolve",
+    ),
+    _operation(
+        "resolve-impl-verify",
+        "resolve",
+        "read",
+        "real-shape",
+        "complete",
+        0,
+        ("request.checks", *READ_STAGES),
+        "lineage.resolver.resolve",
+    ),
+    _operation(
+        "resolve-redo-code-review",
+        "resolve",
+        "read",
+        "document-heavy",
+        "complete",
+        0,
+        ("request.checks", *READ_STAGES),
+        "lineage.resolver.resolve",
+    ),
+    _operation(
+        "verify-artifact",
+        "verify-artifact",
+        "read",
+        "document-heavy",
+        "complete",
+        0,
+        (*READ_STAGES, "document.hash"),
+        "lineage.model.verify_finalized_artifact",
+    ),
+    _operation(
+        "append",
+        "append",
+        "write",
+        "real-shape",
+        "complete",
+        1,
+        WRITER_STAGES,
+        "lineage.model.append_lifecycle_event",
+    ),
+    _operation(
+        "append-conflict",
+        "append",
+        "write",
+        "linear",
+        "stale",
+        1,
+        WRITER_STAGES,
+        "lineage.model.append_lifecycle_event",
+    ),
+    _operation(
+        "record-integration",
+        "record-integration",
+        "write",
+        "retry-regression",
+        "complete",
+        1,
+        (*WRITER_STAGES, "document.hash"),
+        "lineage.model.append_integration_event",
+    ),
+    _operation(
+        "register-artifact",
+        "register-artifact",
+        "write",
+        "document-heavy",
+        "complete",
+        1,
+        (*WRITER_STAGES, "document.hash"),
+        "lineage.model.register_finalized_artifact",
+    ),
+    _operation(
+        "impl-verify-record",
+        "impl-verify-record",
+        "write",
+        "real-shape",
+        "complete",
+        1,
+        WRITER_STAGES,
+        "lineage.model.append_verification_event",
+    ),
+    _operation(
+        "impl-verify-batch",
+        "impl-verify-batch",
+        "write",
+        "real-shape",
+        "complete",
+        4,
+        (*WRITER_STAGES, "document.hash"),
+        "lineage.model.append_verification_batch",
+    ),
+    _operation(
+        "ingest-review-fresh",
+        "ingest-review",
+        "write",
+        "fresh-root",
+        "complete",
+        3,
+        (*INGRESS_STAGES, *DOCUMENT_STAGES, *SNAPSHOT_STAGES),
+        "lineage.ingress.ingest_review",
+    ),
+    _operation(
+        "ingest-review-existing",
+        "ingest-review",
+        "write",
+        "document-heavy",
+        "complete",
+        1,
+        (*WRITER_STAGES, *INGRESS_STAGES, *DOCUMENT_STAGES),
+        "lineage.ingress.ingest_review",
+    ),
+    _operation(
+        "ingest-proposal",
+        "ingest-proposal",
+        "write",
+        "document-heavy",
+        "complete",
+        1,
+        (*WRITER_STAGES, *INGRESS_STAGES, "document.hash"),
+        "lineage.ingress.ingest_proposal",
+    ),
+    _operation(
+        "ingest-findings-request",
+        "ingest-findings",
+        "write",
+        "document-heavy",
+        "complete",
+        1,
+        (*WRITER_STAGES, *INGRESS_STAGES),
+        "lineage.ingress.ingest_findings",
+    ),
+    _operation(
+        "ingest-findings-document",
+        "ingest-findings",
+        "write",
+        "document-heavy",
+        "complete",
+        1,
+        (*WRITER_STAGES, *INGRESS_STAGES, *DOCUMENT_STAGES),
+        "lineage.ingress.ingest_findings",
+    ),
+    _operation(
+        "ingest-merged-review",
+        "ingest-merged-review",
+        "write",
+        "document-heavy",
+        "complete",
+        1,
+        (*WRITER_STAGES, *INGRESS_STAGES, *DOCUMENT_STAGES),
+        "lineage.ingress.ingest_merged_review",
+    ),
 )
 
 
@@ -319,10 +599,14 @@ def validate_registry(
     covered_commands = {row.command for row in rows if row.command is not None}
     missing_rows = sorted(routine_commands - covered_commands)
     recovery_rows = sorted(
-        row.command for row in rows if row.command is not None and row.command not in routine_commands
+        row.command
+        for row in rows
+        if row.command is not None and row.command not in routine_commands
     )
     if missing_rows:
-        raise ValueError("ROUTINE_COMMAND_WITHOUT_PROFILE_ROW:" + ",".join(missing_rows))
+        raise ValueError(
+            "ROUTINE_COMMAND_WITHOUT_PROFILE_ROW:" + ",".join(missing_rows)
+        )
     if recovery_rows:
         raise ValueError("RECOVERY_COMMAND_IN_ROUTINE_SUITE:" + ",".join(recovery_rows))
     if set(VALID_FLOWS) != set(RESOLVER_OPERATION_IDS):
@@ -352,11 +636,15 @@ def profile_census(root: Path | str) -> dict[str, object]:
     return {
         "dispatcher_commands": sorted(SUBCOMMAND_HANDLERS),
         "routine": [
-            {"command": item.command, "skill_sites": list(sites.get(item.command, ())) }
+            {"command": item.command, "skill_sites": list(sites.get(item.command, ()))}
             for item in partition["routine"]
         ],
         "recovery": [
-            {"command": item.command, "reason": item.reason, "skill_sites": list(sites.get(item.command, ())) }
+            {
+                "command": item.command,
+                "reason": item.reason,
+                "skill_sites": list(sites.get(item.command, ())),
+            }
             for item in partition["recovery"]
         ],
         "unreferenced_skill_commands": sorted(set(SUBCOMMAND_HANDLERS) - set(sites)),
@@ -370,7 +658,9 @@ _PROJECT_KEY = "github.com/example/lineage-profile"
 _PRIMARY_REPO_ID = "repo-lineage-profile"
 _PRIMARY_REPO_KEY = "github.com/example/lineage-profile"
 _PRIMARY_COMPONENT = "toolkit"
-_STATIC_FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "lineage-profile"
+_STATIC_FIXTURE_ROOT = (
+    Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "lineage-profile"
+)
 
 
 def _raw_digest(value: bytes) -> str:
@@ -385,7 +675,9 @@ def _normalised_template_manifest(root: Path) -> dict[str, Any]:
         directory = root / relative_root
         if not directory.exists():
             continue
-        for path in sorted(candidate for candidate in directory.rglob("*") if candidate.is_file()):
+        for path in sorted(
+            candidate for candidate in directory.rglob("*") if candidate.is_file()
+        ):
             data = path.read_bytes()
             entries.append(
                 {
@@ -395,15 +687,26 @@ def _normalised_template_manifest(root: Path) -> dict[str, Any]:
                 }
             )
     core = {"schema": PROFILE_TEMPLATE_SCHEMA, "entries": entries}
-    return {**core, "digest": _raw_digest(json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8"))}
+    return {
+        **core,
+        "digest": _raw_digest(
+            json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ),
+    }
 
 
 def _shape_counts(root: Path) -> dict[str, int]:
     """Describe a materialised template without treating generated timings as data."""
 
     manifest = _normalised_template_manifest(root)
-    event_entries = [entry for entry in manifest["entries"] if entry["path"].startswith(".review-lineage/")]
-    document_entries = [entry for entry in manifest["entries"] if entry["path"].startswith("docs/")]
+    event_entries = [
+        entry
+        for entry in manifest["entries"]
+        if entry["path"].startswith(".review-lineage/")
+    ]
+    document_entries = [
+        entry for entry in manifest["entries"] if entry["path"].startswith("docs/")
+    ]
     try:
         graph = load_graph(root)
     except LedgerError:
@@ -468,7 +771,10 @@ class _FixtureBuilder:
         fixture_metadata = self.root / ".review-lineage" / "profile-template.json"
         fixture_metadata.parent.mkdir()
         fixture_metadata.write_text(
-            json.dumps({"schema": PROFILE_TEMPLATE_SCHEMA, "shape": name}, sort_keys=True) + "\n",
+            json.dumps(
+                {"schema": PROFILE_TEMPLATE_SCHEMA, "shape": name}, sort_keys=True
+            )
+            + "\n",
             encoding="utf-8",
         )
         self.docs = self.root / "docs"
@@ -554,7 +860,9 @@ class _FixtureBuilder:
             "event_id": f"evt-profile-{self.name}-{label}",
             "event_type": event_type,
             "project": self.project,
-            "scope": scope if scope is not None else [{"repo_id": _PRIMARY_REPO_ID, "component": _PRIMARY_COMPONENT}],
+            "scope": scope
+            if scope is not None
+            else [{"repo_id": _PRIMARY_REPO_ID, "component": _PRIMARY_COMPONENT}],
             "payload": payload,
             "recorded_at": self._timestamp(),
         }
@@ -573,9 +881,49 @@ class _FixtureBuilder:
         if event_type == "artifact_registered":
             if artifact_file is None:
                 raise AssertionError("PROFILE_FIXTURE_ARTIFACT_FILE_REQUIRED")
-            appended = register_finalized_artifact(self.root, event, expected_heads, artifact_file)
+            appended = register_finalized_artifact(
+                self.root, event, expected_heads, artifact_file
+            )
         else:
             appended = append_lifecycle_event(self.root, event, expected_heads)
+        # ``append_fixture`` deliberately bypasses replay while it builds the
+        # large disposable topology.  Checked events may be interleaved with
+        # those fixture events (notably attempt progress between two attempts),
+        # so keep its causal cursor on every successful checked append as well.
+        # This remains fixture-only bookkeeping; production attempts still use
+        # their dedicated guide-bound writer.
+        self._fixture_head = appended["event_id"]
+        self.event_number += 1
+        return appended
+
+    def append_fixture(
+        self,
+        label: str,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        scope: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Append one deterministic fixture event without replaying every prefix.
+
+        This is intentionally narrower than the production writer: the profile
+        builder owns a disposable root, fixes every event timestamp, and seals a
+        single causal chain before asking :func:`load_graph` to validate the
+        complete ledger.  Constructing a 664-event test fixture through the
+        production CAS writer would replay every prefix and turn fixture setup
+        itself into the measurement.  No checked-in ledger is read or copied.
+        """
+
+        previous = getattr(self, "_fixture_head", None)
+        if previous is None:
+            heads = graph_heads(self.root)
+            if len(heads) != 1:
+                raise AssertionError("PROFILE_FIXTURE_REQUIRES_ONE_HEAD")
+            previous = heads[0]
+        event = self.event(label, event_type, payload, scope=scope)
+        event["parents"] = [previous]
+        appended = write_unchecked_event(self.root, event)
+        self._fixture_head = appended["event_id"]
         self.event_number += 1
         return appended
 
@@ -587,7 +935,13 @@ class _FixtureBuilder:
         self.append(
             f"{label}-run",
             "run_recorded",
-            {"run_id": run_id, "run_type": "review", "ref_set": self.refs, "input_artifact_ids": [], "status": "completed"},
+            {
+                "run_id": run_id,
+                "run_type": "review",
+                "ref_set": self.refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
         )
         self.append(
             f"{label}-artifact",
@@ -660,14 +1014,22 @@ class _FixtureBuilder:
         self.cases[label] = case_id
         return case_id
 
-    def add_guide(self, label: str, case_labels: list[str], source_labels: list[str]) -> tuple[str, str]:
+    def add_guide(
+        self, label: str, case_labels: list[str], source_labels: list[str]
+    ) -> tuple[str, str]:
         run_id = f"run-profile-{self.name}-{label}"
         artifact_id = f"artifact-profile-{self.name}-{label}"
         source_ids = [self.artifacts[item] for item in source_labels]
         self.append(
             f"{label}-run",
             "run_recorded",
-            {"run_id": run_id, "run_type": "planning", "ref_set": self.refs, "input_artifact_ids": source_ids, "status": "completed"},
+            {
+                "run_id": run_id,
+                "run_type": "planning",
+                "ref_set": self.refs,
+                "input_artifact_ids": source_ids,
+                "status": "completed",
+            },
         )
         self.append(
             f"{label}-artifact",
@@ -689,10 +1051,21 @@ class _FixtureBuilder:
         self.artifacts[label] = artifact_id
         return run_id, artifact_id
 
-    def add_attempt(self, label: str, guide_label: str, case_labels: list[str], *, work_state: str = "implemented") -> str:
+    def add_attempt(
+        self,
+        label: str,
+        guide_label: str,
+        case_labels: list[str],
+        *,
+        work_state: str = "implemented",
+    ) -> str:
         attempt_id = f"attempt-profile-{self.name}-{label}"
         case_ids = [self.cases[item] for item in case_labels]
-        self.append(
+        # Profiling fixtures intentionally model a historical attempt without a
+        # real guide header; production `attempt_started` now enters only through
+        # the guide-bound writer.  This disposable fixture path already writes
+        # unchecked events for setup and is never a production authority route.
+        self.append_fixture(
             f"{label}-started",
             "attempt_started",
             {
@@ -700,8 +1073,12 @@ class _FixtureBuilder:
                 "guide_artifact_id": self.artifacts[guide_label],
                 "case_ids": case_ids,
                 "hypothesis_id": f"hypothesis-profile-{self.name}-{label}",
-                "hypothesis_digest": sha256({"fixture": self.name, "hypothesis": label}),
-                "root_cause_digest": sha256({"fixture": self.name, "root_cause": label}),
+                "hypothesis_digest": sha256(
+                    {"fixture": self.name, "hypothesis": label}
+                ),
+                "root_cause_digest": sha256(
+                    {"fixture": self.name, "root_cause": label}
+                ),
                 "base_ref_set": self.refs,
                 "head_ref_set": self.refs,
                 "expected_head_set": self.refs,
@@ -715,7 +1092,9 @@ class _FixtureBuilder:
                 "case_ids": case_ids,
                 "work_state": work_state,
                 "result_ref_set": self.refs,
-                "evidence_state": "unverified" if work_state == "implemented" else "failed",
+                "evidence_state": "unverified"
+                if work_state == "implemented"
+                else "failed",
                 "evidence_digest": sha256({"fixture": self.name, "progress": label}),
             },
         )
@@ -726,13 +1105,27 @@ class _FixtureBuilder:
 class ProfileTemplates:
     """Own deterministic templates and issue isolated copies for writer rows."""
 
-    def __init__(self, *, linear_event_count: int = DEFAULT_LINEAR_EVENT_COUNT) -> None:
-        if not isinstance(linear_event_count, int) or isinstance(linear_event_count, bool) or linear_event_count < MIN_LINEAR_EVENT_COUNT:
-            raise ValueError(f"PROFILE_LINEAR_EVENT_COUNT_MINIMUM:{MIN_LINEAR_EVENT_COUNT}")
+    def __init__(
+        self,
+        *,
+        linear_event_count: int = DEFAULT_LINEAR_EVENT_COUNT,
+        required_shapes: Iterable[str] | None = None,
+    ) -> None:
+        if (
+            not isinstance(linear_event_count, int)
+            or isinstance(linear_event_count, bool)
+            or linear_event_count < MIN_LINEAR_EVENT_COUNT
+        ):
+            raise ValueError(
+                f"PROFILE_LINEAR_EVENT_COUNT_MINIMUM:{MIN_LINEAR_EVENT_COUNT}"
+            )
         self._temporary = tempfile.TemporaryDirectory(prefix="lineage-profile-")
         self.root = Path(self._temporary.name)
         self._templates: dict[str, ShapeTemplate] = {}
         self.linear_event_count = linear_event_count
+        self.required_shapes = (
+            frozenset(required_shapes) if required_shapes is not None else None
+        )
 
     def __enter__(self) -> ProfileTemplates:
         self.materialize()
@@ -754,17 +1147,28 @@ class ProfileTemplates:
         builders = {
             "fresh-root": self._build_fresh_root,
             "linear": self._build_linear,
+            "real-shape": self._build_real_shape,
             "document-heavy": self._build_document_heavy,
             "wide": self._build_wide,
             "branch-reconcile": self._build_branch_reconcile,
             "multirepo": self._build_multirepo,
             "retry-regression": self._build_retry_regression,
         }
+        selected = (
+            set(builders) if self.required_shapes is None else self.required_shapes
+        )
+        unknown = sorted(selected - set(builders))
+        if unknown:
+            raise ValueError("UNKNOWN_PROFILE_TEMPLATE:" + ",".join(unknown))
         for name, build in builders.items():
+            if name not in selected:
+                continue
             root = self.root / "templates" / name
             metadata = build(root)
             manifest = _normalised_template_manifest(root)
-            self._templates[name] = ShapeTemplate(name, root, manifest, _shape_counts(root), metadata)
+            self._templates[name] = ShapeTemplate(
+                name, root, manifest, _shape_counts(root), metadata
+            )
 
     def copy_for_writer(self, name: str, sample: str) -> Path:
         template = self._templates[name]
@@ -816,10 +1220,552 @@ class ProfileTemplates:
             "linear_event_count": self.linear_event_count,
         }
 
+    def _build_real_shape(self, root: Path) -> dict[str, Any]:
+        """Deliberately left whole: materialise one causal throughput fixture.
+
+        This is not a copy of the repository's ledger.  It is generated from
+        stable IDs and hashes, then replayed through the normal reader.  Its
+        shape deliberately contains two attempts, one completed verification,
+        an unverified verification batch, explicit carry and non-carry head
+        transitions, and repeated observations on a carried source ref. Those
+        are the relationships that a simple long run-only ledger cannot
+        exercise. The fixture's value is the ordering between those facts:
+        extracting sequential phases would force opaque state bundles across
+        helper boundaries and make that relationship harder to audit.
+        ``run_and_artifact`` and ``record_integration`` already isolate the
+        reusable receipt shapes; the surrounding sequence intentionally stays
+        visible as one ledger narrative.
+        """
+
+        builder = self._base(root, "real-shape")
+        initial_refs = builder.refs
+        primary = builder.primary_ref
+
+        def generated_ref(sequence: int) -> list[dict[str, str]]:
+            def digest(kind: str) -> str:
+                return _raw_digest(
+                    f"lineage-profile-real-shape:{sequence}:{kind}".encode()
+                )
+
+            return [
+                {
+                    "repo_id": primary["repo_id"],
+                    "component": primary["component"],
+                    "head": digest("head"),
+                    "tree": "tree:" + digest("tree"),
+                    "content_digest": digest("content"),
+                }
+            ]
+
+        def document_ref(refs: list[dict[str, str]], filename: str) -> str:
+            return (
+                f"repo:{_PRIMARY_REPO_KEY}@{refs[0]['content_digest']}:docs/{filename}"
+            )
+
+        def run_and_artifact(
+            label: str,
+            *,
+            run_type: str,
+            artifact_type: str,
+            refs: list[dict[str, str]],
+            filename: str,
+            based_on: list[str] | None = None,
+        ) -> tuple[str, str]:
+            run_id = f"run-profile-real-shape-{label}"
+            artifact_id = f"artifact-profile-real-shape-{label}"
+            builder.append_fixture(
+                f"{label}-run",
+                "run_recorded",
+                {
+                    "run_id": run_id,
+                    "run_type": run_type,
+                    "ref_set": refs,
+                    "input_artifact_ids": based_on or [],
+                    "status": "completed",
+                },
+            )
+            builder.append_fixture(
+                f"{label}-artifact",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": artifact_type,
+                    "document_ref": document_ref(refs, filename),
+                    "content_digest": file_digest(builder.document_path(filename)),
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": based_on or [],
+                },
+            )
+            return run_id, artifact_id
+
+        def record_integration(
+            movement: int,
+            *,
+            operation: str,
+            expected_refs: list[dict[str, str]],
+            result_refs: list[dict[str, str]],
+            attempt_ids: list[str] | None = None,
+            attempt_sources: list[dict[str, Any]] | None = None,
+            case_ids: list[str] | None = None,
+        ) -> None:
+            """Record one movement with the same receipt shape as production.
+
+            The non-carry operations deliberately move the code head without
+            claiming a repaired case.  They model a revert/rollback/override
+            boundary, not a synthetic implementation result.
+            """
+
+            proof_run, proof_artifact = run_and_artifact(
+                f"integration-{movement:02d}",
+                run_type="integration",
+                artifact_type="integration_receipt",
+                refs=result_refs,
+                filename="integration-receipt.md",
+            )
+            payload: dict[str, Any] = {
+                "operation": operation,
+                "expected_head_set": expected_refs,
+                "result_ref_set": result_refs,
+                "attempt_ids": attempt_ids or [],
+                "attempt_source_ref_sets": attempt_sources or [],
+                "case_ids": case_ids or [],
+                "integration_proof_run_id": proof_run,
+                "integration_proof_artifact_id": proof_artifact,
+                "integration_proof_digest": file_digest(
+                    builder.document_path("integration-receipt.md")
+                ),
+            }
+            if operation in REAL_SHAPE_NON_CARRY_OPERATIONS:
+                payload["reason"] = (
+                    "Profile fixture models an explicit non-carry head boundary."
+                )
+            builder.append_fixture(
+                f"integration-{movement:02d}-recorded",
+                "integration_recorded",
+                payload,
+            )
+
+        review_run, review_artifact = run_and_artifact(
+            "review",
+            run_type="review",
+            artifact_type="review",
+            refs=initial_refs,
+            filename="review-one.md",
+        )
+        verified_case = "case-profile-real-shape-verified"
+        pending_case = "case-profile-real-shape-pending"
+        for label, case_id in (("verified", verified_case), ("pending", pending_case)):
+            builder.append_fixture(
+                f"{label}-case",
+                "case_opened",
+                {
+                    "case_id": case_id,
+                    "fingerprint": sha256({"fixture": "real-shape", "case": label}),
+                    "title": f"Profile real-shape {label} case",
+                    "kind": "defect",
+                    "history_incomplete": False,
+                },
+            )
+            builder.append_fixture(
+                f"{label}-initial-observation",
+                "observation_recorded",
+                {
+                    "observation_id": f"observation-profile-real-shape-{label}-initial",
+                    "artifact_id": review_artifact,
+                    "run_id": review_run,
+                    "case_id": case_id,
+                    "status": "open",
+                    "ref_set": initial_refs,
+                },
+            )
+
+        guide_run = "run-profile-real-shape-guide"
+        guide_artifact = "artifact-profile-real-shape-guide"
+        builder.append_fixture(
+            "guide-run",
+            "run_recorded",
+            {
+                "run_id": guide_run,
+                "run_type": "planning",
+                "ref_set": initial_refs,
+                "input_artifact_ids": [review_artifact],
+                "status": "completed",
+            },
+        )
+        builder.append_fixture(
+            "guide-artifact",
+            "artifact_registered",
+            {
+                "artifact_id": guide_artifact,
+                "artifact_type": "guide",
+                "document_ref": document_ref(initial_refs, "guide.md"),
+                "content_digest": file_digest(builder.document_path("guide.md")),
+                "ref_set": initial_refs,
+                "run_id": guide_run,
+                "based_on": [review_artifact],
+                "case_ids": [verified_case, pending_case],
+                "source_artifact_ids": [review_artifact],
+            },
+        )
+
+        first_attempt = "attempt-profile-real-shape-verified"
+        first_evidence = sha256({"fixture": "real-shape", "progress": "verified"})
+        first_result = generated_ref(1)
+        builder.append_fixture(
+            "verified-attempt-started",
+            "attempt_started",
+            {
+                "attempt_id": first_attempt,
+                "guide_artifact_id": guide_artifact,
+                "case_ids": [verified_case],
+                "hypothesis_id": "hypothesis-profile-real-shape-verified",
+                "hypothesis_digest": sha256(
+                    {"fixture": "real-shape", "hypothesis": "verified"}
+                ),
+                "root_cause_digest": sha256(
+                    {"fixture": "real-shape", "root-cause": "verified"}
+                ),
+                "base_ref_set": initial_refs,
+                "head_ref_set": initial_refs,
+                "expected_head_set": initial_refs,
+            },
+        )
+        builder.append_fixture(
+            "verified-attempt-progressed",
+            "attempt_progressed",
+            {
+                "attempt_id": first_attempt,
+                "case_ids": [verified_case],
+                "work_state": "implemented",
+                "result_ref_set": first_result,
+                "evidence_state": "unverified",
+                "evidence_digest": first_evidence,
+            },
+        )
+
+        previous_refs = initial_refs
+        for movement in range(1, REAL_SHAPE_PRE_NON_CARRY_MOVES + 1):
+            result_refs = generated_ref(movement)
+            attempts = [first_attempt] if movement == 1 else []
+            sources = (
+                [
+                    {
+                        "attempt_id": first_attempt,
+                        "result_ref_set": first_result,
+                        "progress_evidence_digest": first_evidence,
+                    }
+                ]
+                if movement == 1
+                else []
+            )
+            record_integration(
+                movement,
+                operation="merge",
+                expected_refs=previous_refs,
+                result_refs=result_refs,
+                attempt_ids=attempts,
+                attempt_sources=sources,
+                case_ids=[verified_case] if attempts else [],
+            )
+            previous_refs = result_refs
+
+        # Verify the first attempt while its original result is still carried.
+        # The following non-carry barrier must not retrospectively let this
+        # verification justify a later, replaced head.
+        pre_barrier_refs = previous_refs
+        verification_run, verification_artifact = run_and_artifact(
+            "verified-verification",
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=pre_barrier_refs,
+            filename="verification-report.md",
+        )
+        builder.append_fixture(
+            "verified-verification-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-verified-verification",
+                "artifact_id": verification_artifact,
+                "run_id": verification_run,
+                "case_id": verified_case,
+                "status": "not_observed",
+                "ref_set": pre_barrier_refs,
+            },
+        )
+        builder.append_fixture(
+            "verified-verification-recorded",
+            "verification_recorded",
+            {
+                "verify_artifact_id": verification_artifact,
+                "verification_run_id": verification_run,
+                "guide_artifact_id": guide_artifact,
+                "attempt_ids": [first_attempt],
+                "verified_ref_set": pre_barrier_refs,
+                "outcome": "passed",
+                "emitted_by": "impl-verify",
+                "case_results": [{"case_id": verified_case, "result": "resolved"}],
+            },
+        )
+        for number in range(REAL_SHAPE_CARRIED_OBSERVATION_COUNT):
+            builder.append_fixture(
+                f"pending-pre-barrier-observation-{number:02d}",
+                "observation_recorded",
+                {
+                    "observation_id": f"observation-profile-real-shape-pending-pre-barrier-{number:02d}",
+                    "artifact_id": review_artifact,
+                    "run_id": review_run,
+                    "case_id": pending_case,
+                    "status": "persists",
+                    "ref_set": initial_refs,
+                },
+            )
+
+        for movement, operation in enumerate(
+            REAL_SHAPE_NON_CARRY_OPERATIONS,
+            start=REAL_SHAPE_PRE_NON_CARRY_MOVES + 1,
+        ):
+            result_refs = generated_ref(movement)
+            record_integration(
+                movement,
+                operation=operation,
+                expected_refs=previous_refs,
+                result_refs=result_refs,
+            )
+            previous_refs = result_refs
+        post_barrier_refs = previous_refs
+
+        # A source observed after the override remains carryable into the final
+        # head.  It is also the normal resolver sample; the original review is
+        # retained separately as a deliberate non-carry refusal fixture.
+        post_barrier_run, post_barrier_artifact = run_and_artifact(
+            "post-barrier-review",
+            run_type="review",
+            artifact_type="review",
+            refs=post_barrier_refs,
+            filename="review-two.md",
+        )
+        post_barrier_case = "case-profile-real-shape-post-barrier"
+        builder.append_fixture(
+            "post-barrier-case",
+            "case_opened",
+            {
+                "case_id": post_barrier_case,
+                "fingerprint": sha256(
+                    {"fixture": "real-shape", "case": "post-barrier"}
+                ),
+                "title": "Profile real-shape post-barrier case",
+                "kind": "defect",
+                "history_incomplete": False,
+            },
+        )
+        builder.append_fixture(
+            "post-barrier-initial-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-post-barrier-initial",
+                "artifact_id": post_barrier_artifact,
+                "run_id": post_barrier_run,
+                "case_id": post_barrier_case,
+                "status": "open",
+                "ref_set": post_barrier_refs,
+            },
+        )
+
+        for movement in range(
+            REAL_SHAPE_PRE_NON_CARRY_MOVES + len(REAL_SHAPE_NON_CARRY_OPERATIONS) + 1,
+            REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+        ):
+            result_refs = generated_ref(movement)
+            record_integration(
+                movement,
+                operation="merge",
+                expected_refs=previous_refs,
+                result_refs=result_refs,
+            )
+            previous_refs = result_refs
+
+        second_attempt = "attempt-profile-real-shape-pending"
+        second_evidence = sha256({"fixture": "real-shape", "progress": "pending"})
+        final_refs = generated_ref(REAL_SHAPE_HEAD_MOVEMENT_COUNT)
+        builder.append_fixture(
+            "pending-attempt-started",
+            "attempt_started",
+            {
+                "attempt_id": second_attempt,
+                "guide_artifact_id": guide_artifact,
+                "case_ids": [pending_case],
+                "hypothesis_id": "hypothesis-profile-real-shape-pending",
+                "hypothesis_digest": sha256(
+                    {"fixture": "real-shape", "hypothesis": "pending"}
+                ),
+                "root_cause_digest": sha256(
+                    {"fixture": "real-shape", "root-cause": "pending"}
+                ),
+                "base_ref_set": previous_refs,
+                "head_ref_set": previous_refs,
+                "expected_head_set": previous_refs,
+            },
+        )
+        builder.append_fixture(
+            "pending-attempt-progressed",
+            "attempt_progressed",
+            {
+                "attempt_id": second_attempt,
+                "case_ids": [pending_case],
+                "work_state": "implemented",
+                "result_ref_set": final_refs,
+                "evidence_state": "unverified",
+                "evidence_digest": second_evidence,
+            },
+        )
+        record_integration(
+            REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+            operation="merge",
+            expected_refs=previous_refs,
+            result_refs=final_refs,
+            attempt_ids=[second_attempt],
+            attempt_sources=[
+                {
+                    "attempt_id": second_attempt,
+                    "result_ref_set": final_refs,
+                    "progress_evidence_digest": second_evidence,
+                }
+            ],
+            case_ids=[pending_case],
+        )
+
+        # This verification receipt is intentionally prepared but not recorded.
+        # Writer profiling consumes it on a disposable copy and proves the
+        # narrow verification-batch path without mutating the template.
+        pending_verification_run, pending_verification_artifact = run_and_artifact(
+            "pending-verification",
+            run_type="verification",
+            artifact_type="verification_report",
+            refs=final_refs,
+            filename="verification-report.md",
+        )
+        builder.append_fixture(
+            "pending-verification-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-pending-verification",
+                "artifact_id": pending_verification_artifact,
+                "run_id": pending_verification_run,
+                "case_id": pending_case,
+                "status": "persists",
+                "ref_set": final_refs,
+            },
+        )
+        builder.append_fixture(
+            "post-barrier-carried-observation",
+            "observation_recorded",
+            {
+                "observation_id": "observation-profile-real-shape-post-barrier-carried",
+                "artifact_id": post_barrier_artifact,
+                "run_id": post_barrier_run,
+                "case_id": post_barrier_case,
+                "status": "persists",
+                "ref_set": post_barrier_refs,
+            },
+        )
+
+        filler = 0
+        while _event_file_count(root) < REAL_SHAPE_EVENT_COUNT:
+            filler += 1
+            builder.append_fixture(
+                f"filler-run-{filler:03d}",
+                "run_recorded",
+                {
+                    "run_id": f"run-profile-real-shape-filler-{filler:03d}",
+                    "run_type": "implementation",
+                    "ref_set": final_refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+            )
+        actual_event_count = _event_file_count(root)
+        if actual_event_count != REAL_SHAPE_EVENT_COUNT:
+            raise AssertionError(
+                "PROFILE_REAL_SHAPE_EVENT_COUNT_MISMATCH:"
+                f"expected={REAL_SHAPE_EVENT_COUNT};actual={actual_event_count}"
+            )
+
+        graph = load_graph(root)
+        if graph.heads != (builder._fixture_head,):
+            raise AssertionError("PROFILE_REAL_SHAPE_HEALTHY_HEAD_REQUIRED")
+        if len(graph.head_moves) != REAL_SHAPE_HEAD_MOVEMENT_COUNT:
+            raise AssertionError(
+                "PROFILE_REAL_SHAPE_HEAD_MOVEMENT_MISMATCH:"
+                f"expected={REAL_SHAPE_HEAD_MOVEMENT_COUNT};actual={len(graph.head_moves)}"
+            )
+        pre_barrier_carried = heads_carried_into(
+            graph.head_moves[:REAL_SHAPE_PRE_NON_CARRY_MOVES], pre_barrier_refs
+        )
+        if not any(
+            ref_sets_equal(initial_refs, state) for state in pre_barrier_carried
+        ):
+            raise AssertionError("PROFILE_REAL_SHAPE_PRE_BARRIER_CARRY_MISSING")
+        carried = heads_carried_into(graph.head_moves, final_refs)
+        if any(ref_sets_equal(initial_refs, state) for state in carried):
+            raise AssertionError("PROFILE_REAL_SHAPE_NON_CARRY_REF_LEAK")
+        if not any(ref_sets_equal(post_barrier_refs, state) for state in carried):
+            raise AssertionError("PROFILE_REAL_SHAPE_POST_BARRIER_CARRY_MISSING")
+        if graph.cases[verified_case]["outcome"] != "verified_resolved":
+            raise AssertionError("PROFILE_REAL_SHAPE_VERIFICATION_MISSING")
+        if graph.attempts[second_attempt]["integration_state"] != "merged":
+            raise AssertionError("PROFILE_REAL_SHAPE_PENDING_INTEGRATION_MISSING")
+
+        return {
+            "snapshot": builder.snapshot,
+            "refs": final_refs,
+            "initial_refs": initial_refs,
+            "pre_barrier_refs": pre_barrier_refs,
+            "post_barrier_refs": post_barrier_refs,
+            "source_refs": post_barrier_refs,
+            "review_artifacts": [post_barrier_artifact],
+            # Resolver/planning samples use the source recorded after the
+            # explicit boundary; the pre-boundary source remains only for the
+            # refusal assertion below and is never smuggled into a success row.
+            "review_cases": [post_barrier_case],
+            "primary_artifact": post_barrier_artifact,
+            "primary_run": post_barrier_run,
+            "non_carry_source_refs": initial_refs,
+            "non_carry_source_artifact": review_artifact,
+            "non_carry_source_run": review_run,
+            "non_carry_source_case": pending_case,
+            "case_ids": [pending_case],
+            "case_id": pending_case,
+            "guide_artifact": guide_artifact,
+            "guide_run": guide_run,
+            "attempt_id": second_attempt,
+            "proof_run": pending_verification_run,
+            "proof_artifact": pending_verification_artifact,
+            "verification_run": pending_verification_run,
+            "verification_artifact": pending_verification_artifact,
+            "topology": {
+                "event_count": actual_event_count,
+                "head_movements": len(graph.head_moves),
+                "carry_movements": REAL_SHAPE_HEAD_MOVEMENT_COUNT
+                - len(REAL_SHAPE_NON_CARRY_OPERATIONS),
+                "non_carry_movements": len(REAL_SHAPE_NON_CARRY_OPERATIONS),
+                "non_carry_operations": list(REAL_SHAPE_NON_CARRY_OPERATIONS),
+                "carried_ref_observations": REAL_SHAPE_CARRIED_OBSERVATION_COUNT,
+                "attempts": len(graph.attempts),
+                "integrations": REAL_SHAPE_HEAD_MOVEMENT_COUNT,
+                "verification_records": 1,
+                "healthy_heads": len(graph.heads),
+            },
+        }
+
     def _build_document_heavy(self, root: Path) -> dict[str, Any]:
         builder = self._base(root, "document-heavy")
-        _, first_artifact, first_case, first_observation = builder.add_review("one", "review-one.md")
-        _, second_artifact, second_case, second_observation = builder.add_review("two", "review-two.md")
+        _, first_artifact, first_case, first_observation = builder.add_review(
+            "one", "review-one.md"
+        )
+        _, second_artifact, second_case, second_observation = builder.add_review(
+            "two", "review-two.md"
+        )
         return {
             "snapshot": builder.snapshot,
             "refs": builder.refs,
@@ -857,7 +1803,9 @@ class ProfileTemplates:
             recorded_at=builder._timestamp(),
         )
         if companion["status"] != "complete" or not companion["appended"]:
-            raise AssertionError(f"PROFILE_WIDE_ACTIVE_COMPANION_FAILED:{companion['status']}")
+            raise AssertionError(
+                f"PROFILE_WIDE_ACTIVE_COMPANION_FAILED:{companion['status']}"
+            )
         builder.event_number += 1
         return {
             "snapshot": builder.snapshot,
@@ -947,7 +1895,13 @@ class ProfileTemplates:
         builder.append(
             "proof-run",
             "run_recorded",
-            {"run_id": proof_run, "run_type": "integration", "ref_set": builder.refs, "input_artifact_ids": [], "status": "completed"},
+            {
+                "run_id": proof_run,
+                "run_type": "integration",
+                "ref_set": builder.refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
         )
         builder.append(
             "proof-artifact",
@@ -956,7 +1910,9 @@ class ProfileTemplates:
                 "artifact_id": proof_artifact,
                 "artifact_type": "integration_receipt",
                 "document_ref": builder.document_ref("integration-receipt.md"),
-                "content_digest": file_digest(builder.document_path("integration-receipt.md")),
+                "content_digest": file_digest(
+                    builder.document_path("integration-receipt.md")
+                ),
                 "ref_set": builder.refs,
                 "run_id": proof_run,
                 "based_on": [],
@@ -968,7 +1924,13 @@ class ProfileTemplates:
         builder.append(
             "verification-run",
             "run_recorded",
-            {"run_id": verify_run, "run_type": "verification", "ref_set": builder.refs, "input_artifact_ids": [], "status": "completed"},
+            {
+                "run_id": verify_run,
+                "run_type": "verification",
+                "ref_set": builder.refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
         )
         builder.append(
             "verification-artifact",
@@ -977,7 +1939,9 @@ class ProfileTemplates:
                 "artifact_id": verify_artifact,
                 "artifact_type": "verification_report",
                 "document_ref": builder.document_ref("verification-report.md"),
-                "content_digest": file_digest(builder.document_path("verification-report.md")),
+                "content_digest": file_digest(
+                    builder.document_path("verification-report.md")
+                ),
                 "ref_set": builder.refs,
                 "run_id": verify_run,
                 "based_on": [],
@@ -1035,7 +1999,11 @@ class PreparedOperation:
 
 def _event_file_count(root: Path) -> int:
     directory = root / ".review-lineage" / "v4" / "events"
-    return len([path for path in directory.glob("*.json") if path.is_file()]) if directory.exists() else 0
+    return (
+        len([path for path in directory.glob("*.json") if path.is_file()])
+        if directory.exists()
+        else 0
+    )
 
 
 def _as_complete(_: Any = None) -> dict[str, Any]:
@@ -1057,8 +2025,14 @@ class ProfileHarness:
             raise ValueError("PROFILE_REQUIRES_AT_LEAST_FIVE_SAMPLES")
         if warmups < 0:
             raise ValueError("INVALID_PROFILE_WARMUPS")
-        if not isinstance(linear_event_count, int) or isinstance(linear_event_count, bool) or linear_event_count < MIN_LINEAR_EVENT_COUNT:
-            raise ValueError(f"PROFILE_LINEAR_EVENT_COUNT_MINIMUM:{MIN_LINEAR_EVENT_COUNT}")
+        if (
+            not isinstance(linear_event_count, int)
+            or isinstance(linear_event_count, bool)
+            or linear_event_count < MIN_LINEAR_EVENT_COUNT
+        ):
+            raise ValueError(
+                f"PROFILE_LINEAR_EVENT_COUNT_MINIMUM:{MIN_LINEAR_EVENT_COUNT}"
+            )
         self.source_root = Path(source_root).resolve()
         self.samples = samples
         self.warmups = warmups
@@ -1080,11 +2054,16 @@ class ProfileHarness:
             "event_id": f"evt-profile-sample-{operation_id}-{sample}",
             "event_type": event_type,
             "project": {"project_id": _PROJECT_ID, "project_key": _PROJECT_KEY},
-            "scope": [{"repo_id": ref["repo_id"], "component": ref["component"]} for ref in refs],
+            "scope": [
+                {"repo_id": ref["repo_id"], "component": ref["component"]}
+                for ref in refs
+            ],
             "payload": payload,
         }
 
-    def prepare(self, templates: ProfileTemplates, spec: OperationSpec, sample: int) -> PreparedOperation:
+    def prepare(
+        self, templates: ProfileTemplates, spec: OperationSpec, sample: int
+    ) -> PreparedOperation:
         """Construct one invocation and any writer copy before its timer starts."""
 
         template = templates.templates[spec.scenario]
@@ -1108,13 +2087,22 @@ class ProfileHarness:
     ) -> Callable[[], dict[str, Any]]:
         operation = spec.operation_id
         refs = metadata["refs"]
-        if operation in {"load-graph", "load-graph-branch-reconcile", "load-graph-multirepo"}:
+        if operation in {
+            "load-graph",
+            "load-graph-branch-reconcile",
+            "load-graph-multirepo",
+        }:
             return lambda: _as_complete(load_graph(root))
         if operation == "graph-heads":
             return lambda: _as_complete(graph_heads(root))
         if operation == "snapshot-create":
             return lambda: _as_complete(
-                create_snapshot(root, repo_id=_PRIMARY_REPO_ID, repo_key=_PRIMARY_REPO_KEY, component=_PRIMARY_COMPONENT)
+                create_snapshot(
+                    root,
+                    repo_id=_PRIMARY_REPO_ID,
+                    repo_key=_PRIMARY_REPO_KEY,
+                    component=_PRIMARY_COMPONENT,
+                )
             )
         if operation == "snapshot-verify":
             return lambda: verify_snapshot(root, metadata["snapshot"])
@@ -1131,7 +2119,9 @@ class ProfileHarness:
             request = self._resolve_request(operation, root, metadata, sample)
             return lambda: resolve(root, request)
         if operation == "verify-artifact":
-            return lambda: verify_finalized_artifact(root, metadata["primary_artifact"], root / "docs" / "review-one.md")
+            return lambda: verify_finalized_artifact(
+                root, metadata["primary_artifact"], root / "docs" / "review-one.md"
+            )
         if operation == "append":
             expected_heads = graph_heads(root)
             event = self._sample_event(
@@ -1147,7 +2137,9 @@ class ProfileHarness:
                 },
                 refs,
             )
-            return lambda: _as_complete(append_lifecycle_event(root, event, expected_heads))
+            return lambda: _as_complete(
+                append_lifecycle_event(root, event, expected_heads)
+            )
         if operation == "append-conflict":
             return self._append_conflict_action(root, refs, sample)
         if operation == "record-integration":
@@ -1162,7 +2154,9 @@ class ProfileHarness:
                     "artifact_id": f"artifact-profile-sample-register-{sample}",
                     "artifact_type": "review",
                     "document_ref": f"repo:{_PRIMARY_REPO_KEY}@{refs[0]['content_digest']}:docs/register-artifact.md",
-                    "content_digest": file_digest(root / "docs" / "register-artifact.md"),
+                    "content_digest": file_digest(
+                        root / "docs" / "register-artifact.md"
+                    ),
                     "ref_set": refs,
                     "run_id": metadata["primary_run"],
                     "based_on": [],
@@ -1170,10 +2164,14 @@ class ProfileHarness:
                 refs,
             )
             return lambda: _as_complete(
-                register_finalized_artifact(root, event, expected_heads, root / "docs" / "register-artifact.md")
+                register_finalized_artifact(
+                    root, event, expected_heads, root / "docs" / "register-artifact.md"
+                )
             )
         if operation == "impl-verify-record":
             return self._verification_action(root, metadata, sample)
+        if operation == "impl-verify-batch":
+            return self._verification_batch_action(root, metadata, sample)
         if operation.startswith("ingest-"):
             return self._ingress_action(operation, root, metadata, sample)
         raise ValueError(f"UNKNOWN_PROFILE_OPERATION:{operation}")
@@ -1191,7 +2189,9 @@ class ProfileHarness:
         ingress_artifact = ingress["payload"]["artifact"]
         review_id = ingress_artifact["artifact_id"]
         review = graph.artifacts[review_id]
-        current_ref_set = [graph.current_refs[key] for key in sorted(graph.current_refs)]
+        current_ref_set = [
+            graph.current_refs[key] for key in sorted(graph.current_refs)
+        ]
         target = {
             "kind": "local",
             "repo_id": _PRIMARY_REPO_ID,
@@ -1276,7 +2276,9 @@ class ProfileHarness:
     ) -> Callable[[], dict[str, Any]]:
         refs = metadata["refs"]
         graph = load_graph(root)
-        evidence_digest = graph.attempts[metadata["attempt_id"]]["progress_history"][-1]["evidence_digest"]
+        evidence_digest = graph.attempts[metadata["attempt_id"]]["progress_history"][
+            -1
+        ]["evidence_digest"]
         expected_heads = graph_heads(root)
         event = self._sample_event(
             "record-integration",
@@ -1297,12 +2299,16 @@ class ProfileHarness:
                 "case_ids": [metadata["case_id"]],
                 "integration_proof_run_id": metadata["proof_run"],
                 "integration_proof_artifact_id": metadata["proof_artifact"],
-                "integration_proof_digest": file_digest(root / "docs" / "integration-receipt.md"),
+                "integration_proof_digest": file_digest(
+                    root / "docs" / "integration-receipt.md"
+                ),
             },
             refs,
         )
         return lambda: _as_complete(
-            append_integration_event(root, event, expected_heads, root / "docs" / "integration-receipt.md")
+            append_integration_event(
+                root, event, expected_heads, root / "docs" / "integration-receipt.md"
+            )
         )
 
     def _verification_action(
@@ -1321,13 +2327,102 @@ class ProfileHarness:
                 "attempt_ids": [metadata["attempt_id"]],
                 "verified_ref_set": refs,
                 "outcome": "failed",
-                "case_results": [{"case_id": metadata["case_id"], "result": "unresolved"}],
+                "emitted_by": "impl-verify",
+                "case_results": [
+                    {"case_id": metadata["case_id"], "result": "unresolved"}
+                ],
             },
             refs,
         )
-        return lambda: _as_complete(append_verification_event(root, event, expected_heads))
+        return lambda: _as_complete(
+            append_verification_event(root, event, expected_heads)
+        )
 
-    def _resolve_request(self, operation: str, root: Path, metadata: dict[str, Any], sample: int) -> dict[str, Any]:
+    def _verification_batch_action(
+        self, root: Path, metadata: dict[str, Any], sample: int
+    ) -> Callable[[], dict[str, Any]]:
+        """Profile the only journaled multi-event writer on an isolated root."""
+
+        refs = metadata["refs"]
+        report = root / "docs" / "profile-verification-batch.md"
+        report.write_text("# Profile verification batch\n", encoding="utf-8")
+        run_id = f"run-profile-verification-batch-{sample}"
+        artifact_id = f"artifact-profile-verification-batch-{sample}"
+        run = self._sample_event(
+            "impl-verify-batch",
+            sample,
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "verification",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            refs,
+        )
+        artifact = self._sample_event(
+            "impl-verify-batch-artifact",
+            sample,
+            "artifact_registered",
+            {
+                "artifact_id": artifact_id,
+                "artifact_type": "verification_report",
+                "document_ref": f"repo:{_PRIMARY_REPO_KEY}@{refs[0]['content_digest']}:docs/profile-verification-batch.md",
+                "content_digest": file_digest(report),
+                "ref_set": refs,
+                "run_id": run_id,
+                "based_on": [],
+            },
+            refs,
+        )
+        observation = self._sample_event(
+            "impl-verify-batch-observation",
+            sample,
+            "observation_recorded",
+            {
+                "observation_id": f"observation-profile-verification-batch-{sample}",
+                "artifact_id": artifact_id,
+                "run_id": run_id,
+                "case_id": metadata["case_id"],
+                "status": "persists",
+                "ref_set": refs,
+            },
+            refs,
+        )
+        verification = self._sample_event(
+            "impl-verify-batch-closure",
+            sample,
+            "verification_recorded",
+            {
+                "verify_artifact_id": artifact_id,
+                "verification_run_id": run_id,
+                "guide_artifact_id": metadata["guide_artifact"],
+                "attempt_ids": [metadata["attempt_id"]],
+                "verified_ref_set": refs,
+                "outcome": "failed",
+                "case_results": [
+                    {"case_id": metadata["case_id"], "result": "unresolved"}
+                ],
+            },
+            refs,
+        )
+        expected_heads = graph_heads(root)
+        return lambda: _as_complete(
+            append_verification_batch(
+                root,
+                run_event=run,
+                artifact_event=artifact,
+                observation_events=[observation],
+                verification_event=verification,
+                expected_heads=expected_heads,
+                artifact_file=report,
+            )
+        )
+
+    def _resolve_request(
+        self, operation: str, root: Path, metadata: dict[str, Any], sample: int
+    ) -> dict[str, Any]:
         """Build each resolver-flow request before timing its public API."""
 
         if operation == "resolve-root-review":
@@ -1364,7 +2459,11 @@ class ProfileHarness:
                         "artifact_digest": artifact["content_digest"],
                         "source_run_id": artifact["run_id"],
                         "source_ref_set": metadata["refs"],
-                        "source_file": str(root / "docs" / f"review-{'one' if number == 1 else 'two'}.md"),
+                        "source_file": str(
+                            root
+                            / "docs"
+                            / f"review-{'one' if number == 1 else 'two'}.md"
+                        ),
                     }
                 )
                 rows.append(
@@ -1403,7 +2502,7 @@ class ProfileHarness:
                 "source_artifact_id": metadata["primary_artifact"],
                 "source_artifact_digest": artifact["content_digest"],
                 "source_run_id": metadata["primary_run"],
-                "source_ref_set": metadata["refs"],
+                "source_ref_set": metadata.get("source_refs", metadata["refs"]),
             }
         if operation == "resolve-start-impl":
             return {
@@ -1412,7 +2511,9 @@ class ProfileHarness:
                 "project_key": _PROJECT_KEY,
                 "expected_graph_heads": heads,
                 "guide_artifact_id": metadata["guide_artifact"],
-                "guide_artifact_digest": load_graph(root).artifacts[metadata["guide_artifact"]]["content_digest"],
+                "guide_artifact_digest": load_graph(root).artifacts[
+                    metadata["guide_artifact"]
+                ]["content_digest"],
                 "guide_run_id": metadata["guide_run"],
                 "attempt_id": f"attempt-profile-resolve-start-{sample}",
                 "mode": "create",
@@ -1426,7 +2527,9 @@ class ProfileHarness:
                 "project_key": _PROJECT_KEY,
                 "expected_graph_heads": heads,
                 "guide_artifact_id": metadata["guide_artifact"],
-                "guide_artifact_digest": load_graph(root).artifacts[metadata["guide_artifact"]]["content_digest"],
+                "guide_artifact_digest": load_graph(root).artifacts[
+                    metadata["guide_artifact"]
+                ]["content_digest"],
                 "guide_run_id": metadata["guide_run"],
                 "attempt_ids": [metadata["attempt_id"]],
                 "case_ids": [metadata["case_id"]],
@@ -1626,7 +2729,9 @@ class ProfileHarness:
         return result["status"]
 
     @staticmethod
-    def _counter_rows(rows: list[dict[str, int | str]]) -> tuple[list[dict[str, int | str]], list[dict[str, int | str]]]:
+    def _counter_rows(
+        rows: list[dict[str, int | str]],
+    ) -> tuple[list[dict[str, int | str]], list[dict[str, int | str]]]:
         """Keep structural counters separate from timed stage spans.
 
         ``StageCollector`` intentionally has a very small transport shape.  A
@@ -1685,9 +2790,13 @@ class ProfileHarness:
         if spec.kind == "write":
             lint_status = self._status(lint(prepared.root))
             if lint_status != "complete":
-                raise AssertionError(f"PROFILE_WRITER_LEFT_INVALID_GRAPH:{spec.operation_id}:{lint_status}")
+                raise AssertionError(
+                    f"PROFILE_WRITER_LEFT_INVALID_GRAPH:{spec.operation_id}:{lint_status}"
+                )
         return {
-            "root_isolation": "disposable-copy" if spec.kind == "write" else "read-only-template",
+            "root_isolation": "disposable-copy"
+            if spec.kind == "write"
+            else "read-only-template",
             "template_unchanged": True,
             "event_delta": event_delta,
             "lint_status": lint_status,
@@ -1712,7 +2821,10 @@ class ProfileHarness:
         missing_stages = sorted(set(spec.stages) - observed_stages)
         if missing_stages:
             raise AssertionError(
-                "PROFILE_STAGE_NOT_OBSERVED:" + spec.operation_id + ":" + ",".join(missing_stages)
+                "PROFILE_STAGE_NOT_OBSERVED:"
+                + spec.operation_id
+                + ":"
+                + ",".join(missing_stages)
             )
         return {
             "sample": sample,
@@ -1756,7 +2868,11 @@ class ProfileHarness:
         if not isinstance(result, dict):
             raise AssertionError("PROFILE_OPERATION_DID_NOT_RETURN_OBJECT")
         isolation = self._validate_sample(templates, spec, prepared, result)
-        rows = [row for entry in profiler.getstats() if (row := self._profile_code_row(entry)) is not None]
+        rows = [
+            row
+            for entry in profiler.getstats()
+            if (row := self._profile_code_row(entry)) is not None
+        ]
         rows.sort(key=lambda row: (-int(row["cumulative_ns"]), str(row["function"])))
         return {
             "engine": "cProfile",
@@ -1766,7 +2882,9 @@ class ProfileHarness:
             "isolation": isolation,
         }
 
-    def run(self, operations: Iterable[OperationSpec] = ROUTINE_OPERATIONS) -> dict[str, Any]:
+    def run(
+        self, operations: Iterable[OperationSpec] = ROUTINE_OPERATIONS
+    ) -> dict[str, Any]:
         """Run the routine public surface and return machine-readable evidence."""
 
         selected = tuple(operations)
@@ -1783,7 +2901,10 @@ class ProfileHarness:
             raise ValueError("INVALID_PROFILE_OPERATION_SELECTION")
         census = profile_census(self.source_root)
         operation_reports: list[dict[str, Any]] = []
-        with ProfileTemplates(linear_event_count=self.linear_event_count) as templates:
+        with ProfileTemplates(
+            linear_event_count=self.linear_event_count,
+            required_shapes={spec.scenario for spec in selected},
+        ) as templates:
             shape_reports = [
                 {
                     "name": template.name,
@@ -1795,12 +2916,17 @@ class ProfileHarness:
             ]
             for operation_index, spec in enumerate(selected):
                 for warmup in range(self.warmups):
-                    prepared = self.prepare(templates, spec, -(operation_index * 100 + warmup + 1))
+                    prepared = self.prepare(
+                        templates, spec, -(operation_index * 100 + warmup + 1)
+                    )
                     result = prepared.action()
                     if not isinstance(result, dict):
                         raise AssertionError("PROFILE_OPERATION_DID_NOT_RETURN_OBJECT")
                     self._validate_sample(templates, spec, prepared, result)
-                samples = [self._timed_sample(templates, spec, sample) for sample in range(self.samples)]
+                samples = [
+                    self._timed_sample(templates, spec, sample)
+                    for sample in range(self.samples)
+                ]
                 function_profile = self._function_profile(
                     templates, spec, 1_000_000 + operation_index
                 )
@@ -1816,7 +2942,9 @@ class ProfileHarness:
                         "expected_stages": list(spec.stages),
                         "shape": {
                             "name": templates.templates[spec.scenario].name,
-                            "manifest_digest": templates.templates[spec.scenario].manifest["digest"],
+                            "manifest_digest": templates.templates[
+                                spec.scenario
+                            ].manifest["digest"],
                             "counts": templates.templates[spec.scenario].counts,
                         },
                         "samples": samples,
@@ -1868,7 +2996,184 @@ def profile_digest(report: Mapping[str, Any]) -> str:
     """Return a stable digest for a complete profile artifact, excluding itself."""
 
     core = {key: value for key, value in report.items() if key != "profile_digest"}
-    return _raw_digest(json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return _raw_digest(
+        json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    )
+
+
+def _observation_command(value: Any) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or not value
+        or len(value) > MAX_OBSERVATION_COMMAND_PARTS
+    ):
+        raise ValueError("PROFILE_OBSERVATION_COMMAND_REQUIRED")
+    command: list[str] = []
+    for item in value:
+        if (
+            not isinstance(item, str)
+            or not item
+            or len(item.encode("utf-8")) > MAX_OBSERVATION_COMMAND_PART_BYTES
+        ):
+            raise ValueError("PROFILE_OBSERVATION_COMMAND_INVALID")
+        command.append(item)
+    return command
+
+
+def _host_wait_facts(value: Any) -> dict[str, Any]:
+    """Normalize host-supplied wait data without inventing local values."""
+
+    fields = ("queue_wait_ns", "dispatch_wait_ns", "queue_depth")
+    if value is None:
+        return {
+            "provided": False,
+            "source": "not-supplied",
+            **dict.fromkeys(fields),
+        }
+    if not isinstance(value, Mapping):
+        raise ValueError("PROFILE_OBSERVATION_HOST_FACTS_INVALID")
+    allowed = {"source", *fields}
+    if set(value) - allowed:
+        raise ValueError("PROFILE_OBSERVATION_HOST_FACTS_UNKNOWN_FIELD")
+    source = value.get("source")
+    if not isinstance(source, str) or not source or len(source.encode("utf-8")) > 256:
+        raise ValueError("PROFILE_OBSERVATION_HOST_FACTS_SOURCE_REQUIRED")
+    normalized: dict[str, Any] = {"provided": True, "source": source}
+    for field in fields:
+        item = value.get(field)
+        if item is not None and (
+            not isinstance(item, int) or isinstance(item, bool) or item < 0
+        ):
+            raise ValueError(f"PROFILE_OBSERVATION_HOST_FACTS_INVALID:{field}")
+        normalized[field] = item
+    return normalized
+
+
+def _observation_stage_durations(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    operations = report["operations"]
+    if len(operations) > MAX_OBSERVATION_OPERATIONS:
+        raise ValueError("PROFILE_OBSERVATION_OPERATION_LIMIT")
+    result: list[dict[str, Any]] = []
+    for operation in operations:
+        operation_id = operation["operation_id"]
+        totals: dict[str, dict[str, int]] = {}
+        for sample in operation["samples"]:
+            for row in sample["stages"]:
+                stage = row["stage"]
+                if not isinstance(stage, str):
+                    raise ValueError("PROFILE_OBSERVATION_STAGE_INVALID")
+                total = totals.setdefault(
+                    stage, {"calls": 0, "wall_ns": 0, "cpu_ns": 0}
+                )
+                for key in ("calls", "wall_ns", "cpu_ns"):
+                    item = row[key]
+                    if not isinstance(item, int) or isinstance(item, bool) or item < 0:
+                        raise ValueError("PROFILE_OBSERVATION_STAGE_INVALID")
+                    total[key] += item
+        if len(totals) > MAX_OBSERVATION_STAGES_PER_OPERATION:
+            raise ValueError("PROFILE_OBSERVATION_STAGE_LIMIT")
+        result.append(
+            {
+                "operation_id": operation_id,
+                "stages": [
+                    {"stage": stage, **totals[stage]} for stage in sorted(totals)
+                ],
+            }
+        )
+    return result
+
+
+def build_profile_observation_receipt(
+    report: Mapping[str, Any],
+    *,
+    command: list[str],
+    ref_identity: list[dict[str, Any]],
+    host_wait_facts: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a bounded, host-honest receipt from one validated profile report.
+
+    The receipt intentionally carries summaries and stage totals rather than the
+    full raw samples or cProfile rows.  It is useful for a before/after
+    comparison and small enough to hand to a host without becoming a second
+    unbounded profiler artifact.  Queue facts are host-owned: absent data stays
+    explicit ``null`` rather than becoming a fabricated zero-duration wait.
+    """
+
+    validate_profile_report(report)
+    try:
+        normalized_refs = validate_ref_set(
+            ref_identity, "profile_observation.ref_identity"
+        )
+    except Exception as exc:  # GraphError is deliberately kept private here.
+        raise ValueError("PROFILE_OBSERVATION_REF_IDENTITY_REQUIRED") from exc
+    normalized_command = _observation_command(command)
+    waits = _host_wait_facts(host_wait_facts)
+    environment = report["environment"]
+    measurement = report["measurement"]
+    core: dict[str, Any] = {
+        "schema": PROFILE_OBSERVATION_SCHEMA,
+        "command": normalized_command,
+        "ref_identity": normalized_refs,
+        "toolchain": {
+            "launcher": report["tool"]["launcher"],
+            "python": environment["python"],
+            "implementation": environment["implementation"],
+            "platform": environment["platform"],
+            "architecture": environment["architecture"],
+        },
+        "measurement": {
+            "samples_per_operation": measurement["samples_per_operation"],
+            "warmups_per_operation": measurement["warmups_per_operation"],
+            "timers": measurement["timers"],
+            "real_shape": next(
+                (
+                    shape["metadata"].get("topology")
+                    for shape in report["shapes"]
+                    if shape["name"] == "real-shape"
+                ),
+                None,
+            ),
+        },
+        "host_wait_facts": waits,
+        "stage_durations": _observation_stage_durations(report),
+        "profile_digest": report["profile_digest"],
+    }
+    receipt = {
+        **core,
+        "observation_digest": _raw_digest(
+            json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ),
+    }
+    encoded = json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True).encode(
+        "utf-8"
+    )
+    if len(encoded) > MAX_OBSERVATION_BYTES:
+        raise ValueError("PROFILE_OBSERVATION_TOO_LARGE")
+    return receipt
+
+
+def write_profile_observation(
+    path: Path | str,
+    receipt: Mapping[str, Any],
+    *,
+    observed_root: Path | str,
+) -> Path:
+    """Write a validated observation only outside the checkout it describes."""
+
+    destination = Path(path).expanduser().resolve()
+    root = Path(observed_root).resolve()
+    try:
+        destination.relative_to(root)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("PROFILE_OUTPUT_MUST_BE_OUTSIDE_SOURCE_ROOT")
+    body = json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    if len(body.encode("utf-8")) > MAX_OBSERVATION_BYTES:
+        raise ValueError("PROFILE_OBSERVATION_TOO_LARGE")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(body, encoding="utf-8")
+    return destination
 
 
 def validate_profile_report(report: Mapping[str, Any]) -> None:
@@ -1877,19 +3182,33 @@ def validate_profile_report(report: Mapping[str, Any]) -> None:
     if report.get("schema") != PROFILE_SCHEMA:
         raise ValueError("INVALID_PROFILE_SCHEMA")
     measurement = report.get("measurement")
-    if not isinstance(measurement, Mapping) or int(measurement.get("samples_per_operation", 0)) < 5:
+    if (
+        not isinstance(measurement, Mapping)
+        or int(measurement.get("samples_per_operation", 0)) < 5
+    ):
         raise ValueError("PROFILE_REPORT_REQUIRES_FIVE_SAMPLES")
     if int(measurement.get("linear_event_count", 0)) < MIN_LINEAR_EVENT_COUNT:
         raise ValueError("PROFILE_REPORT_LINEAR_EVENT_COUNT_REQUIRED")
     environment = report.get("environment")
-    if not isinstance(environment, Mapping) or environment.get("filesystem_cache") != "uncontrolled":
+    if (
+        not isinstance(environment, Mapping)
+        or environment.get("filesystem_cache") != "uncontrolled"
+    ):
         raise ValueError("PROFILE_REPORT_CACHE_BOUNDARY_REQUIRED")
     operations = report.get("operations")
     if not isinstance(operations, list) or not operations:
         raise ValueError("PROFILE_REPORT_OPERATIONS_REQUIRED")
+    known_operations = {item.operation_id for item in ROUTINE_OPERATIONS}
+    observed_operation_ids: set[str] = set()
     for operation in operations:
         if not isinstance(operation, Mapping):
             raise ValueError("INVALID_PROFILE_OPERATION")
+        operation_id = operation.get("operation_id")
+        if not isinstance(operation_id, str) or operation_id not in known_operations:
+            raise ValueError("PROFILE_UNKNOWN_OPERATION")
+        if operation_id in observed_operation_ids:
+            raise ValueError("PROFILE_DUPLICATE_OPERATION")
+        observed_operation_ids.add(operation_id)
         samples = operation.get("samples")
         if not isinstance(samples, list) or len(samples) < 5:
             raise ValueError("PROFILE_OPERATION_REQUIRES_FIVE_SAMPLES")
@@ -1899,15 +3218,27 @@ def validate_profile_report(report: Mapping[str, Any]) -> None:
         for sample in samples:
             if not isinstance(sample, Mapping):
                 raise ValueError("INVALID_PROFILE_SAMPLE")
-            if sample.get("status") != expected_status or sample.get("isolation", {}).get("event_delta") != expected_delta:
+            if (
+                sample.get("status") != expected_status
+                or sample.get("isolation", {}).get("event_delta") != expected_delta
+            ):
                 raise ValueError("PROFILE_SAMPLE_CONTRACT_MISMATCH")
-            stages = {row.get("stage") for row in sample.get("stages", []) if isinstance(row, Mapping)}
+            stages = {
+                row.get("stage")
+                for row in sample.get("stages", [])
+                if isinstance(row, Mapping)
+            }
             if not expected_stages <= stages:
                 raise ValueError("PROFILE_SAMPLE_STAGE_MISMATCH")
         function_profile = operation.get("function_profile")
-        if not isinstance(function_profile, Mapping) or function_profile.get("engine") != "cProfile":
+        if (
+            not isinstance(function_profile, Mapping)
+            or function_profile.get("engine") != "cProfile"
+        ):
             raise ValueError("PROFILE_FUNCTION_PROFILE_REQUIRED")
-        if not function_profile.get("separate_from_timing_samples") or not function_profile.get("function_rows"):
+        if not function_profile.get(
+            "separate_from_timing_samples"
+        ) or not function_profile.get("function_rows"):
             raise ValueError("PROFILE_FUNCTION_ROWS_REQUIRED")
     if report.get("profile_digest") != profile_digest(report):
         raise ValueError("PROFILE_REPORT_DIGEST_MISMATCH")
@@ -1918,17 +3249,24 @@ __all__ = [
     "DEFAULT_LINEAR_EVENT_COUNT",
     "DOCUMENT_STAGES",
     "INGRESS_STAGES",
+    "MAX_OBSERVATION_BYTES",
     "OperationSpec",
+    "PROFILE_OBSERVATION_SCHEMA",
     "PROFILE_SCHEMA",
     "READ_STAGES",
+    "REAL_SHAPE_EVENT_COUNT",
+    "REAL_SHAPE_CARRIED_OBSERVATION_COUNT",
+    "REAL_SHAPE_HEAD_MOVEMENT_COUNT",
     "ROUTINE_OPERATIONS",
     "SNAPSHOT_STAGES",
     "WRITER_STAGES",
     "CommandClassification",
+    "build_profile_observation_receipt",
     "dispatcher_partition",
     "profile_digest",
     "profile_census",
     "scan_skill_command_sites",
     "validate_profile_report",
     "validate_registry",
+    "write_profile_observation",
 ]

@@ -27,6 +27,7 @@ from lineage import (
     verify_finalized_artifact,
 )
 from lineage.linter import lint
+
 # `append_event` is package-internal: it refuses only the verification closure,
 # so it is reached through `lineage.model` rather than the package surface. This
 # harness needs that layer deliberately — it appends `integration_recorded`
@@ -76,7 +77,9 @@ class LineageV4EndToEndTests(unittest.TestCase):
         payload: dict[str, Any],
         ref_set: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        return append_event(root, self.event(event_id, event_type, payload, ref_set), graph_heads(root))
+        return append_event(
+            root, self.event(event_id, event_type, payload, ref_set), graph_heads(root)
+        )
 
     def record_final_artifact(
         self,
@@ -253,8 +256,16 @@ class LineageV4EndToEndTests(unittest.TestCase):
             "integration_proof_digest": proof_digest,
         }
         if operation != "merge":
-            payload["reason"] = "The tested integration intentionally changes the canonical snapshot."
-        self.append(root, f"evt-e2e-integration-{name}", "integration_recorded", payload, result_ref_set)
+            payload["reason"] = (
+                "The tested integration intentionally changes the canonical snapshot."
+            )
+        self.append(
+            root,
+            f"evt-e2e-integration-{name}",
+            "integration_recorded",
+            payload,
+            result_ref_set,
+        )
 
     def record_verification(
         self,
@@ -317,7 +328,11 @@ class LineageV4EndToEndTests(unittest.TestCase):
                 },
                 ref_set,
             )
-        outcome = "passed" if all(result["result"] == "resolved" for result in case_results) else "partial"
+        outcome = (
+            "passed"
+            if all(result["result"] == "resolved" for result in case_results)
+            else "partial"
+        )
         verification_event = self.event(
             f"evt-e2e-verification-{name}",
             "verification_recorded",
@@ -332,7 +347,9 @@ class LineageV4EndToEndTests(unittest.TestCase):
             },
             ref_set,
         )
-        appended = append_verification_event(root, verification_event, graph_heads(root))
+        appended = append_verification_event(
+            root, verification_event, graph_heads(root)
+        )
         self.assertEqual("impl-verify", appended["payload"]["emitted_by"])
         recorded = resolve(
             root,
@@ -377,14 +394,21 @@ class LineageV4EndToEndTests(unittest.TestCase):
         producers = (
             ("code", "extended-code-review", "CR-1", "Input validation is absent"),
             ("product", "product-review", "PR-1", "Self-service recovery is absent"),
-            ("conversion", "conversion-review", "CONV-1", "Checkout confirmation loses the next step"),
+            (
+                "conversion",
+                "conversion-review",
+                "CONV-1",
+                "Checkout confirmation loses the next step",
+            ),
             ("ux", "ux-review", "UX-1", "Recovery state is not explained"),
         )
         reports: dict[str, dict[str, Any]] = {}
         for name, producer, producer_key, title in producers:
             report = artifacts / f"{name}-review.md"
             report.write_text(f"# {name.title()} review\n\n{title}\n", encoding="utf-8")
-            fingerprint = review_case_fingerprint(producer, {"title": title, "key": producer_key})
+            fingerprint = review_case_fingerprint(
+                producer, {"title": title, "key": producer_key}
+            )
             result = ingest_review(
                 root,
                 snapshot_manifest=initial,
@@ -398,11 +422,21 @@ class LineageV4EndToEndTests(unittest.TestCase):
                 document_ref=(
                     f"repo:{self.repo_key}@{initial['snapshot_digest']}:docs/audits/{name}-review.md"
                 ),
-                findings=[{"producer_key": producer_key, "fingerprint": fingerprint, "title": title}],
+                findings=[
+                    {
+                        "producer_key": producer_key,
+                        "fingerprint": fingerprint,
+                        "title": title,
+                    }
+                ],
                 expected_graph_heads=graph_heads(root),
             )
             self.assertEqual("complete", result["status"], result)
-            reports[name] = {"result": result, "file": report, "fingerprint": fingerprint}
+            reports[name] = {
+                "result": result,
+                "file": report,
+                "fingerprint": fingerprint,
+            }
 
         graph = load_graph(root)
         self.assertEqual(4, len(graph.cases))
@@ -428,7 +462,9 @@ class LineageV4EndToEndTests(unittest.TestCase):
                     "presentation_key": f"MR-{index:02d}",
                     "source_observations": [
                         {
-                            "source_artifact_id": reports[name]["result"]["artifact_id"],
+                            "source_artifact_id": reports[name]["result"][
+                                "artifact_id"
+                            ],
                             "case_id": mapping["case_id"],
                             "observation_id": mapping["observation_id"],
                         }
@@ -492,7 +528,9 @@ class LineageV4EndToEndTests(unittest.TestCase):
             case_ids=case_ids,
             source_artifact_ids=guide_source_ids,
         )
-        self.assertEqual("complete", verify_finalized_artifact(root, guide_id, guide_file)["status"])
+        self.assertEqual(
+            "complete", verify_finalized_artifact(root, guide_id, guide_file)["status"]
+        )
 
         code_case = reports["code"]["result"]["case_mapping"][0]["case_id"]
         product_case = reports["product"]["result"]["case_mapping"][0]["case_id"]
@@ -512,7 +550,8 @@ class LineageV4EndToEndTests(unittest.TestCase):
             root_cause="missing-boundary-and-recovery-state",
         )
         self.assertIn(
-            "GUIDE_CASES_REMAIN_OUTSTANDING:" + ",".join(sorted([conversion_case, ux_case])),
+            "GUIDE_CASES_REMAIN_OUTSTANDING:"
+            + ",".join(sorted([conversion_case, ux_case])),
             first_start["warnings"],
         )
         source_file.write_text("def run():\n    return 2\n", encoding="utf-8")
@@ -571,7 +610,8 @@ class LineageV4EndToEndTests(unittest.TestCase):
             root_cause="first-attempt-proved-a-separate-product-gap",
         )
         self.assertIn(
-            "GUIDE_CASES_REMAIN_OUTSTANDING:" + ",".join(sorted([conversion_case, ux_case])),
+            "GUIDE_CASES_REMAIN_OUTSTANDING:"
+            + ",".join(sorted([conversion_case, ux_case])),
             retry_start["warnings"],
         )
         source_file.write_text("def run():\n    return 3\n", encoding="utf-8")
@@ -609,7 +649,9 @@ class LineageV4EndToEndTests(unittest.TestCase):
             case_results=[{"case_id": product_case, "result": "resolved"}],
             ref_set=after_retry_change["ref_set"],
         )
-        self.assertEqual("verified_resolved", load_graph(root).cases[product_case]["outcome"])
+        self.assertEqual(
+            "verified_resolved", load_graph(root).cases[product_case]["outcome"]
+        )
 
         # A later, independently evidenced integration can reintroduce a case
         # that was properly closed by impl-verify.  It must be a regression,
@@ -633,7 +675,10 @@ class LineageV4EndToEndTests(unittest.TestCase):
             operation="manual_hotfix",
         )
         regression_report = artifacts / "code-regression-review.md"
-        regression_report.write_text("# Code regression review\n\nInput validation is absent again.\n", encoding="utf-8")
+        regression_report.write_text(
+            "# Code regression review\n\nInput validation is absent again.\n",
+            encoding="utf-8",
+        )
         regression = ingest_review(
             root,
             snapshot_manifest=after_regression_change,
@@ -664,7 +709,9 @@ class LineageV4EndToEndTests(unittest.TestCase):
         # path cannot silently retain authority once its final bytes change.
         self.assertEqual(
             "complete",
-            verify_finalized_artifact(root, merged["artifact_id"], merged_file)["status"],
+            verify_finalized_artifact(root, merged["artifact_id"], merged_file)[
+                "status"
+            ],
         )
         merged_file.write_text("# Tampered merge\n", encoding="utf-8")
         tampered = verify_finalized_artifact(root, merged["artifact_id"], merged_file)

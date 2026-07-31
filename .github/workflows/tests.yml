@@ -38,6 +38,7 @@ jobs:
     # and the diff-coverage step below need to agree on the same path.
     env:
       COVERAGE_FILE: ${{ runner.temp }}/.coverage
+      PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
 
     steps:
       # Official GitHub actions, tracked by major tag rather than pinned to a
@@ -70,20 +71,23 @@ jobs:
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s tests -t .
 
+      - name: Python formatting
+        if: ${{ !cancelled() }}
+        run: python -m ruff format --check --cache-dir "${{ runner.temp }}/ruff-cache" .
+
       # No path arguments on purpose. Naming `lineage tests` would have left
-      # `brain-memory/setup/retrieval-eval.py` — 854 lines, and it had six real
-      # findings — permanently outside the only lint gate, and would silently
-      # exclude any Python file added later. Unscoped, the gate cannot be
-      # under-scoped by someone who does not know it exists.
+      # a future operational utility permanently outside the lint gate, and
+      # would silently exclude any Python file added later. Unscoped, the gate
+      # cannot be under-scoped by someone who does not know it exists.
       - name: Lint
         if: ${{ !cancelled() }}
         run: python -m ruff check --cache-dir "${{ runner.temp }}/ruff-cache"
 
       # No path argument, and for the opposite reason to Lint above: pyproject's
-      # [tool.mypy] files = ["lineage"] already scopes this, so adding one would
-      # override that scope and pull in tests/'s pre-existing errors the gate
-      # deliberately excludes. Two adjacent steps, two different reasons for the
-      # same missing argument.
+      # [tool.mypy] files list explicitly includes `lineage` and the retrieval
+      # evaluator. Adding a path here would override that boundary and pull in
+      # tests/'s pre-existing errors the gate deliberately excludes. Two adjacent
+      # steps, two different reasons for the same missing argument.
       - name: Type check
         if: ${{ !cancelled() }}
         run: python -m mypy --cache-dir "${{ runner.temp }}/mypy-cache"
@@ -103,6 +107,24 @@ jobs:
         run: |
           python -m coverage run --branch -m unittest discover -s tests -t .
           python -m coverage report
+
+      # This is intentionally separate from the package-wide lineage coverage
+      # above. The terminal writer is a shipped executable outside that package,
+      # and this bounded test drives its public subprocess path plus the pure
+      # router seam without writing to a real vault.
+      - name: Terminal executable-quality coverage ratchet
+        if: ${{ !cancelled() }}
+        run: |
+          output="${{ runner.temp }}/terminal-executable-quality.log"
+          data="${{ runner.temp }}/terminal-executable-quality.coverage"
+          report="${{ runner.temp }}/terminal-executable-quality.json"
+          if ! COVERAGE_RCFILE=/dev/null python -m coverage run --branch --source=brain-memory/tools --data-file "$data" -m unittest tests.test_terminal_continuation_quality > "$output" 2>&1; then
+            cat "$output"
+            exit 1
+          fi
+          cat "$output"
+          COVERAGE_RCFILE=/dev/null python -m coverage json --data-file "$data" -o "$report"
+          python design-prototype/tools/quality/check-python-coverage.py "$report" "$output"
 
       # A package-wide floor cannot catch one untested new branch in a
       # ~4,000-statement package — that is what this step is for instead. It
@@ -225,3 +247,86 @@ jobs:
           if pct < threshold:
               print(f"Diff coverage failure: {pct:.1f}% is less than the required {threshold:.0f}%.")
               sys.exit(1)
+
+  tool-quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Node tool dependencies from the committed lockfile
+        working-directory: design-prototype/tools
+        run: |
+          test -f package-lock.json
+          npm ci
+
+      # `npm audit` returns nonzero for an advisory as well as for an
+      # unavailable registry. Retain both streams first and let the checked-in
+      # policy distinguish an approved, new, or unavailable result. That keeps
+      # a transient registry failure fail-closed without hiding its evidence.
+      - name: Capture npm audit JSON evidence
+        if: ${{ !cancelled() }}
+        working-directory: design-prototype/tools
+        env:
+          NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+          NPM_AUDIT_STDERR: ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
+        run: |
+          npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true
+
+      - name: Enforce npm audit policy
+        if: ${{ !cancelled() }}
+        working-directory: design-prototype/tools
+        env:
+          NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+          NPM_AUDIT_NORMALIZED: ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
+        run: node quality/check-npm-audit.js "$NPM_AUDIT_RAW" --normalized-output "$NPM_AUDIT_NORMALIZED"
+
+      # This deliberately runs after the checker and even after its policy
+      # failure. A failing advisory must remain inspectable from the run rather
+      # than being collapsed into a red step with no machine-readable input.
+      - name: Upload npm audit evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-prototype-npm-audit-evidence
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+            ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
+            ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
+
+      - name: Node behavior tests
+        working-directory: design-prototype/tools
+        run: npm run test
+
+      # Node 22 is the documented floor for both zstd export and the native
+      # --experimental-test-coverage report parsed by this checked-in ratchet.
+      - name: Node executable-quality coverage ratchet
+        working-directory: design-prototype/tools
+        run: npm run test:coverage
+
+      - name: Node formatter check
+        working-directory: design-prototype/tools
+        run: npm run format:check
+
+      - name: Node lint
+        working-directory: design-prototype/tools
+        run: npm run lint
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install --yes shellcheck
+
+      - name: ShellCheck shipped shell entry points and hook templates
+        run: |
+          test -n "$(git ls-files -- '*.sh')"
+          git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
+          regression="$RUNNER_TEMP/shellcheck-regression.sh"
+          printf 'if then\n' > "$regression"
+          if shellcheck --severity=error "$regression"; then
+            echo "ShellCheck did not reject the regression syntax defect."
+            exit 1
+          fi

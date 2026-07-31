@@ -11,7 +11,9 @@ import unittest
 import lineage
 from lineage import project_active_planning_set
 from lineage.active_planning import ACTIVE_PLANNING_SCHEMA
-from lineage.active_planning import project_active_planning_set as direct_active_planning_set
+from lineage.active_planning import (
+    project_active_planning_set as direct_active_planning_set,
+)
 from lineage.cli import main as cli_main
 from lineage.projection import project_cases
 from lineage.resolver import resolve
@@ -96,10 +98,16 @@ class ActivePlanningSetTests(unittest.TestCase):
             },
             scope=self.h.scope(self.refs),
         )
-        self.existing_guide = self.h.guide("active-existing-guide", self.refs, case_ids=[self.case_ids["existing"]])
-        self.verify_guide = self.h.guide("active-verify-guide", self.refs, case_ids=[self.case_ids["verify"]])
+        self.existing_guide = self.h.guide(
+            "active-existing-guide", self.refs, case_ids=[self.case_ids["existing"]]
+        )
+        self.verify_guide = self.h.guide(
+            "active-verify-guide", self.refs, case_ids=[self.case_ids["verify"]]
+        )
         self.verify_attempt = "attempt-active-verify"
-        self.h.start_attempt(self.verify_attempt, self.verify_guide, [self.case_ids["verify"]], self.refs)
+        self.h.start_attempt(
+            self.verify_attempt, self.verify_guide, [self.case_ids["verify"]], self.refs
+        )
         self.h.progress_attempt(self.verify_attempt, self.refs)
 
     def test_package_public_api_is_the_projection_implementation(self) -> None:
@@ -119,10 +127,14 @@ class ActivePlanningSetTests(unittest.TestCase):
             "producer": "extended-code-review",
             "review": {
                 "artifact_id": self.review_artifact,
-                "content_digest": self.h.graph.artifacts[self.review_artifact]["content_digest"],
+                "content_digest": self.h.graph.artifacts[self.review_artifact][
+                    "content_digest"
+                ],
                 "run_id": self.review_run,
                 "artifact_type": "review",
-                "document_ref": self.h.graph.artifacts[self.review_artifact]["document_ref"],
+                "document_ref": self.h.graph.artifacts[self.review_artifact][
+                    "document_ref"
+                ],
                 "ref_set": self.refs,
                 "ingress_event_id": self.review_event["event_id"],
                 "ingress_event_digest": self.review_event["event_digest"],
@@ -195,7 +207,9 @@ class ActivePlanningSetTests(unittest.TestCase):
         self.assertEqual(before_events, event_bytes(self.h))
         self.assertEqual(before_heads, self.h.heads)
         self.assertEqual(before_cases, canonical_bytes(project_cases(self.h.root)))
-        self.assertEqual(sorted(self.case_ids.values()), [row["case_id"] for row in result["rows"]])
+        self.assertEqual(
+            sorted(self.case_ids.values()), [row["case_id"] for row in result["rows"]]
+        )
         self.assertEqual(
             {
                 "new_local_guide",
@@ -214,12 +228,22 @@ class ActivePlanningSetTests(unittest.TestCase):
             self.assertIn("ref_set", row["source"])
             self.assertIn("work_state", row["case"])
             self.assertIn("evidence_state", row["case"])
-        verify_row = next(item for item in result["rows"] if item["case_id"] == self.case_ids["verify"])
+        verify_row = next(
+            item
+            for item in result["rows"]
+            if item["case_id"] == self.case_ids["verify"]
+        )
         self.assertIn("document_ref", verify_row["attempts"][0]["guide"])
-        existing_row = next(item for item in result["rows"] if item["case_id"] == self.case_ids["existing"])
+        existing_row = next(
+            item
+            for item in result["rows"]
+            if item["case_id"] == self.case_ids["existing"]
+        )
         self.assertIn("source_artifact_ids", existing_row["registered_guides"][0])
 
-    def test_completed_sidecar_revalidates_without_trusting_rendered_facts(self) -> None:
+    def test_completed_sidecar_revalidates_without_trusting_rendered_facts(
+        self,
+    ) -> None:
         first = project_active_planning_set(self.h.root, self.request())
 
         repeated = project_active_planning_set(self.h.root, first)
@@ -235,7 +259,9 @@ class ActivePlanningSetTests(unittest.TestCase):
         forged_review["review"]["ref_set"][0]["head"] = "git:" + "0" * 40
         rejected_review = project_active_planning_set(self.h.root, forged_review)
         self.assertEqual("invalid", rejected_review["status"])
-        self.assertIn("ACTIVE_PLANNING_REVIEW_MISMATCH:ref_set", rejected_review["reasons"])
+        self.assertIn(
+            "ACTIVE_PLANNING_REVIEW_MISMATCH:ref_set", rejected_review["reasons"]
+        )
 
     def test_missing_or_duplicate_active_case_fails_without_mutation(self) -> None:
         request = self.request()
@@ -245,7 +271,9 @@ class ActivePlanningSetTests(unittest.TestCase):
         missing = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("invalid", missing["status"])
-        self.assertTrue(missing["reasons"][0].startswith("MISSING_ACTIVE_PLANNING_CASE:"))
+        self.assertTrue(
+            missing["reasons"][0].startswith("MISSING_ACTIVE_PLANNING_CASE:")
+        )
         self.assertEqual(before_events, len(self.h.graph.events))
 
         duplicate_request = self.request()
@@ -276,29 +304,47 @@ class ActivePlanningSetTests(unittest.TestCase):
 
     def test_blind_retry_route_for_an_implemented_attempt_is_refused(self) -> None:
         request = self.request()
-        row = next(item for item in request["rows"] if item["case_id"] == self.case_ids["verify"])
+        row = next(
+            item
+            for item in request["rows"]
+            if item["case_id"] == self.case_ids["verify"]
+        )
         row["disposition"] = "new_local_guide"
         row["receipt"] = {"guide_subject": "retry implementation"}
 
         result = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("invalid", result["status"])
-        self.assertIn("ACTIVE_PLANNING_IMPLEMENTED_CASE_REQUIRES_VERIFICATION_HANDOFF", result["reasons"])
+        self.assertIn(
+            "ACTIVE_PLANNING_IMPLEMENTED_CASE_REQUIRES_VERIFICATION_HANDOFF",
+            result["reasons"],
+        )
 
     def test_registered_guide_requires_the_existing_guide_disposition(self) -> None:
         request = self.request()
-        row = next(item for item in request["rows"] if item["case_id"] == self.case_ids["existing"])
+        row = next(
+            item
+            for item in request["rows"]
+            if item["case_id"] == self.case_ids["existing"]
+        )
         row["disposition"] = "new_local_guide"
         row["receipt"] = {"guide_subject": "duplicate an already planned guide"}
 
         result = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("invalid", result["status"])
-        self.assertIn("ACTIVE_PLANNING_REGISTERED_GUIDE_REQUIRES_EXISTING_GUIDE_DISPOSITION", result["reasons"])
+        self.assertIn(
+            "ACTIVE_PLANNING_REGISTERED_GUIDE_REQUIRES_EXISTING_GUIDE_DISPOSITION",
+            result["reasons"],
+        )
 
-    def test_stale_local_target_routes_to_a_scoped_review_instead_of_a_fake_repair(self) -> None:
+    def test_stale_local_target_routes_to_a_scoped_review_instead_of_a_fake_repair(
+        self,
+    ) -> None:
         request = self.request()
-        row = next(item for item in request["rows"] if item["case_id"] == self.case_ids["new"])
+        row = next(
+            item for item in request["rows"] if item["case_id"] == self.case_ids["new"]
+        )
         row["target"]["measurement"] = "stale"
         row["target"]["measurement_ref_set"] = ref_set(
             self.h.primary_repo_id, self.h.primary_component, "stale-local-target"
@@ -312,13 +358,19 @@ class ActivePlanningSetTests(unittest.TestCase):
         result = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("complete", result["status"], result)
-        routed = next(item for item in result["rows"] if item["case_id"] == self.case_ids["new"])
+        routed = next(
+            item for item in result["rows"] if item["case_id"] == self.case_ids["new"]
+        )
         self.assertEqual("scoped_target_review", routed["disposition"])
         self.assertEqual("stale", routed["target"]["measurement"])
 
-    def test_unavailable_local_target_routes_without_an_invented_measurement(self) -> None:
+    def test_unavailable_local_target_routes_without_an_invented_measurement(
+        self,
+    ) -> None:
         request = self.request()
-        row = next(item for item in request["rows"] if item["case_id"] == self.case_ids["new"])
+        row = next(
+            item for item in request["rows"] if item["case_id"] == self.case_ids["new"]
+        )
         row["target"] = {
             "kind": "local",
             "repo_id": self.h.primary_repo_id,
@@ -335,13 +387,17 @@ class ActivePlanningSetTests(unittest.TestCase):
         result = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("complete", result["status"], result)
-        routed = next(item for item in result["rows"] if item["case_id"] == self.case_ids["new"])
+        routed = next(
+            item for item in result["rows"] if item["case_id"] == self.case_ids["new"]
+        )
         self.assertEqual("scoped_target_review", routed["disposition"])
         self.assertEqual("unavailable", routed["target"]["measurement"])
         self.assertNotIn("measurement_ref_set", routed["target"])
         self.assertEqual(before_events, event_bytes(self.h))
 
-    def test_invalid_producer_and_missing_local_measurement_are_refused_without_writes(self) -> None:
+    def test_invalid_producer_and_missing_local_measurement_are_refused_without_writes(
+        self,
+    ) -> None:
         invalid_producer = self.request()
         invalid_producer["producer"] = "product-review"
         before_events = len(self.h.graph.events)
@@ -353,24 +409,39 @@ class ActivePlanningSetTests(unittest.TestCase):
         self.assertEqual(before_events, len(self.h.graph.events))
 
         missing_measurement = self.request()
-        row = next(item for item in missing_measurement["rows"] if item["case_id"] == self.case_ids["new"])
+        row = next(
+            item
+            for item in missing_measurement["rows"]
+            if item["case_id"] == self.case_ids["new"]
+        )
         del row["target"]["measurement_ref_set"]
 
-        measurement_result = project_active_planning_set(self.h.root, missing_measurement)
+        measurement_result = project_active_planning_set(
+            self.h.root, missing_measurement
+        )
 
         self.assertNotEqual("complete", measurement_result["status"])
         self.assertEqual(before_events, len(self.h.graph.events))
 
-    def test_foreign_current_target_is_refused_until_a_target_review_can_measure_it(self) -> None:
+    def test_foreign_current_target_is_refused_until_a_target_review_can_measure_it(
+        self,
+    ) -> None:
         request = self.request()
-        row = next(item for item in request["rows"] if item["case_id"] == self.case_ids["foreign"])
+        row = next(
+            item
+            for item in request["rows"]
+            if item["case_id"] == self.case_ids["foreign"]
+        )
         row["target"]["measurement"] = "current"
         row["target"]["measurement_ref_set"] = current_ref_set(self.h)
 
         result = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("invalid", result["status"])
-        self.assertIn("ACTIVE_PLANNING_FOREIGN_TARGET_REQUIRES_UNAVAILABLE_MEASUREMENT", result["reasons"])
+        self.assertIn(
+            "ACTIVE_PLANNING_FOREIGN_TARGET_REQUIRES_UNAVAILABLE_MEASUREMENT",
+            result["reasons"],
+        )
 
     def test_redo_producer_has_the_same_complete_projection_contract(self) -> None:
         extended = project_active_planning_set(self.h.root, self.request())
@@ -382,14 +453,18 @@ class ActivePlanningSetTests(unittest.TestCase):
         self.assertEqual("complete", redo["status"], redo)
         self.assertEqual(extended["rows"], redo["rows"])
 
-    def test_delta_receipt_can_use_findings_observed_when_it_binds_the_same_review(self) -> None:
+    def test_delta_receipt_can_use_findings_observed_when_it_binds_the_same_review(
+        self,
+    ) -> None:
         delta_receipt = self.h.append(
             "evt-active-companion-delta-findings",
             "findings_observed",
             {
                 "artifact_id": self.review_artifact,
                 "run_id": self.review_run,
-                "artifact_digest": self.h.graph.artifacts[self.review_artifact]["content_digest"],
+                "artifact_digest": self.h.graph.artifacts[self.review_artifact][
+                    "content_digest"
+                ],
                 "ref_set": self.refs,
                 "case_operations": [],
             },
@@ -403,7 +478,9 @@ class ActivePlanningSetTests(unittest.TestCase):
         result = project_active_planning_set(self.h.root, request)
 
         self.assertEqual("complete", result["status"], result)
-        self.assertEqual(delta_receipt["event_id"], result["review"]["ingress_event_id"])
+        self.assertEqual(
+            delta_receipt["event_id"], result["review"]["ingress_event_id"]
+        )
 
     def test_parallel_frontier_is_ambiguous_without_a_projection(self) -> None:
         current_head = self.h.heads[0]
@@ -433,7 +510,13 @@ class ActivePlanningSetTests(unittest.TestCase):
         before_events = len(self.h.graph.events)
 
         exit_code, result = run_cli(
-            ["active-planning-set", "--root", str(self.h.root), "--request", str(request_path)]
+            [
+                "active-planning-set",
+                "--root",
+                str(self.h.root),
+                "--request",
+                str(request_path),
+            ]
         )
 
         self.assertEqual(0, exit_code)
@@ -458,7 +541,13 @@ class ActivePlanningSetTests(unittest.TestCase):
         request_path.write_text(json.dumps(sidecar), encoding="utf-8")
 
         exit_code, result = run_cli(
-            ["active-planning-set", "--root", str(self.h.root), "--request", str(request_path)]
+            [
+                "active-planning-set",
+                "--root",
+                str(self.h.root),
+                "--request",
+                str(request_path),
+            ]
         )
 
         self.assertEqual(11, exit_code)
@@ -472,8 +561,12 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
         self.h = LedgerHarness()
         self.addCleanup(self.h.close)
         self.old_refs = self.h.base_refs
-        self.new_from_old = [f"case-active-old-new-{index:02d}" for index in range(1, 4)]
-        self.existing_cases = [f"case-active-existing-{index:02d}" for index in range(1, 9)]
+        self.new_from_old = [
+            f"case-active-old-new-{index:02d}" for index in range(1, 4)
+        ]
+        self.existing_cases = [
+            f"case-active-existing-{index:02d}" for index in range(1, 9)
+        ]
         for case_id in [*self.new_from_old, *self.existing_cases]:
             self.h.open_case(case_id)
         self.old_source, self.old_observations = self._observe_source(
@@ -501,7 +594,9 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
             reason="carry the prior review source to the current local target",
         )
 
-        self.new_from_current = [f"case-active-current-new-{index:02d}" for index in range(1, 4)]
+        self.new_from_current = [
+            f"case-active-current-new-{index:02d}" for index in range(1, 4)
+        ]
         self.verify_cases = [f"case-active-verify-{index:02d}" for index in range(1, 9)]
         for case_id in [*self.new_from_current, *self.verify_cases]:
             self.h.open_case(case_id)
@@ -594,46 +689,51 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
             "measurement": "current",
             "measurement_ref_set": current_ref_set(self.h),
         }
-        rows = [
-            {
-                "case_id": case_id,
-                "source_observation_id": self.old_observations[case_id],
-                "target": dict(local_target),
-                "disposition": "new_local_guide",
-                "receipt": {"guide_subject": "old-source local repair"},
-            }
-            for case_id in self.new_from_old
-        ] + [
-            {
-                "case_id": case_id,
-                "source_observation_id": self.current_observations[case_id],
-                "target": dict(local_target),
-                "disposition": "new_local_guide",
-                "receipt": {"guide_subject": "current-source local repair"},
-            }
-            for case_id in self.new_from_current
-        ] + [
-            {
-                "case_id": case_id,
-                "source_observation_id": self.old_observations[case_id],
-                "target": dict(local_target),
-                "disposition": "existing_guide",
-                "receipt": {"guide_artifact_id": self.existing_guide},
-            }
-            for case_id in self.existing_cases
-        ] + [
-            {
-                "case_id": case_id,
-                "source_observation_id": self.current_observations[case_id],
-                "target": dict(local_target),
-                "disposition": "verification_handoff",
-                "receipt": {
-                    "attempt_id": self.verify_attempt,
-                    "missing_evidence": "independent capability verification",
-                },
-            }
-            for case_id in self.verify_cases
-        ]
+        rows = (
+            [
+                {
+                    "case_id": case_id,
+                    "source_observation_id": self.old_observations[case_id],
+                    "target": dict(local_target),
+                    "disposition": "new_local_guide",
+                    "receipt": {"guide_subject": "old-source local repair"},
+                }
+                for case_id in self.new_from_old
+            ]
+            + [
+                {
+                    "case_id": case_id,
+                    "source_observation_id": self.current_observations[case_id],
+                    "target": dict(local_target),
+                    "disposition": "new_local_guide",
+                    "receipt": {"guide_subject": "current-source local repair"},
+                }
+                for case_id in self.new_from_current
+            ]
+            + [
+                {
+                    "case_id": case_id,
+                    "source_observation_id": self.old_observations[case_id],
+                    "target": dict(local_target),
+                    "disposition": "existing_guide",
+                    "receipt": {"guide_artifact_id": self.existing_guide},
+                }
+                for case_id in self.existing_cases
+            ]
+            + [
+                {
+                    "case_id": case_id,
+                    "source_observation_id": self.current_observations[case_id],
+                    "target": dict(local_target),
+                    "disposition": "verification_handoff",
+                    "receipt": {
+                        "attempt_id": self.verify_attempt,
+                        "missing_evidence": "independent capability verification",
+                    },
+                }
+                for case_id in self.verify_cases
+            ]
+        )
         artifact = self.h.graph.artifacts[self.review_artifact]
         return {
             "schema": ACTIVE_PLANNING_SCHEMA,
@@ -655,21 +755,42 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
 
     def test_total_two_producer_census_partitions_sources_without_writing(self) -> None:
         before_events = event_bytes(self.h)
-        before_cases_exit, before_cases = run_cli_bytes(["project-cases", "--root", str(self.h.root)])
+        before_cases_exit, before_cases = run_cli_bytes(
+            ["project-cases", "--root", str(self.h.root)]
+        )
         self.assertEqual(0, before_cases_exit)
         projections: dict[str, dict] = {}
         for producer in ("extended-code-review", "redo-code-review"):
             with self.subTest(producer=producer):
-                result = project_active_planning_set(self.h.root, self.request(producer))
+                result = project_active_planning_set(
+                    self.h.root, self.request(producer)
+                )
                 self.assertEqual("complete", result["status"], result)
                 self.assertEqual(22, len(result["rows"]))
                 self.assertEqual(
                     sorted(row["case_id"] for row in result["rows"]),
                     [row["case_id"] for row in result["rows"]],
                 )
-                self.assertEqual(6, sum(row["disposition"] == "new_local_guide" for row in result["rows"]))
-                self.assertEqual(8, sum(row["disposition"] == "existing_guide" for row in result["rows"]))
-                self.assertEqual(8, sum(row["disposition"] == "verification_handoff" for row in result["rows"]))
+                self.assertEqual(
+                    6,
+                    sum(
+                        row["disposition"] == "new_local_guide"
+                        for row in result["rows"]
+                    ),
+                )
+                self.assertEqual(
+                    8,
+                    sum(
+                        row["disposition"] == "existing_guide" for row in result["rows"]
+                    ),
+                )
+                self.assertEqual(
+                    8,
+                    sum(
+                        row["disposition"] == "verification_handoff"
+                        for row in result["rows"]
+                    ),
+                )
                 projections[producer] = result
 
         self.assertEqual(
@@ -680,7 +801,13 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
         request_path = self.h.root / "active-coverage-sidecar.json"
         request_path.write_text(json.dumps(extended), encoding="utf-8")
         cli_exit, cli_result = run_cli(
-            ["active-planning-set", "--root", str(self.h.root), "--request", str(request_path)]
+            [
+                "active-planning-set",
+                "--root",
+                str(self.h.root),
+                "--request",
+                str(request_path),
+            ]
         )
         self.assertEqual(0, cli_exit)
         self.assertEqual(extended, cli_result)
@@ -713,7 +840,10 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
             self.assertEqual("complete", response["status"], response)
 
         old_rows = [
-            row for rows in partitions.values() for row in rows if row["source"]["artifact_id"] == self.old_source
+            row
+            for rows in partitions.values()
+            for row in rows
+            if row["source"]["artifact_id"] == self.old_source
         ]
         mixed = resolve(
             self.h.root,
@@ -730,7 +860,9 @@ class ActivePlanningCoverageRegressionTests(unittest.TestCase):
             mixed["reasons"],
         )
 
-        after_cases_exit, after_cases = run_cli_bytes(["project-cases", "--root", str(self.h.root)])
+        after_cases_exit, after_cases = run_cli_bytes(
+            ["project-cases", "--root", str(self.h.root)]
+        )
         self.assertEqual(0, after_cases_exit)
         self.assertEqual(before_events, event_bytes(self.h))
         self.assertEqual(before_cases, after_cases)

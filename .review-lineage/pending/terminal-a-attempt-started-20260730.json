@@ -1,0 +1,54 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_terminal_continuation_a_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T10:01:27Z",
+  "payload": {
+    "attempt_id": "attempt_terminal_continuation_a_router",
+    "guide_artifact_id": "art_terminal_continuation_plan_20260730",
+    "case_ids": [
+      "case_823b9b94beb68005007baf4e",
+      "case_9001d418acc194b598f59ba7"
+    ],
+    "hypothesis_id": "hyp_a793c39413e3606b",
+    "hypothesis_digest": "sha256:a793c39413e3606bcf8a93a4ca4ebd022e9482c0b45199a02f64ce783ababdf6",
+    "approach_digest": "sha256:2e1da32d7027ce1f078d878395677b6d2a671da9aa345e5a1b378bd22d81a5a4",
+    "base_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ],
+    "head_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ],
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ]
+  }
+}

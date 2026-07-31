@@ -1,0 +1,36 @@
+{
+  "event_id": "evt_quality_terminal_surface_repair_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_quality_terminal_surface_repair_integration_run_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_quality_terminal_surface_repair_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c:docs/impl-guides/quality-terminal-surface-repair-integration-art_quality_terminal_surface_repair_integration_20260730.md",
+    "content_digest": "sha256:779efaf3b9c865ed2b2e541f017ab7d7d3b8923fef19522ab52153fba75e23b4",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c",
+        "tree": "tree:sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c",
+        "content_digest": "sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c"
+      }
+    ],
+    "run_id": "run_quality_terminal_surface_repair_integration_20260730",
+    "based_on": [
+      "art_terminal_continuation_b_doctor_language_integration_20260730"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ]
+}

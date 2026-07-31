@@ -1,0 +1,21 @@
+{
+  "flow": "start-impl",
+  "mode": "create",
+  "project_id": "project_claude_skills",
+  "project_key": "github.com/mkoslacz/claude-skills",
+  "expected_graph_heads": ["evt_flow_throughput_c_prompt_review_progressed_20260730"],
+  "guide_artifact_id": "art_flow_throughput_plan_20260730_r2",
+  "guide_artifact_digest": "sha256:92478cbff3a44bf7b1e39137204d386339f0584ef00510c14383796f7ce9e91f",
+  "guide_run_id": "run_flow_throughput_plan_20260730_r2_replanned",
+  "case_ids": ["case_b0165e680869319e81cd92d6"],
+  "attempt_id": "attempt_flow_throughput_c_prompt_review_rebound_20260730",
+  "expected_head_set": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit",
+      "head": "sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b",
+      "tree": "tree:sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b",
+      "content_digest": "sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b"
+    }
+  ]
+}

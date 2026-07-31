@@ -12,6 +12,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
+
+import lineage.model as model
+import lineage.snapshot as snapshot_module
 
 from lineage import (
     GraphError,
@@ -52,11 +56,14 @@ from lineage.snapshot import (
     RECORDED_EXCLUSIONS_SCHEMA,
     _normalise_exclusions,
     canonical_exclusions,
+    create_or_reuse_snapshot,
     recorded_exclusions,
+    snapshot_reuse_record,
     verify_snapshot,
 )
 
 from tests.lineage_test_support import LedgerHarness, digest, fixture, git_ref, ref_set
+from tests.start_impl_test_support import read_start_impl_bundle
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = "references/lineage-v4.md"
@@ -95,7 +102,21 @@ class LineageV4ValidationTests(unittest.TestCase):
         self.addCleanup(result.close)
         return result
 
-    def test_parallel_worktree_heads_are_ambiguous_until_explicit_reconciliation(self) -> None:
+    @staticmethod
+    def relation_chain(
+        prefix: str, edge_count: int, *, cycle: bool = False
+    ) -> dict[str, set[str]]:
+        edges = {
+            f"{prefix}-{index}": {f"{prefix}-{index + 1}"}
+            for index in range(edge_count)
+        }
+        if cycle:
+            edges[f"{prefix}-{edge_count - 1}"] = {f"{prefix}-0"}
+        return edges
+
+    def test_parallel_worktree_heads_are_ambiguous_until_explicit_reconciliation(
+        self,
+    ) -> None:
         vector = fixture("parallel-heads.json")
         h = self.harness()
         refs = h.base_refs
@@ -121,6 +142,7 @@ class LineageV4ValidationTests(unittest.TestCase):
         h.open_case("case-parallel")
         guide = h.guide("guide-parallel", refs, case_ids=["case-parallel"])
         common_parent = h.heads
+
         def attempt_payload(attempt_id: str, hypothesis: str) -> dict[str, Any]:
             return {
                 "attempt_id": attempt_id,
@@ -133,6 +155,7 @@ class LineageV4ValidationTests(unittest.TestCase):
                 "head_ref_set": refs,
                 "expected_head_set": refs,
             }
+
         branch_a = h.unchecked(
             "evt-parallel-attempt-a",
             "attempt_started",
@@ -179,7 +202,9 @@ class LineageV4ValidationTests(unittest.TestCase):
         after = lint(h.root)
         self.assertEqual(expected["after_reconciliation"], after["status"])
 
-    def test_resolver_returns_complete_stale_unavailable_and_rejects_latest(self) -> None:
+    def test_resolver_returns_complete_stale_unavailable_and_rejects_latest(
+        self,
+    ) -> None:
         vector = fixture("latest-selector.json")
         h = self.harness()
         case_id = "case-resolver"
@@ -224,9 +249,13 @@ class LineageV4ValidationTests(unittest.TestCase):
             ),
         )
         self.assertEqual(vector["expected"]["resolver_status"], latest["status"])
-        self.assertTrue(latest["reasons"][0].startswith(vector["expected"]["error_prefix"]))
+        self.assertTrue(
+            latest["reasons"][0].startswith(vector["expected"]["error_prefix"])
+        )
 
-    def test_case_relation_cycle_is_detected_from_unchecked_merged_history(self) -> None:
+    def test_case_relation_cycle_is_detected_from_unchecked_merged_history(
+        self,
+    ) -> None:
         vector = fixture("graph-cycle.json")
         h = self.harness()
         h.open_case("case-cycle-a")
@@ -253,6 +282,55 @@ class LineageV4ValidationTests(unittest.TestCase):
         result = lint(h.root)
         self.assertEqual(vector["expected"]["lint_status"], result["status"])
         self.assertEqual([vector["expected"]["error"]], result["errors"])
+
+    def test_relation_validation_accepts_deep_disconnected_chains(self) -> None:
+        case_edges = self.relation_chain("case-deep-left", 1_200)
+        case_edges.update(self.relation_chain("case-deep-right", 1_200))
+        artifact_edges = self.relation_chain("artifact-deep", 1_200)
+
+        model._validate_relation_graphs_acyclic(case_edges, artifact_edges)
+
+    def test_relation_validation_detects_deep_case_and_artifact_cycles(self) -> None:
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:case$"):
+            model._validate_relation_graphs_acyclic(
+                self.relation_chain("case-deep-cycle", 1_200, cycle=True), {}
+            )
+
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:artifact$"):
+            model._validate_relation_graphs_acyclic(
+                {}, self.relation_chain("artifact-deep-cycle", 1_200, cycle=True)
+            )
+
+    def test_relation_validation_detects_case_and_artifact_self_loops(self) -> None:
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:case$"):
+            model._validate_relation_graphs_acyclic(
+                {"case-self-loop": {"case-self-loop"}}, {}
+            )
+
+        with self.assertRaisesRegex(GraphError, r"^GRAPH_CYCLE:artifact$"):
+            model._validate_relation_graphs_acyclic(
+                {}, {"artifact-self-loop": {"artifact-self-loop"}}
+            )
+
+    def test_relation_validation_budget_exhaustion_is_a_lint_error(self) -> None:
+        h = self.harness()
+        h.open_case("case-budget-a")
+        h.open_case("case-budget-b")
+        h.append(
+            "evt-budget-a-to-b",
+            "case_related",
+            {
+                "relation": "duplicate_of",
+                "source_case_id": "case-budget-a",
+                "target_case_ids": ["case-budget-b"],
+            },
+        )
+
+        with patch.object(model, "RELATION_GRAPH_VALIDATION_WORK_BUDGET", 2):
+            result = lint(h.root)
+
+        self.assertEqual("invalid", result["status"])
+        self.assertEqual(["GRAPH_VALIDATION_BUDGET_EXHAUSTED:case"], result["errors"])
 
     def test_missing_referenced_artifact_is_an_integrity_failure(self) -> None:
         vector = fixture("missing-ref.json")
@@ -288,11 +366,15 @@ class LineageV4ValidationTests(unittest.TestCase):
         self.assertEqual(vector["expected"]["lint_status"], result["status"])
         self.assertEqual([vector["expected"]["error"]], result["errors"])
 
-    def test_only_verification_can_close_a_case_and_it_needs_an_implemented_attempt(self) -> None:
+    def test_only_verification_can_close_a_case_and_it_needs_an_implemented_attempt(
+        self,
+    ) -> None:
         h = self.harness()
         case_id = "case-verify-authority"
         h.open_case(case_id)
-        with self.assertRaisesRegex(GraphError, "VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER"):
+        with self.assertRaisesRegex(
+            GraphError, "VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER"
+        ):
             h.append(
                 "evt-illegal-generic-verification",
                 "verification_recorded",
@@ -317,7 +399,9 @@ class LineageV4ValidationTests(unittest.TestCase):
             ),
         )
         self.assertEqual("stale", verify_gate["status"])
-        self.assertIn("ATTEMPT_NOT_IMPLEMENTED:attempt-verify-authority", verify_gate["reasons"])
+        self.assertIn(
+            "ATTEMPT_NOT_IMPLEMENTED:attempt-verify-authority", verify_gate["reasons"]
+        )
         h.progress_attempt("attempt-verify-authority", h.base_refs)
         with self.assertRaisesRegex(GraphError, "VERIFICATION_WRITER_MISMATCH"):
             h.verify(
@@ -330,7 +414,9 @@ class LineageV4ValidationTests(unittest.TestCase):
                 case_results=[{"case_id": case_id, "result": "resolved"}],
             )
 
-    def test_dedicated_impl_verify_writer_stamps_the_only_supported_closure_event(self) -> None:
+    def test_dedicated_impl_verify_writer_stamps_the_only_supported_closure_event(
+        self,
+    ) -> None:
         h = self.harness()
         case_id = "case-cli-verify-writer"
         h.open_case(case_id)
@@ -381,16 +467,36 @@ class LineageV4ValidationTests(unittest.TestCase):
         with contextlib.redirect_stdout(generic_output):
             self.assertEqual(
                 13,
-                cli_main(["append", "--root", str(h.root), "--event", str(event_file), "--expect", frontier]),
+                cli_main(
+                    [
+                        "append",
+                        "--root",
+                        str(h.root),
+                        "--event",
+                        str(event_file),
+                        "--expect",
+                        frontier,
+                    ]
+                ),
             )
-        self.assertIn("VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER", generic_output.getvalue())
+        self.assertIn(
+            "VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER", generic_output.getvalue()
+        )
 
         writer_output = io.StringIO()
         with contextlib.redirect_stdout(writer_output):
             self.assertEqual(
                 0,
                 cli_main(
-                    ["impl-verify-record", "--root", str(h.root), "--event", str(event_file), "--expect", frontier]
+                    [
+                        "impl-verify-record",
+                        "--root",
+                        str(h.root),
+                        "--event",
+                        str(event_file),
+                        "--expect",
+                        frontier,
+                    ]
                 ),
             )
         self.assertIn('"status": "complete"', writer_output.getvalue())
@@ -449,10 +555,14 @@ class LineageV4ValidationTests(unittest.TestCase):
             (cache / f"{package}.cpython-312.pyc").write_bytes(b"\x00")
             (h.root / package / f"{package}.py").write_text("x = 1\n", encoding="utf-8")
         (h.root / ".pytest_cache").mkdir()
-        (h.root / ".pytest_cache" / "CACHEDIR.TAG").write_text("Signature\n", encoding="utf-8")
+        (h.root / ".pytest_cache" / "CACHEDIR.TAG").write_text(
+            "Signature\n", encoding="utf-8"
+        )
         worktree = h.root / ".claude" / "worktrees" / "agent-a"
         worktree.mkdir(parents=True)
-        (worktree / "app.py").write_text("print('a whole second copy')\n", encoding="utf-8")
+        (worktree / "app.py").write_text(
+            "print('a whole second copy')\n", encoding="utf-8"
+        )
 
         manifest = create_snapshot(
             h.root,
@@ -464,7 +574,14 @@ class LineageV4ValidationTests(unittest.TestCase):
         paths = {entry["path"] for entry in manifest["entries"]}
         self.assertEqual({"app.py", "pkg/pkg.py", "tests/tests.py"}, paths)
         self.assertEqual(
-            {".git", ".review-lineage", "__pycache__", ".pytest_cache", ".claude/worktrees"},
+            {
+                ".git",
+                ".review-lineage",
+                "__pycache__",
+                ".pytest_cache",
+                ".claude/worktrees",
+                ".DS_Store",
+            },
             set(manifest["exclusions"]),
         )
 
@@ -474,7 +591,11 @@ class LineageV4ValidationTests(unittest.TestCase):
         # in the tree; `__pycache__` names a kind of directory and must match
         # wherever the toolchain puts one.
         h = self.harness()
-        for relative in ("src/audits/keep.py", "docs/audits/report.md", "src/__pycache__/gone.pyc"):
+        for relative in (
+            "src/audits/keep.py",
+            "docs/audits/report.md",
+            "src/__pycache__/gone.pyc",
+        ):
             target = h.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("x\n", encoding="utf-8")
@@ -487,9 +608,13 @@ class LineageV4ValidationTests(unittest.TestCase):
             exclusions=["docs/audits"],
         )
 
-        self.assertEqual({"src/audits/keep.py"}, {entry["path"] for entry in manifest["entries"]})
+        self.assertEqual(
+            {"src/audits/keep.py"}, {entry["path"] for entry in manifest["entries"]}
+        )
 
-    def test_caller_exclusions_union_with_immutable_defaults_instead_of_replacing_them(self) -> None:
+    def test_caller_exclusions_union_with_immutable_defaults_instead_of_replacing_them(
+        self,
+    ) -> None:
         # This is the documented review-flow shape: every skill passes
         # `--exclude docs/audits` and nothing else. Under the old
         # replace-not-union code that silently dropped `.git` and
@@ -523,12 +648,15 @@ class LineageV4ValidationTests(unittest.TestCase):
                 "__pycache__",
                 ".pytest_cache",
                 ".claude/worktrees",
+                ".DS_Store",
                 "docs/audits",
             },
             set(manifest["exclusions"]),
         )
 
-    def test_cli_snapshot_survives_a_report_written_into_the_excluded_directory_after(self) -> None:
+    def test_cli_snapshot_survives_a_report_written_into_the_excluded_directory_after(
+        self,
+    ) -> None:
         # E2E, through the actual CLI: snapshot with `--exclude docs/audits`
         # -> write the review's own report into that now-excluded directory
         # -> verify-snapshot must still return `complete`. This is the exact
@@ -568,7 +696,13 @@ class LineageV4ValidationTests(unittest.TestCase):
         verify_output = io.StringIO()
         with contextlib.redirect_stdout(verify_output):
             verify_exit_code = cli_main(
-                ["verify-snapshot", "--root", str(h.root), "--manifest", str(manifest_path)]
+                [
+                    "verify-snapshot",
+                    "--root",
+                    str(h.root),
+                    "--manifest",
+                    str(manifest_path),
+                ]
             )
         self.assertEqual(0, verify_exit_code)
         self.assertIn('"status": "complete"', verify_output.getvalue())
@@ -579,8 +713,8 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
 
     Read `_normalise_exclusions` (`lineage/snapshot.py`) before trusting any
     assertion below: it already unions caller-supplied exclusions with
-    `DEFAULT_EXCLUSIONS` (`for raw in (*DEFAULT_EXCLUSIONS, *caller_values)`,
-    then `sorted(set(normalised))`), so a caller cannot narrow them today.
+    `DEFAULT_EXCLUSIONS` (through `default_values`, then
+    `sorted(set(normalised))`), so a caller cannot narrow them today.
     The case stayed open anyway because the working code arrived through an
     attemptless movement record, not an attempt, and the only existing
     coverage —
@@ -614,14 +748,18 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
         self.assert_defaults_are_a_subset_of(result)
         self.assertIn("some/unrelated/path", result)
 
-    def test_a_list_containing_only_some_defaults_still_yields_every_default(self) -> None:
+    def test_a_list_containing_only_some_defaults_still_yields_every_default(
+        self,
+    ) -> None:
         # The caller names two of the five defaults and nothing else; the
         # other three must not be dropped just because the caller did not
         # repeat them.
         result = _normalise_exclusions([".git", "__pycache__"])
         self.assert_defaults_are_a_subset_of(result)
 
-    def test_a_value_that_normalizes_to_a_defaults_path_prefix_does_not_replace_it(self) -> None:
+    def test_a_value_that_normalizes_to_a_defaults_path_prefix_does_not_replace_it(
+        self,
+    ) -> None:
         # ".claude" is a path-prefix of the default ".claude/worktrees" (the
         # default sits inside it). A caller supplying the shorter path must
         # not cause the code to treat the longer default as already covered
@@ -647,7 +785,9 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
         with self.assertRaises(SnapshotError):
             _normalise_exclusions([".git/../secrets"])
 
-    def test_a_differently_spelled_separator_does_not_shadow_the_real_default(self) -> None:
+    def test_a_differently_spelled_separator_does_not_shadow_the_real_default(
+        self,
+    ) -> None:
         # A backslash is not a POSIX path separator, so
         # ".claude\\worktrees" is one opaque component, not two segments —
         # it must not be treated as an alternate spelling of the real
@@ -658,7 +798,9 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
         self.assert_defaults_are_a_subset_of(result)
         self.assertIn(".claude/worktrees", result)
 
-    def test_caller_passing_default_exclusions_back_produces_no_duplicates(self) -> None:
+    def test_caller_passing_default_exclusions_back_produces_no_duplicates(
+        self,
+    ) -> None:
         # Edge case named in the card: a caller that repeats
         # `DEFAULT_EXCLUSIONS` verbatim, or re-spelled with a trailing
         # separator, must not change the manifest by duplicating entries.
@@ -672,7 +814,9 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
         self.assertEqual(len(DEFAULT_EXCLUSIONS), len(respelled))
         self.assert_defaults_are_a_subset_of(respelled)
 
-    def test_review_lineage_has_no_admission_route_regardless_of_caller_input(self) -> None:
+    def test_review_lineage_has_no_admission_route_regardless_of_caller_input(
+        self,
+    ) -> None:
         # Edge case named in the card: `.review-lineage` is this graph's own
         # event log and has no caller-facing "include" route at all. Assert
         # it by name here, not only as one member of the whole-tuple
@@ -688,7 +832,9 @@ class SnapshotExclusionNarrowingGuardTests(unittest.TestCase):
             with self.subTest(attempt=attempt):
                 self.assertIn(".review-lineage", _normalise_exclusions(attempt))
 
-    def test_full_snapshot_still_excludes_ledger_and_bytecode_with_caller_exclusions_present(self) -> None:
+    def test_full_snapshot_still_excludes_ledger_and_bytecode_with_caller_exclusions_present(
+        self,
+    ) -> None:
         # Integration scenario from the card: go through the real
         # `create_snapshot` entry point, not just the private normaliser,
         # against a tree with genuine ledger content (the harness's
@@ -749,7 +895,9 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         root.mkdir()
         (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
         document = base / "proposal.md"
-        document.write_text("# What to build\n\nExport bookings to CSV.\n", encoding="utf-8")
+        document.write_text(
+            "# What to build\n\nExport bookings to CSV.\n", encoding="utf-8"
+        )
         manifest = create_snapshot(
             root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
         )
@@ -784,7 +932,13 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         body.update(overrides)
         return body
 
-    def run_cli(self, root: Path, document: Path, manifest: dict[str, Any], request: dict[str, Any]):
+    def run_cli(
+        self,
+        root: Path,
+        document: Path,
+        manifest: dict[str, Any],
+        request: dict[str, Any],
+    ):
         base = document.parent
         request_path = base / "request.json"
         request_path.write_text(json.dumps(request), encoding="utf-8")
@@ -792,13 +946,19 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         snapshot_path.write_text(json.dumps(manifest), encoding="utf-8")
         captured = io.StringIO()
         with contextlib.redirect_stdout(captured):
-            exit_code = cli_main([
-                "ingest-proposal",
-                "--root", str(root),
-                "--snapshot", str(snapshot_path),
-                "--request", str(request_path),
-                "--artifact-file", str(document),
-            ])
+            exit_code = cli_main(
+                [
+                    "ingest-proposal",
+                    "--root",
+                    str(root),
+                    "--snapshot",
+                    str(snapshot_path),
+                    "--request",
+                    str(request_path),
+                    "--artifact-file",
+                    str(document),
+                ]
+            )
         return exit_code, json.loads(captured.getvalue())
 
     def assert_nothing_was_written(self, root: Path) -> None:
@@ -810,7 +970,9 @@ class ProposalIngressRefusalTests(unittest.TestCase):
 
         self.assertFalse((root / ".review-lineage").exists())
 
-    def test_a_proposal_with_an_empty_item_list_is_refused_and_writes_nothing(self) -> None:
+    def test_a_proposal_with_an_empty_item_list_is_refused_and_writes_nothing(
+        self,
+    ) -> None:
         root, document, manifest = self.workspace()
         outcome = ingest_proposal(
             root,
@@ -890,7 +1052,9 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         self.assertFalse(outcome["appended"])
         self.assert_nothing_was_written(root)
 
-    def test_items_under_the_findings_key_are_refused_with_the_right_key_named(self) -> None:
+    def test_items_under_the_findings_key_are_refused_with_the_right_key_named(
+        self,
+    ) -> None:
         root, document, manifest = self.workspace()
         request = self.request(manifest)
         request["findings"] = [request.pop("items")]
@@ -899,7 +1063,9 @@ class ProposalIngressRefusalTests(unittest.TestCase):
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
         self.assertEqual("invalid", result["status"])
-        self.assertEqual(["PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items"], result["reasons"])
+        self.assertEqual(
+            ["PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items"], result["reasons"]
+        )
         self.assertFalse(result["appended"])
         self.assert_nothing_was_written(root)
 
@@ -945,7 +1111,9 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         self.assertTrue(read)
         self.assertEqual(read, set(PROPOSAL_REQUEST_KEYS))
 
-    def test_every_key_the_handler_reads_is_accepted_and_the_cases_still_open(self) -> None:
+    def test_every_key_the_handler_reads_is_accepted_and_the_cases_still_open(
+        self,
+    ) -> None:
         """The whitelist must not stand between a real request and its cases."""
 
         root, document, manifest = self.workspace()
@@ -971,7 +1139,8 @@ class ProposalIngressRefusalTests(unittest.TestCase):
         """
 
         self.assertEqual(
-            frozenset(), frozenset(PROPOSAL_REQUEST_KEY_CORRECTIONS) & PROPOSAL_REQUEST_KEYS
+            frozenset(),
+            frozenset(PROPOSAL_REQUEST_KEY_CORRECTIONS) & PROPOSAL_REQUEST_KEYS,
         )
         for wrong, correct in PROPOSAL_REQUEST_KEY_CORRECTIONS.items():
             with self.subTest(key=wrong):
@@ -1058,13 +1227,19 @@ class ReviewIngressRefusalTests(unittest.TestCase):
         snapshot_path.write_text(json.dumps(manifest), encoding="utf-8")
         captured = io.StringIO()
         with contextlib.redirect_stdout(captured):
-            exit_code = cli_main([
-                command,
-                "--root", str(root),
-                "--snapshot", str(snapshot_path),
-                "--request", str(request_path),
-                "--artifact-file", str(document),
-            ])
+            exit_code = cli_main(
+                [
+                    command,
+                    "--root",
+                    str(root),
+                    "--snapshot",
+                    str(snapshot_path),
+                    "--request",
+                    str(request_path),
+                    "--artifact-file",
+                    str(document),
+                ]
+            )
         return exit_code, json.loads(captured.getvalue())
 
     def assert_nothing_was_written(self, root: Path) -> None:
@@ -1072,7 +1247,9 @@ class ReviewIngressRefusalTests(unittest.TestCase):
 
         self.assertFalse((root / ".review-lineage").exists())
 
-    def test_findings_under_the_proposal_key_are_refused_with_the_right_key_named(self) -> None:
+    def test_findings_under_the_proposal_key_are_refused_with_the_right_key_named(
+        self,
+    ) -> None:
         """The reproduced defect: the list arrives under `items` and vanishes."""
 
         root, document, manifest = self.workspace()
@@ -1083,11 +1260,15 @@ class ReviewIngressRefusalTests(unittest.TestCase):
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
         self.assertEqual("invalid", result["status"])
-        self.assertEqual(["REVIEW_VALUE_UNDER_WRONG_KEY:items:findings"], result["reasons"])
+        self.assertEqual(
+            ["REVIEW_VALUE_UNDER_WRONG_KEY:items:findings"], result["reasons"]
+        )
         self.assertFalse(result["appended"])
         self.assert_nothing_was_written(root)
 
-    def test_the_abbreviated_frontier_alias_is_refused_naming_the_canonical_key(self) -> None:
+    def test_the_abbreviated_frontier_alias_is_refused_naming_the_canonical_key(
+        self,
+    ) -> None:
         """`expect` is `ingest-proposal`'s alias and this handler never read it.
 
         Stated alone it is answered by the frontier check; stated beside the
@@ -1102,7 +1283,8 @@ class ReviewIngressRefusalTests(unittest.TestCase):
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
         self.assertEqual(
-            ["REVIEW_VALUE_UNDER_WRONG_KEY:expect:expected_graph_heads"], result["reasons"]
+            ["REVIEW_VALUE_UNDER_WRONG_KEY:expect:expected_graph_heads"],
+            result["reasons"],
         )
         self.assert_nothing_was_written(root)
 
@@ -1171,7 +1353,9 @@ class ReviewIngressRefusalTests(unittest.TestCase):
         self.assertTrue(read)
         self.assertEqual(read, set(REVIEW_REQUEST_KEYS))
 
-    def test_every_key_the_handler_reads_is_accepted_and_the_cases_still_open(self) -> None:
+    def test_every_key_the_handler_reads_is_accepted_and_the_cases_still_open(
+        self,
+    ) -> None:
         """The whitelist must not stand between a real review and its cases."""
 
         root, document, manifest = self.workspace()
@@ -1218,10 +1402,14 @@ class ReviewIngressRefusalTests(unittest.TestCase):
         request["findings"] = [self.finding("A second list under the review key")]
         del request["review_run_id"]
 
-        exit_code, result = self.run_cli(root, document, manifest, request, "ingest-proposal")
+        exit_code, result = self.run_cli(
+            root, document, manifest, request, "ingest-proposal"
+        )
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
-        self.assertEqual(["PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items"], result["reasons"])
+        self.assertEqual(
+            ["PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items"], result["reasons"]
+        )
         for reason in result["reasons"]:
             self.assertNotIn("REVIEW_VALUE_UNDER_WRONG_KEY", reason)
             self.assertNotIn("UNKNOWN_REVIEW_REQUEST_KEY", reason)
@@ -1241,7 +1429,9 @@ class ReviewIngressRefusalTests(unittest.TestCase):
         self.assertTrue(proposal)
         self.assertEqual(set(), review & proposal)
 
-    def test_the_mechanism_is_parameterized_rather_than_bound_to_one_handler(self) -> None:
+    def test_the_mechanism_is_parameterized_rather_than_bound_to_one_handler(
+        self,
+    ) -> None:
         """`case_afa70a753ea3422cdc8a4763` reuses this rather than building a second.
 
         `run_ingest_findings` and `run_ingest_merged_review` carry the same
@@ -1344,7 +1534,9 @@ def classify_request_defaults(source: str) -> list[dict[str, Any]]:
         function = node.func
         if not (isinstance(function, ast.Attribute) and function.attr == "get"):
             continue
-        if not (isinstance(function.value, ast.Name) and function.value.id == "request"):
+        if not (
+            isinstance(function.value, ast.Name) and function.value.id == "request"
+        ):
             continue
         if len(node.args) != 2:
             continue
@@ -1360,23 +1552,25 @@ def classify_request_defaults(source: str) -> list[dict[str, Any]]:
             and default.func.value.id == "request"
         )
         holder = owner(node.lineno)
-        found.append({
-            "function": "<module>" if holder is None else holder.name,
-            "key": key.value,
-            "lineno": node.lineno,
-            "classification": "alias" if alias else "silent",
-            "expression": ast.unparse(node),
-            # A whitelist call that runs *after* the read protects nothing, so
-            # the refusal has to precede it rather than merely share a body.
-            "refused_before": holder is not None
-            and any(
-                isinstance(inner, ast.Call)
-                and isinstance(inner.func, ast.Name)
-                and inner.func.id == REFUSAL_CALL
-                and inner.lineno < node.lineno
-                for inner in ast.walk(holder)
-            ),
-        })
+        found.append(
+            {
+                "function": "<module>" if holder is None else holder.name,
+                "key": key.value,
+                "lineno": node.lineno,
+                "classification": "alias" if alias else "silent",
+                "expression": ast.unparse(node),
+                # A whitelist call that runs *after* the read protects nothing, so
+                # the refusal has to precede it rather than merely share a body.
+                "refused_before": holder is not None
+                and any(
+                    isinstance(inner, ast.Call)
+                    and isinstance(inner.func, ast.Name)
+                    and inner.func.id == REFUSAL_CALL
+                    and inner.lineno < node.lineno
+                    for inner in ast.walk(holder)
+                ),
+            }
+        )
     return found
 
 
@@ -1433,7 +1627,9 @@ class SilentRequestDefaultInventoryTests(unittest.TestCase):
         anyone updating this test.
         """
 
-        offenders = unguarded_request_defaults(self.source, SILENT_REQUEST_DEFAULT_EXEMPTIONS)
+        offenders = unguarded_request_defaults(
+            self.source, SILENT_REQUEST_DEFAULT_EXEMPTIONS
+        )
         self.assertEqual(
             [],
             offenders,
@@ -1441,7 +1637,8 @@ class SilentRequestDefaultInventoryTests(unittest.TestCase):
             + CLI_PATH
             + ": "
             + ", ".join(
-                f"{site['function']}:{site['lineno']} {site['expression']}" for site in offenders
+                f"{site['function']}:{site['lineno']} {site['expression']}"
+                for site in offenders
             ),
         )
 
@@ -1454,9 +1651,13 @@ class SilentRequestDefaultInventoryTests(unittest.TestCase):
         """
 
         self.assertTrue(self.sites)
-        self.assertTrue([site for site in self.sites if site["classification"] == "silent"])
+        self.assertTrue(
+            [site for site in self.sites if site["classification"] == "silent"]
+        )
 
-    def test_the_three_sites_this_card_was_opened_for_are_classified_and_protected(self) -> None:
+    def test_the_three_sites_this_card_was_opened_for_are_classified_and_protected(
+        self,
+    ) -> None:
         """Containment, by symbol and key — never by line number or by count.
 
         The card cited `cli.py:536`, `:557` and `:558`; all three were stale by
@@ -1517,7 +1718,12 @@ class SilentRequestDefaultInventoryTests(unittest.TestCase):
             [(site["function"], site["key"]) for site in aliases],
         )
         self.assertEqual(
-            [], [site for site in aliases if site in unguarded_request_defaults(self.source, {})]
+            [],
+            [
+                site
+                for site in aliases
+                if site in unguarded_request_defaults(self.source, {})
+            ],
         )
 
     def test_an_unguarded_default_in_a_new_handler_is_named(self) -> None:
@@ -1576,7 +1782,13 @@ class SilentRequestDefaultInventoryTests(unittest.TestCase):
         self.assertEqual(
             [],
             unguarded_request_defaults(
-                scratch, {("run_ingest_unreachable", "rows"): "no subparser reaches this handler"}
+                scratch,
+                {
+                    (
+                        "run_ingest_unreachable",
+                        "rows",
+                    ): "no subparser reaches this handler"
+                },
             ),
         )
 
@@ -1618,7 +1830,9 @@ class FindingsIngressRefusalTests(unittest.TestCase):
         root.mkdir()
         (root / "service.py").write_text("def run():\n    return 1\n", encoding="utf-8")
         document = base / "review.md"
-        document.write_text("# Review\n\nIts findings are admitted later.\n", encoding="utf-8")
+        document.write_text(
+            "# Review\n\nIts findings are admitted later.\n", encoding="utf-8"
+        )
         manifest = create_snapshot(
             root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
         )
@@ -1671,7 +1885,9 @@ class FindingsIngressRefusalTests(unittest.TestCase):
         body.update(overrides)
         return body
 
-    def run_cli(self, root: Path, base: Path, request: dict[str, Any]) -> tuple[int, Any]:
+    def run_cli(
+        self, root: Path, base: Path, request: dict[str, Any]
+    ) -> tuple[int, Any]:
         request_path = base / "findings-request.json"
         request_path.write_text(json.dumps(request), encoding="utf-8")
         captured = io.StringIO()
@@ -1700,7 +1916,9 @@ class FindingsIngressRefusalTests(unittest.TestCase):
         self.assertEqual(0, len(graph.cases))
         self.assertEqual(0, len(graph.observations))
 
-    def test_the_table_under_the_proposal_key_names_the_key_this_command_reads(self) -> None:
+    def test_the_table_under_the_proposal_key_names_the_key_this_command_reads(
+        self,
+    ) -> None:
         root, document, _ = self.workspace()
         request = self.request(root)
         request["items"] = request.pop("findings")
@@ -1708,7 +1926,9 @@ class FindingsIngressRefusalTests(unittest.TestCase):
         exit_code, result = self.run_cli(root, document.parent, request)
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
-        self.assertEqual(["FINDINGS_VALUE_UNDER_WRONG_KEY:items:findings"], result["reasons"])
+        self.assertEqual(
+            ["FINDINGS_VALUE_UNDER_WRONG_KEY:items:findings"], result["reasons"]
+        )
 
     def test_a_sibling_run_identifier_names_the_one_this_command_reads(self) -> None:
         """`run_id` is this command's spelling; three siblings spell it otherwise."""
@@ -1720,7 +1940,9 @@ class FindingsIngressRefusalTests(unittest.TestCase):
         exit_code, result = self.run_cli(root, document.parent, request)
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
-        self.assertEqual(["FINDINGS_VALUE_UNDER_WRONG_KEY:review_run_id:run_id"], result["reasons"])
+        self.assertEqual(
+            ["FINDINGS_VALUE_UNDER_WRONG_KEY:review_run_id:run_id"], result["reasons"]
+        )
 
     def test_a_correctly_spelled_request_still_opens_its_cases(self) -> None:
         """The whitelist must not stand between a real findings table and its cases."""
@@ -1747,8 +1969,12 @@ class FindingsIngressRefusalTests(unittest.TestCase):
     def test_the_alias_map_only_holds_keys_the_handler_does_not_read(self) -> None:
         """A correction pointing at a key the handler reads would refuse a valid request."""
 
-        self.assertEqual(set(), set(FINDINGS_REQUEST_KEY_CORRECTIONS) & set(FINDINGS_REQUEST_KEYS))
-        self.assertTrue(set(FINDINGS_REQUEST_KEY_CORRECTIONS.values()) <= set(FINDINGS_REQUEST_KEYS))
+        self.assertEqual(
+            set(), set(FINDINGS_REQUEST_KEY_CORRECTIONS) & set(FINDINGS_REQUEST_KEYS)
+        )
+        self.assertTrue(
+            set(FINDINGS_REQUEST_KEY_CORRECTIONS.values()) <= set(FINDINGS_REQUEST_KEYS)
+        )
 
 
 class MergedReviewIngressRefusalTests(unittest.TestCase):
@@ -1766,7 +1992,9 @@ class MergedReviewIngressRefusalTests(unittest.TestCase):
     repo_key = "github.com/example/merge-refusal"
     component = "toolkit"
 
-    def workspace(self, *, sources_find_something: bool) -> tuple[Path, Path, dict[str, Any]]:
+    def workspace(
+        self, *, sources_find_something: bool
+    ) -> tuple[Path, Path, dict[str, Any]]:
         from lineage.ingress import review_case_fingerprint
         from lineage.model import graph_heads
 
@@ -1850,23 +2078,32 @@ class MergedReviewIngressRefusalTests(unittest.TestCase):
             "source_ref_set": manifest["ref_set"],
             "source_artifacts": receipts,
             "presentation_rows": (
-                [{"presentation_key": "MR-01", "source_observations": rows}] if rows else []
+                [{"presentation_key": "MR-01", "source_observations": rows}]
+                if rows
+                else []
             ),
             "expected_graph_heads": list(graph_heads(root)),
         }
         return root, merged, manifest
 
-    def run_cli(self, root: Path, merged: Path, request: dict[str, Any]) -> tuple[int, Any]:
+    def run_cli(
+        self, root: Path, merged: Path, request: dict[str, Any]
+    ) -> tuple[int, Any]:
         request_path = merged.parent / "merge-request.json"
         request_path.write_text(json.dumps(request), encoding="utf-8")
         captured = io.StringIO()
         with contextlib.redirect_stdout(captured):
-            exit_code = cli_main([
-                "ingest-merged-review",
-                "--root", str(root),
-                "--request", str(request_path),
-                "--artifact-file", str(merged),
-            ])
+            exit_code = cli_main(
+                [
+                    "ingest-merged-review",
+                    "--root",
+                    str(root),
+                    "--request",
+                    str(request_path),
+                    "--artifact-file",
+                    str(merged),
+                ]
+            )
         return exit_code, json.loads(captured.getvalue())
 
     def test_misnamed_rows_no_longer_produce_a_merge_with_no_presentation(self) -> None:
@@ -1884,11 +2121,15 @@ class MergedReviewIngressRefusalTests(unittest.TestCase):
         exit_code, result = self.run_cli(root, merged, request)
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
-        self.assertEqual(["UNKNOWN_MERGED_REVIEW_REQUEST_KEY:presentation_row"], result["reasons"])
+        self.assertEqual(
+            ["UNKNOWN_MERGED_REVIEW_REQUEST_KEY:presentation_row"], result["reasons"]
+        )
         self.assertFalse(result["appended"])
         self.assertEqual(0, len(load_graph(root).merge_projections))
 
-    def test_an_empty_row_list_over_sources_that_found_nothing_stays_legal(self) -> None:
+    def test_an_empty_row_list_over_sources_that_found_nothing_stays_legal(
+        self,
+    ) -> None:
         """The path the guard must not break, and the reason it is about the key.
 
         Emptiness and an unknown key are different mistakes. A merge of two
@@ -1943,10 +2184,13 @@ class MergedReviewIngressRefusalTests(unittest.TestCase):
 
     def test_the_alias_map_only_holds_keys_the_handler_does_not_read(self) -> None:
         self.assertEqual(
-            set(), set(MERGED_REVIEW_REQUEST_KEY_CORRECTIONS) & set(MERGED_REVIEW_REQUEST_KEYS)
+            set(),
+            set(MERGED_REVIEW_REQUEST_KEY_CORRECTIONS)
+            & set(MERGED_REVIEW_REQUEST_KEYS),
         )
         self.assertTrue(
-            set(MERGED_REVIEW_REQUEST_KEY_CORRECTIONS.values()) <= set(MERGED_REVIEW_REQUEST_KEYS)
+            set(MERGED_REVIEW_REQUEST_KEY_CORRECTIONS.values())
+            <= set(MERGED_REVIEW_REQUEST_KEYS)
         )
 
     def test_neither_list_key_gets_a_correction_pointing_at_the_other(self) -> None:
@@ -2039,7 +2283,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         seed_document.write_text("# Root review\n\nNo findings.\n", encoding="utf-8")
         self.report = root / "docs" / "verify-report.md"
         self.report.write_text(document_text, encoding="utf-8")
-        manifest = create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+        manifest = create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
         seed = ingest_review(
             root,
             snapshot_manifest=manifest,
@@ -2056,7 +2302,10 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         )
         self.assertEqual("complete", seed["status"])
         refs = manifest["ref_set"]
-        scope = [{"repo_id": item["repo_id"], "component": item["component"]} for item in refs]
+        scope = [
+            {"repo_id": item["repo_id"], "component": item["component"]}
+            for item in refs
+        ]
         project = {"project_id": self.project_id, "project_key": self.project_key}
         append_event(
             root,
@@ -2116,7 +2365,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         body.update(overrides)
         return body
 
-    def run_cli(self, root: Path, request: dict[str, Any], *, artifact_file: Path | None) -> tuple[int, Any]:
+    def run_cli(
+        self, root: Path, request: dict[str, Any], *, artifact_file: Path | None
+    ) -> tuple[int, Any]:
         request_path = self.base / "findings-request.json"
         request_path.write_text(json.dumps(request), encoding="utf-8")
         argv = ["ingest-findings", "--root", str(root), "--request", str(request_path)]
@@ -2198,7 +2449,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         self.run_cli(root, self.request(root), artifact_file=self.report)
         events_after_first = len(load_graph(root).events)
 
-        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=self.report
+        )
 
         self.assertEqual(0, exit_code)
         self.assertFalse(result["appended"])
@@ -2217,7 +2470,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
             "None. Every card closed against its own DoD.\n"
         )
 
-        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=self.report
+        )
 
         self.assertEqual(0, exit_code)
         self.assertFalse(result["appended"])
@@ -2225,16 +2480,18 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         self.assertNotIn("FINDINGS_ALREADY_ADMITTED", result["warnings"])
         self.assertEqual(0, len(load_graph(root).cases))
 
-    def test_a_row_that_states_no_problem_is_named_and_the_rest_still_admit(self) -> None:
+    def test_a_row_that_states_no_problem_is_named_and_the_rest_still_admit(
+        self,
+    ) -> None:
         """Skipped, not refused: an artifact is immutable, so refusing the whole
         admission over one malformed row would strand every real finding beside
         it forever."""
 
-        root = self.workspace(
-            DERIVED_FINDINGS_DOCUMENT + "| None. | | | | |\n"
-        )
+        root = self.workspace(DERIVED_FINDINGS_DOCUMENT + "| None. | | | | |\n")
 
-        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=self.report
+        )
 
         self.assertEqual(0, exit_code, result.get("reasons"))
         self.assertTrue(result["appended"])
@@ -2249,11 +2506,82 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
             "# Report\n\n## Findings\n\n| Area | Verdict |\n|---|---|\n| 7 | broken |\n"
         )
 
-        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=self.report
+        )
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
         self.assertEqual(["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], result["reasons"])
         self.assertFalse(result["appended"])
+        self.assertEqual(0, len(load_graph(root).cases))
+
+    def test_duplicate_required_headers_are_refused_without_an_append(self) -> None:
+        """The CLI receives one unreadable-columns answer for every collision."""
+
+        displayed = {
+            "type": "Type",
+            "severity": "Severity",
+            "location": "Location",
+            "problem": "Problem",
+        }
+        for duplicate, name in displayed.items():
+            with self.subTest(duplicate=duplicate):
+                header = list(displayed.values())
+                position = header.index(name)
+                header.insert(position + 1, f" {name.upper()} ")
+                row = ["Contract gap", "medium", "`lineage/x.py`", "real"]
+                row.insert(position + 1, "conflicting value")
+                root = self.workspace(
+                    "# Report\n\n## Findings\n\n"
+                    + "| "
+                    + " | ".join(header)
+                    + " |\n| "
+                    + " | ".join("---" for _ in header)
+                    + " |\n| "
+                    + " | ".join(row)
+                    + " |\n"
+                )
+                events_before = len(load_graph(root).events)
+
+                exit_code, result = self.run_cli(
+                    root, self.request(root), artifact_file=self.report
+                )
+
+                self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+                self.assertEqual(
+                    ["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], result["reasons"]
+                )
+                self.assertFalse(result["appended"])
+                self.assertNotIn("case_mapping", result)
+                self.assertEqual(events_before, len(load_graph(root).events))
+                self.assertEqual(0, len(load_graph(root).cases))
+                census = lint(root)
+                self.assertEqual(1, census["unadmitted_findings"]["columns_unreadable"])
+                self.assertEqual(
+                    [self.artifact_id], census["unreadable_findings_artifacts"]
+                )
+
+    def test_duplicate_optional_headers_are_refused_without_overwriting_cells(
+        self,
+    ) -> None:
+        """Optional names share the row dictionary and cannot silently collide."""
+
+        root = self.workspace(
+            "# Report\n\n## Findings\n\n"
+            "| Type | Severity | Location | Problem | Notes |  notes  |\n"
+            "|---|---|---|---|---|---|\n"
+            "| Contract gap | medium | `lineage/x.py` | real | first | overwritten |\n"
+        )
+        events_before = len(load_graph(root).events)
+
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=self.report
+        )
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["FINDINGS_DOCUMENT_COLUMNS_UNREADABLE"], result["reasons"])
+        self.assertFalse(result["appended"])
+        self.assertEqual(events_before, len(load_graph(root).events))
         self.assertEqual(0, len(load_graph(root).cases))
 
     def test_a_file_that_is_not_the_registered_bytes_is_refused(self) -> None:
@@ -2262,16 +2590,23 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         come out of an edited file."""
 
         root = self.workspace()
-        self.report.write_text(DERIVED_FINDINGS_DOCUMENT + "| Bogus | low | x | y | z |\n", encoding="utf-8")
+        self.report.write_text(
+            DERIVED_FINDINGS_DOCUMENT + "| Bogus | low | x | y | z |\n",
+            encoding="utf-8",
+        )
 
-        exit_code, result = self.run_cli(root, self.request(root), artifact_file=self.report)
+        exit_code, result = self.run_cli(
+            root, self.request(root), artifact_file=self.report
+        )
 
         self.assertEqual(EXIT_BY_STATUS["stale"], exit_code)
         self.assertEqual(["FINDINGS_ARTIFACT_FILE_DIGEST_MISMATCH"], result["reasons"])
         self.assertFalse(result["appended"])
         self.assertEqual(0, len(load_graph(root).cases))
 
-    def test_a_listed_findings_key_and_an_artifact_file_together_are_refused(self) -> None:
+    def test_a_listed_findings_key_and_an_artifact_file_together_are_refused(
+        self,
+    ) -> None:
         """Two answers to one question; picking either silently is the drift."""
 
         root = self.workspace()
@@ -2281,10 +2616,14 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         )
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
-        self.assertEqual(["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"], result["reasons"])
+        self.assertEqual(
+            ["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"], result["reasons"]
+        )
         self.assertFalse(result["appended"])
 
-    def test_a_producer_with_no_artifact_file_is_refused_rather_than_ignored(self) -> None:
+    def test_a_producer_with_no_artifact_file_is_refused_rather_than_ignored(
+        self,
+    ) -> None:
         """An unread key is indistinguishable from an absent one — the rule this
         handler's whole request-key whitelist exists for, applied to its own
         newest key."""
@@ -2296,7 +2635,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         exit_code, result = self.run_cli(root, request, artifact_file=None)
 
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
-        self.assertEqual(["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"], result["reasons"])
+        self.assertEqual(
+            ["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"], result["reasons"]
+        )
 
     def test_an_artifact_file_with_no_producer_names_the_missing_key(self) -> None:
         root = self.workspace()
@@ -2308,7 +2649,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
         self.assertEqual(["MISSING_REF:producer"], result["reasons"])
 
-    def test_the_hand_composed_route_is_untouched_and_an_empty_list_stays_legal(self) -> None:
+    def test_the_hand_composed_route_is_untouched_and_an_empty_list_stays_legal(
+        self,
+    ) -> None:
         """`findings: []` is a real result for a review that found nothing, and
         this card must not have changed what it does."""
 
@@ -2347,18 +2690,24 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         self.assertFalse(result["appended"])
         self.assertEqual(0, len(load_graph(root).cases))
 
-    def test_an_artifact_the_graph_does_not_hold_reuses_the_ingress_reason(self) -> None:
+    def test_an_artifact_the_graph_does_not_hold_reuses_the_ingress_reason(
+        self,
+    ) -> None:
         """One fact about one artifact keeps one machine-readable name, rather
         than the derivation inventing a second answer beside the ingress."""
 
         root = self.workspace()
 
         exit_code, result = self.run_cli(
-            root, self.request(root, artifact_id="artifact-never-registered"), artifact_file=self.report
+            root,
+            self.request(root, artifact_id="artifact-never-registered"),
+            artifact_file=self.report,
         )
 
         self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
-        self.assertEqual(["MISSING_REF:artifact:artifact-never-registered"], result["reasons"])
+        self.assertEqual(
+            ["MISSING_REF:artifact:artifact-never-registered"], result["reasons"]
+        )
 
     def test_the_derived_route_carries_no_currency_rule_of_its_own(self) -> None:
         """An artifact at a ref the head chain no longer carries forward cannot
@@ -2376,8 +2725,15 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
 
         for function in (run_ingest_findings, findings_from_registered_document):
             source = inspect.getsource(function)
-            for forbidden in ("ref_set", "current_refs", "carried_forward", "STALE_CODE_HEAD"):
-                self.assertNotIn(forbidden, source, f"{function.__name__} restates the currency rule")
+            for forbidden in (
+                "ref_set",
+                "current_refs",
+                "carried_forward",
+                "STALE_CODE_HEAD",
+            ):
+                self.assertNotIn(
+                    forbidden, source, f"{function.__name__} restates the currency rule"
+                )
 
     def test_a_guide_admits_nothing_and_is_refused_by_name(self) -> None:
         """`FINDINGS_TABLE_ARTIFACT_TYPES` is imported, not restated, so the set
@@ -2407,7 +2763,9 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         )
 
         self.assertEqual("invalid", result["status"])
-        self.assertEqual(["ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:guide"], result["reasons"])
+        self.assertEqual(
+            ["ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:guide"], result["reasons"]
+        )
         self.assertNotIn("findings", result)
 
     def test_a_proposal_admits_nothing_even_though_it_may_open_cases(self) -> None:
@@ -2423,7 +2781,10 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
         document = harness.root / "proposal.md"
         document.write_text(DERIVED_FINDINGS_DOCUMENT, encoding="utf-8")
         run_id, artifact_id = harness.run_and_artifact(
-            "derived-proposal", run_type="proposal", artifact_type="proposal", refs=harness.base_refs
+            "derived-proposal",
+            run_type="proposal",
+            artifact_type="proposal",
+            refs=harness.base_refs,
         )
 
         result = findings_from_registered_document(
@@ -2436,9 +2797,13 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
 
         self.assertIn("proposal", CASE_OPENING_ARTIFACT_TYPES)
         self.assertEqual("invalid", result["status"])
-        self.assertEqual(["ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:proposal"], result["reasons"])
+        self.assertEqual(
+            ["ARTIFACT_TYPE_HAS_NO_FINDINGS_TABLE:proposal"], result["reasons"]
+        )
 
-    def test_the_type_gate_carries_no_second_literal_of_the_artifact_types(self) -> None:
+    def test_the_type_gate_carries_no_second_literal_of_the_artifact_types(
+        self,
+    ) -> None:
         """Where two sets must agree, assert the containment rather than copy it.
 
         The gate is `FINDINGS_TABLE_ARTIFACT_TYPES` itself, so a type added to
@@ -2452,9 +2817,13 @@ class DerivedFindingsAdmissionTests(unittest.TestCase):
 
         # Identity, not equality: the admitter gates on the very object the
         # detector scans by, so no copy exists to fall behind.
-        self.assertIs(FINDINGS_TABLE_ARTIFACT_TYPES, cli_module.FINDINGS_TABLE_ARTIFACT_TYPES)
+        self.assertIs(
+            FINDINGS_TABLE_ARTIFACT_TYPES, cli_module.FINDINGS_TABLE_ARTIFACT_TYPES
+        )
         source = inspect.getsource(findings_from_registered_document)
-        gate = source.split("not in FINDINGS_TABLE_ARTIFACT_TYPES")[0].rsplit("if ", 1)[-1]
+        gate = source.split("not in FINDINGS_TABLE_ARTIFACT_TYPES")[0].rsplit("if ", 1)[
+            -1
+        ]
         self.assertEqual("artifact_type ", gate)
         for artifact_type in CASE_OPENING_ARTIFACT_TYPES:
             self.assertNotIn(f'"{artifact_type}"', source)
@@ -2469,7 +2838,15 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
     """
 
     CONTRACT = Path(__file__).resolve().parents[1] / "references" / "lineage-v4.md"
-    COUNT_WORDS = {1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven"}
+    COUNT_WORDS = {
+        1: "One",
+        2: "Two",
+        3: "Three",
+        4: "Four",
+        5: "Five",
+        6: "Six",
+        7: "Seven",
+    }
 
     def slice_between(self, start: str, end: str) -> str:
         text = self.CONTRACT.read_text(encoding="utf-8")
@@ -2506,15 +2883,22 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
             region,
         )
         self.assertIn(
-            "a second\nprovenance-establishing event type behind that one command", region
+            "a second\nprovenance-establishing event type behind that one command",
+            region,
         )
-        self.assertIn("`merge-reviews` registers a document over observations whose cases\nalready exist.", region)
+        self.assertIn(
+            "`merge-reviews` registers a document over observations whose cases\nalready exist.",
+            region,
+        )
 
     def test_the_rejected_route_is_recorded_beside_the_code_as_well(self) -> None:
         """The contract says it is; this is the assertion that it is."""
 
         source = inspect.getsource(run_ingest_findings)
-        self.assertIn("**The route this repository rejected is recorded here, beside the code that", source)
+        self.assertIn(
+            "**The route this repository rejected is recorded here, beside the code that",
+            source,
+        )
         self.assertIn("admit the rows inside\n    # `register-artifact`", source)
 
     def test_the_authority_boundary_names_the_skills_and_why_it_is_safe(self) -> None:
@@ -2539,7 +2923,9 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         # own text must not be inside this slice.
         self.assertNotIn("#### Reading the rows out of the registered document", region)
 
-    def test_every_dedicated_writer_the_code_holds_is_named_in_the_contract_table(self) -> None:
+    def test_every_dedicated_writer_the_code_holds_is_named_in_the_contract_table(
+        self,
+    ) -> None:
         """The containment that would have caught the row this card had to add.
 
         `findings_observed` had a dedicated writer in `PROVENANCE_EVENT_WRITERS`
@@ -2550,10 +2936,15 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         from lineage.model import PROVENANCE_EVENT_WRITERS
 
         region = self.slice_between(
-            "\n### Which events the generic writer may emit\n", "\n## Independent state axes\n"
+            "\n### Which events the generic writer may emit\n",
+            "\n## Independent state axes\n",
         )
         for event_type, writer in PROVENANCE_EVENT_WRITERS.items():
-            self.assertIn(f"`{event_type}`", region, f"{event_type} has a writer and no contract row")
+            self.assertIn(
+                f"`{event_type}`",
+                region,
+                f"{event_type} has a writer and no contract row",
+            )
             self.assertIn(f"`{writer}`", region)
 
     def test_the_case_opening_set_is_named_rather_than_re_listed(self) -> None:
@@ -2564,7 +2955,8 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         """
 
         region = self.slice_between(
-            "`CASE_OPENING_ARTIFACT_TYPES` in\n`lineage/schema.py`", "\nA registered report admits its findings"
+            "`CASE_OPENING_ARTIFACT_TYPES` in\n`lineage/schema.py`",
+            "\nA registered report admits its findings",
         )
         self.assertIn("named here and deliberately not re-listed", region)
         for artifact_type in CASE_OPENING_ARTIFACT_TYPES:
@@ -2576,9 +2968,13 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
         and its count both come out equal to the code's."""
 
         region = self.slice_between(
-            "### A case does not have to come from an audit", "\n## Immutable references\n"
+            "### A case does not have to come from an audit",
+            "\n## Immutable references\n",
         )
-        self.assertIn(f"{self.COUNT_WORDS[len(CASE_OPENING_ARTIFACT_TYPES)]} artifact types open cases", region)
+        self.assertIn(
+            f"{self.COUNT_WORDS[len(CASE_OPENING_ARTIFACT_TYPES)]} artifact types open cases",
+            region,
+        )
         for artifact_type in CASE_OPENING_ARTIFACT_TYPES:
             self.assertIn(f"`{artifact_type}`", region)
 
@@ -2593,7 +2989,10 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
     SKILLS = Path(__file__).resolve().parents[1]
 
     def slice_of(self, skill: str, start: str, end: str) -> str:
-        text = (self.SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+        if skill == "start-impl":
+            text = read_start_impl_bundle(self.SKILLS)
+        else:
+            text = (self.SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
         self.assertEqual(1, text.count(start), f"anchor is not unique: {start!r}")
         self.assertEqual(1, text.count(end), f"anchor is not unique: {end!r}")
         head = text.index(start)
@@ -2615,7 +3014,9 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
         self.assertIn("It carries **no `findings` key**", region)
         self.assertIn("This opens cases and\n    closes none", region)
 
-    def test_start_impl_admits_its_own_report_where_the_rows_are_collected(self) -> None:
+    def test_start_impl_admits_its_own_report_where_the_rows_are_collected(
+        self,
+    ) -> None:
         region = self.slice_of(
             "start-impl",
             "**This run admits that table itself**",
@@ -2627,7 +3028,10 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
             "  --request findings-request.json --artifact-file <the report just registered>",
             region,
         )
-        self.assertIn("`producer: start-impl`,\nand `expected_graph_heads` — and **no `findings` key**", region)
+        self.assertIn(
+            "`producer: start-impl`,\nand `expected_graph_heads` — and **no `findings` key**",
+            region,
+        )
         self.assertIn("This opens cases and\ncloses none", region)
 
     def test_neither_skill_claims_the_derivation_can_declare_a_relation(self) -> None:
@@ -2640,7 +3044,11 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
                 "Every finding this run wants to reach the graph belongs in",
                 "\n## POST-REPORT: APPLY CLAUDE.md UPDATES\n",
             ),
-            ("start-impl", "**This run admits that table itself**", "\nCollecting writes no file"),
+            (
+                "start-impl",
+                "**This run admits that table itself**",
+                "\nCollecting writes no file",
+            ),
         ):
             region = self.slice_of(skill, anchor, end)
             self.assertIn("`related_case_ids`", region)
@@ -2673,13 +3081,17 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
         )
 
     def assert_states(self, text: str, fragment: str, explanation: str) -> None:
-        self.assertTrue(fragment in text, f"{CONTRACT_PATH}: {explanation}\nmissing: {fragment}")
+        self.assertTrue(
+            fragment in text, f"{CONTRACT_PATH}: {explanation}\nmissing: {fragment}"
+        )
 
     def test_the_persistence_rule_is_its_own_named_subsection(self) -> None:
         # Raw, not normalized: a heading only exists on its own line, and the
         # scoping helper above depends on that spelling.
         self.assertIn("\n#### The manifest is persisted, not scratch\n", self.raw)
-        self.assertEqual(1, self.raw.count("\n#### The manifest is persisted, not scratch\n"))
+        self.assertEqual(
+            1, self.raw.count("\n#### The manifest is persisted, not scratch\n")
+        )
 
     def test_the_rule_names_the_path(self) -> None:
         self.assert_states(
@@ -2704,7 +3116,9 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
             "nothing says why writing the manifest into the ledger is safe",
         )
 
-    def test_the_bound_flows_are_derived_rather_than_left_to_interpretation(self) -> None:
+    def test_the_bound_flows_are_derived_rather_than_left_to_interpretation(
+        self,
+    ) -> None:
         self.assert_states(
             self.bootstrap,
             "**Which flows this binds, derived rather than listed:** every command that takes a "
@@ -2720,7 +3134,9 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assert_states(
-                    self.bootstrap, command, "a manifest-consuming command left the bound list"
+                    self.bootstrap,
+                    command,
+                    "a manifest-consuming command left the bound list",
                 )
 
     def test_a_manifest_for_an_unrecorded_head_is_named_as_clutter(self) -> None:
@@ -2743,7 +3159,9 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
             "reconstructing a manifest for an old head is no longer forbidden",
         )
 
-    def test_the_finalization_order_states_the_manifest_requirement_itself(self) -> None:
+    def test_the_finalization_order_states_the_manifest_requirement_itself(
+        self,
+    ) -> None:
         # Scoped to `### Artifact finalization order` on purpose: the card
         # requires the requirement to be *in* that order, and the section above
         # already states it, so a whole-file assertion would pass with this
@@ -2770,7 +3188,9 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
         root = Path(temporary.name)
         (root / "app.py").write_text("print('source')\n", encoding="utf-8")
 
-        before = create_snapshot(root, repo_id="repo-web", repo_key="github.com/acme/web", component="web")
+        before = create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
+        )
 
         pending = root / ".review-lineage" / "pending"
         pending.mkdir(parents=True)
@@ -2778,7 +3198,9 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
             json.dumps(before), encoding="utf-8"
         )
 
-        after = create_snapshot(root, repo_id="repo-web", repo_key="github.com/acme/web", component="web")
+        after = create_snapshot(
+            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
+        )
         self.assertEqual(before["snapshot_digest"], after["snapshot_digest"])
 
     def test_cli_snapshot_leaves_a_verifiable_manifest_at_the_stated_path(self) -> None:
@@ -2790,7 +3212,9 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         (root / "app.py").write_text("print('source')\n", encoding="utf-8")
-        manifest_path = root / ".review-lineage" / "pending" / "run_example_20260728.snapshot.json"
+        manifest_path = (
+            root / ".review-lineage" / "pending" / "run_example_20260728.snapshot.json"
+        )
         manifest_path.parent.mkdir(parents=True)
 
         output = io.StringIO()
@@ -2816,7 +3240,13 @@ class SnapshotProvenanceContractTests(unittest.TestCase):
         verify_output = io.StringIO()
         with contextlib.redirect_stdout(verify_output):
             verify_exit_code = cli_main(
-                ["verify-snapshot", "--root", str(root), "--manifest", str(manifest_path)]
+                [
+                    "verify-snapshot",
+                    "--root",
+                    str(root),
+                    "--manifest",
+                    str(manifest_path),
+                ]
             )
         self.assertEqual(0, verify_exit_code)
         self.assertIn('"status": "complete"', verify_output.getvalue())
@@ -2835,7 +3265,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
     """
 
     def root(self) -> Path:
-        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-recorded-exclusions-")
+        temporary = tempfile.TemporaryDirectory(
+            prefix="lineage-v4-recorded-exclusions-"
+        )
         self.addCleanup(temporary.cleanup)
         return Path(temporary.name)
 
@@ -2854,7 +3286,11 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
 
     def snapshot(self, root: Path, **kwargs: Any) -> dict[str, Any]:
         return create_snapshot(
-            root, repo_id="repo-web", repo_key="github.com/acme/web", component="web", **kwargs
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+            **kwargs,
         )
 
     def test_a_project_that_recorded_nothing_gets_exactly_the_defaults(self) -> None:
@@ -2868,7 +3304,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         generated = root / "docs" / "audits"
         generated.mkdir(parents=True)
         (generated / "report.md").write_text("# report\n", encoding="utf-8")
-        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+        self.record(
+            root, [{"path": "docs/audits", "reason": "generated review output"}]
+        )
 
         # No `exclusions` argument at all — the everyday CLI shape with no
         # `--exclude`. The derivation has to happen without the caller naming it.
@@ -2878,14 +3316,18 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         self.assertIn("docs/audits", manifest["exclusions"])
         self.assertLessEqual(set(DEFAULT_EXCLUSIONS), set(manifest["exclusions"]))
 
-    def test_a_recorded_set_that_omits_every_default_still_yields_every_default(self) -> None:
+    def test_a_recorded_set_that_omits_every_default_still_yields_every_default(
+        self,
+    ) -> None:
         root = self.root()
         self.record(root, [{"path": "some/unrelated/path", "reason": "not a default"}])
         self.assertLessEqual(set(DEFAULT_EXCLUSIONS), set(canonical_exclusions(root)))
 
     def test_the_recorded_set_is_additive_to_what_the_call_adds(self) -> None:
         root = self.root()
-        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+        self.record(
+            root, [{"path": "docs/audits", "reason": "generated review output"}]
+        )
 
         manifest = self.snapshot(root, exclusions=["docs/impl-guides"])
 
@@ -2896,7 +3338,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
     def test_two_snapshots_of_one_tree_under_one_recorded_set_agree(self) -> None:
         root = self.root()
         (root / "app.py").write_text("print('source')\n", encoding="utf-8")
-        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+        self.record(
+            root, [{"path": "docs/audits", "reason": "generated review output"}]
+        )
 
         first = self.snapshot(root)
         second = self.snapshot(root)
@@ -2904,7 +3348,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         self.assertEqual(first["snapshot_digest"], second["snapshot_digest"])
         self.assertEqual(first["ref_set"], second["ref_set"])
 
-    def test_recording_a_set_does_not_invalidate_a_manifest_taken_before_it(self) -> None:
+    def test_recording_a_set_does_not_invalidate_a_manifest_taken_before_it(
+        self,
+    ) -> None:
         # The DoD's historical-reproducibility criterion, as behaviour rather
         # than as a sentence. A manifest recorded before the convention existed
         # covers `docs/audits/report.md`; recording an exclusion for that
@@ -2917,19 +3363,27 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         (generated / "report.md").write_text("# report\n", encoding="utf-8")
 
         historical = self.snapshot(root)
-        self.assertIn("docs/audits/report.md", {entry["path"] for entry in historical["entries"]})
+        self.assertIn(
+            "docs/audits/report.md", {entry["path"] for entry in historical["entries"]}
+        )
 
-        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+        self.record(
+            root, [{"path": "docs/audits", "reason": "generated review output"}]
+        )
 
         self.assertEqual("complete", verify_snapshot(root, historical)["status"])
 
-    def test_a_manifest_taken_under_the_recorded_set_verifies_against_itself(self) -> None:
+    def test_a_manifest_taken_under_the_recorded_set_verifies_against_itself(
+        self,
+    ) -> None:
         root = self.root()
         (root / "app.py").write_text("print('source')\n", encoding="utf-8")
         generated = root / "docs" / "audits"
         generated.mkdir(parents=True)
         (generated / "report.md").write_text("# report\n", encoding="utf-8")
-        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+        self.record(
+            root, [{"path": "docs/audits", "reason": "generated review output"}]
+        )
 
         manifest = self.snapshot(root)
 
@@ -2939,7 +3393,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         # The edge case the card names: `.review-lineage` has no include side,
         # and a recorded convention must not become one.
         root = self.root()
-        self.record(root, [{"path": ".review-lineage", "reason": "trying to admit the ledger"}])
+        self.record(
+            root, [{"path": ".review-lineage", "reason": "trying to admit the ledger"}]
+        )
         ledger = root / ".review-lineage" / "v4" / "events"
         ledger.mkdir(parents=True)
         (ledger / "event.json").write_text("{}\n", encoding="utf-8")
@@ -2968,15 +3424,34 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         root = self.root()
         cases: list[tuple[str, str]] = [
             ("not json at all", "INVALID_RECORDED_EXCLUSIONS"),
-            ('{"schema": "something/else", "exclusions": []}', "INVALID_RECORDED_EXCLUSIONS"),
-            (json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA}), "INVALID_RECORDED_EXCLUSIONS"),
-            (json.dumps([{"path": "docs/audits", "reason": "r"}]), "INVALID_RECORDED_EXCLUSIONS"),
             (
-                json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": ["docs/audits"]}),
+                '{"schema": "something/else", "exclusions": []}',
+                "INVALID_RECORDED_EXCLUSIONS",
+            ),
+            (
+                json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA}),
+                "INVALID_RECORDED_EXCLUSIONS",
+            ),
+            (
+                json.dumps([{"path": "docs/audits", "reason": "r"}]),
+                "INVALID_RECORDED_EXCLUSIONS",
+            ),
+            (
+                json.dumps(
+                    {
+                        "schema": RECORDED_EXCLUSIONS_SCHEMA,
+                        "exclusions": ["docs/audits"],
+                    }
+                ),
                 "INVALID_RECORDED_EXCLUSION",
             ),
             (
-                json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": [{"reason": "r"}]}),
+                json.dumps(
+                    {
+                        "schema": RECORDED_EXCLUSIONS_SCHEMA,
+                        "exclusions": [{"reason": "r"}],
+                    }
+                ),
                 "INVALID_RECORDED_EXCLUSION",
             ),
         ]
@@ -2987,7 +3462,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
                     recorded_exclusions(root)
                 self.assertEqual(expected, str(refusal.exception))
 
-    def test_an_unreadable_recorded_file_is_distinguished_from_an_absent_one(self) -> None:
+    def test_an_unreadable_recorded_file_is_distinguished_from_an_absent_one(
+        self,
+    ) -> None:
         # Absence is the normal case and returns the empty set; anything else
         # that stops the file being read is a refusal, because silently
         # treating an unreadable convention as "no convention" would produce a
@@ -3004,7 +3481,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         root = self.root()
         for value in ("/etc/passwd", "../secrets"):
             with self.subTest(path=value):
-                self.record(root, [{"path": value, "reason": "should not be reachable"}])
+                self.record(
+                    root, [{"path": value, "reason": "should not be reachable"}]
+                )
                 with self.assertRaises(SnapshotError):
                     canonical_exclusions(root)
 
@@ -3014,8 +3493,12 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         generated = root / "docs" / "impl-guides"
         generated.mkdir(parents=True)
         (generated / "guide.md").write_text("# guide\n", encoding="utf-8")
-        self.record(root, [{"path": "docs/impl-guides", "reason": "generated planning output"}])
-        manifest_path = root / ".review-lineage" / "pending" / "run_example.snapshot.json"
+        self.record(
+            root, [{"path": "docs/impl-guides", "reason": "generated planning output"}]
+        )
+        manifest_path = (
+            root / ".review-lineage" / "pending" / "run_example.snapshot.json"
+        )
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
 
         output = io.StringIO()
@@ -3040,7 +3523,9 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         self.assertIn("docs/impl-guides", manifest["exclusions"])
         self.assertEqual({"app.py"}, {entry["path"] for entry in manifest["entries"]})
 
-    def test_a_no_exclude_snapshot_equals_the_set_the_detached_flow_compares_against(self) -> None:
+    def test_a_no_exclude_snapshot_equals_the_set_the_detached_flow_compares_against(
+        self,
+    ) -> None:
         # `legacy_detached_verify_preflight` accepts a manifest only when its
         # exclusions equal the canonical set exactly. Before the recorded
         # convention existed that was `sorted(DEFAULT_EXCLUSIONS)`, so a project
@@ -3049,13 +3534,17 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
         # which now derives the recorded set on its own. The two must agree.
         root = self.root()
         (root / "app.py").write_text("print('source')\n", encoding="utf-8")
-        self.record(root, [{"path": "docs/audits", "reason": "generated review output"}])
+        self.record(
+            root, [{"path": "docs/audits", "reason": "generated review output"}]
+        )
 
         manifest = self.snapshot(root)
 
         self.assertEqual(canonical_exclusions(root), manifest["exclusions"])
 
-    def test_no_module_still_treats_the_bare_defaults_as_the_canonical_set(self) -> None:
+    def test_no_module_still_treats_the_bare_defaults_as_the_canonical_set(
+        self,
+    ) -> None:
         # An absence test across every file that could hold the pattern, not a
         # presence test in the one file that was changed. `DEFAULT_EXCLUSIONS`
         # is what *every* project excludes; "canonical" now means the recorded
@@ -3070,7 +3559,10 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
 
     def test_the_contract_states_the_derivation_and_its_fallback(self) -> None:
         raw = read_repository_file(CONTRACT_PATH)
-        self.assertIn("\n#### The exclusion set is recorded once per repository, not chosen per run\n", raw)
+        self.assertIn(
+            "\n#### The exclusion set is recorded once per repository, not chosen per run\n",
+            raw,
+        )
         bootstrap = section(
             raw,
             "### Bootstrap, snapshots, and finalized bytes",
@@ -3082,11 +3574,290 @@ class RecordedSnapshotExclusionsTests(unittest.TestCase):
             "**A repository that has recorded nothing gets `DEFAULT_EXCLUSIONS` and nothing else.**",
             "The recorded set is repository-wide and is not per component",
             "**Recording a set cannot change a ref set already on the graph.**",
-            "the tuple *is* consulted when an old manifest is rebuilt, so adding an entry silently "
-            "makes every historical ref set containing that path unverifiable",
+            "A new default applies only to fresh snapshots; `verify_snapshot` rebuilds an existing "
+            "manifest from the complete exclusion list stored in that manifest",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, bootstrap)
+
+
+class SnapshotReuseContractTests(unittest.TestCase):
+    """IMPL-2 — `case_41d1ccc81defd136e0d7c59d`.
+
+    Reuse is an optimisation layered on a fresh snapshot, not a second
+    authority path.  The tests keep the cache policy, immutable identity,
+    purpose, and historical verification separate so a future caller cannot
+    accidentally turn a green cache lookup into a code-head assertion.
+    """
+
+    def root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-snapshot-reuse-")
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def record(self, root: Path, entries: list[dict[str, str]]) -> None:
+        path = root / RECORDED_EXCLUSIONS_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema": RECORDED_EXCLUSIONS_SCHEMA, "exclusions": entries}),
+            encoding="utf-8",
+        )
+
+    def snapshot(self, root: Path) -> dict[str, Any]:
+        return create_snapshot(
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+        )
+
+    def reuse(
+        self,
+        root: Path,
+        manifest: dict[str, Any] | None,
+        record: dict[str, Any] | None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return create_or_reuse_snapshot(
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+            purpose="routine-quality-gate",
+            cached_manifest=manifest,
+            cached_reuse_record=record,
+            **kwargs,
+        )
+
+    def test_repository_policy_excludes_runtime_caches_but_not_similar_source_names(
+        self,
+    ) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        for relative in (
+            ".mypy_cache/state.json",
+            "pkg/.ruff_cache/state.json",
+            "src/.mypy_cache_notes.py",
+            "src/ruff_cache_report.py",
+            "fixtures/cache-like/input.txt",
+        ):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("source\n", encoding="utf-8")
+        self.record(
+            root,
+            [
+                {"path": ".mypy_cache", "reason": "generated type cache"},
+                {"path": ".ruff_cache", "reason": "generated lint cache"},
+            ],
+        )
+
+        manifest = self.snapshot(root)
+        paths = {entry["path"] for entry in manifest["entries"]}
+
+        self.assertNotIn(".mypy_cache/state.json", paths)
+        self.assertNotIn("pkg/.ruff_cache/state.json", paths)
+        self.assertTrue(
+            {
+                "app.py",
+                "src/.mypy_cache_notes.py",
+                "src/ruff_cache_report.py",
+                "fixtures/cache-like/input.txt",
+            }.issubset(paths)
+        )
+        self.assertTrue({".mypy_cache", ".ruff_cache"}.issubset(manifest["exclusions"]))
+
+    def test_exact_tree_policy_and_purpose_reuse_the_manifest(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        record = snapshot_reuse_record(manifest, purpose="routine-quality-gate")
+
+        result = self.reuse(root, manifest, record)
+
+        self.assertEqual("complete", result["status"])
+        self.assertTrue(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSED"], result["reasons"])
+        self.assertEqual(manifest, result["manifest"])
+        self.assertEqual(record, result["reuse_record"])
+
+    def test_in_scope_mutation_refuses_reuse_and_returns_a_new_identity(self) -> None:
+        root = self.root()
+        source = root / "app.py"
+        source.write_text("print('before')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        record = snapshot_reuse_record(manifest, purpose="routine-quality-gate")
+        source.write_text("print('after')\n", encoding="utf-8")
+
+        result = self.reuse(root, manifest, record)
+
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_IDENTITY_MISMATCH"], result["reasons"])
+        self.assertNotEqual(
+            manifest["snapshot_digest"], result["manifest"]["snapshot_digest"]
+        )
+
+    def test_policy_change_refuses_reuse_without_rewriting_historical_manifest(
+        self,
+    ) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        cache = root / ".mypy_cache" / "state.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("generated\n", encoding="utf-8")
+        historical = self.snapshot(root)
+        record = snapshot_reuse_record(historical, purpose="routine-quality-gate")
+        self.assertIn(
+            ".mypy_cache/state.json", {entry["path"] for entry in historical["entries"]}
+        )
+
+        self.record(
+            root,
+            [{"path": ".mypy_cache", "reason": "generated type cache"}],
+        )
+        result = self.reuse(root, historical, record)
+
+        self.assertEqual("complete", verify_snapshot(root, historical)["status"])
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_IDENTITY_MISMATCH"], result["reasons"])
+        self.assertNotIn(
+            ".mypy_cache/state.json",
+            {entry["path"] for entry in result["manifest"]["entries"]},
+        )
+
+    def test_authority_boundary_never_substitutes_a_saved_manifest(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        record = snapshot_reuse_record(manifest, purpose="routine-quality-gate")
+
+        result = self.reuse(
+            root,
+            manifest,
+            record,
+            authority_requires_fresh_snapshot=True,
+        )
+
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_AUTHORITY_BOUNDARY"], result["reasons"])
+        self.assertEqual(manifest, result["manifest"])
+
+    def test_a_record_bound_to_another_purpose_is_not_reused(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        manifest = self.snapshot(root)
+        wrong_purpose_record = snapshot_reuse_record(manifest, purpose="review-ingress")
+
+        result = self.reuse(root, manifest, wrong_purpose_record)
+
+        self.assertFalse(result["reused"])
+        self.assertEqual(["SNAPSHOT_REUSE_RECORD_MISMATCH"], result["reasons"])
+
+    def test_this_repository_records_both_python_cache_reasons(self) -> None:
+        entries = {
+            entry["path"]: entry["reason"]
+            for entry in json.loads(read_repository_file(RECORDED_EXCLUSIONS_PATH))[
+                "exclusions"
+            ]
+        }
+        for cache in (".mypy_cache", ".ruff_cache"):
+            with self.subTest(cache=cache):
+                self.assertTrue(entries[cache].strip())
+                self.assertIn(cache, recorded_exclusions(REPOSITORY_ROOT))
+
+
+class SnapshotMetadataDefaultExclusionsTests(unittest.TestCase):
+    """IMPL-1 — `case_6ba97a5237a4461f5dedccc5`."""
+
+    def root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-v4-os-metadata-")
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def snapshot(self, root: Path) -> dict[str, Any]:
+        return create_snapshot(
+            root,
+            repo_id="repo-web",
+            repo_key="github.com/acme/web",
+            component="web",
+        )
+
+    def test_root_and_nested_finder_metadata_do_not_move_a_fresh_snapshot(self) -> None:
+        root = self.root()
+        source = root / "app.py"
+        source.write_text("print('source')\n", encoding="utf-8")
+        baseline = self.snapshot(root)
+
+        self.assertIn(".DS_Store", baseline["exclusions"])
+        for relative in (".DS_Store", "docs/.DS_Store"):
+            metadata = root / relative
+            metadata.parent.mkdir(parents=True, exist_ok=True)
+            metadata.write_bytes(b"Finder metadata\x00")
+
+            with self.subTest(metadata=relative):
+                observed = self.snapshot(root)
+                self.assertEqual(
+                    baseline["snapshot_digest"], observed["snapshot_digest"]
+                )
+                self.assertEqual(baseline["ref_set"], observed["ref_set"])
+                self.assertEqual(baseline["exclusions"], observed["exclusions"])
+                self.assertNotIn(
+                    relative, {entry["path"] for entry in observed["entries"]}
+                )
+
+        source.write_text("print('changed source')\n", encoding="utf-8")
+        self.assertNotEqual(
+            baseline["snapshot_digest"], self.snapshot(root)["snapshot_digest"]
+        )
+
+    def test_gitignored_non_metadata_stays_in_scope_until_explicitly_recorded(
+        self,
+    ) -> None:
+        root = self.root()
+        (root / ".gitignore").write_text("editor-state.txt\n", encoding="utf-8")
+        (root / "editor-state.txt").write_text(
+            "local but reviewable\n", encoding="utf-8"
+        )
+
+        unrecorded = self.snapshot(root)
+        self.assertIn(
+            "editor-state.txt", {entry["path"] for entry in unrecorded["entries"]}
+        )
+
+        recorded_path = root / RECORDED_EXCLUSIONS_PATH
+        recorded_path.parent.mkdir(parents=True, exist_ok=True)
+        recorded_path.write_text(
+            json.dumps(
+                {
+                    "schema": RECORDED_EXCLUSIONS_SCHEMA,
+                    "exclusions": [
+                        {
+                            "path": "editor-state.txt",
+                            "reason": "deliberately excluded fixture state",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        recorded = self.snapshot(root)
+        self.assertNotIn(
+            "editor-state.txt", {entry["path"] for entry in recorded["entries"]}
+        )
+
+    def test_historical_manifest_replays_its_recorded_default_policy(self) -> None:
+        root = self.root()
+        (root / "app.py").write_text("print('source')\n", encoding="utf-8")
+        historical_defaults = tuple(
+            exclusion for exclusion in DEFAULT_EXCLUSIONS if exclusion != ".DS_Store"
+        )
+
+        with patch.object(snapshot_module, "DEFAULT_EXCLUSIONS", historical_defaults):
+            historical = self.snapshot(root)
+
+        self.assertNotIn(".DS_Store", historical["exclusions"])
+        self.assertEqual("complete", verify_snapshot(root, historical)["status"])
 
 
 class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):
@@ -3108,12 +3879,16 @@ class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):
         return list(document["exclusions"])
 
     def test_this_repository_records_the_harness_file_with_its_reason(self) -> None:
-        entries = {entry["path"]: entry["reason"] for entry in self.repository_recorded_set()}
+        entries = {
+            entry["path"]: entry["reason"] for entry in self.repository_recorded_set()
+        }
         self.assertIn(".claude/settings.local.json", entries)
         self.assertTrue(entries[".claude/settings.local.json"].strip())
         # Read back through the production reader, so a file this test accepts
         # is a file `create_snapshot` accepts.
-        self.assertIn(".claude/settings.local.json", recorded_exclusions(REPOSITORY_ROOT))
+        self.assertIn(
+            ".claude/settings.local.json", recorded_exclusions(REPOSITORY_ROOT)
+        )
 
     def test_the_fix_did_not_go_through_the_immutable_defaults(self) -> None:
         # `DEFAULT_EXCLUSIONS` is an input to every ref set already on this
@@ -3135,7 +3910,10 @@ class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):
                 {
                     "schema": RECORDED_EXCLUSIONS_SCHEMA,
                     "exclusions": [
-                        {"path": ".claude/settings.local.json", "reason": "machine-local"}
+                        {
+                            "path": ".claude/settings.local.json",
+                            "reason": "machine-local",
+                        }
                     ],
                 }
             ),
@@ -3170,7 +3948,10 @@ class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):
                 {
                     "schema": RECORDED_EXCLUSIONS_SCHEMA,
                     "exclusions": [
-                        {"path": ".claude/settings.local.json", "reason": "machine-local"}
+                        {
+                            "path": ".claude/settings.local.json",
+                            "reason": "machine-local",
+                        }
                     ],
                 }
             ),
@@ -3183,7 +3964,9 @@ class MachineLocalStateStaysOutOfTheHeadTests(unittest.TestCase):
         self.assertIn(
             ".claude/settings.json", {entry["path"] for entry in before["entries"]}
         )
-        (claude / "settings.json").write_text('{"permissions": {"deny": []}}\n', encoding="utf-8")
+        (claude / "settings.json").write_text(
+            '{"permissions": {"deny": []}}\n', encoding="utf-8"
+        )
         after = create_snapshot(
             root, repo_id="repo-web", repo_key="github.com/acme/web", component="web"
         )

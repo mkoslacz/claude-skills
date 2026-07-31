@@ -88,9 +88,9 @@ Run a new root review before planning again.
 
 ### Session Management
 
-**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, writes project and global memory, and proposes command allowlist optimizations. Where a shared brain-memory vault is configured on the machine, it also consciously distils the session's durable results, routes each one to its canonical note, and appends a single record directly to the local vault — never an auto-summarized transcript, OpenClaw dispatch, or admission-gated task.
+**`/session-wrap-up`** — Preserves everything Claude learned this session so the next one picks up seamlessly. Commits work, updates CLAUDE.md with new knowledge, writes project and global memory, and proposes command allowlist optimizations. Where a shared brain-memory vault is configured on the machine, it also consciously distils the session's durable results, routes each one to its canonical note, and appends a single V3 record directly to the local vault — never an auto-summarized transcript, OpenClaw dispatch, or admission-gated task. Its terminal continuation is a separate one-per-invocation pointer, never a second V3 session note.
 
-**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Durable session knowledge is consciously distilled and routed to its canonical source; Codex/Claude V3 receipts are direct local writes and never depend on OpenClaw, MCP, admission capacity, or the bot host. V3 records also distinguish plan, implementation, verification and deployment with compact semantic summaries and provenance. Read-only checks validate new-note structure and exercise real MCP retrieval against local fixtures. Final impl guides and audits can be retrieved directly through bounded opaque artifact handles, without mirroring a worker stream into `AI/`. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
+**`/brain-memory`** — Uses Mateusz’s shared Obsidian `AI/` memory across Codex, Claude Code and OpenClaw: owner profile, working agreement, current state, semantic vault search and append-only session notes. Durable session knowledge is consciously distilled and routed to its canonical source; Codex/Claude V3 receipts are direct local writes and never depend on OpenClaw, MCP, admission capacity, or the bot host. V3 records also distinguish plan, implementation, verification and deployment with compact semantic summaries and provenance. Every completed top-level skill additionally has one compact `AI/Continuations/` pointer containing its exact advisory handoff; it is local-only, idempotent, non-recursive, and neither a report copy nor graph authority. Read-only checks validate both channels and exercise real MCP retrieval against local fixtures. Final impl guides and audits can be retrieved directly through bounded opaque artifact handles, without mirroring a worker stream into `AI/`. Its portable setup configures the local vault path per machine, preserves unrelated hooks, and keeps MCP connectivity separate from local vault access.
 
 ## Typical Workflows
 
@@ -304,7 +304,7 @@ Reports are versioned (`v1`, `v2`, ...) so you never overwrite previous runs.
 
 ## How It Works
 
-Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude Code and/or Codex. The review skills have no runtime dependency or build step. The optional `brain-memory/setup/` bootstrap additionally requires `bash`, `jq`, local agent CLIs and, for semantic search, a separately verified SSH/Tailscale path.
+Each skill is a markdown file (`SKILL.md`) with YAML frontmatter and instructions for Claude Code and/or Codex. The review skills have no runtime dependency or build step. The optional `brain-memory/setup/` bootstrap additionally requires `bash`, `jq`, `python3` with its standard library, local agent CLIs and, for semantic search, a separately verified SSH/Tailscale path.
 
 Skills are installed as symlinks from `~/.claude/skills/{skill-name}/` and `~/.codex/skills/{skill-name}/` pointing into this repo. They share common reference files (review checklists, templates, memory schemas) via a `references/` directory.
 
@@ -318,9 +318,19 @@ cd brain-memory/setup
 ./setup.sh --vault "/absolute/path/to/brain" --agents codex,claude --apply
 ./doctor.sh
 ./doctor.sh --session-quality
+./doctor.sh --continuation-quality
 ```
 
 The vault path is stored only in that machine’s `${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`. If SSH host identity or Tailscale is not independently verified yet, use `--skip-mcp`; local vault memory remains available and MCP can be added later. See [the bootstrap guide](brain-memory/setup/README.md) and [the paste-ready other-machine prompt](brain-memory/setup/PROMPT-OTHER-MACHINE.md).
+
+After its own gates, every top-level skill uses the shared terminal contract to
+show one exact handoff and persist one compact append-only pointer under
+`AI/Continuations/`. The writer is local-only: it never contacts a network,
+MCP, SSH, or `Bot/Inbox`, and it does not invoke another skill, create a V3
+session record, or alter lineage state. Its visible `memory_write` result is
+either `available`, `unavailable`, `blocked`, or `write_failed`; use
+`./doctor.sh --continuation-quality-only` to inspect just this channel before
+the first record.
 
 The key mechanism is **CLAUDE.md** — a project-level file that skills read and write. It acts as persistent memory across sessions: conventions, architecture, known issues, and project intelligence. When you run `/learn-project` or `/session-wrap-up`, they update CLAUDE.md so the next session inherits everything the previous one learned.
 

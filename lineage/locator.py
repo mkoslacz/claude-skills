@@ -43,7 +43,9 @@ def parse_document_ref(value: Any, label: str) -> DocumentLocator:
     text = validate_document_ref(value, label)
     repository_locator, relative_path = text.removeprefix("repo:").rsplit(":", 1)
     repo_key, revision = repository_locator.rsplit("@", 1)
-    return DocumentLocator(text=text, repo_key=repo_key, revision=revision, path=relative_path)
+    return DocumentLocator(
+        text=text, repo_key=repo_key, revision=revision, path=relative_path
+    )
 
 
 def bind_document_ref(
@@ -69,7 +71,9 @@ def bind_document_ref(
 
     locator = parse_document_ref(value, label)
     admitted_repo_ids = {
-        repo_id for repo_id, repo_key in repo_keys_by_repo_id.items() if repo_key == locator.repo_key
+        repo_id
+        for repo_id, repo_key in repo_keys_by_repo_id.items()
+        if repo_key == locator.repo_key
     }
     candidates = [ref for ref in ref_set if ref.get("repo_id") in admitted_repo_ids]
     if not candidates:

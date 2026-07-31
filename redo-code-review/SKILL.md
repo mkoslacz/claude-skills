@@ -78,7 +78,9 @@ review in one confirmation, then return to this delta.
 
 Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
-**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
+If the project exposes any `*/SKILL.md`, run `python3 tools/skill_payload_budget.py --root . --format markdown` without suppressing its exit status. Preserve the complete output and pass/fail fact in the delta report for areas 16, 18, 19, and 22, including raw bytes, compiled payload contribution, shared payload inventory, and duplicate-payload result. A non-zero result is a review finding, not a reason to stop rendering the report or claim a green run. A transition record documents ownership but never waives a breach; retain the checker-provided active source-bound case `case_b3950697f0ba9e5ae9611c8f` without claiming to close it. If skills exist but no checker does, report the missing gate.
+
+**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in the canonical `| # | Type | Area | Severity | Location | Problem | Recommendation |` format. `Type` names the problem class (for example, `defect`); it is not an area label. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
 
@@ -141,9 +143,16 @@ readout, not a delta copied from the previous audit.
 Before treating this delta as a planning source, run the same finalized-review
 receipt as `### Root-review ingress` in `references/lineage-v4.md`: capture and
 verify the exact source snapshot, then use `ingest-review` with the final delta
-bytes, stable producer keys/fingerprints and expected graph heads. Run `lint`
-afterwards. This produces the detached ingress receipt required below; without
-a complete receipt, the report stays useful but non-plannable.
+bytes, table-derived producer keys/fingerprints and expected graph heads. After
+the final bytes are written, parse the exact `## Findings` table through
+`lineage.findings_table.parse_findings_table`; derive every
+`producer_key` with `finding_producer_key(artifact_id, row.row_number)`, every
+fingerprint with `review_case_fingerprint("redo-code-review", row.normalized)`,
+and every title from `row.cells["Problem"]`. The canonical normalized object is
+only `Type`, `Severity`, `Location`, and `Problem`; `Area` remains display
+context and must never be mapped to `Type`. Run `lint` afterwards. This
+produces the detached ingress receipt required below; without a complete
+receipt, the report stays useful but non-plannable.
 
 ### Optional `--active-backlog` — detached total routing companion
 
@@ -254,9 +263,9 @@ ordinary source-only planning.
 
 ## Findings (sorted by severity)
 
-| # | Area | Severity | Status | First observed | Location | Problem | Recommendation |
-|---|------|----------|--------|----------------|----------|---------|----------------|
-| 1 | ...  | Critical | {status from taxonomy} | {review artifact/run that first recorded the case} | file:line | ... | ... |
+| # | Type | Area | Severity | Status | First observed | Location | Problem | Recommendation |
+|---|------|------|----------|--------|----------------|----------|---------|----------------|
+| 1 | defect | ... | Critical | {status from taxonomy} | {review artifact/run that first recorded the case} | file:line | ... | ... |
 
 Status values: Verified resolved, Not observed, Improved, Persists, Worsened,
 Regression, New (new code), New (old code), Removed w/code, Adopted
@@ -375,8 +384,21 @@ What does not hurt now but will in 3-6 months.
   came back signals a broken fix process. Highlight regressions prominently even
   if they're low severity.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest based on the overall trend:
-- **Improving / few findings left:** `/impl-guide` in a **new session** to mop up remaining issues, or `/session-wrap-up` in **this session** if the iteration is done.
-- **Degrading / many new findings:** `/impl-guide` in a **new session** for the next implementation round.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Terminal facts retain the comparison baseline, trend, and exact unresolved
+findings. Improving, degrading, and inconclusive trends do not select a
+follow-up in this section.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

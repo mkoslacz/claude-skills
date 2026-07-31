@@ -9,7 +9,9 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 OPEN_GRAPH_HEADING = "\n## Open on the graph\n"
 TEMPLATE_POINTER = "`## Open on the graph` section"
-ACTIVE_BACKLOG_HEADING = "\n### Optional `--active-backlog` — detached total routing companion\n"
+ACTIVE_BACKLOG_HEADING = (
+    "\n### Optional `--active-backlog` — detached total routing companion\n"
+)
 
 
 def open_graph_section(raw: str, *, next_heading: str) -> str:

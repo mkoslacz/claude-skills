@@ -14,7 +14,13 @@ from .findings_table import (
     parse_findings_table,
 )
 from .locator import parse_document_ref
-from .model import CASE_OPENING_ARTIFACT_TYPES, Graph, GraphError, LedgerError, load_graph
+from .model import (
+    CASE_OPENING_ARTIFACT_TYPES,
+    Graph,
+    GraphError,
+    LedgerError,
+    load_graph,
+)
 from .profile_instrumentation import increment, stage
 from .snapshot import SnapshotError, file_digest
 
@@ -58,7 +64,9 @@ def local_repository_keys(graph: Graph) -> frozenset[str]:
 
     if len(graph.repositories) != 1:
         return frozenset()
-    return frozenset(repository["repo_key"] for repository in graph.repositories.values())
+    return frozenset(
+        repository["repo_key"] for repository in graph.repositories.values()
+    )
 
 
 @dataclass(frozen=True)
@@ -288,8 +296,15 @@ def _scan_findings(
             # deterministic locator list without a second pass or a set whose
             # ordering a caller would have to reconstruct.
             unreadable_findings_artifacts.append(artifact_id)
-        return {NO_FINDINGS_TABLE: "no_findings_table", COLUMNS_UNREADABLE: "columns_unreadable"}[table.state]
-    missing = [row for row in table.rows if finding_producer_key(artifact_id, row.row_number) not in admitted]
+        return {
+            NO_FINDINGS_TABLE: "no_findings_table",
+            COLUMNS_UNREADABLE: "columns_unreadable",
+        }[table.state]
+    missing = [
+        row
+        for row in table.rows
+        if finding_producer_key(artifact_id, row.row_number) not in admitted
+    ]
     if not missing:
         return "all_rows_admitted"
     # Four fields, and the row's `problem` text is deliberately **not** one of
@@ -346,8 +361,13 @@ def lint(root: Path | str) -> dict[str, Any]:
         # Not an error: the graph is internally consistent, it just started from
         # narrower material than a review of the code.  Every skill runs this
         # linter, so this is the one place the recommendation reaches all of them.
-        warnings.append("ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:" + graph.root_bootstrap["source_kind"])
-    legacy_cases = sorted(case_id for case_id, case in graph.cases.items() if case["history_incomplete"])
+        warnings.append(
+            "ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:"
+            + graph.root_bootstrap["source_kind"]
+        )
+    legacy_cases = sorted(
+        case_id for case_id, case in graph.cases.items() if case["history_incomplete"]
+    )
     if legacy_cases:
         warnings.append("HISTORY_INCOMPLETE:" + ",".join(legacy_cases))
     scan = check_registered_documents(root, graph)

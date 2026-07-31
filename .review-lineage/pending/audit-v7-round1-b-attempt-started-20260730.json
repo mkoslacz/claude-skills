@@ -1,0 +1,54 @@
+{
+  "event_id": "evt_audit_v7_converter_safety_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T15:31:38Z",
+  "payload": {
+    "attempt_id": "attempt_audit_v7_converter_safety_20260730",
+    "guide_artifact_id": "art_audit_v7_remediation_plan_20260730",
+    "case_ids": [
+      "case_bd403b3c771c7a4cbf14e380",
+      "case_c73eca0439ae92bebb6608f5"
+    ],
+    "base_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+      }
+    ],
+    "head_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+      }
+    ],
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+      }
+    ],
+    "hypothesis_id": "hyp_1569f9deaec53001",
+    "hypothesis_digest": "sha256:1569f9deaec53001765ecf3bae2a73e477e07d686c1eed86c1eaf9f33655ef03",
+    "root_cause_digest": "sha256:da4f095655ea6b970eb86cc4267e517529306ff4c151ca15b6eac7c60bbc3a57"
+  }
+}

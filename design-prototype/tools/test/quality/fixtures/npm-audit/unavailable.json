@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "EAUDITUNAVAILABLE",
+    "summary": "fixture registry unavailable"
+  }
+}

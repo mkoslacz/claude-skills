@@ -26,6 +26,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { resolveContainedPath } = require('./converter-policy.js');
 
 class RefreshError extends Error {}
 
@@ -77,15 +78,7 @@ function isPlainObject(value) {
 }
 
 function relativePath(value, label) {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new RefreshError(label + ' must be a non-empty relative path');
-  }
-  if (path.isAbsolute(value)) throw new RefreshError(label + ' must be relative to the prototype root');
-  const resolved = path.resolve(ROOT, value);
-  if (resolved !== ROOT && !resolved.startsWith(ROOT + path.sep)) {
-    throw new RefreshError(label + ' escapes the prototype root');
-  }
-  return resolved;
+  return resolveContainedPath(ROOT, value, label, { fs, path });
 }
 
 function loadJson(file, label) {
@@ -107,7 +100,8 @@ function loadManifest() {
 function positiveTimeout(value, label) {
   if (value == null || value === '') return DEFAULT_TIMEOUT_MS;
   const timeout = Number(value);
-  if (!Number.isFinite(timeout) || timeout <= 0) throw new RefreshError(label + ' must be a positive number of milliseconds');
+  if (!Number.isFinite(timeout) || timeout <= 0)
+    throw new RefreshError(label + ' must be a positive number of milliseconds');
   return Math.floor(timeout);
 }
 
@@ -147,7 +141,8 @@ function fingerprint(file) {
 }
 
 function fingerprintPreviews() {
-  const previews = fs.readdirSync(ROOT)
+  const previews = fs
+    .readdirSync(ROOT)
     .filter(name => /^preview-.*\.png$/i.test(name))
     .sort()
     .map(name => name + ':' + hashFile(path.join(ROOT, name)));
@@ -189,7 +184,9 @@ function spawnStep(label, command, args, timeoutMs, cwd = ROOT) {
       if (timedOut) {
         finish(new RefreshError(label + ' timed out after ' + timeoutMs + ' ms'));
       } else if (code !== 0) {
-        finish(new RefreshError(label + ' failed with exit code ' + (code == null ? String(signal || 'unknown') : code)));
+        finish(
+          new RefreshError(label + ' failed with exit code ' + (code == null ? String(signal || 'unknown') : code))
+        );
       } else {
         finish();
       }
@@ -210,9 +207,20 @@ function packagePreviewCommand() {
     const file = path.join(directory, 'package.json');
     if (!fs.existsSync(file)) continue;
     const manifest = loadJson(file, path.relative(ROOT, file) || 'package.json');
-    if (!isPlainObject(manifest) || !isPlainObject(manifest.scripts) || typeof manifest.scripts['refresh:previews'] !== 'string') continue;
-    if (directory === ROOT) return { command: 'npm', args: ['run', 'refresh:previews'], cwd: ROOT, timeoutMs: DEFAULT_TIMEOUT_MS };
-    return { command: 'npm', args: ['--prefix', __dirname, 'run', 'refresh:previews'], cwd: ROOT, timeoutMs: DEFAULT_TIMEOUT_MS };
+    if (
+      !isPlainObject(manifest) ||
+      !isPlainObject(manifest.scripts) ||
+      typeof manifest.scripts['refresh:previews'] !== 'string'
+    )
+      continue;
+    if (directory === ROOT)
+      return { command: 'npm', args: ['run', 'refresh:previews'], cwd: ROOT, timeoutMs: DEFAULT_TIMEOUT_MS };
+    return {
+      command: 'npm',
+      args: ['--prefix', __dirname, 'run', 'refresh:previews'],
+      cwd: ROOT,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+    };
   }
   return null;
 }
@@ -222,7 +230,11 @@ function declaredPreviewCommand(manifest) {
   const previews = refresh && refresh.previews;
   if (previews == null) return null;
   if (!isPlainObject(previews)) throw new RefreshError('prototype.json refresh.previews must be an object');
-  if (!Array.isArray(previews.command) || previews.command.length === 0 || previews.command.some(part => typeof part !== 'string' || !part)) {
+  if (
+    !Array.isArray(previews.command) ||
+    previews.command.length === 0 ||
+    previews.command.some(part => typeof part !== 'string' || !part)
+  ) {
     throw new RefreshError('prototype.json refresh.previews.command must be a non-empty array of command arguments');
   }
   return {
@@ -237,19 +249,37 @@ async function refreshChangelog(options, summary) {
   if (!shouldRun(options, 'changelog')) return skip(summary, 'changelog', 'not selected by --only');
   const output = path.join(ROOT, 'changelog.json');
   const before = fingerprint(output);
-  await spawnStep('changelog generator', process.execPath, [scriptPath('build-changelog.js')], positiveTimeout(process.env.REFRESH_CHANGELOG_TIMEOUT_MS, 'REFRESH_CHANGELOG_TIMEOUT_MS'));
+  await spawnStep(
+    'changelog generator',
+    process.execPath,
+    [scriptPath('build-changelog.js')],
+    positiveTimeout(process.env.REFRESH_CHANGELOG_TIMEOUT_MS, 'REFRESH_CHANGELOG_TIMEOUT_MS')
+  );
   summary.changelog = { status: stateChanged(before, fingerprint(output)) };
 }
 
 async function refreshUsecases(options, summary) {
   if (!shouldRun(options, 'usecases')) return skip(summary, 'usecases', 'not selected by --only');
-  if (!fs.existsSync(path.join(ROOT, 'usecases.json'))) return skip(summary, 'usecases', 'usecases.json is not configured');
-  const files = [path.join(ROOT, 'usecases.built.json'), path.join(ROOT, 'docs', 'usecases.md'), path.join(ROOT, 'docs', 'usecases')];
+  if (!fs.existsSync(path.join(ROOT, 'usecases.json')))
+    return skip(summary, 'usecases', 'usecases.json is not configured');
+  const files = [
+    path.join(ROOT, 'usecases.built.json'),
+    path.join(ROOT, 'docs', 'usecases.md'),
+    path.join(ROOT, 'docs', 'usecases'),
+  ];
   const before = files.map(fingerprint).join('|');
   const args = [scriptPath('build-usecases.js')];
   if (options.fast) args.push('--no-capture');
-  await spawnStep('use-case generator', process.execPath, args, positiveTimeout(process.env.REFRESH_USECASES_TIMEOUT_MS, 'REFRESH_USECASES_TIMEOUT_MS'));
-  summary.usecases = { status: stateChanged(before, files.map(fingerprint).join('|')), detail: options.fast ? 'captures skipped by --fast' : undefined };
+  await spawnStep(
+    'use-case generator',
+    process.execPath,
+    args,
+    positiveTimeout(process.env.REFRESH_USECASES_TIMEOUT_MS, 'REFRESH_USECASES_TIMEOUT_MS')
+  );
+  summary.usecases = {
+    status: stateChanged(before, files.map(fingerprint).join('|')),
+    detail: options.fast ? 'captures skipped by --fast' : undefined,
+  };
 }
 
 async function refreshPreviews(options, summary, manifest) {
@@ -268,12 +298,23 @@ async function refreshFig(options, summary, manifest) {
   if (!manifest) return skip(summary, 'fig', 'prototype.json is not configured');
   const schemaFrom = manifest.manifest.schemaFrom == null ? 'tools/.schema/canvas.fig' : manifest.manifest.schemaFrom;
   const donor = relativePath(schemaFrom, 'prototype.json schemaFrom');
-  if (!fs.existsSync(donor)) return skip(summary, 'fig', 'schema donor is not configured at ' + path.relative(ROOT, donor));
+  if (!fs.existsSync(donor))
+    return skip(summary, 'fig', 'schema donor is not configured at ' + path.relative(ROOT, donor));
   const out = manifest.manifest.out == null ? 'prototype.fig' : manifest.manifest.out;
   const output = relativePath(out, 'prototype.json out');
   const before = fingerprint(output);
-  await spawnStep('frame dump', process.execPath, [scriptPath('dump-frames.js'), path.relative(ROOT, manifest.file)], positiveTimeout(process.env.REFRESH_DUMP_TIMEOUT_MS, 'REFRESH_DUMP_TIMEOUT_MS'));
-  await spawnStep('Figma generator', process.execPath, [scriptPath('generate-fig.js'), path.relative(ROOT, manifest.file), path.relative(ROOT, output)], positiveTimeout(process.env.REFRESH_FIG_TIMEOUT_MS, 'REFRESH_FIG_TIMEOUT_MS'));
+  await spawnStep(
+    'frame dump',
+    process.execPath,
+    [scriptPath('dump-frames.js'), path.relative(ROOT, manifest.file)],
+    positiveTimeout(process.env.REFRESH_DUMP_TIMEOUT_MS, 'REFRESH_DUMP_TIMEOUT_MS')
+  );
+  await spawnStep(
+    'Figma generator',
+    process.execPath,
+    [scriptPath('generate-fig.js'), path.relative(ROOT, manifest.file), path.relative(ROOT, output)],
+    positiveTimeout(process.env.REFRESH_FIG_TIMEOUT_MS, 'REFRESH_FIG_TIMEOUT_MS')
+  );
   summary.fig = { status: stateChanged(before, fingerprint(output)) };
 }
 

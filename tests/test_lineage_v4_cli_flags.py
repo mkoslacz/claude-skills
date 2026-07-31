@@ -52,7 +52,9 @@ class LineageV4CliFlagsTests(unittest.TestCase):
 
         h = self.harness()
 
-        expect_refs = ref_set(h.primary_repo_id, h.primary_component, "cli-flags-append-expect")
+        expect_refs = ref_set(
+            h.primary_repo_id, h.primary_component, "cli-flags-append-expect"
+        )
         expect_event = self.write_json(
             h.root / "append-expect.json",
             h.raw_event(
@@ -69,7 +71,13 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             ),
         )
         exit_code, output = run_cli(
-            "append", "--root", str(h.root), "--event", expect_event, "--expect", ",".join(h.heads)
+            "append",
+            "--root",
+            str(h.root),
+            "--event",
+            expect_event,
+            "--expect",
+            ",".join(h.heads),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
@@ -94,14 +102,19 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         )
         exit_code, output = run_cli(
             "append",
-            "--root", str(h.root),
-            "--event", expected_heads_event,
-            "--expected-heads", ",".join(h.heads),
+            "--root",
+            str(h.root),
+            "--event",
+            expected_heads_event,
+            "--expected-heads",
+            ",".join(h.heads),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
 
-    def test_expect_and_expected_heads_are_interchangeable_across_a_real_cas_chain(self) -> None:
+    def test_expect_and_expected_heads_are_interchangeable_across_a_real_cas_chain(
+        self,
+    ) -> None:
         """Walk append -> register-artifact -> record-integration with a
         different spelling at each step, proving all three writers accept
         both names and genuinely advance the graph, not just argparse.
@@ -115,7 +128,9 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         h = self.harness()
         case_id = "case-cli-flag-alias"
         h.open_case(case_id)
-        moved = ref_set(h.primary_repo_id, h.primary_component, "moved-through-cli-flags")
+        moved = ref_set(
+            h.primary_repo_id, h.primary_component, "moved-through-cli-flags"
+        )
 
         # Step 1 -- append, using --expect alone.
         run_event = self.write_json(
@@ -134,7 +149,13 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             ),
         )
         exit_code, output = run_cli(
-            "append", "--root", str(h.root), "--event", run_event, "--expect", ",".join(h.heads)
+            "append",
+            "--root",
+            str(h.root),
+            "--event",
+            run_event,
+            "--expect",
+            ",".join(h.heads),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
@@ -168,10 +189,14 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         )
         exit_code, output = run_cli(
             "register-artifact",
-            "--root", str(h.root),
-            "--event", artifact_event,
-            "--expected-heads", ",".join(h.heads),
-            "--artifact-file", str(receipt),
+            "--root",
+            str(h.root),
+            "--event",
+            artifact_event,
+            "--expected-heads",
+            ",".join(h.heads),
+            "--artifact-file",
+            str(receipt),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
@@ -200,23 +225,31 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         )
         exit_code, output = run_cli(
             "record-integration",
-            "--root", str(h.root),
-            "--event", integration_event,
-            "--expect", frontier,
-            "--expected-heads", frontier,
-            "--receipt-file", str(receipt),
+            "--root",
+            str(h.root),
+            "--event",
+            integration_event,
+            "--expect",
+            frontier,
+            "--expected-heads",
+            frontier,
+            "--receipt-file",
+            str(receipt),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
 
         graph = h.graph
         self.assertEqual(
-            moved[0]["head"], graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"]
+            moved[0]["head"],
+            graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"],
         )
         self.assertEqual("open", graph.cases[case_id]["outcome"])
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_expected_heads_alias_reaches_the_dedicated_impl_verify_writer(self) -> None:
+    def test_expected_heads_alias_reaches_the_dedicated_impl_verify_writer(
+        self,
+    ) -> None:
         """The fourth subcommand carrying this flag was not named by the
         source finding's three, but it is the identical flag in the same
         file, so it gets the same alias rather than being left the one
@@ -270,9 +303,12 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         )
         exit_code, output = run_cli(
             "impl-verify-record",
-            "--root", str(h.root),
-            "--event", str(event_file),
-            "--expected-heads", ",".join(h.heads),
+            "--root",
+            str(h.root),
+            "--event",
+            str(event_file),
+            "--expected-heads",
+            ",".join(h.heads),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
@@ -295,11 +331,15 @@ class LineageV4CliFlagsTests(unittest.TestCase):
                     "payload": {},
                 },
             )
-            exit_code, output = run_cli("append", "--root", str(root), "--event", event_file)
+            exit_code, output = run_cli(
+                "append", "--root", str(root), "--event", event_file
+            )
             self.assertEqual(13, exit_code)
             self.assertIn("MISSING_ARGUMENT", output)
 
-    def test_conflicting_spellings_are_refused_rather_than_silently_resolved(self) -> None:
+    def test_conflicting_spellings_are_refused_rather_than_silently_resolved(
+        self,
+    ) -> None:
         """Two different values for the one CAS precondition must fail loudly:
         a silent pick between them is exactly the kind of CAS mistake this
         precondition exists to catch.
@@ -319,10 +359,14 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             )
             exit_code, output = run_cli(
                 "append",
-                "--root", str(root),
-                "--event", event_file,
-                "--expect", "evt-one",
-                "--expected-heads", "evt-two",
+                "--root",
+                str(root),
+                "--event",
+                event_file,
+                "--expect",
+                "evt-one",
+                "--expected-heads",
+                "evt-two",
             )
             self.assertEqual(13, exit_code)
             self.assertIn("CONFLICTING_EXPECTED_HEADS", output)
@@ -333,9 +377,17 @@ class LineageV4CliFlagsTests(unittest.TestCase):
         the canonical spelling.
         """
 
-        for command in ("append", "record-integration", "register-artifact", "impl-verify-record"):
+        for command in (
+            "append",
+            "record-integration",
+            "register-artifact",
+            "impl-verify-record",
+        ):
             captured = io.StringIO()
-            with contextlib.redirect_stdout(captured), self.assertRaises(SystemExit) as raised:
+            with (
+                contextlib.redirect_stdout(captured),
+                self.assertRaises(SystemExit) as raised,
+            ):
                 cli_main([command, "--help"])
             self.assertEqual(0, raised.exception.code)
             help_text = captured.getvalue()

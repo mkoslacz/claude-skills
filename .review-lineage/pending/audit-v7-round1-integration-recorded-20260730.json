@@ -1,0 +1,74 @@
+{
+  "event_id": "evt_audit_v7_round1_integration_20260730",
+  "event_type": "integration_recorded",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {"repo_id": "repo_claude_skills", "component": "toolkit"}
+  ],
+  "payload": {
+    "operation": "cherry_pick",
+    "reason": "Audit v7 round 1 of art_audit_v7_remediation_plan_20260730: converter trust-boundary hardening and bounded comment retrieval were integrated from isolated worktrees.",
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "tree": "tree:sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0",
+        "content_digest": "sha256:0b52f03ca39451f503feb87570b68f8c89f7bec31f38368eaa1b01bdef4355e0"
+      }
+    ],
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+        "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+        "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+      }
+    ],
+    "attempt_ids": [
+      "attempt_audit_v7_converter_safety_20260730",
+      "attempt_audit_v7_comments_bounds_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_audit_v7_converter_safety_20260730",
+        "result_ref_set": [
+          {
+            "repo_id": "repo_claude_skills",
+            "component": "toolkit",
+            "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+            "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+            "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+          }
+        ],
+        "progress_evidence_digest": "sha256:eb96b9e5ed74b66158e5dd7b9b259ba5e2067fb9d9525b40bf244fd2e64820de"
+      },
+      {
+        "attempt_id": "attempt_audit_v7_comments_bounds_20260730",
+        "result_ref_set": [
+          {
+            "repo_id": "repo_claude_skills",
+            "component": "toolkit",
+            "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+            "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+            "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+          }
+        ],
+        "progress_evidence_digest": "sha256:a1fe6ad5700734c54e5bd64c30b77b67c2ac3eacf1e6fac6fd62d4502702498a"
+      }
+    ],
+    "case_ids": [
+      "case_bd403b3c771c7a4cbf14e380",
+      "case_c73eca0439ae92bebb6608f5",
+      "case_ef7dec4bfb8d0b108670a26a"
+    ],
+    "integration_proof_run_id": "run_audit_v7_round1_integration_20260730",
+    "integration_proof_artifact_id": "art_audit_v7_round1_integration_20260730",
+    "integration_proof_digest": "sha256:15064cd97eacd65993c0426d8a769bc87ea4dfb2848e45d5837f36535b04c213"
+  }
+}

@@ -214,12 +214,13 @@ exclusion, not in the guide that added it.
   include side by design.
 
 **Recording a set cannot change a ref set already on the graph.** A manifest
-records the effective set it was built with, and `verify_snapshot` rebuilds it
-with *that* set — it passes `apply_recorded_exclusions=False` for this exact
-reason — so an old head is still re-derived from its own inputs. That asymmetry
-is also why the durable fix is never to edit `DEFAULT_EXCLUSIONS`: the tuple
-*is* consulted when an old manifest is rebuilt, so adding an entry silently
-makes every historical ref set containing that path unverifiable.
+records the complete effective set it was built with, and `verify_snapshot`
+rebuilds it with *that* list — it suppresses both today's recorded convention
+and today's defaults for this exact reason — so an old head is still re-derived
+from its own inputs. A new default applies only to fresh snapshots;
+`verify_snapshot` rebuilds an existing manifest from the complete exclusion list
+stored in that manifest. This permits a global host-metadata exclusion such as
+`.DS_Store` without silently changing what a historical manifest means.
 
 `.claude/settings.local.json` is the first entry this repository recorded, and
 it shows what the mechanism is for. It sits inside the audited tree, is
@@ -384,6 +385,31 @@ belongs to one branch only. Asking the reverse question — does a case already
 exist for this described subject — is `#### Matching a described subject to a
 case` below.
 
+The default is the complete canonical JSON on stdout and remains byte-compatible
+for callers that do not opt in. Where that projection is too large to carry in
+a bounded transport, pass `--compact-output /absolute/path/project-cases.json`.
+The CLI resolves and rejects a target inside `--root` before it writes any
+evidence. The target must be an absolute, new path: an existing file or symlink
+is an `ALREADY_EXISTS` refusal, never followed or replaced. It then atomically
+publishes the same full canonical projection outside the checkout. Its stdout is
+instead the bounded
+`lineage-project-cases-compact-receipt/v1`: status, selection counts, and the
+external file's path, raw-byte `content_digest`, and `byte_count`; it never
+copies case rows, graph heads, warnings, or reasons. Read those facts from the
+external file only after comparing its bytes to that receipt. This external
+transport never appends a graph event or takes the writer lock.
+
+After the root-exclusion preflight, the publisher canonicalizes only a
+system-owned first-level filesystem alias such as macOS `/tmp`, then opens every
+remaining parent component with a no-follow directory descriptor. It creates a
+missing external parent only through that retained descriptor. The temporary
+file, final hard link, cleanup, and directory `fsync` are all relative to the
+same final parent descriptor; the absolute path is receipt text, never a second
+write route. An existing non-system parent symlink, a changed parent entry, a
+directory target, or a final-name collision is refused without following or
+replacing it. This makes a parent swap fail closed rather than redirecting a
+read-only graph command into the checkout.
+
 `root_cause_digest` is the projection's historical strategy-slot name. For an
 all-capability attempt its value is the accepted `approach_digest`, not an
 invented root cause; the projection keeps that output key so historical
@@ -521,6 +547,17 @@ Read-only, and run before the flow's own preflight in
 `## Required preflight and postflight`. It answers one question: **is this
 invocation standing on the base its flow requires, and if not, what is the one
 action that creates it?**
+
+### Terminal continuation is not lineage authority
+
+A completed top-level skill may render and locally persist the advisory handoff
+defined by [`terminal-continuation.md`](terminal-continuation.md), but that
+renderer and writer append no graph event, run no resolver, and close no case.
+For a stale or advanced graph, first collect this section's read-only evidence:
+exact graph heads, verified snapshot, and expected/current full ref sets. The
+terminal handoff may then ask for explicit recovery confirmation or name
+reconciliation/fresh-source refusal. It never treats rendering, a memory record,
+or a user-visible question as consent to append a movement or retarget a source.
 
 **The default on a missing base is to bootstrap from the entry point and build
 up, out of what the invocation already has.** Whatever the operator invoked is
@@ -1387,7 +1424,7 @@ python3 references/lineage-v4.py legacy-detached-verify-preflight --root . --sna
 python3 references/lineage-v4.py impl-verify-record --root . --event verification-event.json --expect evt_exact_frontier
 python3 references/lineage-v4.py resolve --root . --request preflight.json
 python3 references/lineage-v4.py lint    --root .
-python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...]   # read-only
+python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...] [--compact-output /absolute/out.json]   # read-only; optional external full projection
 python3 references/lineage-v4.py active-planning-set --root . --request active-planning-set.json   # read-only
 ```
 
@@ -1409,6 +1446,7 @@ name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
 | `review_ingested` | `ingest-review` | verified snapshot plus finalized review bytes |
 | `findings_observed` | `ingest-findings` | the rows admitted are the rows the finalized document holds — see `#### Reading the rows out of the registered document` |
 | `review_merged` | `ingest-merged-review` | finalized merged bytes |
+| `attempt_started` | `start-impl-attempt` | the selected hypothesis and kind-specific strategy digest are exactly the header printed by the registered guide's raw bytes |
 | `integration_recorded` | `record-integration` | the receipt's raw bytes still match at the moment the head moves |
 | `verification_recorded` | `impl-verify-record` | the `impl-verify` producer, stamped rather than claimed |
 
@@ -1497,6 +1535,33 @@ give an exact `result_ref_set`, use a canonical `evidence_state`, and provide an
 `start-impl` may use `unverified` evidence for in-progress/implemented work and
 may record failure-class evidence only for blocked/abandoned work; it cannot set
 `verified`.
+
+### Bound v1 progress evidence and legacy replay
+
+The dedicated guide-bound writer stamps every new `attempt_started` event with
+`evidence_digest_contract: "attempt-progress/v1"`; its dispatcher, not a
+caller request or guide text, owns that value. `append_guide_bound_attempt`
+rejects a new write that omits, changes, or invents the marker. A historical
+event without the field remains `legacy` during replay so immutable earlier
+ledgers stay readable; an explicit value other than `attempt-progress/v1` is
+invalid.
+
+For every v1 attempt, each `attempt_progressed` payload must contain a non-empty
+literal `evidence` string and its digest must exactly equal:
+
+```text
+sha256({"attempt_id": attempt_id,
+        "work_state": work_state,
+        "evidence": evidence})
+```
+
+The projection recomputes that object before it changes any state, then stores
+the literal evidence beside the progress record. A changed attempt ID, work
+state, evidence byte, or digest is `ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH`;
+missing evidence is `MISSING_REF:attempt_progress.evidence`. Do not pass
+`canonical_json(...)` into `sha256(...)`: the helper canonicalizes the object
+once. Legacy progress retains its old syntax-only behavior only for replay; no
+current dedicated writer may create it.
 
 **What the attempt digests cover.** Every attempt has immutable
 `hypothesis_digest` and `evidence_digest`, plus exactly one immutable strategy

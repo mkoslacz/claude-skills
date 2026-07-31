@@ -2,7 +2,9 @@
 
 ## Overview
 
-This repository is a review-driven toolkit for Claude Code and Codex. It contains 17 skills: project onboarding, design-prototype construction, audits, planning, implementation, verification, session preservation, conversion, legal and vault reviews, and shared operational memory.
+This repository is a review-driven toolkit for Claude Code and Codex. Its
+current skill coverage is discovered from `*/SKILL.md`; the README inventory
+and contract tests derive from that same filesystem source.
 
 Read [`CLAUDE.md`](CLAUDE.md) for the full project intelligence shared with Claude Code. This file is the Codex-specific entry point and must stay consistent with it.
 
@@ -15,7 +17,7 @@ Read [`CLAUDE.md`](CLAUDE.md) for the full project intelligence shared with Clau
 
 It updates only symlinks already owned by this repository and leaves a same-named foreign symlink untouched. `./uninstall.sh` removes only this repository's symlinks.
 
-The skills themselves are Markdown. The optional `brain-memory/setup/` bootstrap requires Bash, `jq`, the local Codex/Claude CLIs and, for semantic search, a separately verified SSH/Tailscale path.
+The skills themselves are Markdown. The optional `brain-memory/setup/` bootstrap requires Bash, `jq`, `python3` with its standard library, the local Codex/Claude CLIs and, for semantic search, a separately verified SSH/Tailscale path.
 
 ## Project structure
 
@@ -58,6 +60,7 @@ Every skill has `SKILL.md` and a `references -> ../references` symlink. Keep sha
 - At relevant session start, read `<vault_root>/AI/__manifest.md`, then the working agreement and owner profile. Search `AI/Sessions/` before starting from zero.
 - Write a new append-only `AI/Sessions/YYYY-MM-DD-HHMM-codex-<slug>.md` only for durable results: decisions, artifacts whose context is not recoverable from the artifact itself, non-obvious facts, useful failures, or user preferences. First distil and route every durable item to its canonical source, then record its routing, delivery state and evidence in the note.
 - Codex and Claude Code write that qualifying V3 receipt directly to the configured local vault. OpenClaw, `openclaw_memory`, admission slots, and bot-host availability are never prerequisites; `Bot/Inbox` is not a receipt fallback.
+- Every completed top-level skill also writes one compact, advisory append-only pointer under `AI/Continuations/` through the shared terminal contract. It is not a V3 session record, graph authority, Bot dispatch, or network/MCP action; retries with the same terminal facts are idempotent. The v2 payload binds the exact handoff to `continuation_id` and `handoff_digest`; `memory_write` and `handoff_delivery` remain independent, and repository code reports only `unobserved` or `host_required` delivery, never `shown`.
 - Do not mirror OpenClaw worker streams or final reports into `AI/`. The canonical MCP may expose only final `docs/impl-guides` and `docs/audits` through returned opaque `artifact://docs/...` handles; call `read_memory_source` with that handle, never a workspace path. The builtin index's raw stream is gateway-filtered; use verified QMD only if strict index-level exclusion is required.
 - Do not write to `Drafts/`, `Quicknotes/` or `Dashboards/`. `Bot/Inbox/` is the deliberate path to dispatch OpenClaw.
 - Local vault access and MCP connectivity are separate. When MCP is unavailable, report `host-key-unverified` or `network-unverified` and continue with the local vault.
@@ -89,10 +92,10 @@ ChatGPT Work desktop can use the vault only after the user grants local-folder a
 ## Current state
 
 - Version: `1.19.0`.
-- 17 skills; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas; legal-review its own 24 consumer-law, data-protection, accessibility and platform-rule areas; design-prototype is a build skill outside the lineage graph and ships a working `.fig` ↔ HTML pipeline.
-- Nine shared references: `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`, `lineage-v4`.
+- Skills are dynamically discovered from `*/SKILL.md`; 24 code-review areas (17 core + 7 LLM/agentic); conversion-review carries its own 28 conversion areas; ux-review its own 18 UI/UX/data-architecture areas; legal-review its own 24 consumer-law, data-protection, accessibility and platform-rule areas; design-prototype is a build skill outside the lineage graph and ships a working `.fig` ↔ HTML pipeline.
+- Shared core references include `claude-md-template`, `review-areas`, `memory-schema`, `suggested-updates-template`, `post-report-apply`, `quality-feedback-loop`, `baseline-allowlist`, `goal-loop`, `lineage-v4`, `terminal-continuation`, `untrusted-content`, `version-display`, `skill-byte-budget`, `repo-language-policy`, and `polish-output-profile`; the `references/` directory is authoritative.
 - `brain-memory` includes a tested portable bootstrap, safe prompt, diagnostics, Codex/Claude skill installation, strict MCP safety boundaries, and a V3 conscious distil→route→prove→record contract. It keeps compact semantic summaries, delivery state and role-labelled provenance separate, validates only new records after a cutover, and can exercise real MCP retrieval from a local fixture without polluting the vault index.
-- The review lineage graph is dependency-free, repo-local and append-only, with immutable artifact/run/case/observation/attempt relations, explicit presentation-only merged-review projections, CAS/reconciliation, separate work/evidence/integration/release/case states, and offline fixtures. Merge inputs are explicit receipts, never `latest`; only impl-verify can set `verified_resolved`; the vault keeps only a V3 pointer receipt. A recognized pre-hardening ledger is archived byte-for-byte through an explicit fresh-root cutover; it is never repaired with synthetic proof/events or continued through its old guide/attempt. An explicitly selected guide whose archive record, Git blob, current snapshot, and active fresh root all match may receive only a detached, read-only impl-verify report: no graph event, closure, planning, or implementation authority. What `V4` versions, and what it does not, is defined in [`references/lineage-v4.md`](references/lineage-v4.md).
+- The review lineage graph is dependency-free, repo-local and append-only, with immutable artifact/run/case/observation/attempt relations, explicit presentation-only merged-review projections, CAS/reconciliation, separate work/evidence/integration/release/case states, and offline fixtures. Merge inputs are explicit receipts, never `latest`; only impl-verify can set `verified_resolved`; a qualifying V3 session receipt and an independent advisory continuation pointer may both live in the vault, but neither has graph authority. A recognized pre-hardening ledger is archived byte-for-byte through an explicit fresh-root cutover; it is never repaired with synthetic proof/events or continued through its old guide/attempt. An explicitly selected guide whose archive record, Git blob, current snapshot, and active fresh root all match may receive only a detached, read-only impl-verify report: no graph event, closure, planning, or implementation authority. What `V4` versions, and what it does not, is defined in [`references/lineage-v4.md`](references/lineage-v4.md).
 - `legal-review` owns regulatory exposure for the whole toolkit and returns a counsel handoff rather than a verdict; `conversion-review` scores money only and emits non-blocking legal side-notes to it.
 - Known limitation: a new Codex hook waits for manual trust. MCP health depends on DNS/Tailscale/SSH and is deliberately not inferred from a local vault being present.
 

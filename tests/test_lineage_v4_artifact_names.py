@@ -20,6 +20,8 @@ import re
 import unittest
 from pathlib import Path
 
+from tests.start_impl_test_support import read_start_impl_bundle
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 CONTRACT_PATH = "references/lineage-v4.md"
@@ -34,10 +36,16 @@ SEARCHED_FILES = NAMING_SKILLS + (CONTRACT_PATH, "references/goal-loop.md")
 # and `{report-name-without-extension}` are the two the repository has held; a
 # new spelling of the same idea would need adding here, and the worked example
 # below is what stops that from being the only defence.
-SOURCE_FILENAME_PLACEHOLDERS = ("{guide-name}", "{report-name-without-extension}", "{name}-impl-report")
+SOURCE_FILENAME_PLACEHOLDERS = (
+    "{guide-name}",
+    "{report-name-without-extension}",
+    "{name}-impl-report",
+)
 
 
 def read(relative_path: str) -> str:
+    if relative_path == "start-impl/SKILL.md":
+        return read_start_impl_bundle(REPOSITORY_ROOT)
     return (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
 
 
@@ -91,7 +99,9 @@ class ArtifactNamingContractTests(unittest.TestCase):
 
         body = normalized(section(self.contract, NAMING_SECTION))
         match = re.search(r"produced a (\d+)-character name", body)
-        self.assertIsNotNone(match, f"{CONTRACT_PATH}: the worked example lost its measurement")
+        self.assertIsNotNone(
+            match, f"{CONTRACT_PATH}: the worked example lost its measurement"
+        )
 
         chained = (
             "code-review-report-v3-impl-guide-verify-report-"
@@ -100,8 +110,13 @@ class ArtifactNamingContractTests(unittest.TestCase):
         self.assertEqual(len(chained), int(match.group(1)))
 
         short = re.search(r"the same case under this rule is (\d+) characters", body)
-        self.assertIsNotNone(short, f"{CONTRACT_PATH}: the rule stopped stating what it produces")
-        self.assertEqual(len("v3-residual-artifact_v3_verify_plan_20260727_r2.md"), int(short.group(1)))
+        self.assertIsNotNone(
+            short, f"{CONTRACT_PATH}: the rule stopped stating what it produces"
+        )
+        self.assertEqual(
+            len("v3-residual-artifact_v3_verify_plan_20260727_r2.md"),
+            int(short.group(1)),
+        )
 
 
 class NoSkillComposesFromASourceFilenameTests(unittest.TestCase):
@@ -115,7 +130,9 @@ class NoSkillComposesFromASourceFilenameTests(unittest.TestCase):
                     # `impl-guide` cites the old rule once, as the thing it
                     # replaced. That citation is inside a sentence saying so.
                     occurrences = [
-                        line for line in raw.splitlines() if placeholder in line and "old rule" not in line
+                        line
+                        for line in raw.splitlines()
+                        if placeholder in line and "old rule" not in line
                     ]
                     self.assertEqual(
                         [],

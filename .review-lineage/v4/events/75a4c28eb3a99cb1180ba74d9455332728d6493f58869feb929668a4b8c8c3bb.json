@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:75a4c28eb3a99cb1180ba74d9455332728d6493f58869feb929668a4b8c8c3bb",
+  "event_id": "evt_quality_r2_d_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_quality_r2_c_attempt_progressed_20260730"
+  ],
+  "parents": [
+    "evt_quality_r2_c_attempt_progressed_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_v6_changelog_scale_20260730",
+    "case_ids": [
+      "case_754bf3f3f9b6110bbd7dc777"
+    ],
+    "evidence": "IMPL-8 is implemented in commit 2bbc90b: changelog history is collected in bounded non-merge batches, generated-only commits are filtered before the visible limit, and r* tag relationships are mapped once through an injected Git runner rather than per emitted entry. Tests cover annotated and case-insensitive tags, ties, merge distance, shallow repositories, empty/no-tag output, and the Git-call budget. Integrated checks: Python 776 tests OK (1 skipped); Ruff format and lint clean; mypy clean for 18 source files; branch coverage 78.4%; Node 21 tests, Prettier, ESLint, and ShellCheck clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:7854f960a290a1749b6c2d9efdb1031a0b3b70092f3876712cdfb30b4324231f",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "head": "sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d0b56f06376d20267637b15b6f938e4ffc85f0938552c42b5dd4f261e14135da"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T09:49:05Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

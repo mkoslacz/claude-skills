@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:053e139c1aaa9ccaecee7f670096d666808a72adffff2a443acbbbff789d6dfc",
+  "event_id": "evt_quality_optional_header_correction_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_quality_optional_header_correction_attempt_started_20260730"
+  ],
+  "parents": [
+    "evt_quality_optional_header_correction_attempt_started_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_quality_optional_header_correction_20260730",
+    "case_ids": [
+      "case_ebbebf98fa9b6292612f12af"
+    ],
+    "evidence": "Independent verification found that optional duplicate headings could overwrite FindingRow.cells. The correction rejects every duplicate normalized header before row construction and adds a no-append regression test. Checks: 811 tests passed; coverage 78.4%; Ruff format/lint and mypy clean; Node tests (21/21), Prettier, ESLint, ShellCheck, Bash syntax, and diff check clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:79009abfbfbb7853d1026a1fff51fcfee26da8dccd38db6e95a50428aaa6ebc6",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:d4e31cf719dea9af1b8efd89ee0ef1d2708801a02d745b690644638b4ef45e77",
+        "head": "sha256:d4e31cf719dea9af1b8efd89ee0ef1d2708801a02d745b690644638b4ef45e77",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:d4e31cf719dea9af1b8efd89ee0ef1d2708801a02d745b690644638b4ef45e77"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T13:11:55Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

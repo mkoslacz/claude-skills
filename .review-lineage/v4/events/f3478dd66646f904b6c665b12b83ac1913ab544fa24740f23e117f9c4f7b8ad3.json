@@ -1,0 +1,88 @@
+{
+  "event_digest": "sha256:f3478dd66646f904b6c665b12b83ac1913ab544fa24740f23e117f9c4f7b8ad3",
+  "event_id": "evt_59282c1cb64cecc59aeb34d1",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_audit_v7_round1_integration_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_round1_integration_20260730"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_snapshot_metadata_proposal_20260730",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:083e2ef53070b5f63f8f42681030075d99e380687daf09de1c77bc4e28f73a04",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7:docs/impl-guides/snapshot-metadata-art_snapshot_metadata_proposal_20260730.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+          "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+        }
+      ],
+      "run_id": "run_snapshot_metadata_proposal_20260730"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_6ba97a5237a4461f5dedccc5",
+          "fingerprint": "sha256:74676e6d8b63bb2e479fac4eeedcd29a21213bf8c5dda225817b37f1c8ae3f1d",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Keep operating-system metadata from moving an unchanged snapshot"
+        },
+        "case_id": "case_6ba97a5237a4461f5dedccc5",
+        "fingerprint": "sha256:74676e6d8b63bb2e479fac4eeedcd29a21213bf8c5dda225817b37f1c8ae3f1d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_snapshot_metadata_proposal_20260730",
+          "case_id": "case_6ba97a5237a4461f5dedccc5",
+          "observation_id": "obs_06ce643a1e7304dc86877016",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+              "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+            }
+          ],
+          "run_id": "run_snapshot_metadata_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-74676E6D8B63"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+          "head": "sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:2d2c988d03886013cd466a6cdae234819cea26f1d49968908e0b80fa557a04e7"
+        }
+      ],
+      "run_id": "run_snapshot_metadata_proposal_20260730",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T16:18:06Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

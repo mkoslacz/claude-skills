@@ -1,0 +1,39 @@
+{
+  "event_id": "evt_terminal_continuation_b_doctor_language_attempt_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_terminal_continuation_b_doctor_language_attempt_started_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_terminal_continuation_b_doctor_language_deferral",
+    "case_ids": [
+      "case_8d2b9eae5e8f71063caf014c",
+      "case_e067e6acc8bfb9634c42d880"
+    ],
+    "evidence": "Correction commit 9eb1bc0 makes the doctor delegate to the writer’s read-only, router-compatible record validator, rejects invalid nullable references, nonportable reference shapes, oversized bounded lists, empty or out-of-order required Polish sections, and inconsistent parallel graph state, and renders the persisted record in Polish. Checks: full unittest suite passed; coverage 78.4%; Ruff format/lint, mypy, Node tests (21/21), Prettier, ESLint, ShellCheck, Bash syntax, and diff check clean. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:b5a37b9d66b836aa361462320df371d4a9d45fbc4d50ed28f475e0d508be3bf8",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:21774813012f9f228218489e993eb6da6a59ed229cb593c7bc2785a8f7029fe7",
+        "head": "sha256:21774813012f9f228218489e993eb6da6a59ed229cb593c7bc2785a8f7029fe7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:21774813012f9f228218489e993eb6da6a59ed229cb593c7bc2785a8f7029fe7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T12:41:26Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

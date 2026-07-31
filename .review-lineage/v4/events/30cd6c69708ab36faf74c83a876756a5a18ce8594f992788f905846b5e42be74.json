@@ -1,0 +1,69 @@
+{
+  "event_digest": "sha256:30cd6c69708ab36faf74c83a876756a5a18ce8594f992788f905846b5e42be74",
+  "event_id": "evt_flow_throughput_c_integration_20260730",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_flow_throughput_c_integration_artifact_20260730"
+  ],
+  "parents": [
+    "evt_flow_throughput_c_integration_artifact_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_flow_throughput_c_prompt_review_rebound_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_flow_throughput_c_prompt_review_rebound_20260730",
+        "progress_evidence_digest": "sha256:499e96d4268e0e9f81296ac640022fdbcf89a4a3564e54cc341a93540f34c851",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf",
+            "head": "sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_b0165e680869319e81cd92d6"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b",
+        "head": "sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:de6258fbcda88450a4253d5f9501ec389809a2cd73289c5a5806ce0b7ec5591b"
+      }
+    ],
+    "integration_proof_artifact_id": "art_flow_throughput_c_integration_20260730",
+    "integration_proof_digest": "sha256:4240c5143ee931c951ec3c8590c076dee5a015237e84a91c5c23d8ba7833ade0",
+    "integration_proof_run_id": "run_flow_throughput_c_integration_20260730",
+    "operation": "cherry_pick",
+    "reason": "Flow IMPL-3 was cherry-picked from its isolated worktree. The original implemented attempt was stranded by the separately recorded snapshot-metadata integration, so the unchanged work is lawfully integrated through its same-hypothesis rebound attempt.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf",
+        "head": "sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T16:51:56Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

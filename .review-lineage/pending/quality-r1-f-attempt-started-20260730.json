@@ -1,0 +1,53 @@
+{
+  "event_id": "evt_quality_r1_f_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T08:30:30Z",
+  "payload": {
+    "attempt_id": "attempt_v6_polish_output_20260730",
+    "guide_artifact_id": "art_v6_quality_plan_20260730_r2",
+    "case_ids": [
+      "case_1c6c1fc2e37a901cc1f1a28a"
+    ],
+    "base_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "head_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "hypothesis_id": "hyp_965fc4a95fe1d742",
+    "hypothesis_digest": "sha256:965fc4a95fe1d7425dd7c907b9cbf54e0e028d7181b2e110d04d15fc31ab0a91",
+    "root_cause_digest": "sha256:c557fe8522b5da4156a5702593b0c3cae55adff9c46f585b91f8a42a92e3159c"
+  }
+}

@@ -33,8 +33,7 @@ class StageCollector:
 
     def report(self) -> list[dict[str, int | str]]:
         return [
-            {"stage": name, **values}
-            for name, values in sorted(self.values.items())
+            {"stage": name, **values} for name, values in sorted(self.values.items())
         ]
 
 
@@ -67,7 +66,11 @@ def stage(name: str) -> Iterator[None]:
     try:
         yield
     finally:
-        collector.add(name, time.perf_counter_ns() - wall_start, time.process_time_ns() - cpu_start)
+        collector.add(
+            name,
+            time.perf_counter_ns() - wall_start,
+            time.process_time_ns() - cpu_start,
+        )
 
 
 def increment(name: str, amount: int = 1) -> None:
@@ -76,3 +79,9 @@ def increment(name: str, amount: int = 1) -> None:
     collector = _ACTIVE.get()
     if collector is not None:
         collector.count(name, amount)
+
+
+def is_collecting() -> bool:
+    """Whether the current call path is inside an opt-in profile collection."""
+
+    return _ACTIVE.get() is not None

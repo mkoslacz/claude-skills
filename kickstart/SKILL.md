@@ -258,16 +258,19 @@ Show the user:
  .claude/settings.json
  Initial commit
 ──────────────────────────────────────────
- Next steps:
- 1. Start writing your first feature module
- 2. /extended-code-review after the first milestone
- 3. /session-wrap-up at the end of each session
+ Terminal handoff facts:
+ 1. The initialized project boundary and selected stack
+ 2. The first feature module's stated scope
+ 3. Any assumptions or unresolved constraints
 ══════════════════════════════════════════
 ```
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest to the user: **start building the first feature** in this session. Then `/extended-code-review` (new session) after the first milestone, `/session-wrap-up` (this session) when done for the day.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this
+section. State the initialized project boundary, first-feature scope, explicit
+assumptions, and unresolved constraints; the shared terminal contract below
+makes the single advisory recommendation after its gates.
 
 ---
 
@@ -278,3 +281,6 @@ Suggest to the user: **start building the first feature** in this session. Then 
 - **Don't add dependencies "just in case".** Every dependency is a maintenance cost.
 - **Don't create generic boilerplate.** Code should be tailored to THIS project, not copy-pasted from a template.
 - **Don't assume scale.** Optimize for readability and correctness, not for 10M requests/s.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

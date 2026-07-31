@@ -301,6 +301,21 @@ product before they belong to `/impl-guide`.}
 - **Be conservative with grouping.** Only group items that clearly address the same concern. When in doubt, keep them separate — impl-guide can group workstreams later without changing case state.
 - **Proportionality.** If one report has 4 findings and the other has 30 proposals, the merged report will be dominated by one source. That's fine — reflect reality, don't balance artificially.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Pass `/impl-guide` the merged artifact receipt **and its complete raw source receipt set**. It must preflight the exact graph frontier before creating a guide; never call `/start-impl` with a graphless bootstrap guide or infer a source from a filename.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+The merged artifact receipt and its complete raw source receipt set are the
+only eligible planning facts. A graphless bootstrap guide and a
+filename-inferred source are explicitly excluded.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

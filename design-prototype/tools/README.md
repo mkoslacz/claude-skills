@@ -68,8 +68,57 @@ node tools/generate-fig.js prototype.json out.fig   # one importable file
 ## Environment
 
 - `CHROME_PATH` — Chrome/Chromium binary for `dump-dom.js` (defaults to the macOS app path).
-- `JOBS` — parallel dumps in `dump-frames.js` (default 3; each one is a headless Chrome).
+- `JOBS` — parallel dumps in `dump-frames.js` (default 3; each one is a headless Chrome). It must be a
+  finite integer from 1 through 16. The tool resolves it from `JOBS`, then manifest `jobs`, then the
+  default; an explicit invalid value stops before it creates the dumps directory or starts Chrome.
 - `FRAME_TIMEOUT_MS` — per-frame bound in `dump-frames.js` (default 90000; `frameTimeoutMs` in the
-  manifest does the same). A frame costs ~2-6 s of Chrome and `dump-dom.js` already bounds its own
-  navigation at 60 s, so the default only fires on a child that has hung past its own timeout. That
-  child is SIGKILLed and counted as one failed frame, instead of stalling the whole export forever.
+  manifest does the same). It must be a finite integer from 1000 through 300000 milliseconds, resolved
+  from the environment, manifest, then default. A frame costs ~2-6 s of Chrome and `dump-dom.js`
+  already bounds its own navigation at 60 s, so the default only fires on a child that has hung past its
+  own timeout. That child is SIGKILLed and counted as one failed frame, instead of stalling the whole
+  export forever.
+
+## Node coverage evidence
+
+`npm run test:coverage` keeps the child Node test transcript outside the
+repository before it evaluates the coverage ratchet. A passing run prints one
+bounded JSON receipt whose `evidence_path`, `evidence_digest`, `evidence_bytes`,
+and `tests` fields identify the retained transcript. The path is always the
+actual external file used by that run, so both default and caller-selected
+evidence are retrievable without replaying child output.
+
+```json
+{"schema":"design-prototype/node-coverage-receipt/v1","status":"passed","tests":56,"evidence_path":"/private/tmp/node-coverage.log","evidence_digest":"sha256:…","evidence_bytes":11543}
+```
+
+By default it creates a fresh, private directory under the system temporary
+directory and names that file in the receipt. To retain the transcript at a
+known location, pass a fresh absolute path whose existing parent is outside the
+repository:
+
+```bash
+node quality/run-node-coverage.js --evidence-file /private/tmp/node-coverage.log
+```
+
+The command refuses relative, in-tree, or pre-existing evidence paths before
+starting the child test process. The file contains the exact captured `stdout`
+bytes followed by the exact captured `stderr` bytes. On a child or ratchet
+failure, no success receipt is printed; stderr contains the digest-backed header
+and only the final 2 KiB of the transcript, the complete bytes remain in the
+external evidence file, and the command remains nonzero.
+
+### Renderer executable-quality ratchet
+
+`render.js` is owned by the design-prototype conversion boundary. Its public
+`main(argv, overrides)` and `renderFrames(directory, frameIds, overrides)` paths
+accept injected filesystem, path, logging and environment seams, so the
+executable-quality tests exercise conversion without a browser, Firebase or a
+network call.
+
+The initial `render.js` floor was measured locally on Node 25.8.2 from the
+retained coverage transcript: 64 tests, 62.98% lines, 37.31% branches and
+56.76% functions. The existing suite-count floor remains 52 tests; the new
+versioned renderer floor is 55% / 30% / 50%, a margin of at most eight
+percentage points for the Node >=22 support range. The local Node 25 reading is
+not evidence of a Node 22 CI run. Keep the first Node 22 coverage receipt as CI
+evidence before raising this floor; never lower a declared renderer floor.

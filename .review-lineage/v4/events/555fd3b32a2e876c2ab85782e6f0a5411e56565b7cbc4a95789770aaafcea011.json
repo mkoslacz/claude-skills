@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:555fd3b32a2e876c2ab85782e6f0a5411e56565b7cbc4a95789770aaafcea011",
+  "event_id": "evt_flow_throughput_b_snapshot_hygiene_rebound_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_flow_throughput_b_snapshot_hygiene_rebound_started_20260730"
+  ],
+  "parents": [
+    "evt_flow_throughput_b_snapshot_hygiene_rebound_started_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_flow_throughput_b_snapshot_hygiene_rebound_20260730",
+    "case_ids": [
+      "case_41d1ccc81defd136e0d7c59d"
+    ],
+    "evidence": "Rebound of Flow IMPL-2 after the independently integrated prompt-budget gate advanced the graph head. The strategy and hypothesis are unchanged; only the ledger binding is refreshed at the current recorded head. Commit 4dfadf8 adds explicit generated mypy/Ruff cache exclusions plus purpose-bound snapshot reuse that only succeeds for an exact manifest identity and never crosses an authority boundary. Checks: 829 Python tests OK; SnapshotReuseContractTests 7 OK; Ruff format/check and mypy clean; the resulting snapshot verifies at sha256:5707ff478362e7a4f7e014cb2d7ac35414c7b912588c10c8bb2933ea5277f7ec. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:2650ea3e5b599b1cc0dbd5f6869ba1098e8ecad5a33d928b70da1037af58d812",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5707ff478362e7a4f7e014cb2d7ac35414c7b912588c10c8bb2933ea5277f7ec",
+        "head": "sha256:5707ff478362e7a4f7e014cb2d7ac35414c7b912588c10c8bb2933ea5277f7ec",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5707ff478362e7a4f7e014cb2d7ac35414c7b912588c10c8bb2933ea5277f7ec"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T16:55:40Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

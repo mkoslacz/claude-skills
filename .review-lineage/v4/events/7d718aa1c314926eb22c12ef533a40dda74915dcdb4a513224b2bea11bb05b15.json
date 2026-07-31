@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:7d718aa1c314926eb22c12ef533a40dda74915dcdb4a513224b2bea11bb05b15",
+  "event_id": "evt_audit_v7_review_schema_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_flow_throughput_a_measurement_rebound_progressed_20260730"
+  ],
+  "parents": [
+    "evt_flow_throughput_a_measurement_rebound_progressed_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_audit_v7_review_schema_20260730",
+    "case_ids": [
+      "case_0dd1e35b506143d3b49f1a98"
+    ],
+    "evidence": "Audit IMPL-6 implements a canonical review findings schema across full and delta reviews. Commit 9ea2262 makes Type required, derives keys, fingerprints and titles from the final parsed table, and preserves strict Area semantics; fixtures prove parser-to-fingerprint-to-receipt continuity. Checks: 839 Python tests OK; focused review-schema tests 13 OK; Ruff format/check and mypy clean; lineage lint complete; snapshot verifies at sha256:9cba3e707b6b7ccf201ee087554f943c00a8d5913c1d27e658aa243286862799. ROUTE CHANGE from the recorded hypothesis: none. Unverified.",
+    "evidence_digest": "sha256:811d06076c7bc85f410e3cc429ac17bd0220b060db8cb8f0ef719cbaa62cd4d7",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9cba3e707b6b7ccf201ee087554f943c00a8d5913c1d27e658aa243286862799",
+        "head": "sha256:9cba3e707b6b7ccf201ee087554f943c00a8d5913c1d27e658aa243286862799",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:9cba3e707b6b7ccf201ee087554f943c00a8d5913c1d27e658aa243286862799"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T17:31:25Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

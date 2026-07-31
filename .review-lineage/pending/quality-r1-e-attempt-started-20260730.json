@@ -1,0 +1,54 @@
+{
+  "event_id": "evt_quality_r1_e_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "schema": "review-lineage/v4",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T08:30:00Z",
+  "payload": {
+    "attempt_id": "attempt_v6_ingress_truth_20260730",
+    "guide_artifact_id": "art_v6_quality_plan_20260730_r2",
+    "case_ids": [
+      "case_ebbebf98fa9b6292612f12af",
+      "case_a9a6c1e8d8921b899ea757df"
+    ],
+    "base_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "head_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ],
+    "hypothesis_id": "hyp_4985c40ca61773da",
+    "hypothesis_digest": "sha256:4985c40ca61773da22fcb6a32285b17b1e097222801a056519c96486d81df540",
+    "root_cause_digest": "sha256:e2049e12a197a1f9f40163ff4aafc4009beb6e35171dcfa0b366b75aff17f69e"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_terminal_continuation_a_contract_deferral_integration_20260730",
+  "event_type": "integration_recorded",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T10:49:34Z",
+  "payload": {
+    "operation": "manual_hotfix",
+    "reason": "A post-integration review found contract defects in the directly integrated terminal router. The dedicated deferral attempt binds the corrective commit, exact result snapshot, tests, and receipt without rewriting the original attempt.",
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "tree": "tree:sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "content_digest": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e"
+      }
+    ],
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842",
+        "tree": "tree:sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842",
+        "content_digest": "sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842"
+      }
+    ],
+    "attempt_ids": [
+      "attempt_terminal_continuation_a_contract_deferral"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_terminal_continuation_a_contract_deferral",
+        "result_ref_set": [
+          {
+            "repo_id": "repo_claude_skills",
+            "component": "toolkit",
+            "head": "sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842",
+            "tree": "tree:sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842",
+            "content_digest": "sha256:69d1c13aa2014bce5971976ffbf77ff23c79b9ed9cb79b8be3172f5dcd650842"
+          }
+        ],
+        "progress_evidence_digest": "sha256:0319cdfd61bdf189711bb529aed096432fe907e2bea1ad84fae0cec6071c41a9"
+      }
+    ],
+    "case_ids": [
+      "case_823b9b94beb68005007baf4e",
+      "case_9001d418acc194b598f59ba7"
+    ],
+    "integration_proof_run_id": "run_terminal_continuation_a_contract_deferral_integration_20260730",
+    "integration_proof_artifact_id": "art_terminal_continuation_a_contract_deferral_integration_20260730",
+    "integration_proof_digest": "sha256:9966d92384fb803eb5bd6c6c022153ad3525c4e911c888c22345d437cefcce63"
+  }
+}

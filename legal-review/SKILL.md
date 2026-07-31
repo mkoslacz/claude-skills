@@ -482,11 +482,15 @@ The fastest way to destroy this report is to sound like a lawyer while not being
 - **A finding with no market.** The same page is lawful in one market and not in another; a row without a market cannot be fixed or argued.
 - **Volume as diligence.** Thirty `minor` rows drown three `blocking` ones. If an area is genuinely fine, say `OK` and move on.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest to the user, in a **new session**:
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
 
-- `/impl-guide {save-dir}/legal-review-report-v{N}.md critical` — turns the **Fix now — engineering** list into implementation cards. `/impl-guide` has no awareness of the Decision or Confidence columns, so the detail block carries the contract in prose: `COUNSEL` rows must not become cards until the question is answered, and every card inherits the *Do not do* line verbatim.
-- The **Ask counsel** table goes to a human, not to a skill. It is designed to fit on one page and to be answerable without reading the rest of the report.
-- `/merge-reviews` auto-detects this report and uses its `Severity` column verbatim, collapsing rows that a sibling skill also found via the `Also reported as` field.
-- After implementation: `/impl-verify`, then re-run `/legal-review` in a fresh session for the delta report — and re-run it on a calendar regardless of whether the product changed, because the instrument register moves on its own.
+Only exact receipt rows in **Fix now — engineering** are eligible engineering
+facts; `COUNSEL` rows remain unanswered human questions and retain their *Do
+not do* line. The one-page **Ask counsel** table, `Severity`, and `Also
+reported as` fields preserve their own boundaries. A delta or calendar
+reassessment is evidence to be routed, not an action selected here.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

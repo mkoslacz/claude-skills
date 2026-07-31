@@ -34,7 +34,10 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') return { help: true };
-    if (arg === '--no-capture') { options.capture = false; continue; }
+    if (arg === '--no-capture') {
+      options.capture = false;
+      continue;
+    }
     if (arg === '--out' || arg === '--json' || arg === '--only') {
       const value = argv[++i];
       if (!value) throw new ToolError(arg + ' requires a value');
@@ -70,13 +73,18 @@ function validateMatrix(matrix, root) {
   for (const [axis, definition] of Object.entries(states || {})) {
     if (!assertObject(definition, 'state "' + axis + '"', errors)) continue;
     if (!isNonEmptyString(definition.doc)) errors.push('state "' + axis + '" is missing doc');
-    if (!assertObject(definition.options, 'state "' + axis + '" options', errors) || Object.keys(definition.options).length === 0) {
-      if (Object.keys(definition.options || {}).length === 0) errors.push('state "' + axis + '" must declare at least one option');
+    if (
+      !assertObject(definition.options, 'state "' + axis + '" options', errors) ||
+      Object.keys(definition.options).length === 0
+    ) {
+      if (Object.keys(definition.options || {}).length === 0)
+        errors.push('state "' + axis + '" must declare at least one option');
       continue;
     }
     for (const [option, optionDefinition] of Object.entries(definition.options)) {
       if (!assertObject(optionDefinition, 'state "' + axis + '" option "' + option + '"', errors)) continue;
-      if (!isNonEmptyString(optionDefinition.doc)) errors.push('state "' + axis + '" option "' + option + '" is missing doc');
+      if (!isNonEmptyString(optionDefinition.doc))
+        errors.push('state "' + axis + '" option "' + option + '" is missing doc');
     }
   }
 
@@ -97,7 +105,10 @@ function validateMatrix(matrix, root) {
       errors.push(label + ' must name at least one screen');
     } else {
       for (const screen of usecase.screens) {
-        if (!isNonEmptyString(screen)) { errors.push(label + ' has an invalid screen'); continue; }
+        if (!isNonEmptyString(screen)) {
+          errors.push(label + ' has an invalid screen');
+          continue;
+        }
         const screenPath = safeScreenPath(root, screen, label, errors);
         if (screenPath && !fs.existsSync(screenPath)) errors.push(label + ' names a missing screen "' + screen + '"');
       }
@@ -117,7 +128,8 @@ function validateMatrix(matrix, root) {
   }
   for (const [axis, definition] of Object.entries(states || {})) {
     for (const option of Object.keys((definition && definition.options) || {})) {
-      if (!covered.has(axis + '\0' + option)) errors.push('state "' + axis + '" option "' + option + '" is not covered by any use case');
+      if (!covered.has(axis + '\0' + option))
+        errors.push('state "' + axis + '" option "' + option + '" is not covered by any use case');
     }
   }
   if (errors.length) throw new ToolError(errors.join('; '));
@@ -125,7 +137,10 @@ function validateMatrix(matrix, root) {
 }
 
 function safeScreenPath(root, screen, label, errors) {
-  if (path.isAbsolute(screen)) { errors.push(label + ' screen must be relative: "' + screen + '"'); return null; }
+  if (path.isAbsolute(screen)) {
+    errors.push(label + ' screen must be relative: "' + screen + '"');
+    return null;
+  }
   const resolved = path.resolve(root, screen);
   if (resolved !== root && !resolved.startsWith(root + path.sep)) {
     errors.push(label + ' screen escapes the prototype root: "' + screen + '"');
@@ -149,9 +164,11 @@ function deepLink(screen, state) {
 function viewportFor(screen, usecase) {
   if (usecase.viewport && typeof usecase.viewport === 'object' && !Array.isArray(usecase.viewport)) {
     const width = Number(usecase.viewport.width);
-    if (Number.isFinite(width) && width > 0) return { name: usecase.viewport.name || (width < 700 ? 'mobile' : 'desktop'), width };
+    if (Number.isFinite(width) && width > 0)
+      return { name: usecase.viewport.name || (width < 700 ? 'mobile' : 'desktop'), width };
   }
-  if (typeof usecase.viewport === 'string') return { name: usecase.viewport, width: usecase.viewport === 'mobile' ? 430 : 1440 };
+  if (typeof usecase.viewport === 'string')
+    return { name: usecase.viewport, width: usecase.viewport === 'mobile' ? 430 : 1440 };
   return /^m-/.test(path.basename(screen)) ? { name: 'mobile', width: 430 } : { name: 'desktop', width: 1440 };
 }
 
@@ -198,7 +215,15 @@ function markdown(matrix, entries, outFile, root, captures, captureEnabled) {
     lines.push('| Option | Meaning |');
     lines.push('| --- | --- |');
     for (const [option, detail] of Object.entries(definition.options)) {
-      lines.push('| `' + option + '`' + (detail.label ? ' — ' + escapeMarkdown(detail.label) : '') + ' | ' + escapeMarkdown(detail.doc) + ' |');
+      lines.push(
+        '| `' +
+          option +
+          '`' +
+          (detail.label ? ' — ' + escapeMarkdown(detail.label) : '') +
+          ' | ' +
+          escapeMarkdown(detail.doc) +
+          ' |'
+      );
     }
     lines.push('');
   }
@@ -214,7 +239,19 @@ function markdown(matrix, entries, outFile, root, captures, captureEnabled) {
     for (const [axis, option] of Object.entries(entry.state)) {
       const axisDef = matrix.states[axis];
       const optionDef = axisDef.options[option];
-      lines.push('| ' + escapeMarkdown(axisDef.label || axis) + ' (`' + axis + '`) | `' + option + '`' + (optionDef.label ? ' — ' + escapeMarkdown(optionDef.label) : '') + ' | ' + escapeMarkdown(optionDef.doc) + ' |');
+      lines.push(
+        '| ' +
+          escapeMarkdown(axisDef.label || axis) +
+          ' (`' +
+          axis +
+          '`) | `' +
+          option +
+          '`' +
+          (optionDef.label ? ' — ' + escapeMarkdown(optionDef.label) : '') +
+          ' | ' +
+          escapeMarkdown(optionDef.doc) +
+          ' |'
+      );
     }
     lines.push('');
     lines.push('### Screens and deep links');
@@ -246,7 +283,11 @@ function writeAtomic(file, contents) {
     fs.writeFileSync(temporary, contents);
     fs.renameSync(temporary, file);
   } finally {
-    try { fs.unlinkSync(temporary); } catch (_) { /* promoted or already absent */ }
+    try {
+      fs.unlinkSync(temporary);
+    } catch (_) {
+      /* promoted or already absent */
+    }
   }
 }
 
@@ -262,40 +303,67 @@ function timeout(promise, ms, description) {
   return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
 }
 
-async function captureEntries(entries, root, outFile) {
+async function captureEntries(entries, root, outFile, dependencies = {}) {
+  const fileSystem = dependencies.fileSystem || fs;
+  const loadPuppeteer = dependencies.loadPuppeteer || (() => require('puppeteer-core'));
   let puppeteer;
-  try { puppeteer = require('puppeteer-core'); } catch (_) {
+  try {
+    puppeteer = loadPuppeteer();
+  } catch (_) {
     throw new ToolError('capture requires puppeteer-core; run npm ci in tools/ or pass --no-capture');
   }
-  const chrome = chromePath();
-  if (!fs.existsSync(chrome)) throw new ToolError('Chrome not found at ' + chrome + ' — set CHROME_PATH or pass --no-capture');
+  const chrome = dependencies.chrome || chromePath();
+  if (!fileSystem.existsSync(chrome))
+    throw new ToolError('Chrome not found at ' + chrome + ' — set CHROME_PATH or pass --no-capture');
   const captureDir = path.join(path.dirname(outFile), 'usecases');
-  const captureTimeout = Number(process.env.USECASE_CAPTURE_TIMEOUT_MS || 90000);
+  const captureTimeout = dependencies.captureTimeoutMs ?? Number(process.env.USECASE_CAPTURE_TIMEOUT_MS || 90000);
   const captures = new Map();
   let browser;
   try {
-    browser = await puppeteer.launch({ executablePath: chrome, headless: 'new', args: ['--force-device-scale-factor=1', '--hide-scrollbars'] });
+    browser = await puppeteer.launch({
+      executablePath: chrome,
+      headless: 'new',
+      args: ['--force-device-scale-factor=1', '--hide-scrollbars'],
+    });
     for (const entry of entries) {
       for (const screen of entry.screens) {
         const source = path.resolve(root, screen.screen);
-        const target = path.join(captureDir, entry.id + '-' + path.basename(screen.screen, path.extname(screen.screen)) + '.png');
+        const target = path.join(
+          captureDir,
+          entry.id + '-' + path.basename(screen.screen, path.extname(screen.screen)) + '.png'
+        );
         const temporary = target + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
         const page = await browser.newPage();
         try {
           await page.setViewport({ width: screen.width, height: 1200 });
           const url = pathToFileURL(source);
-          for (const [key, value] of new URLSearchParams(queryForState(entry.state, { nopanel: 1 }))) url.searchParams.set(key, value);
-          await timeout(page.goto(url.toString(), { waitUntil: 'networkidle0', timeout: 60000 }), captureTimeout, 'capture ' + entry.id + ' ' + screen.screen);
+          for (const [key, value] of new URLSearchParams(queryForState(entry.state, { nopanel: 1 })))
+            url.searchParams.set(key, value);
+          await timeout(
+            page.goto(url.toString(), { waitUntil: 'networkidle0', timeout: 60000 }),
+            captureTimeout,
+            'capture ' + entry.id + ' ' + screen.screen
+          );
           await page.evaluate(() => document.fonts && document.fonts.ready);
-          const height = await page.evaluate(() => Math.max(document.body.scrollHeight, document.documentElement.scrollHeight));
+          const height = await page.evaluate(() =>
+            Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)
+          );
           // This is the Puppeteer equivalent of an explicit --window-size=<width>,<height>.
           await page.setViewport({ width: screen.width, height: Math.max(1, Math.ceil(height)) });
-          fs.mkdirSync(path.dirname(target), { recursive: true });
-          await timeout(page.screenshot({ path: temporary, fullPage: false }), captureTimeout, 'capture ' + entry.id + ' ' + screen.screen);
-          fs.renameSync(temporary, target);
+          fileSystem.mkdirSync(path.dirname(target), { recursive: true });
+          await timeout(
+            page.screenshot({ path: temporary, fullPage: false }),
+            captureTimeout,
+            'capture ' + entry.id + ' ' + screen.screen
+          );
+          fileSystem.renameSync(temporary, target);
           captures.set(entry.id + '\0' + screen.screen, target);
         } catch (error) {
-          try { fs.unlinkSync(temporary); } catch (_) { /* no partial capture remains */ }
+          try {
+            fileSystem.unlinkSync(temporary);
+          } catch (_) {
+            /* no partial capture remains */
+          }
           throw error;
         } finally {
           await page.close();
@@ -311,8 +379,11 @@ async function captureEntries(entries, root, outFile) {
 function readMatrix(root) {
   const file = path.join(root, 'usecases.json');
   if (!fs.existsSync(file)) throw new ToolError('usecases.json not found at ' + file);
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (error) { throw new ToolError('could not parse usecases.json: ' + error.message); }
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new ToolError('could not parse usecases.json: ' + error.message);
+  }
 }
 
 async function build(options, cwd = process.cwd()) {
@@ -343,9 +414,21 @@ async function build(options, cwd = process.cwd()) {
 async function main() {
   try {
     const options = parseArgs(process.argv.slice(2));
-    if (options.help) { process.stdout.write(HELP); return; }
+    if (options.help) {
+      process.stdout.write(HELP);
+      return;
+    }
     const result = await build(options);
-    console.log('wrote ' + result.entries.length + ' use cases (' + result.captureCount + ' captures) → ' + result.markdownOutput + ', ' + result.jsonOutput);
+    console.log(
+      'wrote ' +
+        result.entries.length +
+        ' use cases (' +
+        result.captureCount +
+        ' captures) → ' +
+        result.markdownOutput +
+        ', ' +
+        result.jsonOutput
+    );
   } catch (error) {
     console.error('build-usecases: ' + (error && error.message ? error.message : String(error)));
     process.exitCode = 1;
@@ -362,5 +445,6 @@ module.exports = {
   deepLink,
   normaliseUsecase,
   markdown,
+  captureEntries,
   build,
 };

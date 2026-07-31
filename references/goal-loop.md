@@ -4,6 +4,18 @@ Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode r
 
 `/goal` IS the orchestrator. The toolkit only generates its input — there is no orchestrator skill.
 
+## Terminal continuation boundary
+
+After `/goal` itself reaches a terminal success or stop and this invocation has
+finished its own graph and quality gates, route the finalized facts through
+[`terminal-continuation.md`](terminal-continuation.md). Its generated
+`goal_condition` is literal operator text rather than a provenance selector:
+it may correctly say not to use `latest` or `HEAD`, contain paths, `$()` and
+line breaks, and must be preserved rather than rejected as a dynamic reference.
+The continuation may display that condition and write one local pointer; it does
+not start another `/goal`, append a graph event, invent a source, or claim that
+the goal's terminal state independently verified a case.
+
 ## How `/goal` consumes the package (binding constraints)
 
 These come from the `/goal` contract and they shape every template below:
@@ -111,37 +123,42 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 ## Condition-string template
 
 Fill the placeholders, keep it under 4000 chars, display in a fenced block so the user can copy it verbatim.
+The condition is intentional Polish operator-facing output: apply
+[`references/polish-output-profile.md`](polish-output-profile.md). Preserve commands,
+paths, opaque IDs, and exact machine status values verbatim; do not translate or
+inflect them.
 
 ```text
-Prowadź pętlę implementacyjną z {GOAL-DOC ARTIFACT ID + PATH}. Każda tura = jedna iteracja:
-najpierw odczytaj z poprzedniej tury dokładne ID i refy z grafu (project, graph frontier,
-guide, cases, attempt, verify/run, immutable head set) i uruchom resolver. Jeśli
-nie zwróci `complete`, wypisz BLOCKED z powodem i zakończ turę — nie wybieraj
-najnowszego raportu ani `HEAD`. Potem /start-impl na dokładnym guide, następnie
-/impl-verify na dokładnym guide + attempcie + verified refie, potem zweryfikuj kryteria
-biznesowe {BC-1..BC-n} z tego goal-doc (uruchom aplikację jeśli się da, inaczej
-sprawdź behawioralnie). Wypisz w odpowiedzi: numer iteracji, dashboard impl-verify
-(completion %, findings crit/med/low), ważoną liczbę otwartych findings
-(3*crit+2*med+low), tabelę pass/fail dla BC, liczbę testów oraz dla każdego
-aktywnego case'a jego ID, liczbę dotychczasowych attemptów i to, czy ten attempt
-zmienił hipotezę, root cause, czy żadne z nich. Jeśli zostają
-findings lub niespełnione BC — odpal /impl-guide (tryb normalny) na dokładnym
-verify artifact/run/case refs z tej tury, by wygenerować karty następnej iteracji,
-i kontynuuj. Po drugim niepowodzeniu tego samego case'a nowy attempt wymaga nowej
-hipotezy/RCA; nie rób trzeciego identycznego fixa. Nigdy
-nie usuwaj ani nie osłabiaj testów; liczba testów nie może spaść między iteracjami.
-WARUNEK SPEŁNIONY gdy ALBO (sukces) completion=100% z 0 aktywnych findings
-krytycznych ORAZ wszystkie scoped cases mają exact `verified_resolved` albo
-jawne owner-approved `accepted-risk`/`deferred` ORAZ wszystkie {BC-1..BC-n}
-zielone jak wyżej, ALBO (stop) minęło {N} iteracji, lub
-ważona liczba findings nie spadła przez {K} iteracje z rzędu, lub /start-impl
-wdrożył 0 kart, lub któryś scoped case po {M} attemptach zostawionych jako
-blocked/abandoned albo z evidence klasy failure wciąż nie ma `verified_resolved`
-i diagnoza stoi w miejscu — następny attempt musiałby powtórzyć tę samą hipotezę
-i RCA, albo wszystkie te attempty miały jedno `root_cause_digest` i zmieniała się
-tylko hipoteza (jeden fix gnany z pliku do pliku); sam licznik attemptów nie
-zatrzymuje pętli, nowe RCA za każdym razem to postęp — w przypadku stop wypisz
-podsumowanie BLOCKED z tym, co nierozwiązane, i z ID zablokowanych cases.
+Tekst operacyjny pisz po polsku zgodnie z `references/polish-output-profile.md`; zachowuj dosłownie, bez tłumaczenia i odmiany, polecenia, ścieżki, ID i statusy maszynowe.
+Prowadź pętlę implementacyjną z {ID I ŚCIEŻKA ARTEFAKTU CELU}. Każda tura to jedna iteracja:
+najpierw odczytaj z poprzedniej tury dokładne ID i odniesienia z grafu (projekt, czoło grafu,
+plan, przypadki, próba, weryfikacja/uruchomienie, niezmienny zestaw identyfikatorów zmian)
+i uruchom rozstrzyganie. Jeśli nie zwróci `complete`, wypisz `BLOCKED` z powodem i zakończ
+turę — nie wybieraj najnowszego raportu ani `HEAD`. Potem uruchom `/start-impl` na dokładnym
+planie, następnie `/impl-verify` na dokładnym planie, próbie i zweryfikowanym odniesieniu,
+potem zweryfikuj kryteria biznesowe {BC-1..BC-n} z tego dokumentu celu (uruchom aplikację,
+jeśli się da, inaczej sprawdź zachowanie). Wypisz w odpowiedzi: numer iteracji, panel
+`impl-verify` (`completion` %, `findings` crit/med/low), ważoną liczbę otwartych ustaleń
+(`3*crit+2*med+low`), tabelę zaliczone/niezaliczone dla BC, liczbę testów oraz dla każdego
+aktywnego przypadku jego ID, liczbę dotychczasowych prób i to, czy dana próba zmieniła
+hipotezę, przyczynę źródłową czy żadne z nich. Jeśli pozostają ustalenia lub niespełnione
+BC — uruchom `/impl-guide` (tryb normalny) na dokładnych odniesieniach weryfikacji,
+artefaktu, uruchomienia i przypadku z tej tury, aby wygenerować karty następnej iteracji,
+i kontynuuj. Po drugim niepowodzeniu tego samego przypadku nowa próba wymaga nowej hipotezy
+lub przyczyny źródłowej (RCA); nie rób trzeciej identycznej poprawki. Nigdy nie usuwaj ani
+nie osłabiaj testów; liczba testów nie może spaść między iteracjami.
+WARUNEK SPEŁNIONY, gdy ALBO (sukces) `completion`=100% z 0 aktywnych krytycznych ustaleń
+ORAZ wszystkie przypadki z zakresu mają dokładny status `verified_resolved` albo jawnie
+zatwierdzone przez właściciela `accepted-risk`/`deferred` ORAZ wszystkie {BC-1..BC-n}
+są zaliczone jak wyżej, ALBO (stop) minęło {N} iteracji, ważona liczba ustaleń nie spadła
+przez {K} iteracje z rzędu, `/start-impl` wdrożył 0 kart, lub któryś przypadek z zakresu
+po {M} próbach pozostawionych jako `blocked`/`abandoned` albo z dowodem klasy `failure`
+wciąż nie ma `verified_resolved` i diagnoza stoi w miejscu — następna próba musiałaby
+powtórzyć tę samą hipotezę i RCA albo wszystkie te próby miały jedno `root_cause_digest`,
+a zmieniała się tylko hipoteza (jedna poprawka przenoszona z pliku do pliku); sam licznik
+prób nie zatrzymuje pętli, nowe ustalenie przyczyny źródłowej za każdym razem to postęp —
+w przypadku zatrzymania wypisz podsumowanie `BLOCKED` z tym, co nierozwiązane, i z ID
+zablokowanych przypadków.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.

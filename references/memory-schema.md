@@ -1,6 +1,23 @@
 # Memory Schema
 
-Shared reference for skills that read or suggest updates to memory (`~/.claude/projects/{project}/memory/`).
+Shared reference for skills that read or suggest updates to memory. It governs
+three deliberately separate channels: personal Claude memory, qualifying V3
+session receipts, and one compact terminal continuation per completed
+top-level invocation. They have different readers, retention, and writers;
+never use one as a fallback or duplicate for another.
+
+## Three Memory Channels
+
+| Channel | Location | Purpose | Writer boundary |
+|---|---|---|---|
+| Personal Claude memory | `~/.claude/projects/{project}/memory/` and `~/.claude/memory/` | User-specific preferences and personal context | `session-wrap-up` only, after conscious review |
+| Shared V3 session receipt | configured `<vault_root>/AI/Sessions/` | One durable, routed receipt for a real session | `session-wrap-up` or `/brain-memory`, only when the session qualifies |
+| Terminal continuation | configured `<vault_root>/AI/Continuations/` | One compact, append-only pointer for each completed top-level invocation | the common terminal contract after that invocation's own gates |
+
+The continuation is advisory output, not personal memory, a V3 session note, a
+report copy, a graph event, or a Bot dispatch. It records the finalized
+handoff and its bounded references exactly once; a retry with the same terminal
+facts is idempotent.
 
 ## Memory Location
 
@@ -112,16 +129,16 @@ When MEMORY.md has >15 entries, session-wrap-up should perform a full audit:
 
 This prevents memory from becoming a noise source that degrades context quality over time.
 
-## Who Writes Memory
+## Who Writes Personal Claude Memory
 
-- **session-wrap-up** is the only skill that writes to memory directly (Phase 3)
+- **session-wrap-up** is the only skill that writes personal Claude memory directly (Phase 3)
 - **Review skills** (extended-code-review, redo-code-review, product-review, impl-verify) output a "Suggested Memory Updates" section — limited to user/feedback observations
 - **Review skills** route project decisions and external references to "Suggested CLAUDE.md Updates" instead
-- **All other skills** read memory but don't write it
+- **All other skills** read personal Claude memory but do not write it
 
 ## Session-Note Contract Versions
 
-The shared brain memory (`<vault_root>/AI/`, written by session-wrap-up Phase 3c and by `/brain-memory`) is a third layer beside the two above: it lives in an Obsidian vault, not under `~/.claude/`, and Codex and OpenClaw read it too. Its session notes carry their own version, `session_contract`, and that is what `V3` means in the memory layer — it is unrelated to the review lineage graph's format version.
+The shared brain memory's V3 session channel (`<vault_root>/AI/Sessions/`, written by session-wrap-up Phase 3c and by `/brain-memory`) is separate from personal Claude memory and from terminal continuations. It lives in an Obsidian vault, not under `~/.claude/`, and Codex and OpenClaw read it too. Its session notes carry their own version, `session_contract`, and that is what `V3` means in the memory layer — it is unrelated to the review lineage graph's format version.
 
 - **V3** is the current contract. A qualifying note carries the frontmatter fields listed once in the brain-memory skill ("How to write it") plus a non-empty `## Routing pamięci` table — one row per durable item, its kind, its canonical home or its `session-only` reason, and the action taken. It keeps inputs, outputs and role-labelled proof apart, so a plan, a change, a verification and a deployment stay distinguishable to a reader and to semantic retrieval.
 - **V2 stays machine-legal.** The session log is append-only and is never rewritten, so the read-only linter accepts a vault declaring either contract, and under V3 it treats notes older than the vault's declared cutover as historical rather than failing them. V2 has no record/delivery-state pair, no compact summary field and no role-labelled provenance — in it a plan and a delivered change look the same.
@@ -131,3 +148,39 @@ Two nearby counters mean something else:
 
 - `schema_version: 1` in `~/.config/brain-memory/config.json` versions that config file, not the notes.
 - Lineage **V4** (`references/lineage-v4.md`) is the on-disk format version of an unrelated subsystem — the repo-local review lineage graph. The two numbers are independent; a V3 note may point at a frontier in that graph, but neither versions the other.
+
+## Terminal Continuation Contract
+
+After a top-level skill has completed its own report, graph, and quality gates,
+its literal terminal marker routes finalized facts through the shared terminal
+contract. The result contains one exact handoff, one primary action, one
+proactive recommendation, an immutable `handoff_digest`, and independent
+`memory_write` / `handoff_delivery` facts. The local writer accepts the
+complete prepared payload (never its `record` field alone), rederives and
+validates its canonical record, then persists it only under the configured
+`AI/Continuations/`. It does not read the network, MCP, SSH, a Bot queue, or
+the project graph.
+
+Each new continuation uses `continuation_contract: 2`, a stable
+`continuation_id`, terminal boundary, bounded portable references, routing
+facts, and the exact digest-bound handoff. It is append-only and idempotent
+for identical terminal facts. Before writing, repository code reports
+`memory_write: pending` and `handoff_delivery: unobserved`; after a local
+writer attempt it may report the final `memory_write` result with
+`handoff_delivery: host_required`. A handoff in stdout, a hook, or a local
+vault write is not proof that the user saw it, so repository code never reports
+`shown`; only a host-owned renderer outside this contract may attest that
+state. A failure to write remains visible with the same handoff intact; it
+never causes a silent skip, another host's path, a V3 session receipt, or a
+fallback write to `Bot/Inbox`, `Drafts/`, `Quicknotes/`, or `Dashboards/`.
+
+Historical v1 continuation manifests and records remain readable by the
+writer's read-only validator and are never rewritten; the v2 boundary applies
+only to newly created pointers.
+
+The continuation writer is invoked once, not as a new skill invocation. It
+must not create another continuation, a V3 session record, a graph event, a
+case, an attempt, an integration, a verification, a release, or an artifact.
+Use `brain-memory/setup/doctor.sh --continuation-quality` for read-only
+inspection; `--continuation-quality-only` remains valid before the first
+continuation and does not require `AI/Sessions/`.

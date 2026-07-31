@@ -1,0 +1,52 @@
+{
+  "schema": "design-prototype/executable-quality-baseline/v1",
+  "node": {
+    "minimum_tests": 52,
+    "required_files": {
+      "converter-policy.js": {
+        "lines": 85,
+        "branches": 70,
+        "functions": 100
+      },
+      "decode.js": {
+        "lines": 70,
+        "branches": 70,
+        "functions": 75
+      },
+      "dump-dom.js": {
+        "lines": 55,
+        "branches": 60,
+        "functions": 65
+      },
+      "dump-frames.js": {
+        "lines": 85,
+        "branches": 70,
+        "functions": 80
+      },
+      "generate-fig.js": {
+        "lines": 55,
+        "branches": 30,
+        "functions": 50
+      },
+      "inspect.js": {
+        "lines": 95,
+        "branches": 85,
+        "functions": 100
+      },
+      "render.js": {
+        "lines": 55,
+        "branches": 30,
+        "functions": 50
+      }
+    }
+  },
+  "terminal_python": {
+    "minimum_tests": 3,
+    "required_files": {
+      "brain-memory/tools/terminal_continuation.py": {
+        "lines": 60,
+        "branches": 38
+      }
+    }
+  }
+}

@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.31.0] - 2026-07-31
+
+### Added
+
+- A local, bounded terminal-continuation path: one pure router, a validated
+  append-only writer, a Polish renderer, and a ready-layer adapter. Its handoff,
+  persistence fact, and host-delivery fact remain separate.
+- `start-impl` now compiles minimal execution briefs, binds attempts to immutable
+  guide bytes, restores explicit bounded workstream handoff, and can run a
+  validated local ready layer without changing graph authority.
+- Executable quality gates for Python and Node, including durable coverage
+  receipts and a policy-bound `npm audit` evidence checker for CI.
+- Real-shape lineage throughput profiling, compact `project-cases` transport,
+  exact snapshot-manifest reuse, and guide-bound attempt-header compatibility.
+
+### Changed
+
+- The shared terminal-continuation contract is adopted across the skills and
+  distinguishes local persistence from user-visible delivery.
+- `start-impl`'s execution kernel has a separate enforced 35,000-byte raw
+  budget; generic policy exceptions cannot waive it.
+
+### Fixed
+
+- Lineage evidence binds v1 attempt progress, compact output descriptors, and
+  carried snapshot metadata to the exact immutable inputs that produced them.
+- Design-prototype comments, converter destinations, frame dumps, and renderer
+  seams now fail within explicit trust, traversal, and resource boundaries.
+
 ## [1.30.0] - 2026-07-29
 
 ### Added

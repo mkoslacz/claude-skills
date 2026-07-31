@@ -120,6 +120,10 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Functions >50 lines: flag and propose split
 - Repo bloat (binaries, node_modules, build artifacts)
 - Bundle size (full library imports vs tree-shakeable)
+- **Skill-driven repositories:** run `python3 tools/skill_payload_budget.py`; use
+  its dynamic raw-byte result rather than a hand-maintained inventory. A
+  hard-cap breach or invalid transition record is a finding even when the
+  report still completes.
 
 ### 17. Quality Feedback Loop
 Objective, tool-based quality signals — not LLM opinions. Apply proportionally to project size (see `references/quality-feedback-loop.md`).
@@ -152,6 +156,9 @@ Mark as N/A if the project has no LLM/AI components.
 - Few-shot examples (present, helpful, unbiased)
 - No redundant/contradictory instructions
 - Prompt injection defense (user input isolated from instructions)
+- **Compiled instruction profile:** inspect the live direct-reference payload
+  contribution and duplicate-payload result from `tools/skill_payload_budget.py`.
+  A documented transition can explain a breach; it cannot hide it.
 - **Spec architecture (for multi-agent pipelines):**
   - Monolithic spec file read by N agents? → should be split (each agent reads only its section)
   - Shared rules (taxonomy, language, formatting) in one place or duplicated across prompts? → duplication = drift risk
@@ -163,6 +170,10 @@ Mark as N/A if the project has no LLM/AI components.
 - Truncation/summarization strategy
 - Context prioritization (important info near the end)
 - Prompt caching leveraged where possible
+- **Dispatch evidence:** record raw and compiled payload bytes from
+  `tools/skill_payload_budget.py`, plus its shared-reference consumer inventory.
+  Do not infer a smaller worker prompt from Markdown being split unless a
+  compiler proves it.
 - **Agent data flow audit (for multi-agent pipelines):**
   - For each agent: list files in Input section vs files actually referenced in prompt logic. "Ghost reads" (listed but unused) = wasted tokens
   - Orchestrator params vs step prompt params — do they match? (e.g., orchestrator passes OUTPUT_MAIN_PATH but prompt never uses it)
@@ -186,6 +197,10 @@ Mark as N/A if the project has no LLM/AI components.
 - Token efficiency in prompts
 - Batching and response caching
 - Cost observability per feature/user/pipeline
+- **Skill-dispatch cost:** treat `tools/skill_payload_budget.py`'s compiled
+  payload and shared payload inventory as a measurable cost signal; flag
+  hard-cap breaches and duplicated direct payloads rather than relying on a
+  prose exception.
 - **Redundant reads across pipeline agents:** same file read by N agents where M < N actually use it. Trace orchestrator data flow to find waste
 - **Oversized context:** agent reads 600-line file to extract 50 lines? → embed the relevant section or split the file
 

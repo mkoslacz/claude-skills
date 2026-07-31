@@ -1,0 +1,48 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_flow_throughput_plan_artifact_20260730",
+  "event_type": "artifact_registered",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "payload": {
+    "artifact_id": "art_flow_throughput_plan_20260730",
+    "artifact_type": "guide",
+    "run_id": "run_flow_throughput_plan_20260730",
+    "based_on": [
+      "art_flow_throughput_proposal_20260730"
+    ],
+    "source_artifact_ids": [
+      "art_flow_throughput_proposal_20260730"
+    ],
+    "case_ids": [
+      "case_e347bc10219320f377e70625",
+      "case_aeab0d883fe2f54de6ba2572",
+      "case_41d1ccc81defd136e0d7c59d",
+      "case_f084985a93c7bb4b920de346",
+      "case_efdac9e24de6edb568473fdb",
+      "case_96d4b4f230457b064407a486",
+      "case_b0165e680869319e81cd92d6",
+      "case_abb58eaabd794c1340eb5468",
+      "case_fa55c760cf997a1f79fd1ee1"
+    ],
+    "content_digest": "sha256:483bb19cc602f554208feb9b9a01df37a2cbf005e8b48619412b20e9af3e4861",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d:docs/impl-guides/flow-throughput-plan-art_flow_throughput_plan_20260730.md",
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d",
+        "tree": "tree:sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d",
+        "content_digest": "sha256:5ea35205caaf9d06b103490e839a95e9f69365bd0451aee21b3470b25e5b9f5d"
+      }
+    ]
+  }
+}

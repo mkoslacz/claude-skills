@@ -1,0 +1,34 @@
+{
+  "event_id": "evt_quality_terminal_surface_repair_integration_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_terminal_continuation_b_doctor_language_integration_20260730"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_terminal_continuation_b_doctor_language_integration_20260730"
+    ],
+    "ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c",
+        "tree": "tree:sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c",
+        "content_digest": "sha256:2ffb634ea9da943167028c6b1c18d3bca203b999b2f85b8f2de4b14ae4ca053c"
+      }
+    ],
+    "run_id": "run_quality_terminal_surface_repair_integration_20260730",
+    "run_type": "integration",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ]
+}

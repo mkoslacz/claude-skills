@@ -413,9 +413,9 @@ Use this format:
 
 ## Measured newly admitted rows
 
-| Root | Source artifact / row | Case ID | Triage | Current-head measurement | Route |
-|------|-----------------------|---------|--------|--------------------------|-------|
-| `{root}` | `art_...` / 1 | `case_...` | live / absent / foreign / unmeasurable | `{command/read and result}` | `{one lawful next handoff}` |
+| Root | Source artifact / row | Case ID | Triage | Current-head measurement | Required boundary |
+|------|-----------------------|---------|--------|--------------------------|-------------------|
+| `{root}` | `art_...` / 1 | `case_...` | live / absent / foreign / unmeasurable | `{command/read and result}` | `{exact source/case/attempt facts}` |
 
 ### Literal source rows
 
@@ -424,8 +424,8 @@ its artifact ID and row number. Never substitute a summary.}
 
 ## Existing open cases
 
-| Root | Case | Earliest observation | Attempts / evidence | Why still open | Lawful next handoff |
-|------|------|----------------------|---------------------|----------------|---------------------|
+| Root | Case | Earliest observation | Attempts / evidence | Why still open | Required continuation facts |
+|------|------|----------------------|---------------------|----------------|-----------------------------|
 
 ## Unreadable findings tables
 
@@ -444,7 +444,7 @@ review question, and the unconfirmed deferred-outcome proposal.}
 producers, and unmeasurable questions, each with exact evidence and no invented
 recovery.}
 
-## Next handoffs
+## Lawful handoff facts
 
 {Groups by source artifact, never a cross-artifact guide; explicit operator
 confirmation required before any proposed `deferred` outcome.}
@@ -469,10 +469,22 @@ Before delivering, verify the sweep against the data used to create it:
 6. The output is a new dated file, not an edit, and is not registered on any
    graph.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Use the source-artifact groups in `## Next handoffs` with `/impl-guide`; use
-`/start-impl` only against an exact registered guide and `/impl-verify` only
-for an exact integrated attempt. A foreign carry brief first needs its target
-repository's scoped review. Re-run `/open-threads` later to re-derive the
-current operational picture; never treat a prior sweep as a live backlog.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+Source-artifact groups are eligible only through their exact registered
+receipts; guides and integrated attempts retain their own immutable evidence.
+A foreign carry needs the target repository's scoped review, and a prior sweep
+is historical evidence rather than a live backlog.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

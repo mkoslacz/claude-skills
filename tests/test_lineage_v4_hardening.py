@@ -27,6 +27,7 @@ from lineage import (
 )
 from lineage.cli import main as cli_main
 from lineage.findings_table import (
+    COLUMNS_UNREADABLE,
     FINGERPRINTED_COLUMNS,
     NO_FINDINGS_TABLE,
     PARSED,
@@ -121,7 +122,9 @@ class LineageV4HardeningTests(unittest.TestCase):
         raw["recorded_at"] = recorded_at.isoformat().replace("+00:00", "Z")
         return write_unchecked_event(h.root, raw)
 
-    def document_ref(self, h: LedgerHarness, refs: list[dict[str, str]], path: str) -> str:
+    def document_ref(
+        self, h: LedgerHarness, refs: list[dict[str, str]], path: str
+    ) -> str:
         """Build a locator that binds against the ref set being admitted.
 
         `register_finalized_artifact` requires the locator's repository key to be
@@ -207,7 +210,9 @@ class LineageV4HardeningTests(unittest.TestCase):
             "reason": "movement, not repair: code arrived outside the pipeline",
         }
 
-    def test_parallel_semantic_branches_are_order_independent_and_need_explicit_resolution(self) -> None:
+    def test_parallel_semantic_branches_are_order_independent_and_need_explicit_resolution(
+        self,
+    ) -> None:
         h = self.harness()
         shared = "case-parallel-shared"
         canonical = "case-parallel-canonical"
@@ -252,7 +257,10 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "result_ref_set": h.base_refs,
                 "reason": "owner chose the active case interpretation after worktree conflict",
                 "case_resolutions": [
-                    {"case_id": shared, "states": {"outcome": "open", "work_state": "in_progress"}}
+                    {
+                        "case_id": shared,
+                        "states": {"outcome": "open", "work_state": "in_progress"},
+                    }
                 ],
             },
             expected_heads=[duplicate_branch["event_id"], attempt_branch["event_id"]],
@@ -315,7 +323,13 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "result_ref_set": h.base_refs,
                 "reason": "a reconciliation cannot invent verification evidence",
                 "case_resolutions": [
-                    {"case_id": shared, "states": {"outcome": "verified_resolved", "work_state": "implemented"}}
+                    {
+                        "case_id": shared,
+                        "states": {
+                            "outcome": "verified_resolved",
+                            "work_state": "implemented",
+                        },
+                    }
                 ],
             },
             expected_heads=[duplicate_branch["event_id"], attempt_branch["event_id"]],
@@ -324,7 +338,9 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertEqual("ambiguous", lint(h.root)["status"])
         self.assertNotEqual("verified_resolved", h.graph.cases[shared]["outcome"])
 
-    def test_verification_needs_matching_observations_and_cannot_close_from_a_mismatched_artifact_ref(self) -> None:
+    def test_verification_needs_matching_observations_and_cannot_close_from_a_mismatched_artifact_ref(
+        self,
+    ) -> None:
         h = self.harness()
         case_id = "case-observation-proof"
         h.open_case(case_id)
@@ -358,7 +374,9 @@ class LineageV4HardeningTests(unittest.TestCase):
             )
         self.assertIn(verify_run, h.graph.runs)
 
-    def test_guide_scope_and_stale_historical_observations_cannot_restart_a_case(self) -> None:
+    def test_guide_scope_and_stale_historical_observations_cannot_restart_a_case(
+        self,
+    ) -> None:
         h = self.harness()
         case_a = "case-guide-a"
         case_b = "case-guide-b"
@@ -388,7 +406,10 @@ class LineageV4HardeningTests(unittest.TestCase):
             case_results=[{"case_id": case_a, "result": "resolved"}],
         )
         old_run, old_artifact = h.run_and_artifact(
-            "historical-review-a", run_type="review", artifact_type="review", refs=h.base_refs
+            "historical-review-a",
+            run_type="review",
+            artifact_type="review",
+            refs=h.base_refs,
         )
         with self.assertRaises(StaleGraphHead):
             h.append(
@@ -410,7 +431,9 @@ class LineageV4HardeningTests(unittest.TestCase):
         h = self.harness()
         case_id = "case-release-boundary"
         h.open_case(case_id)
-        with self.assertRaisesRegex(GraphError, "LIVE_VERIFICATION_REQUIRES_DEPLOYMENT"):
+        with self.assertRaisesRegex(
+            GraphError, "LIVE_VERIFICATION_REQUIRES_DEPLOYMENT"
+        ):
             h.append(
                 "evt-live-before-deploy",
                 "release_recorded",
@@ -435,7 +458,9 @@ class LineageV4HardeningTests(unittest.TestCase):
     # IMPL-6 — the generic writer emits ordinary lifecycle records only
     # ------------------------------------------------------------------
 
-    def test_the_refused_set_is_exactly_the_provenance_establishing_event_types(self) -> None:
+    def test_the_refused_set_is_exactly_the_provenance_establishing_event_types(
+        self,
+    ) -> None:
         """Pin the allowlist itself, so neither adding nor dropping a type is silent."""
 
         self.assertEqual(
@@ -445,6 +470,9 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "artifact_registered",
                 "review_ingested",
                 "review_merged",
+                # A guide header's statement is external source material; graph
+                # projection sees only its claimed digest, not the guide bytes.
+                "attempt_started",
                 "integration_recorded",
                 "verification_recorded",
                 # Opening a case makes a finding in an outside document
@@ -455,7 +483,9 @@ class LineageV4HardeningTests(unittest.TestCase):
             set(PROVENANCE_EVENT_WRITERS),
         )
 
-    def test_generic_append_refuses_every_provenance_event_and_names_its_writer(self) -> None:
+    def test_generic_append_refuses_every_provenance_event_and_names_its_writer(
+        self,
+    ) -> None:
         h = self.harness()
         before = self.event_count(h)
         for event_type, command in sorted(PROVENANCE_EVENT_WRITERS.items()):
@@ -512,17 +542,23 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertIn("run-ordinary-lifecycle", graph.runs)
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_integration_writer_rejects_a_receipt_whose_bytes_no_longer_match(self) -> None:
+    def test_integration_writer_rejects_a_receipt_whose_bytes_no_longer_match(
+        self,
+    ) -> None:
         h = self.harness()
         moved = ref_set(h.primary_repo_id, h.primary_component, "moved-out-of-pipeline")
         proof = self.integration_proof(h, "integration-tamper", moved)
         event = h.raw_event(
             "evt-integration-tamper",
             "integration_recorded",
-            self.movement_payload(h, proof, expected_refs=h.base_refs, result_refs=moved),
+            self.movement_payload(
+                h, proof, expected_refs=h.base_refs, result_refs=moved
+            ),
             scope=h.scope(moved),
         )
-        proof[2].write_text("# integration receipt edited after registration\n", encoding="utf-8")
+        proof[2].write_text(
+            "# integration receipt edited after registration\n", encoding="utf-8"
+        )
         before = self.event_count(h)
         with self.assertRaisesRegex(GraphError, "INTEGRATION_RECEIPT_BYTES_MISMATCH"):
             append_integration_event(h.root, event, h.heads, proof[2])
@@ -533,7 +569,9 @@ class LineageV4HardeningTests(unittest.TestCase):
             append_integration_event(h.root, event, h.heads, proof[2])
         self.assertEqual(before, self.event_count(h))
 
-        with self.assertRaisesRegex(GraphError, "INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT"):
+        with self.assertRaisesRegex(
+            GraphError, "INTEGRATION_WRITER_REQUIRES_INTEGRATION_EVENT"
+        ):
             append_integration_event(
                 h.root,
                 h.raw_event("evt-not-an-integration", "run_recorded", {}),
@@ -569,7 +607,13 @@ class LineageV4HardeningTests(unittest.TestCase):
             ),
         )
         exit_code, _ = run_cli(
-            "append", "--root", str(h.root), "--event", run_event, "--expect", ",".join(h.heads)
+            "append",
+            "--root",
+            str(h.root),
+            "--event",
+            run_event,
+            "--expect",
+            ",".join(h.heads),
         )
         self.assertEqual(0, exit_code)
 
@@ -592,10 +636,14 @@ class LineageV4HardeningTests(unittest.TestCase):
         )
         exit_code, _ = run_cli(
             "register-artifact",
-            "--root", str(h.root),
-            "--event", artifact_event,
-            "--expect", ",".join(h.heads),
-            "--artifact-file", str(receipt),
+            "--root",
+            str(h.root),
+            "--event",
+            artifact_event,
+            "--expect",
+            ",".join(h.heads),
+            "--artifact-file",
+            str(receipt),
         )
         self.assertEqual(0, exit_code)
 
@@ -621,32 +669,49 @@ class LineageV4HardeningTests(unittest.TestCase):
         )
         exit_code, output = run_cli(
             "record-integration",
-            "--root", str(h.root),
-            "--event", integration_event,
-            "--expect", ",".join(h.heads),
-            "--receipt-file", str(receipt),
+            "--root",
+            str(h.root),
+            "--event",
+            integration_event,
+            "--expect",
+            ",".join(h.heads),
+            "--receipt-file",
+            str(receipt),
         )
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
 
         graph = h.graph
-        self.assertEqual(moved[0]["head"], graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"])
+        self.assertEqual(
+            moved[0]["head"],
+            graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"],
+        )
         self.assertEqual({}, dict(graph.attempts))
         self.assertEqual("open", graph.cases[case_id]["outcome"])
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_standalone_init_is_not_reachable_without_explicit_confirmation(self) -> None:
+    def test_standalone_init_is_not_reachable_without_explicit_confirmation(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="lineage-v4-init-") as raw_root:
             root = Path(raw_root)
-            refs = self.write_json(root / "refs.json", ref_set("repo-init", "web", "init-gate"))
+            refs = self.write_json(
+                root / "refs.json", ref_set("repo-init", "web", "init-gate")
+            )
             arguments = [
                 "init",
-                "--root", str(root),
-                "--project-id", "project-init-gate",
-                "--project-key", "acme/init-gate",
-                "--repo-id", "repo-init",
-                "--repo-key", "github.com/acme/init-gate",
-                "--initial-ref-set", refs,
+                "--root",
+                str(root),
+                "--project-id",
+                "project-init-gate",
+                "--project-key",
+                "acme/init-gate",
+                "--repo-id",
+                "repo-init",
+                "--repo-key",
+                "github.com/acme/init-gate",
+                "--initial-ref-set",
+                refs,
             ]
             exit_code, output = run_cli(*arguments)
             self.assertEqual(13, exit_code)
@@ -663,7 +728,9 @@ class LineageV4HardeningTests(unittest.TestCase):
     # IMPL-7 — an attemptless movement record may name no case
     # ------------------------------------------------------------------
 
-    def test_attemptless_movement_may_name_no_case_while_a_repair_still_must(self) -> None:
+    def test_attemptless_movement_may_name_no_case_while_a_repair_still_must(
+        self,
+    ) -> None:
         h = self.harness()
         case_id = "case-attemptless-movement"
         h.open_case(case_id)
@@ -674,14 +741,19 @@ class LineageV4HardeningTests(unittest.TestCase):
             h.raw_event(
                 "evt-integration-attemptless",
                 "integration_recorded",
-                self.movement_payload(h, proof, expected_refs=h.base_refs, result_refs=moved),
+                self.movement_payload(
+                    h, proof, expected_refs=h.base_refs, result_refs=moved
+                ),
                 scope=h.scope(moved),
             ),
             h.heads,
             proof[2],
         )
         graph = h.graph
-        self.assertEqual(moved[0]["head"], graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"])
+        self.assertEqual(
+            moved[0]["head"],
+            graph.current_refs[(h.primary_repo_id, h.primary_component)]["head"],
+        )
         self.assertEqual("open", graph.cases[case_id]["outcome"])
         # Naming no case is the point: the movement touched no case state at
         # all, so the case is still exactly as `case_opened` left it.
@@ -690,7 +762,9 @@ class LineageV4HardeningTests(unittest.TestCase):
 
         guide = h.guide("guide-attemptless-movement", moved, case_ids=[case_id])
         h.start_attempt("attempt-attemptless-movement", guide, [case_id], moved)
-        repaired = ref_set(h.primary_repo_id, h.primary_component, "attemptless-movement-repaired")
+        repaired = ref_set(
+            h.primary_repo_id, h.primary_component, "attemptless-movement-repaired"
+        )
         h.progress_attempt("attempt-attemptless-movement", repaired)
         repair_proof = self.integration_proof(h, "integration-repair", repaired)
         attempt = h.graph.attempts["attempt-attemptless-movement"]
@@ -710,7 +784,9 @@ class LineageV4HardeningTests(unittest.TestCase):
                             {
                                 "attempt_id": "attempt-attemptless-movement",
                                 "result_ref_set": attempt["result_ref_set"],
-                                "progress_evidence_digest": attempt["progress_history"][-1]["evidence_digest"],
+                                "progress_evidence_digest": attempt["progress_history"][
+                                    -1
+                                ]["evidence_digest"],
                             }
                         ],
                     ),
@@ -734,7 +810,11 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "evt-integration-old-rule",
                 "integration_recorded",
                 self.movement_payload(
-                    h, proof, expected_refs=h.base_refs, result_refs=moved, case_ids=[case_id]
+                    h,
+                    proof,
+                    expected_refs=h.base_refs,
+                    result_refs=moved,
+                    case_ids=[case_id],
                 ),
                 scope=h.scope(moved),
             ),
@@ -749,17 +829,24 @@ class LineageV4HardeningTests(unittest.TestCase):
     # IMPL-8 — the CLI answers in statuses, never in tracebacks
     # ------------------------------------------------------------------
 
-    def test_snapshot_manifest_write_is_atomic_and_an_unwritable_target_is_structured(self) -> None:
+    def test_snapshot_manifest_write_is_atomic_and_an_unwritable_target_is_structured(
+        self,
+    ) -> None:
         h = self.harness()
         blocker = h.root / "blocker"
         blocker.write_text("not a directory\n", encoding="utf-8")
         exit_code, output = run_cli(
             "snapshot",
-            "--root", str(h.root),
-            "--repo-id", h.primary_repo_id,
-            "--repo-key", "github.com/acme/web",
-            "--component", h.primary_component,
-            "--output", str(blocker / "manifest.json"),
+            "--root",
+            str(h.root),
+            "--repo-id",
+            h.primary_repo_id,
+            "--repo-key",
+            "github.com/acme/web",
+            "--component",
+            h.primary_component,
+            "--output",
+            str(blocker / "manifest.json"),
         )
         self.assertEqual(12, exit_code)
         self.assertIn("SNAPSHOT_MANIFEST_UNWRITABLE:manifest.json", output)
@@ -768,14 +855,22 @@ class LineageV4HardeningTests(unittest.TestCase):
         manifest_path = h.root / "manifest.json"
         exit_code, output = run_cli(
             "snapshot",
-            "--root", str(h.root),
-            "--repo-id", h.primary_repo_id,
-            "--repo-key", "github.com/acme/web",
-            "--component", h.primary_component,
-            "--output", str(manifest_path),
-            "--exclude", ".git",
-            "--exclude", ".review-lineage",
-            "--exclude", "manifest.json",
+            "--root",
+            str(h.root),
+            "--repo-id",
+            h.primary_repo_id,
+            "--repo-key",
+            "github.com/acme/web",
+            "--component",
+            h.primary_component,
+            "--output",
+            str(manifest_path),
+            "--exclude",
+            ".git",
+            "--exclude",
+            ".review-lineage",
+            "--exclude",
+            "manifest.json",
         )
         self.assertEqual(0, exit_code)
         self.assertEqual([], sorted(h.root.glob(".*.tmp")))
@@ -785,7 +880,9 @@ class LineageV4HardeningTests(unittest.TestCase):
         self.assertEqual(0, exit_code)
         self.assertIn('"status": "complete"', output)
 
-    def test_the_cli_never_invents_a_graph_frontier_the_caller_did_not_state(self) -> None:
+    def test_the_cli_never_invents_a_graph_frontier_the_caller_did_not_state(
+        self,
+    ) -> None:
         h = self.harness()
         before = self.event_count(h)
         report = h.root / "review.md"
@@ -806,17 +903,23 @@ class LineageV4HardeningTests(unittest.TestCase):
         )
         exit_code, output = run_cli(
             "ingest-review",
-            "--root", str(h.root),
-            "--snapshot", manifest,
-            "--request", request,
-            "--artifact-file", str(report),
+            "--root",
+            str(h.root),
+            "--snapshot",
+            manifest,
+            "--request",
+            request,
+            "--artifact-file",
+            str(report),
         )
         self.assertEqual(12, exit_code)
         self.assertIn("MISSING_REF:expected_graph_heads", output)
         self.assertIn('"appended": false', output)
         self.assertEqual(before, self.event_count(h))
 
-    def test_the_package_exports_one_append_writer_and_no_module_reaches_past_it(self) -> None:
+    def test_the_package_exports_one_append_writer_and_no_module_reaches_past_it(
+        self,
+    ) -> None:
         """Assert the boundary, not merely the export list.
 
         Dropping a name from `__all__` does not remove the attribute, so the
@@ -850,7 +953,9 @@ class LineageV4HardeningTests(unittest.TestCase):
             },
         )
 
-    def test_an_append_stamped_before_its_parent_is_refused_and_equality_is_accepted(self) -> None:
+    def test_an_append_stamped_before_its_parent_is_refused_and_equality_is_accepted(
+        self,
+    ) -> None:
         """`recorded_at` may not contradict the chain the event descends from.
 
         Reading a ledger in timestamp order reconstructs a false history when it
@@ -881,7 +986,9 @@ class LineageV4HardeningTests(unittest.TestCase):
         before = self.event_count(h)
         with self.assertRaises(GraphError) as raised:
             append_lifecycle_event(
-                h.root, case_event("earlier", parent_instant - timedelta(seconds=1)), h.heads
+                h.root,
+                case_event("earlier", parent_instant - timedelta(seconds=1)),
+                h.heads,
             )
         self.assertIn("RECORDED_AT_PRECEDES_PARENT", str(raised.exception))
         # The operator cannot act on a refusal that does not name the parent it
@@ -905,7 +1012,9 @@ class LineageV4HardeningTests(unittest.TestCase):
         # Two worktrees recorded a case each; their clocks are ten seconds
         # apart, so "later than one parent, earlier than the other" is a state
         # the ledger can genuinely be in.
-        early_instant = datetime.fromisoformat(h.graph.events[h.heads[0]]["recorded_at"]) + timedelta(seconds=10)
+        early_instant = datetime.fromisoformat(
+            h.graph.events[h.heads[0]]["recorded_at"]
+        ) + timedelta(seconds=10)
         late_instant = early_instant + timedelta(seconds=10)
         early = self.unchecked_at(
             h,
@@ -949,7 +1058,9 @@ class LineageV4HardeningTests(unittest.TestCase):
 
         heads = [early["event_id"], late["event_id"]]
         with self.assertRaises(GraphError) as raised:
-            append_lifecycle_event(h.root, reconciliation(early_instant + timedelta(seconds=5)), heads)
+            append_lifecycle_event(
+                h.root, reconciliation(early_instant + timedelta(seconds=5)), heads
+            )
         self.assertIn(late["event_id"], str(raised.exception))
         self.assertNotIn(early["event_id"], str(raised.exception))
 
@@ -977,7 +1088,8 @@ class LineageV4HardeningTests(unittest.TestCase):
                 "history_incomplete": False,
             },
             parents=h.heads,
-            recorded_at=datetime.fromisoformat(parent["recorded_at"]) - timedelta(hours=2),
+            recorded_at=datetime.fromisoformat(parent["recorded_at"])
+            - timedelta(hours=2),
         )
         self.assertIn("case-inverted-child", load_graph(h.root).cases)
         self.assertEqual("complete", lint(h.root)["status"])
@@ -1091,7 +1203,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         reflowing a paragraph is not a contract change.
         """
 
-        source = (Path(__file__).resolve().parents[1] / "lineage" / "model.py").read_text(encoding="utf-8")
+        source = (
+            Path(__file__).resolve().parents[1] / "lineage" / "model.py"
+        ).read_text(encoding="utf-8")
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.FunctionDef) and node.name == name:
                 return " ".join((ast.get_docstring(node) or "").split())
@@ -1109,16 +1223,25 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
 
         # Containment, not equality: a new ingress added later must also carry
         # the escape hatch, and this asserts the direction rather than a count.
-        required = {ingest_review, ingest_proposal, ingest_findings, ingest_merged_review}
+        required = {
+            ingest_review,
+            ingest_proposal,
+            ingest_findings,
+            ingest_merged_review,
+        }
         missing = sorted(
             fn.__name__
             for fn in required
             if "recorded_at" not in inspect.signature(fn).parameters
         )
-        self.assertEqual([], missing, f"ingress functions with no recorded_at escape: {missing}")
+        self.assertEqual(
+            [], missing, f"ingress functions with no recorded_at escape: {missing}"
+        )
 
     def test_the_cli_passes_recorded_at_through_for_every_ingress(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "lineage" / "cli.py").read_text(encoding="utf-8")
+        source = (Path(__file__).resolve().parents[1] / "lineage" / "cli.py").read_text(
+            encoding="utf-8"
+        )
         for handler in (
             "run_ingest_review",
             "run_ingest_proposal",
@@ -1134,7 +1257,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 f"{handler} drops recorded_at, so the CLI cannot reach the escape hatch",
             )
 
-    def test_a_future_stamped_head_refuses_an_ingress_and_the_restatement_is_accepted(self) -> None:
+    def test_a_future_stamped_head_refuses_an_ingress_and_the_restatement_is_accepted(
+        self,
+    ) -> None:
         """Drive the outage end to end: refused, then accepted, on one ledger.
 
         This is the 1h50m block reproduced in miniature. A head two hours ahead
@@ -1198,7 +1323,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         self.assertEqual(before + 1, self.event_count(h))
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_a_future_stamped_head_refuses_ingest_review_and_the_restatement_is_accepted(self) -> None:
+    def test_a_future_stamped_head_refuses_ingest_review_and_the_restatement_is_accepted(
+        self,
+    ) -> None:
         """The same outage, for the ingress that verifies its own snapshot.
 
         The test above proves the round trip for an artifact whose ref set is
@@ -1212,8 +1339,14 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         """
 
         root, artifacts, manifest = self.real_snapshot_workspace("ingest-review")
-        project_id, project_key = "project-clock-ingest-review", "acme/clock-ingest-review"
-        repo_id, repo_key = "repo-clock-ingest-review", "github.com/acme/clock-ingest-review"
+        project_id, project_key = (
+            "project-clock-ingest-review",
+            "acme/clock-ingest-review",
+        )
+        repo_id, repo_key = (
+            "repo-clock-ingest-review",
+            "github.com/acme/clock-ingest-review",
+        )
         project = {"project_id": project_id, "project_key": project_key}
 
         first_report = artifacts / "first.md"
@@ -1278,7 +1411,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         self.assertEqual(before + 1, self.event_count_at(root))
         self.assertEqual("complete", lint(root)["status"])
 
-    def test_a_future_stamped_head_refuses_ingest_proposal_and_the_restatement_is_accepted(self) -> None:
+    def test_a_future_stamped_head_refuses_ingest_proposal_and_the_restatement_is_accepted(
+        self,
+    ) -> None:
         """The same outage, for the operator's own no-review entry point.
 
         ``ingest_proposal`` delegates to ``ingest_review`` internally, but it is
@@ -1289,12 +1424,20 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         """
 
         root, artifacts, manifest = self.real_snapshot_workspace("ingest-proposal")
-        project_id, project_key = "project-clock-ingest-proposal", "acme/clock-ingest-proposal"
-        repo_id, repo_key = "repo-clock-ingest-proposal", "github.com/acme/clock-ingest-proposal"
+        project_id, project_key = (
+            "project-clock-ingest-proposal",
+            "acme/clock-ingest-proposal",
+        )
+        repo_id, repo_key = (
+            "repo-clock-ingest-proposal",
+            "github.com/acme/clock-ingest-proposal",
+        )
         project = {"project_id": project_id, "project_key": project_key}
 
         first_document = artifacts / "first-proposal.md"
-        first_document.write_text("# What to build\n\nExport bookings to CSV.\n", encoding="utf-8")
+        first_document.write_text(
+            "# What to build\n\nExport bookings to CSV.\n", encoding="utf-8"
+        )
         bootstrap = ingest_proposal(
             root,
             snapshot_manifest=manifest,
@@ -1322,7 +1465,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         )
 
         second_document = artifacts / "second-proposal.md"
-        second_document.write_text("# What to build\n\nAdd a second thing.\n", encoding="utf-8")
+        second_document.write_text(
+            "# What to build\n\nAdd a second thing.\n", encoding="utf-8"
+        )
 
         def admit(recorded_at: str | None) -> dict[str, Any]:
             return ingest_proposal(
@@ -1375,10 +1520,15 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         root, artifacts, manifest = self.real_snapshot_workspace("ingest-merged-review")
         project_id = "project-clock-ingest-merged-review"
         project_key = "acme/clock-ingest-merged-review"
-        repo_id, repo_key = "repo-clock-ingest-merged-review", "github.com/acme/clock-ingest-merged-review"
+        repo_id, repo_key = (
+            "repo-clock-ingest-merged-review",
+            "github.com/acme/clock-ingest-merged-review",
+        )
         project = {"project_id": project_id, "project_key": project_key}
 
-        def register_source(name: str, heads: Iterable[str] | str) -> tuple[dict[str, Any], Path]:
+        def register_source(
+            name: str, heads: Iterable[str] | str
+        ) -> tuple[dict[str, Any], Path]:
             report = artifacts / f"{name}.md"
             report.write_text(f"# {name} review\n", encoding="utf-8")
             result = ingest_review(
@@ -1405,10 +1555,16 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             return result, report
 
         first_result, first_report = register_source("code", "GENESIS")
-        second_result, second_report = register_source("product", load_graph(root).heads)
+        second_result, second_report = register_source(
+            "product", load_graph(root).heads
+        )
 
         skewed = self.skew_head_ahead_of_utc(
-            root, project, load_graph(root).heads, hours=2, suffix="ingest-merged-review"
+            root,
+            project,
+            load_graph(root).heads,
+            hours=2,
+            suffix="ingest-merged-review",
         )
 
         source_artifacts = [
@@ -1419,7 +1575,10 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
                 "source_ref_set": manifest["ref_set"],
                 "source_file": str(report),
             }
-            for result, report in ((first_result, first_report), (second_result, second_report))
+            for result, report in (
+                (first_result, first_report),
+                (second_result, second_report),
+            )
         ]
         presentation_rows = [
             {
@@ -1468,7 +1627,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         self.assertEqual(before + 1, self.event_count_at(root))
         self.assertEqual("complete", lint(root)["status"])
 
-    def test_the_pipeline_stamps_the_true_utc_instant_and_not_a_local_wall_clock(self) -> None:
+    def test_the_pipeline_stamps_the_true_utc_instant_and_not_a_local_wall_clock(
+        self,
+    ) -> None:
         """The convention, guarded where the pipeline writes it.
 
         Every stamp the pipeline produces comes from `utc_now()`, so this is the
@@ -1491,7 +1652,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             f"{stamp} is not the true UTC instant — a wall clock labelled Z is the defect this guards",
         )
 
-    def test_a_wall_clock_stamp_carrying_its_real_offset_is_compared_as_an_instant(self) -> None:
+    def test_a_wall_clock_stamp_carrying_its_real_offset_is_compared_as_an_instant(
+        self,
+    ) -> None:
         """The documented alternative to `Z` has to actually work.
 
         The convention tells a writer who wants its own wall clock to carry the
@@ -1515,7 +1678,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         h = self.harness()
         anchor = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=1)
         parent = self.unchecked_head_ahead_of_utc(h, hours=1)
-        self.assertEqual(anchor.isoformat().replace("+00:00", "Z"), parent["recorded_at"])
+        self.assertEqual(
+            anchor.isoformat().replace("+00:00", "Z"), parent["recorded_at"]
+        )
 
         def case_event(suffix: str, instant: datetime) -> dict[str, Any]:
             raw = h.raw_event(
@@ -1532,11 +1697,15 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             # Written as text these read 13:30, 14:00 and 14:30 against a parent
             # of 12:00, so all three look later; as instants one is earlier and
             # one is the parent itself.
-            raw["recorded_at"] = instant.astimezone(timezone(timedelta(hours=2))).isoformat()
+            raw["recorded_at"] = instant.astimezone(
+                timezone(timedelta(hours=2))
+            ).isoformat()
             return raw
 
         with self.assertRaises(GraphError) as raised:
-            append_lifecycle_event(h.root, case_event("earlier", anchor - timedelta(minutes=30)), h.heads)
+            append_lifecycle_event(
+                h.root, case_event("earlier", anchor - timedelta(minutes=30)), h.heads
+            )
         self.assertIn("RECORDED_AT_PRECEDES_PARENT", str(raised.exception))
 
         later = append_lifecycle_event(h.root, case_event("restated", anchor), h.heads)
@@ -1545,12 +1714,16 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
 
         with self.assertRaises(GraphError) as widened:
             append_lifecycle_event(
-                h.root, case_event("widened", anchor + timedelta(minutes=30)), load_graph(h.root).heads
+                h.root,
+                case_event("widened", anchor + timedelta(minutes=30)),
+                load_graph(h.root).heads,
             )
         self.assertIn("RECORDED_AT_AHEAD_OF_WRITER_CLOCK", str(widened.exception))
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_the_stamping_convention_and_the_future_head_procedure_are_written_down(self) -> None:
+    def test_the_stamping_convention_and_the_future_head_procedure_are_written_down(
+        self,
+    ) -> None:
         """The decision is only decided if a reader can find it.
 
         The outage lasted 1h50m because the remedy existed in the code and
@@ -1571,7 +1744,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
         self.assertIn("a zone the event does not carry", convention)
 
         procedure = self.docstring_of("_require_recorded_at_not_before_parents")
-        self.assertIn("What to do when you meet a head stamped in the future", procedure)
+        self.assertIn(
+            "What to do when you meet a head stamped in the future", procedure
+        )
         self.assertIn("Restate the parent's own ``recorded_at`` as yours", procedure)
         self.assertIn("do not repair the parent", procedure)
         self.assertIn("data defect in the event", procedure)
@@ -1581,7 +1756,9 @@ class IngressRecordedAtEscapeTests(unittest.TestCase):
             "the docstring still claims the ingress has no recorded_at escape, which shipped one round ago",
         )
 
-    def unchecked_head_ahead_of_utc(self, h: LedgerHarness, *, hours: int) -> dict[str, Any]:
+    def unchecked_head_ahead_of_utc(
+        self, h: LedgerHarness, *, hours: int
+    ) -> dict[str, Any]:
         """Put a head on the ledger stamped ahead of true UTC, past the writer.
 
         The real skew arrived exactly this way — hand-authored event files whose
@@ -1636,7 +1813,9 @@ class WriterClockCeilingTests(unittest.TestCase):
         return len(list(events_path(h.root).glob("*.json")))
 
     @staticmethod
-    def case_event(h: LedgerHarness, suffix: str, recorded_at: str | None) -> dict[str, Any]:
+    def case_event(
+        h: LedgerHarness, suffix: str, recorded_at: str | None
+    ) -> dict[str, Any]:
         raw = h.raw_event(
             f"evt-case-writer-clock-{suffix}",
             "case_opened",
@@ -1651,7 +1830,9 @@ class WriterClockCeilingTests(unittest.TestCase):
             raw["recorded_at"] = recorded_at
         return raw
 
-    def test_a_stamp_two_hours_ahead_of_the_writer_is_refused_naming_both_instants(self) -> None:
+    def test_a_stamp_two_hours_ahead_of_the_writer_is_refused_naming_both_instants(
+        self,
+    ) -> None:
         """The defect itself: local wall-clock relabelled `Z`, caught where written.
 
         The refusal has to name the supplied stamp *and* the host's own, because
@@ -1661,12 +1842,14 @@ class WriterClockCeilingTests(unittest.TestCase):
         """
 
         h = self.harness()
-        ahead = (datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2))
+        ahead = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2)
         supplied = ahead.isoformat().replace("+00:00", "Z")
 
         before = self.event_count(h)
         with self.assertRaises(GraphError) as raised:
-            append_lifecycle_event(h.root, self.case_event(h, "ahead", supplied), h.heads)
+            append_lifecycle_event(
+                h.root, self.case_event(h, "ahead", supplied), h.heads
+            )
         reason = str(raised.exception)
         prefix = f"RECORDED_AT_AHEAD_OF_WRITER_CLOCK:{supplied}:"
         self.assertTrue(reason.startswith(prefix), reason)
@@ -1675,7 +1858,9 @@ class WriterClockCeilingTests(unittest.TestCase):
         host_stamp, _, tolerance = reason[len(prefix) :].rpartition(":")
         self.assertEqual("300", tolerance, reason)
         self.assertLess(
-            abs((datetime.fromisoformat(host_stamp) - datetime.now(UTC)).total_seconds()),
+            abs(
+                (datetime.fromisoformat(host_stamp) - datetime.now(UTC)).total_seconds()
+            ),
             120,
             f"the refusal named {host_stamp}, which is not this host's own clock",
         )
@@ -1697,7 +1882,9 @@ class WriterClockCeilingTests(unittest.TestCase):
         offset_form = now.astimezone(timezone(timedelta(hours=2))).isoformat()
         self.assertTrue(offset_form.endswith("+02:00"), offset_form)
 
-        appended = append_lifecycle_event(h.root, self.case_event(h, "offset", offset_form), h.heads)
+        appended = append_lifecycle_event(
+            h.root, self.case_event(h, "offset", offset_form), h.heads
+        )
         self.assertEqual(offset_form, appended["recorded_at"])
         self.assertIn("case-writer-clock-offset", load_graph(h.root).cases)
         self.assertEqual("complete", lint(h.root)["status"])
@@ -1715,8 +1902,10 @@ class WriterClockCeilingTests(unittest.TestCase):
         h = self.harness()
         old_head = self.unchecked_head_at_offset(h, hours=-3)
         behind = (
-            datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
-        ).isoformat().replace("+00:00", "Z")
+            (datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2))
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
 
         appended = append_lifecycle_event(
             h.root, self.case_event(h, "behind", behind), [old_head["event_id"]]
@@ -1741,12 +1930,16 @@ class WriterClockCeilingTests(unittest.TestCase):
         """
 
         h = self.harness()
-        appended = append_lifecycle_event(h.root, self.case_event(h, "equal", utc_now()), h.heads)
+        appended = append_lifecycle_event(
+            h.root, self.case_event(h, "equal", utc_now()), h.heads
+        )
         self.assertIn("case-writer-clock-equal", load_graph(h.root).cases)
         self.assertTrue(appended["recorded_at"].endswith("Z"), appended["recorded_at"])
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_the_tolerance_admits_inter_host_drift_and_refuses_the_smallest_real_offset(self) -> None:
+    def test_the_tolerance_admits_inter_host_drift_and_refuses_the_smallest_real_offset(
+        self,
+    ) -> None:
         """The number is a decision, so both of its bounds are asserted.
 
         A tolerance too small refuses ordinary machines; one at or near an hour
@@ -1771,8 +1964,16 @@ class WriterClockCeilingTests(unittest.TestCase):
 
         h = self.harness()
         now = datetime.now(UTC).replace(microsecond=0)
-        inside = (now + RECORDED_AT_FUTURE_TOLERANCE - timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
-        outside = (now + RECORDED_AT_FUTURE_TOLERANCE + timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+        inside = (
+            (now + RECORDED_AT_FUTURE_TOLERANCE - timedelta(seconds=30))
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        outside = (
+            (now + RECORDED_AT_FUTURE_TOLERANCE + timedelta(minutes=1))
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
 
         append_lifecycle_event(h.root, self.case_event(h, "inside", inside), h.heads)
         self.assertIn("case-writer-clock-inside", load_graph(h.root).cases)
@@ -1797,14 +1998,18 @@ class WriterClockCeilingTests(unittest.TestCase):
         skewed = self.unchecked_head_at_offset(h, hours=2)
 
         restated = append_lifecycle_event(
-            h.root, self.case_event(h, "restated", skewed["recorded_at"]), [skewed["event_id"]]
+            h.root,
+            self.case_event(h, "restated", skewed["recorded_at"]),
+            [skewed["event_id"]],
         )
         self.assertEqual(skewed["recorded_at"], restated["recorded_at"])
         self.assertIn("case-writer-clock-restated", load_graph(h.root).cases)
 
         widened = (
-            datetime.fromisoformat(skewed["recorded_at"]) + timedelta(seconds=1)
-        ).isoformat().replace("+00:00", "Z")
+            (datetime.fromisoformat(skewed["recorded_at"]) + timedelta(seconds=1))
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         before = self.event_count(h)
         with self.assertRaises(GraphError) as raised:
             append_lifecycle_event(
@@ -1814,7 +2019,9 @@ class WriterClockCeilingTests(unittest.TestCase):
         self.assertEqual(before, self.event_count(h))
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def unchecked_head_at_offset(self, h: LedgerHarness, *, hours: int) -> dict[str, Any]:
+    def unchecked_head_at_offset(
+        self, h: LedgerHarness, *, hours: int
+    ) -> dict[str, Any]:
         """Put a head on the ledger stamped off true UTC, past the writer.
 
         Same reproduction as `IngressRecordedAtEscapeTests.unchecked_head_ahead_of_utc`
@@ -1842,7 +2049,9 @@ class WriterClockCeilingTests(unittest.TestCase):
         raw["recorded_at"] = instant.isoformat().replace("+00:00", "Z")
         return write_unchecked_event(h.root, raw)
 
-    def test_the_initialization_receipt_is_checked_against_the_writer_clock_too(self) -> None:
+    def test_the_initialization_receipt_is_checked_against_the_writer_clock_too(
+        self,
+    ) -> None:
         """The second write site, which is not reached through `_append_event`.
 
         `_initialize_ledger` seals the root review's receipt inside its own
@@ -1860,9 +2069,12 @@ class WriterClockCeilingTests(unittest.TestCase):
         report = artifacts / "root-review.md"
         report.write_text("# root review\n", encoding="utf-8")
         manifest = create_snapshot(
-            directory, repo_id="repo-writer-clock", repo_key="github.com/acme/writer-clock", component="web"
+            directory,
+            repo_id="repo-writer-clock",
+            repo_key="github.com/acme/writer-clock",
+            component="web",
         )
-        ahead = (datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2))
+        ahead = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2)
 
         result = ingest_review(
             directory,
@@ -1899,8 +2111,8 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
 
     The candidate class here is every function in `lineage/model.py` that calls
     `seal_event`, because sealing is what turns a caller's dict — including a
-    caller-supplied `recorded_at` — into an event that can be written. Two must
-    run both guards; two are exemptions that state their reason at the symbol.
+    caller-supplied `recorded_at` — into an event that can be written. Three
+    must run both guards; two are exemptions that state their reason at the symbol.
     A new sealing function is a new row and fails until it is classified.
     """
 
@@ -1912,7 +2124,7 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
     )
 
     # Every function here seals a *caller-supplied* event and writes it durably.
-    MUST_GUARD = {"_append_event", "_initialize_ledger"}
+    MUST_GUARD = {"_append_event", "_initialize_ledger", "_seal_verification_batch"}
 
     # Exempt, with the reason recorded on each function's own docstring.
     # `write_unchecked_event` exists to reproduce the states the guards refuse;
@@ -1954,7 +2166,9 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
             "seal, or record at the symbol why the stamp cannot be caller-supplied.",
         )
         unguarded = sorted(
-            name for name in self.MUST_GUARD if inventory.get(name, set()) != set(self.GUARDS)
+            name
+            for name in self.MUST_GUARD
+            if inventory.get(name, set()) != set(self.GUARDS)
         )
         self.assertEqual(
             [],
@@ -1962,7 +2176,9 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
             f"these write paths do not run both clock checks: {unguarded}",
         )
 
-    def test_the_inventory_is_read_from_the_source_and_is_not_vacuously_empty(self) -> None:
+    def test_the_inventory_is_read_from_the_source_and_is_not_vacuously_empty(
+        self,
+    ) -> None:
         """A classifier that finds nothing passes the test above for the wrong reason.
 
         Both halves are needed: a broken AST walk, a renamed `seal_event` or a
@@ -1972,7 +2188,9 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
 
         inventory = self.sealing_functions()
         self.assertGreaterEqual(
-            len(inventory), 4, f"the walk found implausibly few sealing sites: {sorted(inventory)}"
+            len(inventory),
+            4,
+            f"the walk found implausibly few sealing sites: {sorted(inventory)}",
         )
         missing = sorted((self.MUST_GUARD | self.EXEMPT) - set(inventory))
         self.assertEqual(
@@ -1981,7 +2199,9 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
             f"these classified functions no longer seal an event — the inventory is stale: {missing}",
         )
 
-    def test_the_tolerance_argument_and_the_write_time_only_reason_live_at_the_refusal(self) -> None:
+    def test_the_tolerance_argument_and_the_write_time_only_reason_live_at_the_refusal(
+        self,
+    ) -> None:
         """The decision has to be readable where it is enforced, not only in a guide.
 
         Scoped to the one function's docstring by AST node, and asserting the
@@ -2074,7 +2294,11 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
             },
             scope=h.scope(refs),
         )
-        key = h.graph.repositories[refs[0]["repo_id"]]["repo_key"] if repo_key is None else repo_key
+        key = (
+            h.graph.repositories[refs[0]["repo_id"]]["repo_key"]
+            if repo_key is None
+            else repo_key
+        )
         register_finalized_artifact(
             h.root,
             h.raw_event(
@@ -2098,7 +2322,11 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
 
     @staticmethod
     def document_warnings(result: dict[str, Any]) -> list[str]:
-        return [warning for warning in result["warnings"] if warning.startswith("ARTIFACT_BYTES_MUTATED:")]
+        return [
+            warning
+            for warning in result["warnings"]
+            if warning.startswith("ARTIFACT_BYTES_MUTATED:")
+        ]
 
     def test_a_matching_document_is_verified_and_warns_about_nothing(self) -> None:
         h = self.harness()
@@ -2124,9 +2352,13 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
             relative_path="docs/impl-guides/integrity-mutated.md",
             text="# integration receipt\n\nRound 1 merged.\n",
         )
-        document.write_text("# integration receipt\n\nRound 2 merged.\n", encoding="utf-8")
+        document.write_text(
+            "# integration receipt\n\nRound 2 merged.\n", encoding="utf-8"
+        )
         result = lint(h.root)
-        self.assertEqual([f"ARTIFACT_BYTES_MUTATED:{artifact_id}"], self.document_warnings(result))
+        self.assertEqual(
+            [f"ARTIFACT_BYTES_MUTATED:{artifact_id}"], self.document_warnings(result)
+        )
         self.assertEqual(
             "complete",
             result["status"],
@@ -2135,7 +2367,9 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
         self.assertEqual(1, result["document_integrity"]["mutated"])
         self.assertEqual(0, result["document_integrity"]["verified"])
 
-    def test_an_absent_document_is_neither_an_error_nor_a_mutation_warning(self) -> None:
+    def test_an_absent_document_is_neither_an_error_nor_a_mutation_warning(
+        self,
+    ) -> None:
         """A worktree without `docs/`, or an archived artifact, is an ordinary state.
 
         Warning here would fire on every lint of a growing ledger forever and
@@ -2183,7 +2417,9 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
         self.assertEqual([], self.document_warnings(result))
         self.assertEqual(1, result["document_integrity"]["unavailable"])
 
-    def test_a_locator_naming_another_repository_is_not_checked_against_this_tree(self) -> None:
+    def test_a_locator_naming_another_repository_is_not_checked_against_this_tree(
+        self,
+    ) -> None:
         """The edge case most likely to produce a false mutation report.
 
         `document_ref` is a portable locator, not a filesystem path. Two
@@ -2217,9 +2453,15 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
             relative_path="docs/audits/code-review-report-v4.md",
             text="# the mobile repository's report\n",
         )
-        document.write_text("# this checkout's own file at the same path\n", encoding="utf-8")
+        document.write_text(
+            "# this checkout's own file at the same path\n", encoding="utf-8"
+        )
         result = lint(h.root)
-        self.assertEqual([], self.document_warnings(result), f"{artifact_id} is not checkable from this root")
+        self.assertEqual(
+            [],
+            self.document_warnings(result),
+            f"{artifact_id} is not checkable from this root",
+        )
         self.assertEqual(0, result["document_integrity"]["verified"])
         self.assertEqual(
             len(load_graph(h.root).artifacts),
@@ -2254,7 +2496,9 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
         result = lint(h.root)
         census = result["document_integrity"]
         self.assertEqual(len(load_graph(h.root).artifacts), sum(census.values()))
-        self.assertEqual({"verified", "mutated", "unavailable", "other_repository"}, set(census))
+        self.assertEqual(
+            {"verified", "mutated", "unavailable", "other_repository"}, set(census)
+        )
 
     def test_a_mutation_is_reported_on_an_ambiguous_graph_too(self) -> None:
         """A divergent frontier and a mutated document are independent facts.
@@ -2304,7 +2548,9 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
         document.write_text("# integration receipt.\n", encoding="utf-8")
         exit_code, output = run_cli("lint", "--root", str(h.root))
         payload = json.loads(output)
-        self.assertEqual(0, exit_code, "a mutated document must not make the lint subcommand fail")
+        self.assertEqual(
+            0, exit_code, "a mutated document must not make the lint subcommand fail"
+        )
         self.assertIn(f"ARTIFACT_BYTES_MUTATED:{artifact_id}", payload["warnings"])
         self.assertEqual(1, payload["document_integrity"]["mutated"])
 
@@ -2403,9 +2649,22 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             f"| {number} | {type_} | {severity} | {location} | {problem} | do the thing |\n"
             for number, (type_, severity, location, problem) in enumerate(rows, start=1)
         )
-        return "# report\n\n## Findings\n\n" + header + separator + body + "\n## Recommendation\n\nDone.\n"
+        return (
+            "# report\n\n## Findings\n\n"
+            + header
+            + separator
+            + body
+            + "\n## Recommendation\n\nDone.\n"
+        )
 
-    def admit(self, h: LedgerHarness, artifact_id: str, digest_value: str, run_id: str, numbers: list[int]) -> None:
+    def admit(
+        self,
+        h: LedgerHarness,
+        artifact_id: str,
+        digest_value: str,
+        run_id: str,
+        numbers: list[int],
+    ) -> None:
         ingest_findings(
             h.root,
             project_id=h.project["project_id"],
@@ -2416,7 +2675,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             findings=[
                 {
                     "producer_key": finding_producer_key(artifact_id, number),
-                    "fingerprint": review_case_fingerprint("impl-verify", {"row": number}),
+                    "fingerprint": review_case_fingerprint(
+                        "impl-verify", {"row": number}
+                    ),
                     "title": f"row {number}",
                 }
                 for number in numbers
@@ -2426,9 +2687,15 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
 
     @staticmethod
     def unadmitted_warnings(result: dict[str, Any]) -> list[str]:
-        return [warning for warning in result["warnings"] if warning.startswith("ARTIFACT_FINDINGS_UNADMITTED:")]
+        return [
+            warning
+            for warning in result["warnings"]
+            if warning.startswith("ARTIFACT_FINDINGS_UNADMITTED:")
+        ]
 
-    def test_three_rows_with_one_admitted_report_the_other_two_by_row_number(self) -> None:
+    def test_three_rows_with_one_admitted_report_the_other_two_by_row_number(
+        self,
+    ) -> None:
         h = self.harness()
         run_id, artifact_id, digest_value = self.registered_document(
             h,
@@ -2438,9 +2705,24 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             run_type="verification",
             text=self.findings_document(
                 [
-                    ("Contract gap", "⚠️ medium", "`lineage/model.py`", "the first problem"),
-                    ("Process defect", "💡 low", "`references/lineage-v4.md`", "the second problem"),
-                    ("Clock defect", "⚠️ medium", "`lineage/cli.py`", "the third problem"),
+                    (
+                        "Contract gap",
+                        "⚠️ medium",
+                        "`lineage/model.py`",
+                        "the first problem",
+                    ),
+                    (
+                        "Process defect",
+                        "💡 low",
+                        "`references/lineage-v4.md`",
+                        "the second problem",
+                    ),
+                    (
+                        "Clock defect",
+                        "⚠️ medium",
+                        "`lineage/cli.py`",
+                        "the third problem",
+                    ),
                 ]
             ),
         )
@@ -2454,7 +2736,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
         )
         self.assertEqual(1, result["unadmitted_findings"]["rows_unadmitted"])
         # By row number, not only a count: the whole point is reaching the row.
-        self.assertEqual([1, 3], [row["row_number"] for row in result["unadmitted_findings_rows"]])
+        self.assertEqual(
+            [1, 3], [row["row_number"] for row in result["unadmitted_findings_rows"]]
+        )
 
     def test_admitting_every_row_leaves_no_warning_and_a_clean_bucket(self) -> None:
         h = self.harness()
@@ -2489,14 +2773,18 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-complete.md",
             artifact_type="implementation_report",
             run_type="implementation",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/cli.py`", "never admitted")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`lineage/cli.py`", "never admitted")]
+            ),
         )
         result = lint(h.root)
         self.assertEqual("complete", result["status"], result)
         self.assertEqual([], result["errors"])
         self.assertEqual(1, len(result["unadmitted_findings_rows"]))
 
-    def test_a_guide_is_not_scanned_even_when_its_bytes_hold_a_findings_table(self) -> None:
+    def test_a_guide_is_not_scanned_even_when_its_bytes_hold_a_findings_table(
+        self,
+    ) -> None:
         """A plan states intent nobody observed against code.
 
         The guide's document here holds a findings table in the exact shape the
@@ -2512,7 +2800,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-guide-source.md",
             artifact_type="verification_report",
             run_type="verification",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/model.py`", "a real finding")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`lineage/model.py`", "a real finding")]
+            ),
         )
         self.admit(h, source_id, digest_value, run_id, [1])
         case_ids = sorted(load_graph(h.root).cases)
@@ -2520,7 +2810,16 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
         guide_path = "docs/impl-guides/unadmitted-guide.md"
         document = h.root.joinpath(*guide_path.split("/"))
         document.write_text(
-            self.findings_document([("Contract gap", "⚠️ medium", "`lineage/cli.py`", "a card, not a finding")]),
+            self.findings_document(
+                [
+                    (
+                        "Contract gap",
+                        "⚠️ medium",
+                        "`lineage/cli.py`",
+                        "a card, not a finding",
+                    )
+                ]
+            ),
             encoding="utf-8",
         )
         repo_key = h.graph.repositories[h.base_refs[0]["repo_id"]]["repo_key"]
@@ -2535,16 +2834,26 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
 
         result = lint(h.root)
         self.assertEqual("complete", result["status"], result)
-        self.assertEqual([], result["unadmitted_findings_rows"], "a guide's cards became findings")
+        self.assertEqual(
+            [], result["unadmitted_findings_rows"], "a guide's cards became findings"
+        )
         self.assertEqual(1, result["unadmitted_findings"]["not_case_opening"])
         self.assertEqual(0, result["unadmitted_findings"]["rows_unadmitted"])
         # The guide's document really is readable and really does parse — so the
         # assertion above is about the type check, not about a failed read.
-        self.assertEqual(2, result["document_integrity"]["verified"], "both documents resolved and matched")
-        self.assertEqual(PARSED, parse_findings_table(document.read_text(encoding="utf-8")).state)
+        self.assertEqual(
+            2,
+            result["document_integrity"]["verified"],
+            "both documents resolved and matched",
+        )
+        self.assertEqual(
+            PARSED, parse_findings_table(document.read_text(encoding="utf-8")).state
+        )
         self.assertNotIn("guide", FINDINGS_TABLE_ARTIFACT_TYPES)
 
-    def test_a_document_with_no_findings_section_is_zero_rows_and_not_an_error(self) -> None:
+    def test_a_document_with_no_findings_section_is_zero_rows_and_not_an_error(
+        self,
+    ) -> None:
         # The common case by a wide margin: measured over this repository's own
         # `docs/`, 71 of 97 committed documents have no findings table at all.
         h = self.harness()
@@ -2584,7 +2893,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
         # a findings table: the section ends at the next heading.
         self.assertEqual(1, result["unadmitted_findings"]["no_findings_table"])
 
-    def test_a_table_without_the_fingerprinted_columns_is_counted_not_skipped(self) -> None:
+    def test_a_table_without_the_fingerprinted_columns_is_counted_not_skipped(
+        self,
+    ) -> None:
         # Collapsing this into `no_findings_table` would let a table full of
         # real findings report as "nothing here", which is the exact
         # detectable-but-not-detected shape this check exists to close.
@@ -2619,7 +2930,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-absent-doc.md",
             artifact_type="verification_report",
             run_type="verification",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`a.py`", "archived away")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`a.py`", "archived away")]
+            ),
         )
         # Archived, moved, or simply a worktree without `docs/` — the ordinary
         # states, which is why this must warn about nothing.
@@ -2676,7 +2989,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-sum-scanned.md",
             artifact_type="verification_report",
             run_type="verification",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/model.py`", "a problem")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`lineage/model.py`", "a problem")]
+            ),
         )
         # An artifact whose document is absent, so both a scanned and a skipped
         # bucket are populated and neither total is trivially the other.
@@ -2700,8 +3015,14 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             + result["unadmitted_findings"]["no_findings_table"]
             + result["unadmitted_findings"]["columns_unreadable"]
         )
-        self.assertGreater(scanned, 0, "the census sums correctly while having scanned nothing")
-        self.assertLess(scanned, artifacts, "no artifact reached a skip bucket; the partition is untested")
+        self.assertGreater(
+            scanned, 0, "the census sums correctly while having scanned nothing"
+        )
+        self.assertLess(
+            scanned,
+            artifacts,
+            "no artifact reached a skip bucket; the partition is untested",
+        )
 
     def test_the_census_still_partitions_when_no_document_is_checkable(self) -> None:
         """The `other_repository` branch of the partition, which the sum needs.
@@ -2721,7 +3042,9 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-two-repos.md",
             artifact_type="verification_report",
             run_type="verification",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`a.py`", "unreachable from here")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`a.py`", "unreachable from here")]
+            ),
         )
         other_refs = ref_set("repo-mobile", "app", "unadmitted-other-repo")
         h.register_repository("repo-mobile", "github.com/acme/mobile", other_refs)
@@ -2751,12 +3074,16 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
         """
 
         self.assertLess(FINDINGS_TABLE_ARTIFACT_TYPES, CASE_OPENING_ARTIFACT_TYPES)
-        self.assertEqual({"proposal"}, CASE_OPENING_ARTIFACT_TYPES - FINDINGS_TABLE_ARTIFACT_TYPES)
+        self.assertEqual(
+            {"proposal"}, CASE_OPENING_ARTIFACT_TYPES - FINDINGS_TABLE_ARTIFACT_TYPES
+        )
         # Guard the derivation itself: were the subtraction ever to empty the
         # set, every assertion above would still pass while nothing was scanned.
         self.assertGreater(len(FINDINGS_TABLE_ARTIFACT_TYPES), 0)
 
-    def test_each_reported_row_can_be_opened_without_searching_the_repository(self) -> None:
+    def test_each_reported_row_can_be_opened_without_searching_the_repository(
+        self,
+    ) -> None:
         # IMPL-2's whole subject: "nie trzeba było pamiętać gdzie w jakim pliku".
         h = self.harness()
         _, artifact_id, _ = self.registered_document(
@@ -2765,15 +3092,22 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-reachable.md",
             artifact_type="verification_report",
             run_type="verification",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/model.py`", "reach me")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`lineage/model.py`", "reach me")]
+            ),
         )
         (row,) = lint(h.root)["unadmitted_findings_rows"]
         self.assertEqual(artifact_id, row["artifact_id"])
         self.assertEqual(1, row["row_number"])
         self.assertEqual(finding_producer_key(artifact_id, 1), row["producer_key"])
         # The portable locator, not this checkout's path: it stays true elsewhere.
-        self.assertEqual(load_graph(h.root).artifacts[artifact_id]["document_ref"], row["document_ref"])
-        self.assertTrue(row["document_ref"].endswith(":docs/impl-guides/unadmitted-reachable.md"))
+        self.assertEqual(
+            load_graph(h.root).artifacts[artifact_id]["document_ref"],
+            row["document_ref"],
+        )
+        self.assertTrue(
+            row["document_ref"].endswith(":docs/impl-guides/unadmitted-reachable.md")
+        )
 
     def test_the_cli_surfaces_the_unadmitted_warning_and_its_census(self) -> None:
         h = self.harness()
@@ -2783,12 +3117,18 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
             relative_path="docs/impl-guides/unadmitted-cli.md",
             artifact_type="verification_report",
             run_type="verification",
-            text=self.findings_document([("Contract gap", "⚠️ medium", "`lineage/cli.py`", "surfaced")]),
+            text=self.findings_document(
+                [("Contract gap", "⚠️ medium", "`lineage/cli.py`", "surfaced")]
+            ),
         )
         exit_code, output = run_cli("lint", "--root", str(h.root))
         payload = json.loads(output)
-        self.assertEqual(0, exit_code, "an unadmitted finding must not make the lint subcommand fail")
-        self.assertIn(f"ARTIFACT_FINDINGS_UNADMITTED:{artifact_id}", payload["warnings"])
+        self.assertEqual(
+            0, exit_code, "an unadmitted finding must not make the lint subcommand fail"
+        )
+        self.assertIn(
+            f"ARTIFACT_FINDINGS_UNADMITTED:{artifact_id}", payload["warnings"]
+        )
         self.assertEqual(1, payload["unadmitted_findings"]["rows_unadmitted"])
         self.assertEqual(1, payload["unadmitted_findings_rows"][0]["row_number"])
 
@@ -2808,23 +3148,39 @@ class FindingsTableParserTests(unittest.TestCase):
     ESCAPED_PIPE_DOCUMENT = DOCS / "v5-process-verify-art_pd_v5p_verify_20260728.md"
 
     def test_an_escaped_pipe_in_a_real_committed_row_parses_as_one_cell(self) -> None:
-        table = parse_findings_table(self.ESCAPED_PIPE_DOCUMENT.read_text(encoding="utf-8"))
+        table = parse_findings_table(
+            self.ESCAPED_PIPE_DOCUMENT.read_text(encoding="utf-8")
+        )
         self.assertEqual(PARSED, table.state)
         row = table.rows[0]
         self.assertEqual(1, row.row_number)
         # Seven columns, not eight: the `\|` inside the Problem cell is content.
         self.assertEqual(
-            ["#", "Type", "Severity", "Source", "Location", "Problem", "Recommendation"],
+            [
+                "#",
+                "Type",
+                "Severity",
+                "Source",
+                "Location",
+                "Problem",
+                "Recommendation",
+            ],
             list(row.cells),
         )
         self.assertIn(r"--sort=-version:refname \| head -1", row.cells["Problem"])
         # The neighbouring cells are intact, which is what a mis-split destroys.
         self.assertEqual("Release-step gap", row.cells["Type"])
         self.assertEqual("holistic", row.cells["Source"])
-        self.assertEqual("`version.txt`; `CHANGELOG.md`; git tags", row.cells["Location"])
+        self.assertEqual(
+            "`version.txt`; `CHANGELOG.md`; git tags", row.cells["Location"]
+        )
         # A naive split on every pipe would have produced one cell more.
         raw = self.ESCAPED_PIPE_DOCUMENT.read_text(encoding="utf-8").splitlines()
-        header_index = next(i for i, line in enumerate(raw) if line.startswith("| # | Type | Severity | Source |"))
+        header_index = next(
+            i
+            for i, line in enumerate(raw)
+            if line.startswith("| # | Type | Severity | Source |")
+        )
         self.assertEqual(8, len(raw[header_index + 2].strip().strip("|").split("|")))
         self.assertEqual(7, len(split_table_row(raw[header_index + 2])))
 
@@ -2851,7 +3207,9 @@ class FindingsTableParserTests(unittest.TestCase):
                 (3, "case_7c7c1489131de208f998f70c"),
                 (4, "case_c25f6650f2b5f0a740705e2a"),
             ],
-            "pc-process-verify-art_pd_pcp_verify_20260728.md": [(1, "case_f2fd8b33bf4217d8309b2f49")],
+            "pc-process-verify-art_pd_pcp_verify_20260728.md": [
+                (1, "case_f2fd8b33bf4217d8309b2f49")
+            ],
         }
         for name, rows in expected.items():
             table = parse_findings_table((self.DOCS / name).read_text(encoding="utf-8"))
@@ -2859,13 +3217,24 @@ class FindingsTableParserTests(unittest.TestCase):
             by_number = {row.row_number: row for row in table.rows}
             for row_number, case_id in rows:
                 with self.subTest(document=name, row=row_number):
-                    fingerprint = review_case_fingerprint("impl-verify", by_number[row_number].normalized)
-                    derived = "case_" + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:24]
+                    fingerprint = review_case_fingerprint(
+                        "impl-verify", by_number[row_number].normalized
+                    )
+                    derived = (
+                        "case_"
+                        + hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:24]
+                    )
                     self.assertEqual(case_id, derived)
 
     def test_the_normalized_object_is_exactly_the_four_contract_columns(self) -> None:
-        table = parse_findings_table((self.DOCS / "v5-process-verify-art_pd_v5p_verify_20260728.md").read_text("utf-8"))
-        self.assertEqual(("type", "severity", "location", "problem"), FINGERPRINTED_COLUMNS)
+        table = parse_findings_table(
+            (self.DOCS / "v5-process-verify-art_pd_v5p_verify_20260728.md").read_text(
+                "utf-8"
+            )
+        )
+        self.assertEqual(
+            ("type", "severity", "location", "problem"), FINGERPRINTED_COLUMNS
+        )
         for row in table.rows:
             self.assertEqual(set(FINGERPRINTED_COLUMNS), set(row.normalized))
             for value in row.normalized.values():
@@ -2874,13 +3243,67 @@ class FindingsTableParserTests(unittest.TestCase):
         # a re-measurement that changes a number does not open a second case.
         self.assertNotIn("recommendation", table.rows[0].normalized)
 
+    def test_duplicate_normalized_required_headers_are_unreadable(self) -> None:
+        """A duplicate must fail before one consumer can choose another cell."""
+
+        displayed = {
+            "type": "Type",
+            "severity": "Severity",
+            "location": "Location",
+            "problem": "Problem",
+        }
+        for duplicate in FINGERPRINTED_COLUMNS:
+            with self.subTest(duplicate=duplicate):
+                header = list(displayed.values())
+                position = header.index(displayed[duplicate])
+                # This is the same heading after the parser's case/whitespace
+                # normalization, rather than merely a byte-identical duplicate.
+                header.insert(position + 1, f" {displayed[duplicate].upper()} ")
+                row = ["Contract gap", "medium", "`lineage/x.py`", "real"]
+                row.insert(position + 1, "conflicting value")
+                table = parse_findings_table(
+                    "\n".join(
+                        [
+                            "## Findings",
+                            "",
+                            "| " + " | ".join(header) + " |",
+                            "| " + " | ".join("---" for _ in header) + " |",
+                            "| " + " | ".join(row) + " |",
+                        ]
+                    )
+                )
+
+                self.assertEqual(COLUMNS_UNREADABLE, table.state)
+                self.assertEqual((), table.rows)
+
+    def test_unique_normalized_required_headers_still_parse(self) -> None:
+        table = parse_findings_table(
+            "## Findings\n\n"
+            "| TYPE | severity | Location | problem | Recommendation |\n"
+            "|---|---|---|---|---|\n"
+            "| Contract gap | medium | `lineage/x.py` | real | fix it |\n"
+        )
+
+        self.assertEqual(PARSED, table.state)
+        self.assertEqual(
+            {
+                "type": "contract gap",
+                "severity": "medium",
+                "location": "`lineage/x.py`",
+                "problem": "real",
+            },
+            table.rows[0].normalized,
+        )
+
     def test_a_prose_only_findings_section_yields_no_table(self) -> None:
         for name in (
             "pc-verify-findings-art_pd_pcv_verify_20260728.md",
             "v5-verify-findings-art_pd_v5v_verify_20260728.md",
         ):
             with self.subTest(document=name):
-                table = parse_findings_table((self.DOCS / name).read_text(encoding="utf-8"))
+                table = parse_findings_table(
+                    (self.DOCS / name).read_text(encoding="utf-8")
+                )
                 self.assertEqual(NO_FINDINGS_TABLE, table.state)
                 self.assertEqual((), table.rows)
 
@@ -2888,7 +3311,9 @@ class FindingsTableParserTests(unittest.TestCase):
         self.assertEqual("art_x:finding-1", finding_producer_key("art_x", 1))
         self.assertEqual("art_x:finding-12", finding_producer_key("art_x", 12))
 
-    def test_a_row_too_short_to_carry_the_columns_is_counted_but_not_returned(self) -> None:
+    def test_a_row_too_short_to_carry_the_columns_is_counted_but_not_returned(
+        self,
+    ) -> None:
         # `| None. |` is a sentence someone wrote in a table, not an
         # observation. Counting it keeps the later row numbers equal to the
         # document's own, which is what the graph's producer keys were built on.
@@ -2903,10 +3328,14 @@ class FindingsTableParserTests(unittest.TestCase):
         self.assertEqual([2], [row.row_number for row in table.rows])
 
     def test_a_findings_heading_with_no_table_at_all_is_not_an_error(self) -> None:
-        table = parse_findings_table("## Findings\n\nNone.\n\n## Next\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")
+        table = parse_findings_table(
+            "## Findings\n\nNone.\n\n## Next\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+        )
         self.assertEqual(NO_FINDINGS_TABLE, table.state)
 
-    def test_a_pipe_line_with_no_separator_under_it_is_not_read_as_a_table(self) -> None:
+    def test_a_pipe_line_with_no_separator_under_it_is_not_read_as_a_table(
+        self,
+    ) -> None:
         # A prose line or a fenced example that happens to start with `|` must
         # not be mistaken for a header; a Markdown table is header *plus*
         # separator, and only the pair makes one.
@@ -2921,7 +3350,9 @@ class FindingsTableParserTests(unittest.TestCase):
         self.assertEqual(1, len(table.rows))
         self.assertEqual("the real one", table.rows[0].cells["Problem"])
 
-    def test_a_row_whose_fingerprinted_cells_are_all_empty_is_not_a_finding(self) -> None:
+    def test_a_row_whose_fingerprinted_cells_are_all_empty_is_not_a_finding(
+        self,
+    ) -> None:
         table = parse_findings_table(
             "## Findings\n\n"
             "| # | Type | Severity | Location | Problem |\n"

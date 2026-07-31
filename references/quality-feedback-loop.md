@@ -64,6 +64,24 @@ If the project has zero tests (no test runner, no test files), quality gates can
 
 ---
 
+## Execution Ladder for Implementation Work
+
+The same tool can be valid at different moments, but its scope is part of the
+evidence. Start-impl and impl-verify use this one ladder:
+
+1. Run targeted card tests in the worker that changed the card.
+2. Run one affected-surface gate after the workstream or atomic round is merged.
+3. Run cross-runtime or global gates only at finalization or at a declared
+   cross-cutting boundary.
+
+Coverage replaces an otherwise identical normal test command; do not run both
+just to report two green lines. A workstream must not copy a global suite into
+every card prompt. Record reusable gate evidence through
+references/quality-gate-receipt.md; exact identity equality is required before
+reuse, and a receipt never starts an attempt or writes a lineage event.
+
+---
+
 ## The Feedback Loop Pattern
 
 ```

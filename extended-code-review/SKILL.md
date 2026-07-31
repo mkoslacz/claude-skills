@@ -32,7 +32,8 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 5. **Establish lineage source identity before inspecting code** — obtain a real `project_id` / `project_key`, `repo_id` / `repo_key`, and a meaningful non-root `component`. Allocate new opaque `review_run_id` and `artifact_id` values for this run (for example `run_code_review_...` and `art_code_review_...`). Do not derive authority from an absolute path, branch, report version, `latest`, or an `artifact://` handle.
 6. **Capture the graph admission inputs** — run `python3 references/lineage-v4.py lint --root .` and retain its exact single `graph_heads` value (or `GENESIS` only when the graph is genuinely empty). Capture a canonical source snapshot under `.review-lineage/pending/`. When `docs/audits/` is declared generated report output rather than audited source, pass `--exclude docs/audits` so the new report cannot stale its own source snapshot; that exclusion must appear in the manifest. Never exclude audited source. If it is in-scope source, finalize the report first and capture the resulting tree instead.
    If the check exposes `MISSING_REF:integration.integration_proof_run_id`, stop before making this review a root material. Do not repair the old ledger, reuse its guide/attempt, or call ingress. Complete the separately confirmed legacy archive → fresh-root cutover from `references/lineage-v4.md`, then rerun this review from scratch on a new verified snapshot.
-7. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
+7. **Measure prompt payloads when skills are present** — if the project exposes any `*/SKILL.md`, run `python3 tools/skill_payload_budget.py --root . --format markdown` without suppressing its exit status. Preserve the complete output and its pass/fail status for areas 16, 18, 19, and 22. A non-zero result is evidence to report, not a reason to omit the audit or call the run green; a transition record documents ownership but never waives a hard-cap breach. Include the shared payload inventory and the active source-bound case `case_b3950697f0ba9e5ae9611c8f` where the checker names it. If the project has skills but no checker, record that missing gate as a finding rather than inventing a measurement.
+8. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
 
 ---
 
@@ -50,7 +51,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
 **Execution strategy:**
-- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation. Suggested split: agent 1 (areas 1-4: quality, architecture, duplication, tests), agent 2 (areas 5-8: security, performance, errors, defensive), agent 3 (areas 9-13: readability, config, devops, observability, deps), agent 4 (areas 14-17: concurrency, data integrity, bloat, quality feedback loop), agent 5 (areas 18-24: LLM areas, if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format. Area agents never fill `Match` — that column is joined from the ingress receipt when the report is rendered.
+- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation. Suggested split: agent 1 (areas 1-4: quality, architecture, duplication, tests), agent 2 (areas 5-8: security, performance, errors, defensive), agent 3 (areas 9-13: readability, config, devops, observability, deps), agent 4 (areas 14-17: concurrency, data integrity, bloat, quality feedback loop), agent 5 (areas 18-24: LLM areas, if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the canonical `| # | Type | Area | Severity | Location | Problem | Recommendation |` format. `Type` names the problem class (for example, `defect`); it is not an area label. Area agents never fill `Match` — that column is joined from the ingress receipt when the report is rendered.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
 - **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
 
@@ -92,41 +93,61 @@ immutable `review_ingested` graph event and its detached CLI receipt.
    is non-plannable — do not silently resnapshot a different tree after the
    findings have been written.
 
-2. **Project each finding before rendering the table.** Every actionable code
-   finding gets a producer-local key and a normalized projection. The rendered
-   `#` column, its sort order, report version, timestamp, branch, and line
-   number alone are not stable identities. Normalize semantic fields (case and
-   whitespace), use sorted repository-relative locations without volatile
-   host paths, and include the canonical review area plus the problem class.
-   Compute:
-
-   ```text
-   fingerprint = lineage.ingress.review_case_fingerprint(
-       "extended-code-review",
-       {"kind": "code-finding", "area": <canonical-area-number>,
-        "locations": <sorted-normalized-locations>, "problem": <normalized-problem>}
-   )
-   producer_key = "CR-A{area:02d}-{first-12-hex-of-fingerprint}"
-   ```
-
-   The same finding described in Details, Quick Wins, or Technical Debt keeps
-   one `CR-...` key; do not create extra cases for those repeated prose
-   sections. Merge duplicate projections before ingress. If a relationship to
-   an existing but differently fingerprinted case is genuinely intended, name
-   the exact prior case only through an explicit guided/human choice. Never
-   guess, silently deduplicate, or collapse an ambiguous match.
+2. **Write one canonical row for each finding.** Every actionable code finding
+   must use the explicit `Type`, `Severity`, `Location`, and `Problem` columns
+   defined by `lineage/findings_table.py` and
+   `references/lineage-v4.md`'s **Producer keys and fingerprints** contract.
+   `Area` remains useful display context, but it is never a substitute for
+   `Type`, must never be mapped to `Type`, and is not fingerprint input. Use
+   repository-relative locations without volatile host paths. The rendered `#`
+   column, its sort order, report
+   version, timestamp, branch, recommendation, and line number alone are not
+   stable identities. The same finding described in Details, Quick Wins, or
+   Technical Debt keeps one Findings-table row; do not create extra cases for
+   repeated prose. Merge duplicates before rendering. If a relationship to an
+   existing but differently fingerprinted case is genuinely intended, name the
+   exact prior case only through an explicit guided/human choice. Never guess,
+   silently deduplicate, or collapse an ambiguous match.
 
 3. **Finalize once.** Render a complete report with the static source-lineage
    header below and atomically write its final bytes to
    `docs/audits/code-review-report-v{N}.md`. Do not edit it again to insert a
    digest, frontier, or case IDs. This avoids a self-referential digest.
 
-4. **Call the common ingress, not hand-authored events.** Create a request JSON
-   with `project_id`, `project_key`, `repo_id`, `repo_key`, the new
-   `review_run_id`, `artifact_id`, a portable immutable `document_ref`, every
-   `{producer_key, fingerprint, title}` finding, and the exact
-   `expected_graph_heads` captured above. `document_ref` may use the snapshot
-   digest, for example
+4. **Call the common ingress, not hand-authored events.** After the final report
+   bytes are written, parse that exact table once and derive every
+   `{producer_key, fingerprint, title}` item from it. Do not transcribe a
+   second normalized object or map `Area` to `Type` heuristically:
+
+   ```python
+   from pathlib import Path
+   from lineage.findings_table import (
+       NO_FINDINGS_TABLE,
+       PARSED,
+       finding_producer_key,
+       parse_findings_table,
+   )
+   from lineage.ingress import review_case_fingerprint
+
+   table = parse_findings_table(
+       Path("docs/audits/code-review-report-v{N}.md").read_text(encoding="utf-8")
+   )
+   if table.state not in {PARSED, NO_FINDINGS_TABLE}:
+       raise ValueError(f"unreadable Findings columns: {table.state}")
+   findings = [
+       {
+           "producer_key": finding_producer_key(artifact_id, row.row_number),
+           "fingerprint": review_case_fingerprint("extended-code-review", row.normalized),
+           "title": row.cells["Problem"],
+       }
+       for row in table.rows
+   ]
+   ```
+
+   Create a request JSON with `project_id`, `project_key`, `repo_id`, `repo_key`,
+   the new `review_run_id`, `artifact_id`, a portable immutable `document_ref`,
+   that derived `findings` list, and the exact `expected_graph_heads` captured
+   above. `document_ref` may use the snapshot digest, for example
    `repo:<repo_key>@<snapshot_digest>:docs/audits/code-review-report-v{N}.md`.
    Then run:
 
@@ -285,11 +306,11 @@ graph run/artifact/ref/case identity and do not call ingress.]
 
 ## Findings (sorted by severity)
 
-| # | Area | Severity | Location | Problem | Recommendation | Match |
-|---|------|----------|----------|---------|----------------|-------|
-| 1 | ...  | ❌ crit. | file:line | ...    | ...            | regression |
-| 2 | ...  | ⚠️ med.  | file:line | ...    | ...            | exact |
-| 3 | ...  | 💡 low   | file:line | ...    | ...            | new |
+| # | Type | Area | Severity | Location | Problem | Recommendation | Match |
+|---|------|------|----------|----------|---------|----------------|-------|
+| 1 | defect | ... | ❌ crit. | file:line | ... | ... | regression |
+| 2 | defect | ... | ⚠️ med. | file:line | ... | ... | exact |
+| 3 | defect | ... | 💡 low | file:line | ... | ... | new |
 
 [`Match` is `new` / `exact` / `related` / `regression`, copied from the detached
 receipt's `case_mapping` joined on this finding's producer key — no other source
@@ -395,6 +416,23 @@ Things that are not urgent now but will hurt in 3-6 months.
 - **Don't repeat** — same problem in 10 places? Mention once with a list of locations.
 - **Acknowledge good things** — a review is not a list of complaints.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-If detached ingress and postflight lint are `complete`, suggest `/impl-guide` in a **new session** with the exact source artifact ID, digest, producing review run, source ref set, case IDs, and graph frontier from the receipt — never only this path. Otherwise the report is useful but non-plannable; resolve the blocking lineage condition it names, or run a fresh review, before planning. If CLAUDE.md updates are suggested above, apply them via `/session-wrap-up` at the end of this session, or manually before the next session.
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
+
+When detached ingress and postflight lint are `complete`, the exact source
+artifact ID, digest, producing review run, source ref set, case IDs, and graph
+frontier are the eligible planning facts — never the path alone. Otherwise the
+report is non-plannable; its named lineage condition and any proposed context
+update remain facts for the shared contract.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.

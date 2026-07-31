@@ -1,0 +1,54 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_terminal_continuation_a_contract_deferral_started_20260730",
+  "event_type": "attempt_started",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-30T10:30:22Z",
+  "payload": {
+    "attempt_id": "attempt_terminal_continuation_a_contract_deferral",
+    "guide_artifact_id": "art_terminal_continuation_plan_20260730",
+    "case_ids": [
+      "case_823b9b94beb68005007baf4e",
+      "case_9001d418acc194b598f59ba7"
+    ],
+    "hypothesis_id": "hyp_d539f86fed8e5449",
+    "hypothesis_digest": "sha256:d539f86fed8e5449647dfaae846b31342b0b8a1636fa7d5fc39d25c530280e5a",
+    "approach_digest": "sha256:bc27de6983fcc1eae60ccba6a882860badc60326c04f14e315b58a1d4e635673",
+    "base_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "tree": "tree:sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "content_digest": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e"
+      }
+    ],
+    "head_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "tree": "tree:sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "content_digest": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e"
+      }
+    ],
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "tree": "tree:sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e",
+        "content_digest": "sha256:805f2d0c59d5508810264bb435db48c609eb5342a652ac7f513f6f99ab00b01e"
+      }
+    ]
+  }
+}

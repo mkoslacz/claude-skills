@@ -14,7 +14,13 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from lineage import create_snapshot, ingest_review, load_graph, resolve, review_case_fingerprint
+from lineage import (
+    create_snapshot,
+    ingest_review,
+    load_graph,
+    resolve,
+    review_case_fingerprint,
+)
 from lineage.linter import lint
 from lineage.model import ROOT_BOOTSTRAP_SOURCE_KINDS
 
@@ -34,13 +40,17 @@ class PartialBootstrapTests(unittest.TestCase):
         root = base / "repository"
         root.mkdir()
         (root / "src").mkdir()
-        (root / "src" / "scanner.py").write_text("def walk():\n    return 1\n", encoding="utf-8")
+        (root / "src" / "scanner.py").write_text(
+            "def walk():\n    return 1\n", encoding="utf-8"
+        )
         artifacts = base / "artifacts"
         artifacts.mkdir()
         return temporary, root, artifacts
 
     def manifest(self, root: Path) -> dict[str, Any]:
-        return create_snapshot(root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component)
+        return create_snapshot(
+            root, repo_id=self.repo_id, repo_key=self.repo_key, component=self.component
+        )
 
     def ingest(
         self,
@@ -88,10 +98,15 @@ class PartialBootstrapTests(unittest.TestCase):
 
     def report(self, artifacts: Path, name: str = "verify-report.md") -> Path:
         path = artifacts / name
-        path.write_text("# Verification report\n\n| # | Type |\n|---|---|\n| 1 | invariant |\n", encoding="utf-8")
+        path.write_text(
+            "# Verification report\n\n| # | Type |\n|---|---|\n| 1 | invariant |\n",
+            encoding="utf-8",
+        )
         return path
 
-    def test_verification_report_bootstraps_a_root_that_warns_but_does_not_block(self) -> None:
+    def test_verification_report_bootstraps_a_root_that_warns_but_does_not_block(
+        self,
+    ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
@@ -125,7 +140,9 @@ class PartialBootstrapTests(unittest.TestCase):
                 "project_key": self.project_key,
                 "expected_graph_heads": list(graph.heads),
                 "source_artifact_id": "artifact-verify-root",
-                "source_artifact_digest": graph.artifacts["artifact-verify-root"]["content_digest"],
+                "source_artifact_digest": graph.artifacts["artifact-verify-root"][
+                    "content_digest"
+                ],
                 "source_run_id": "run-verify-root",
                 "source_ref_set": manifest["ref_set"],
                 "case_ids": [case_id],
@@ -141,7 +158,9 @@ class PartialBootstrapTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
 
-        result = self.ingest(root, manifest, self.report(artifacts, "code-review.md"), bootstrap=None)
+        result = self.ingest(
+            root, manifest, self.report(artifacts, "code-review.md"), bootstrap=None
+        )
 
         self.assertEqual(result["status"], "complete", result)
         self.assertIsNone(load_graph(root).root_bootstrap)
@@ -157,11 +176,16 @@ class PartialBootstrapTests(unittest.TestCase):
             root,
             manifest,
             self.report(artifacts),
-            bootstrap={"source_kind": "impl_guide", "reason": "a plan is not an observation"},
+            bootstrap={
+                "source_kind": "impl_guide",
+                "reason": "a plan is not an observation",
+            },
         )
 
         self.assertEqual(result["status"], "invalid", result)
-        self.assertIn("UNKNOWN_ROOT_BOOTSTRAP_SOURCE_KIND:impl_guide", result["reasons"])
+        self.assertIn(
+            "UNKNOWN_ROOT_BOOTSTRAP_SOURCE_KIND:impl_guide", result["reasons"]
+        )
         self.assertFalse(result["appended"])
         self.assertFalse((root / ".review-lineage").exists())
 
@@ -185,7 +209,9 @@ class PartialBootstrapTests(unittest.TestCase):
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         manifest = self.manifest(root)
-        first = self.ingest(root, manifest, self.report(artifacts, "code-review.md"), bootstrap=None)
+        first = self.ingest(
+            root, manifest, self.report(artifacts, "code-review.md"), bootstrap=None
+        )
         self.assertEqual(first["status"], "complete", first)
         heads = list(load_graph(root).heads)
 
@@ -198,11 +224,16 @@ class PartialBootstrapTests(unittest.TestCase):
             findings=[
                 {
                     "producer_key": "artifact-verify-later:finding-1",
-                    "fingerprint": review_case_fingerprint("impl-verify", {"problem": "a later observation"}),
+                    "fingerprint": review_case_fingerprint(
+                        "impl-verify", {"problem": "a later observation"}
+                    ),
                     "title": "A later observation",
                 }
             ],
-            bootstrap={"source_kind": "verification_report", "reason": "retrofitting a marker"},
+            bootstrap={
+                "source_kind": "verification_report",
+                "reason": "retrofitting a marker",
+            },
             expected_graph_heads=heads,
         )
 
@@ -220,12 +251,17 @@ class PartialBootstrapTests(unittest.TestCase):
                     root,
                     manifest,
                     self.report(artifacts),
-                    bootstrap={"source_kind": source_kind, "reason": "bootstrapped from what the invocation had"},
+                    bootstrap={
+                        "source_kind": source_kind,
+                        "reason": "bootstrapped from what the invocation had",
+                    },
                 )
                 self.assertEqual(result["status"], "complete", result)
                 self.assertIn(WARNING_PREFIX + source_kind, lint(root)["warnings"])
 
-    def test_the_recommendation_reaches_the_flows_that_own_their_preflight(self) -> None:
+    def test_the_recommendation_reaches_the_flows_that_own_their_preflight(
+        self,
+    ) -> None:
         """`root-review` and `merge-reviews` never reach `resolve_graph`.
 
         `resolve` routes both to their own root-aware preflights in
@@ -242,7 +278,10 @@ class PartialBootstrapTests(unittest.TestCase):
             root,
             manifest,
             self.report(artifacts),
-            bootstrap={"source_kind": "verification_report", "reason": "only a verify report exists"},
+            bootstrap={
+                "source_kind": "verification_report",
+                "reason": "only a verify report exists",
+            },
         )
         heads = list(load_graph(root).heads)
         expected = WARNING_PREFIX + "verification_report"
@@ -305,7 +344,9 @@ class PartialBootstrapTests(unittest.TestCase):
             },
         )
         self.assertEqual(review["status"], "complete", review)
-        self.assertEqual([w for w in review["warnings"] if w.startswith(WARNING_PREFIX)], [])
+        self.assertEqual(
+            [w for w in review["warnings"] if w.startswith(WARNING_PREFIX)], []
+        )
 
     def test_a_guide_is_not_an_admissible_bootstrap_source(self) -> None:
         # Stated as a test because it is the one exclusion an eager caller will

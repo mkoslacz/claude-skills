@@ -7,10 +7,11 @@ from pathlib import Path
 
 from lineage import GraphError
 from lineage.linter import lint
-from lineage.model import heads_carried_into
+from lineage.model import heads_carried_into, sha256
 from lineage.resolver import resolve
 
 from tests.lineage_test_support import LedgerHarness, digest, ref_set
+from tests.start_impl_test_support import read_start_impl_bundle
 
 CAS_SECTION_START = "\n## CAS, worktrees, and manual changes\n"
 CAS_SECTION_END = "\n## Legacy, split, merge, and duplicate\n"
@@ -40,7 +41,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.addCleanup(result.close)
         return result
 
-    def _two_rounds(self, h: LedgerHarness, second_operation: str) -> tuple[str, str, str, list, list]:
+    def _two_rounds(
+        self, h: LedgerHarness, second_operation: str
+    ) -> tuple[str, str, str, list, list]:
         """One guide, two rounds, each integration naming only its own round.
 
         This is the shape `/start-impl` produces by construction: a round-level
@@ -55,7 +58,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         refs_b = ref_set(h.primary_repo_id, h.primary_component, "rounds-after-one")
         refs_c = ref_set(h.primary_repo_id, h.primary_component, "rounds-after-two")
 
-        h.start_attempt("attempt-round-one", guide, [case_a], h.base_refs, hypothesis="round-one")
+        h.start_attempt(
+            "attempt-round-one", guide, [case_a], h.base_refs, hypothesis="round-one"
+        )
         h.progress_attempt("attempt-round-one", refs_b)
         h.integrate(
             "round-one",
@@ -66,7 +71,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             reason="round one",
         )
 
-        h.start_attempt("attempt-round-two", guide, [case_b], refs_b, hypothesis="round-two")
+        h.start_attempt(
+            "attempt-round-two", guide, [case_b], refs_b, hypothesis="round-two"
+        )
         h.progress_attempt("attempt-round-two", refs_c)
         h.integrate(
             "round-two",
@@ -78,7 +85,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         )
         return guide, case_a, case_b, refs_b, refs_c
 
-    def test_a_round_one_attempt_stays_verifiable_after_round_two_moves_the_head(self) -> None:
+    def test_a_round_one_attempt_stays_verifiable_after_round_two_moves_the_head(
+        self,
+    ) -> None:
         # Round one's attempt is bound to the head round one produced. Round two
         # advances that head and names only its own attempt, so requiring an
         # exact ref match made every earlier round permanently unverifiable.
@@ -119,7 +128,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual("verified_resolved", h.graph.cases[case_b]["outcome"])
         self.assertEqual("complete", lint(h.root)["status"])
 
-    def test_a_stale_ref_set_reports_both_sides_so_movement_is_not_guessed(self) -> None:
+    def test_a_stale_ref_set_reports_both_sides_so_movement_is_not_guessed(
+        self,
+    ) -> None:
         # `STALE_CODE_HEAD` covers two states with opposite remedies: the graph
         # is behind the tree (record a movement) or the caller's value is behind
         # the graph (fix the request). Returning only the error string made them
@@ -189,7 +200,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             hypothesis=f"hypothesis-window-{suffix}",
             root_cause=f"root-cause-window-{suffix}",
         )
-        refs_hotfix = ref_set(h.primary_repo_id, h.primary_component, f"window-{suffix}-hotfix")
+        refs_hotfix = ref_set(
+            h.primary_repo_id, h.primary_component, f"window-{suffix}-hotfix"
+        )
         h.integrate(
             f"concurrent-hotfix-{suffix}",
             operation="manual_hotfix",
@@ -197,7 +210,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             result_refs=refs_hotfix,
             reason="a concurrent session landed an unrelated fix mid-round",
         )
-        refs_round = ref_set(h.primary_repo_id, h.primary_component, f"window-{suffix}-round")
+        refs_round = ref_set(
+            h.primary_repo_id, h.primary_component, f"window-{suffix}-round"
+        )
         if finish_the_work:
             h.progress_attempt(f"attempt-window-{suffix}", refs_round)
         return guide, case_id, refs_hotfix, refs_round
@@ -209,7 +224,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         # gate. Both failures are asserted, because reporting only one of them
         # reads as a fixable request rather than a closed window.
         h = self.harness()
-        _guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(h, "strand")
+        _guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(
+            h, "strand"
+        )
 
         # The attempt's own head no longer equals `current_refs`.
         with self.assertRaises(GraphError) as at_attempt_head:
@@ -233,7 +250,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
                 attempt_ids=["attempt-window-strand"],
                 reason="integrating at the head the concurrent writer left",
             )
-        self.assertIn("INTEGRATION_ATTEMPT_HEAD_MISMATCH", str(at_current_head.exception))
+        self.assertIn(
+            "INTEGRATION_ATTEMPT_HEAD_MISMATCH", str(at_current_head.exception)
+        )
 
         attempt = h.graph.attempts["attempt-window-strand"]
         self.assertEqual("candidate", attempt["integration_state"])
@@ -247,7 +266,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         # writer left, repeating the same hypothesis and root-cause digests
         # because the work did not change, and that one integrates.
         h = self.harness()
-        guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(h, "rebind")
+        guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(
+            h, "rebind"
+        )
 
         h.start_attempt(
             "attempt-window-rebind-at-current",
@@ -295,7 +316,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         guide, case_id, refs_hotfix, refs_round = self._stranded_by_a_concurrent_move(
             h, "abandon", finish_the_work=False
         )
-        self.assertEqual("planned", h.graph.attempts["attempt-window-abandon"]["work_state"])
+        self.assertEqual(
+            "planned", h.graph.attempts["attempt-window-abandon"]["work_state"]
+        )
 
         h.append(
             "evt-abandon-stranded",
@@ -364,7 +387,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             refs_c,
             heads_carried_into(h.graph.head_moves, refs_d),
         )
-        self.assertEqual(guide, h.graph.attempts["attempt-round-one"]["guide_artifact_id"])
+        self.assertEqual(
+            guide, h.graph.attempts["attempt-round-one"]["guide_artifact_id"]
+        )
         self.assertEqual("open", h.graph.cases[case_early]["outcome"])
         self.assertEqual(case_a, h.graph.attempts["attempt-round-one"]["case_ids"][0])
 
@@ -376,8 +401,12 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         guide = h.guide("guide-subset", h.base_refs, case_ids=[case_a, case_b, case_c])
         refs_after_a = ref_set(h.primary_repo_id, h.primary_component, "subset-after-a")
 
-        h.start_attempt("attempt-subset-a", guide, [case_a], h.base_refs, hypothesis="subset-a")
-        h.start_attempt("attempt-subset-b", guide, [case_b], h.base_refs, hypothesis="subset-b")
+        h.start_attempt(
+            "attempt-subset-a", guide, [case_a], h.base_refs, hypothesis="subset-a"
+        )
+        h.start_attempt(
+            "attempt-subset-b", guide, [case_b], h.base_refs, hypothesis="subset-b"
+        )
         start_gate = resolve(
             h.root,
             h.request(
@@ -391,7 +420,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         )
         self.assertEqual("complete", start_gate["status"])
         self.assertEqual([case_a, case_b, case_c], start_gate["outstanding_case_ids"])
-        self.assertIn(f"GUIDE_CASES_REMAIN_OUTSTANDING:{case_b},{case_c}", start_gate["warnings"])
+        self.assertIn(
+            f"GUIDE_CASES_REMAIN_OUTSTANDING:{case_b},{case_c}", start_gate["warnings"]
+        )
 
         h.progress_attempt("attempt-subset-a", h.base_refs)
         h.progress_attempt("attempt-subset-b", h.base_refs)
@@ -421,7 +452,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
                 verification_phase="recorded",
                 verification_run_id=verify_run,
                 verify_artifact_id=verify_artifact,
-                verify_artifact_digest=h.graph.artifacts[verify_artifact]["content_digest"],
+                verify_artifact_digest=h.graph.artifacts[verify_artifact][
+                    "content_digest"
+                ],
             ),
         )
         self.assertEqual("complete", postflight["status"])
@@ -489,7 +522,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
         self.assertEqual([case_a, case_b], gate["outstanding_case_ids"])
         self.assertIn(f"GUIDE_CASES_REMAIN_OUTSTANDING:{case_b}", gate["warnings"])
 
-    def test_progress_and_integration_reject_noncanonical_or_incomplete_proof(self) -> None:
+    def test_progress_and_integration_reject_noncanonical_or_incomplete_proof(
+        self,
+    ) -> None:
         h = self.harness()
         case_a, case_b = "case-progress-a", "case-progress-b"
         h.open_case(case_a)
@@ -527,7 +562,9 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
                 scope=h.scope(h.base_refs),
             )
         self.assertEqual(before, h.heads)
-        with self.assertRaisesRegex(GraphError, "MISSING_REF:integration.integration_proof_run_id"):
+        with self.assertRaisesRegex(
+            GraphError, "MISSING_REF:integration.integration_proof_run_id"
+        ):
             h.append(
                 "evt-integration-without-proof",
                 "integration_recorded",
@@ -544,13 +581,172 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
             )
         self.assertEqual(before, h.heads)
 
+    def test_v1_progress_evidence_binds_literal_bytes_without_breaking_legacy(
+        self,
+    ) -> None:
+        h = self.harness()
+        legacy_case, v1_case = "case-progress-legacy", "case-progress-v1"
+        h.open_case(legacy_case)
+        h.open_case(v1_case)
+        guide = h.guide(
+            "guide-progress-contract", h.base_refs, case_ids=[legacy_case, v1_case]
+        )
+        h.start_attempt("attempt-progress-legacy", guide, [legacy_case], h.base_refs)
+        self.assertEqual(
+            "legacy",
+            h.graph.attempts["attempt-progress-legacy"]["evidence_digest_contract"],
+        )
+
+        v1_attempt = "attempt-progress-v1"
+        h.append(
+            "evt-attempt-progress-v1",
+            "attempt_started",
+            {
+                "attempt_id": v1_attempt,
+                "guide_artifact_id": guide,
+                "case_ids": [v1_case],
+                "hypothesis_id": "hyp-progress-v1",
+                "hypothesis_digest": digest("progress-v1-hypothesis"),
+                "root_cause_digest": digest("progress-v1-root-cause"),
+                "evidence_digest_contract": "attempt-progress/v1",
+                "base_ref_set": h.base_refs,
+                "head_ref_set": h.base_refs,
+                "expected_head_set": h.base_refs,
+            },
+            scope=h.scope(h.base_refs),
+        )
+        evidence = "targeted test passed with one retained receipt"
+        expected_digest = sha256(
+            {
+                "attempt_id": v1_attempt,
+                "work_state": "implemented",
+                "evidence": evidence,
+            }
+        )
+        before = h.heads
+        for event_id, payload, reason in (
+            (
+                "evt-progress-v1-missing-evidence",
+                {
+                    "attempt_id": v1_attempt,
+                    "case_ids": [v1_case],
+                    "work_state": "implemented",
+                    "result_ref_set": h.base_refs,
+                    "evidence_state": "unverified",
+                    "evidence_digest": expected_digest,
+                },
+                "MISSING_REF:attempt_progress.evidence",
+            ),
+            (
+                "evt-progress-v1-altered-evidence",
+                {
+                    "attempt_id": v1_attempt,
+                    "case_ids": [v1_case],
+                    "work_state": "implemented",
+                    "result_ref_set": h.base_refs,
+                    "evidence_state": "unverified",
+                    "evidence": evidence + " altered",
+                    "evidence_digest": expected_digest,
+                },
+                "ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH",
+            ),
+            (
+                "evt-progress-v1-altered-state",
+                {
+                    "attempt_id": v1_attempt,
+                    "case_ids": [v1_case],
+                    "work_state": "blocked",
+                    "result_ref_set": h.base_refs,
+                    "evidence_state": "failed",
+                    "evidence": evidence,
+                    "evidence_digest": expected_digest,
+                },
+                "ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH",
+            ),
+        ):
+            with (
+                self.subTest(event_id=event_id),
+                self.assertRaisesRegex(GraphError, reason),
+            ):
+                h.append(
+                    event_id,
+                    "attempt_progressed",
+                    payload,
+                    scope=h.scope(h.base_refs),
+                )
+            self.assertEqual(before, h.heads)
+
+        h.append(
+            "evt-progress-v1-valid",
+            "attempt_progressed",
+            {
+                "attempt_id": v1_attempt,
+                "case_ids": [v1_case],
+                "work_state": "implemented",
+                "result_ref_set": h.base_refs,
+                "evidence_state": "unverified",
+                "evidence": evidence,
+                "evidence_digest": expected_digest,
+            },
+            scope=h.scope(h.base_refs),
+        )
+        v1_progress = h.graph.attempts[v1_attempt]["progress_history"][-1]
+        self.assertEqual(evidence, v1_progress["evidence"])
+        self.assertEqual(expected_digest, v1_progress["evidence_digest"])
+
+        h.progress_attempt("attempt-progress-legacy", h.base_refs)
+        legacy_progress = h.graph.attempts["attempt-progress-legacy"][
+            "progress_history"
+        ][-1]
+        self.assertNotIn("evidence", legacy_progress)
+        self.assertEqual("complete", lint(h.root)["status"])
+
+    def test_attempt_start_rejects_an_explicit_non_v1_evidence_contract(self) -> None:
+        h = self.harness()
+        for index, (contract, reason) in enumerate(
+            (("legacy", "INVALID_EVIDENCE_DIGEST_CONTRACT"), (None, "MISSING_REF"))
+        ):
+            with self.subTest(contract=contract):
+                case_id = f"case-progress-contract-invalid-{index}"
+                h.open_case(case_id)
+                guide = h.guide(
+                    f"guide-progress-contract-invalid-{index}",
+                    h.base_refs,
+                    case_ids=[case_id],
+                )
+                with self.assertRaisesRegex(GraphError, reason):
+                    h.append(
+                        f"evt-attempt-progress-contract-invalid-{index}",
+                        "attempt_started",
+                        {
+                            "attempt_id": f"attempt-progress-contract-invalid-{index}",
+                            "guide_artifact_id": guide,
+                            "case_ids": [case_id],
+                            "hypothesis_id": f"hyp-progress-contract-invalid-{index}",
+                            "hypothesis_digest": digest(
+                                f"progress-contract-invalid-hypothesis-{index}"
+                            ),
+                            "root_cause_digest": digest(
+                                f"progress-contract-invalid-root-cause-{index}"
+                            ),
+                            "evidence_digest_contract": contract,
+                            "base_ref_set": h.base_refs,
+                            "head_ref_set": h.base_refs,
+                            "expected_head_set": h.base_refs,
+                        },
+                        scope=h.scope(h.base_refs),
+                    )
+                self.assertEqual([], h.graph.cases[case_id]["attempts"])
+
     def test_mixed_partial_verification_resolves_only_passing_cases(self) -> None:
         h = self.harness()
         case_a, case_b = "case-mixed-a", "case-mixed-b"
         h.open_case(case_a)
         h.open_case(case_b)
         guide = h.guide("guide-mixed", h.base_refs, case_ids=[case_a, case_b])
-        refs_result = ref_set(h.primary_repo_id, h.primary_component, "mixed-verify-result")
+        refs_result = ref_set(
+            h.primary_repo_id, h.primary_component, "mixed-verify-result"
+        )
         h.start_attempt("attempt-mixed", guide, [case_a, case_b], h.base_refs)
         h.progress_attempt("attempt-mixed", refs_result)
         h.integrate(
@@ -588,11 +784,15 @@ class AttemptVerifyReconcileTests(unittest.TestCase):
                 verification_phase="recorded",
                 verification_run_id=verify_run,
                 verify_artifact_id=verify_artifact,
-                verify_artifact_digest=graph.artifacts[verify_artifact]["content_digest"],
+                verify_artifact_digest=graph.artifacts[verify_artifact][
+                    "content_digest"
+                ],
             ),
         )
         self.assertEqual("complete", postflight["status"])
-        self.assertEqual({case_a: "verified_resolved", case_b: "open"}, postflight["case_outcomes"])
+        self.assertEqual(
+            {case_a: "verified_resolved", case_b: "open"}, postflight["case_outcomes"]
+        )
         self.assertEqual([case_b], postflight["outstanding_case_ids"])
 
     def test_single_head_recovery_is_explicit_and_preserves_open_state(self) -> None:
@@ -662,7 +862,9 @@ class IntegrationAttemptWindowContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.section)
 
-    def test_the_recovery_is_a_numbered_procedure_that_keeps_the_stranded_attempt(self) -> None:
+    def test_the_recovery_is_a_numbered_procedure_that_keeps_the_stranded_attempt(
+        self,
+    ) -> None:
         for fragment in (
             "**The sanctioned recovery is to re-bind at the current head.** It is a\nprocedure, not an improvisation:",
             "1. Do **not** rewrite, retro-date, or delete the stranded attempt. It stays on\n   the ledger at `integration_state: candidate` as the record of what happened.",
@@ -681,7 +883,9 @@ class IntegrationAttemptWindowContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.section)
 
-    def test_the_other_two_carry_forward_statements_are_outside_this_scope(self) -> None:
+    def test_the_other_two_carry_forward_statements_are_outside_this_scope(
+        self,
+    ) -> None:
         # This contract states the carry-forward traversal twice elsewhere, for
         # verification and for findings admission. Both must be absent from the
         # slice, so a pointer to either provably cannot satisfy the pins above —
@@ -709,16 +913,22 @@ class RouteChangeProvenanceContractTests(unittest.TestCase):
     the shape `IntegrationAttemptWindowContractTests` above uses.
     """
 
-    CONTRACT_START = "\n## Case-scoped attempts, integration proof, and partial verification\n"
+    CONTRACT_START = (
+        "\n## Case-scoped attempts, integration proof, and partial verification\n"
+    )
     CONTRACT_END = "\n## Required preflight and postflight\n"
     MERGE_START = "\n**After merging all agents in a round:**\n"
     MERGE_END = "\n### Worktree loss incident reporting\n"
 
     def setUp(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        self.contract_raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
-        self.impl_raw = (root / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
-        self.contract = self._slice(self.contract_raw, self.CONTRACT_START, self.CONTRACT_END)
+        self.contract_raw = (root / "references" / "lineage-v4.md").read_text(
+            encoding="utf-8"
+        )
+        self.impl_raw = read_start_impl_bundle(root)
+        self.contract = self._slice(
+            self.contract_raw, self.CONTRACT_START, self.CONTRACT_END
+        )
         self.merge = self._slice(self.impl_raw, self.MERGE_START, self.MERGE_END)
 
     @staticmethod
@@ -738,7 +948,9 @@ class RouteChangeProvenanceContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.contract)
 
-    def test_the_contract_refuses_a_second_attempt_with_the_attempt_count_reason(self) -> None:
+    def test_the_contract_refuses_a_second_attempt_with_the_attempt_count_reason(
+        self,
+    ) -> None:
         for fragment in (
             "**A route change never mints a second attempt.**",
             "splitting it makes `attempt_count` count routes instead of repairs",
@@ -747,11 +959,13 @@ class RouteChangeProvenanceContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.contract)
 
-    def test_the_rejected_schema_field_is_recorded_beside_the_digest_rules(self) -> None:
+    def test_the_rejected_schema_field_is_recorded_beside_the_digest_rules(
+        self,
+    ) -> None:
         for fragment in (
             "**Rejected: a structured route-change field on `attempt_progressed`.**",
             "Outside\nthe digested object it is the one part of the event no digest covers, unbound on\nan append-only ledger.",
-            "so its absence would mean \"not recorded\" and never \"no divergence\", which is a\nfield no check can read",
+            'so its absence would mean "not recorded" and never "no divergence", which is a\nfield no check can read',
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.contract)

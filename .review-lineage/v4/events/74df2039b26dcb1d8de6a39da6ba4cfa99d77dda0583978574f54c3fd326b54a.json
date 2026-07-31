@@ -1,0 +1,71 @@
+{
+  "event_digest": "sha256:74df2039b26dcb1d8de6a39da6ba4cfa99d77dda0583978574f54c3fd326b54a",
+  "event_id": "evt_quality_r1_a_integration_20260730",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_quality_r1_a_integration_artifact_20260730"
+  ],
+  "parents": [
+    "evt_quality_r1_a_integration_artifact_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_v6_quality_foundation_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_v6_quality_foundation_20260730",
+        "progress_evidence_digest": "sha256:851f524723b3a650dbcf21c2233cb2a95ca88b90414ca94a8deee5fdc9e5a565",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+            "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_32ca312635d8e3f046f777dc",
+      "case_bb05d9b203f3bc7a2c37fec9",
+      "case_2b0a334315563bb5a6d71c49"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795",
+        "head": "sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:207e1cd280dc340acf887d0ea4942becb0891e1e749dfb90f67b9873851c2795"
+      }
+    ],
+    "integration_proof_artifact_id": "art_v6_quality_r1_a_integration_20260730",
+    "integration_proof_digest": "sha256:f02b25a1217dec918f97fa912d1b08c8548a0f40188f4dd64fc21d462e36ea36",
+    "integration_proof_run_id": "run_v6_quality_r1_a_integration_20260730",
+    "operation": "cherry_pick",
+    "reason": "Quality round 1A of art_v6_quality_plan_20260730_r2: the independently committed formatter and cross-runtime quality foundation were cherry-picked onto codex/quality-terminal-implementation-20260730; the snapshot convention update was included before the integration snapshot.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "head": "sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:044437bbf5ad8c7f9857b543f1c9d04622caabe871cb17c17d0835782af4285d"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T08:29:15Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

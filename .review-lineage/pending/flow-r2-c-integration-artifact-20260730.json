@@ -1,0 +1,16 @@
+{
+  "event_id": "evt_flow_throughput_c_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "schema": "review-lineage/v4",
+  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
+  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
+  "payload": {
+    "artifact_id": "art_flow_throughput_c_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "content_digest": "sha256:4240c5143ee931c951ec3c8590c076dee5a015237e84a91c5c23d8ba7833ade0",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf:docs/impl-guides/flow-r2-c-integration-art_flow_throughput_c_integration_20260730.md",
+    "based_on": ["art_flow_throughput_plan_20260730_r2"],
+    "run_id": "run_flow_throughput_c_integration_20260730",
+    "ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf", "tree": "tree:sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf", "content_digest": "sha256:0178fb174d80cec65e11c0247ded8ca7a116b889c26c6b21fbbcd7b70ffce0cf"}]
+  }
+}

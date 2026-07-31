@@ -731,14 +731,29 @@ The fastest way to destroy this report's credibility is to recommend a growth ha
 
 The mechanics the areas above already flag as findings AGAINST — fake urgency and scarcity, pre-ticked paid extras or consent, drip pricing, unbacked "was" prices, forced registration, overlays inside checkout, buried reject buttons, suppressed low ratings — are never recommended as fixes, in any framing, even when they demonstrably lift a short-term number.
 
-## NEXT STEP
+## NEXT STEP FACTS AND CONSTRAINTS
 
-Suggest to the user, in a **new session**:
+**Terminal facts only:** Do not select, invoke, or execute a follow-up in this section. State the completed invocation's eligible inputs, explicit exclusions, and required evidence; the shared terminal contract below makes the single advisory recommendation after its gates.
 
-- Only after a **complete detached ingress receipt**, invoke `/impl-guide` with its exact source artifact ID/digest, source run ID, case IDs, ref set and graph heads — never the report path alone. `/impl-guide` has no awareness of the Decision column, so the **detail block carries the contract in prose**: Card type (implement / behind-flag with the experiment design / data-collection), the Definition-of-Done guardrail line, and `Blocked by` for instrumentation dependencies. It filters on the **Severity** column: `… conversion-review-report-v{N}.md critical` for a first pass.
-- A `source-unavailable / non-plannable` report may be read, discussed, or re-audited, but is not an `/impl-guide` or `/merge-reviews` source. Do not substitute a similar report, a current branch, or a live URL for its missing receipt.
-- `/legal-review` — run it when the side-notes table is non-empty, and run it **instead of acting on any of them**. Nothing in the side-notes table is actionable until that skill has assessed it with the jurisdiction matrix in front of it. It needs no receipt from this report: the side-notes are a pointer to go and look, not a source.
-- `/merge-reviews` uses this report's Severity column verbatim and knows not to map its Tiers as if they were product-review priorities — but it still requires the exact source receipt, never the path alone.
-- **PROTOTYPE runs end differently.** The next step is not implementation, it is the design decisions in Wave 1 and the Handoff gaps table — take those to the design team and the implementation lead before any card is written, because every one of them is cheaper to settle now than in code. `/impl-guide` on a prototype report cards the Findings table only; pass the gaps explicitly if you want them planned too. A PROTOTYPE report is normally `source-unavailable / non-plannable` in graph terms, and that is the correct state: it plans design work, not code.
-- `--goal` mode applies only to the SHIP subset and only against staging or local — never with production as the audited environment (the loop re-drives the app each iteration), and never for TEST/INVESTIGATE rows, whose acceptance depends on a data window the loop cannot wait for.
-- After implementation: `/impl-verify`, then re-run `/conversion-review` in a fresh session for the delta report.
+A complete detached ingress receipt supplies the exact source artifact
+ID/digest, source run ID, case IDs, ref set, graph heads, `Severity`, detail
+block, and instrumentation facts; the report path alone is never sufficient.
+`source-unavailable / non-plannable` remains unavailable for planning or
+merging, with no substitute receipt. Side-notes stay non-actionable until their
+jurisdiction assessment, and report tiers are not product priorities.
+
+`PROTOTYPE` preserves Wave 1 decisions and Handoff gaps as design facts rather
+than code-planning authority. `--goal` is limited to the SHIP subset on staging
+or local, never production or TEST/INVESTIGATE rows. Delta evidence remains a
+separate terminal fact.
+
+## TERMINAL GRAPH FRESHNESS
+
+Use the `refresh_proof` and confirmation boundary in
+[`references/terminal-continuation.md`](references/terminal-continuation.md).
+Only a verified one-head recovery may show `Czy odświeżyć ten stan i kontynuować?`;
+otherwise re-resolve, reconcile, or refuse as that contract requires. Graphless
+work omits graph facts.
+
+<!-- terminal-continuation:v2 -->
+**Terminal continuation:** After this top-level invocation has completed its own gates, pass only its finalized facts to `prepare_terminal_continuation` in `brain-memory/tools/terminal_continuation.py`, serialize the complete returned prepared payload (not its `record` field) to a private absolute JSON file, and invoke `brain-memory/tools/record-terminal-continuation.py` once with `--request /absolute/path/to/prepared-terminal-continuation.json`. Expose the exact `handoff`, `continuation_id`, and `handoff_digest` with independent `memory_write` and `handoff_delivery` results. Printing a handoff or successfully writing it locally is not delivery evidence: repository code may report only `unobserved` or `host_required`, never `shown`; only a host-owned renderer may attest `shown`. This is advisory and changes no graph state.
