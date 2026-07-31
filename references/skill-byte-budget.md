@@ -10,6 +10,10 @@ the same unit and checked the same way, with `wc -c`.
 - Multi-area review skill (18-28 areas), after the per-area split: ~40,000-50,000 bytes
 - **Hard cap: 88,000 bytes** (~22,000 tokens). Past it, move per-area material to
   `references/` — see the overflow target below.
+- **`start-impl` execution kernel cap: 35,000 bytes.** This is a separate raw
+  UTF-8 ceiling for `start-impl/SKILL.md`, enforced by
+  `tools/skill_payload_budget.py` after all profiles are built. It is
+  non-waivable: no transition-policy record may name `start-impl`.
 
 At the historical ref where this budget was written, 13 of the then-17 skills measured inside the
 first band, `ux-review` 39,854 and `legal-review` 46,337 inside the second, and
@@ -109,10 +113,12 @@ Rewriting a checklist while relocating it is how a review silently loses a check
 
 ## Start-impl execution kernel
 
-Start-impl now keeps its invocation kernel below the hard cap and moves detailed
-operations into named phase references. The checker discovers every skill
-dynamically and reports both the raw kernel size and a deterministic static
-profile containing its direct shared Markdown references.
+Start-impl keeps its invocation kernel at or below its separate 35,000-byte
+ceiling and moves detailed operations into named phase references. The checker
+discovers every skill dynamically, builds every profile before evaluating that
+ceiling, and reports both the raw kernel size and a deterministic static profile
+containing its direct shared Markdown references. A generic 88,000-byte policy
+exception cannot exempt this kernel cap.
 
 Static references are not substituted for the real dispatch payload. For
 start-impl, tools/skill_payload_budget.py loads the checked-in worker-brief
@@ -123,7 +129,7 @@ prohibition, bounded evidence, safeguards, execution branch, and output
 contract; it is never a whole guide or source report.
 
 Machine-readable transition records remain available for a future genuinely
-oversized skill, but start-impl has none. The checker rejects a transition for
-an under-cap skill and rejects two byte-identical direct reference payloads
-inside one static profile. Ordinary reuse of one named shared reference across
-skills is reported as inventory, not treated as duplication.
+oversized skill, but start-impl is forbidden from using them. The checker
+rejects a transition for an under-cap skill and rejects two byte-identical direct
+reference payloads inside one static profile. Ordinary reuse of one named shared
+reference across skills is reported as inventory, not treated as duplication.

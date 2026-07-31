@@ -26,7 +26,7 @@ from lineage.linter import lint
 from lineage.schema import attempt_progress_evidence_digest
 from lineage.snapshot import file_digest
 from tests.lineage_test_support import LedgerHarness
-from tools.skill_payload_budget import analyse
+from tools.skill_payload_budget import START_IMPL_KERNEL_CAP_BYTES, analyse
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -2024,7 +2024,7 @@ class KernelAndBudgetContractTests(unittest.TestCase):
     """The small kernel is discoverable and the live checker measures its brief."""
 
     def test_kernel_fits_and_every_phase_reference_exists(self) -> None:
-        self.assertLessEqual(KERNEL.stat().st_size, 35_000)
+        self.assertLessEqual(KERNEL.stat().st_size, START_IMPL_KERNEL_CAP_BYTES)
         content = KERNEL.read_text(encoding="utf-8")
         for phase in PHASES:
             with self.subTest(phase=phase.name):
@@ -2042,7 +2042,7 @@ class KernelAndBudgetContractTests(unittest.TestCase):
             json.loads(FIXTURE.read_text(encoding="utf-8"))
         )
         self.assertTrue(report.passes, report.violations)
-        self.assertLessEqual(profile.raw_bytes, report.hard_cap_bytes)
+        self.assertLessEqual(profile.raw_bytes, START_IMPL_KERNEL_CAP_BYTES)
         self.assertEqual(
             CONTRACT.worker_brief_bytes(fixture_brief), profile.compiled_brief_bytes
         )

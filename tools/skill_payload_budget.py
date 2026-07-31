@@ -27,6 +27,8 @@ from typing import Any
 
 
 DEFAULT_HARD_CAP_BYTES = 88_000
+START_IMPL_KERNEL_CAP_BYTES = 35_000
+START_IMPL_KERNEL_PATH = Path("start-impl/SKILL.md")
 MAX_TRANSITION_DAYS = 90
 ACTIVE_ROOT_CAUSE_CASE = "case_b3950697f0ba9e5ae9611c8f"
 POLICY_RELATIVE_PATH = Path("references/skill-byte-budget-exceptions.json")
@@ -245,6 +247,11 @@ def parse_exception(
     remediation = raw["remediation"]
     if not isinstance(skill, str) or not skill.strip():
         violations.append("exception skill must be a non-empty string")
+    elif skill == START_IMPL_KERNEL_PATH.parent.name:
+        violations.append(
+            "exception start-impl: overflow exceptions are forbidden because the "
+            "start-impl kernel cap is non-waivable"
+        )
     if not isinstance(owner, str) or not owner.strip():
         violations.append(f"exception {label}: owner must be a non-empty string")
     if (
@@ -292,6 +299,7 @@ def parse_exception(
             )
     if violations:
         return None, violations
+    assert expiry is not None
     return (
         ExceptionRecord(
             skill=skill,
@@ -388,17 +396,35 @@ def analyse(
 
     for profile in profiles:
         if profile.raw_bytes > hard_cap:
-            exception = exceptions.get(Path(profile.path).parent.name)
+            transition = exceptions.get(Path(profile.path).parent.name)
             status = (
                 "no documented transition"
-                if exception is None
+                if transition is None
                 else (
-                    f"documented transition owned by {exception.owner}, expires {exception.expires_on.isoformat()}; not waived"
+                    f"documented transition owned by {transition.owner}, expires {transition.expires_on.isoformat()}; not waived"
                 )
             )
             violations.append(
                 f"hard-cap breach: {profile.path} is {profile.raw_bytes} bytes > {hard_cap} ({status})"
             )
+
+    start_impl_profile = next(
+        (
+            profile
+            for profile in profiles
+            if profile.path == START_IMPL_KERNEL_PATH.as_posix()
+        ),
+        None,
+    )
+    if (
+        start_impl_profile is not None
+        and start_impl_profile.raw_bytes > START_IMPL_KERNEL_CAP_BYTES
+    ):
+        violations.append(
+            "start-impl kernel-cap breach: "
+            f"{start_impl_profile.path} is {start_impl_profile.raw_bytes} bytes > "
+            f"{START_IMPL_KERNEL_CAP_BYTES} (non-waivable)"
+        )
 
     duplicates = duplicate_payloads(root, profiles)
     for skill_path, references in sorted(duplicates.items()):
@@ -421,6 +447,9 @@ def render_text(report: BudgetReport) -> str:
     lines = [
         f"Skill payload budget: {'PASS' if report.passes else 'FAIL'}",
         f"Raw hard cap: {report.hard_cap_bytes} bytes",
+        "Start-impl kernel cap: "
+        f"{START_IMPL_KERNEL_CAP_BYTES} bytes ({START_IMPL_KERNEL_PATH.as_posix()}; "
+        "no transition exception).",
         "Static profile = SKILL.md bytes + each distinct directly cited references/*.md payload.",
         "Compiled worker brief is measured from start-impl's fixture when available.",
         "",
@@ -452,6 +481,9 @@ def render_markdown(report: BudgetReport) -> str:
         "## Skill payload budget",
         "",
         f"**Gate status:** {'PASS' if report.passes else 'FAIL'} — raw hard cap: `{report.hard_cap_bytes}` bytes.",
+        "**Start-impl kernel cap:** "
+        f"`{START_IMPL_KERNEL_CAP_BYTES}` raw bytes for "
+        f"`{START_IMPL_KERNEL_PATH.as_posix()}`; it cannot use a transition exception.",
         "Static profile is `SKILL.md` plus each distinct directly cited `references/*.md` file. Start-impl also reports its real fixture-compiled worker brief.",
         "",
         "| Skill | Raw bytes | Reference bytes | Static bytes | Compiled brief bytes | Transition |",
@@ -541,6 +573,8 @@ def render_json(report: BudgetReport) -> str:
     value = {
         "status": "pass" if report.passes else "fail",
         "hard_cap_bytes": report.hard_cap_bytes,
+        "start_impl_kernel_cap_bytes": START_IMPL_KERNEL_CAP_BYTES,
+        "start_impl_kernel_path": START_IMPL_KERNEL_PATH.as_posix(),
         "active_root_cause_case": ACTIVE_ROOT_CAUSE_CASE,
         "profiles": [
             {

@@ -3,18 +3,30 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
 
-from tools.skill_payload_budget import ACTIVE_ROOT_CAUSE_CASE, analyse
+from tools.skill_payload_budget import (
+    ACTIVE_ROOT_CAUSE_CASE,
+    START_IMPL_KERNEL_CAP_BYTES,
+    START_IMPL_KERNEL_PATH,
+    analyse,
+    render_json,
+    render_markdown,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CHECKER = REPOSITORY_ROOT / "tools" / "skill_payload_budget.py"
 POLICY_PATH = REPOSITORY_ROOT / "references" / "skill-byte-budget-exceptions.json"
+START_IMPL_CONTRACT = REPOSITORY_ROOT / "start-impl" / "tools" / "execution_contract.py"
+START_IMPL_BRIEF_FIXTURE = (
+    REPOSITORY_ROOT / "references" / "start-impl-worker-brief-fixture.json"
+)
 REVIEW_AREAS = REPOSITORY_ROOT / "references" / "review-areas.md"
 EXTENDED_REVIEW = REPOSITORY_ROOT / "extended-code-review" / "SKILL.md"
 REDO_REVIEW = REPOSITORY_ROOT / "redo-code-review" / "SKILL.md"
@@ -56,6 +68,29 @@ class SkillPayloadBudgetTests(unittest.TestCase):
         }
         references_dir.joinpath("skill-byte-budget-exceptions.json").write_text(
             json.dumps(effective_policy), encoding="utf-8"
+        )
+        return root
+
+    def make_start_impl_repository(
+        self,
+        directory: Path,
+        *,
+        skill_content: str,
+        policy: dict[str, object] | None = None,
+    ) -> Path:
+        """Create a start-impl fixture with its real worker-brief compiler."""
+
+        root = self.make_repository(
+            directory,
+            skills={"start-impl": skill_content},
+            policy=policy,
+        )
+        contract_destination = root / "start-impl" / "tools" / "execution_contract.py"
+        contract_destination.parent.mkdir()
+        shutil.copyfile(START_IMPL_CONTRACT, contract_destination)
+        shutil.copyfile(
+            START_IMPL_BRIEF_FIXTURE,
+            root / "references" / "start-impl-worker-brief-fixture.json",
         )
         return root
 
@@ -206,6 +241,74 @@ class SkillPayloadBudgetTests(unittest.TestCase):
             any("duplicate compiled payloads" in item for item in report.violations)
         )
 
+    def test_start_impl_kernel_cap_fails_after_measuring_its_real_brief(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = self.make_start_impl_repository(
+                Path(temporary),
+                skill_content="x" * (START_IMPL_KERNEL_CAP_BYTES + 1),
+            )
+
+            report = analyse(root, today=FIXTURE_TODAY)
+            profile = next(
+                item
+                for item in report.profiles
+                if item.path == START_IMPL_KERNEL_PATH.as_posix()
+            )
+            rendered_json = json.loads(render_json(report))
+            rendered_markdown = render_markdown(report)
+
+        self.assertFalse(report.passes)
+        self.assertEqual(88_000, report.hard_cap_bytes)
+        self.assertEqual(START_IMPL_KERNEL_CAP_BYTES + 1, profile.raw_bytes)
+        self.assertLess(profile.raw_bytes, report.hard_cap_bytes)
+        self.assertIsNotNone(profile.compiled_brief_bytes)
+        self.assertTrue(
+            any("start-impl kernel-cap breach" in item for item in report.violations),
+            report.violations,
+        )
+        self.assertEqual(
+            START_IMPL_KERNEL_CAP_BYTES,
+            rendered_json["start_impl_kernel_cap_bytes"],
+        )
+        self.assertEqual(
+            START_IMPL_KERNEL_PATH.as_posix(),
+            rendered_json["start_impl_kernel_path"],
+        )
+        self.assertIn("**Start-impl kernel cap:**", rendered_markdown)
+        self.assertIn(str(START_IMPL_KERNEL_CAP_BYTES), rendered_markdown)
+
+    def test_start_impl_policy_exception_is_forbidden(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = self.make_start_impl_repository(
+                Path(temporary),
+                skill_content="compact kernel\n",
+                policy={
+                    "schema_version": 1,
+                    "hard_cap_bytes": 88_000,
+                    "exceptions": [
+                        {
+                            "skill": "start-impl",
+                            "owner": "kernel-owner",
+                            "maximum_bytes": 90_000,
+                            "expires_on": "2026-08-15",
+                            "remediation": "docs/remedy.md#split",
+                        }
+                    ],
+                },
+            )
+
+            report = analyse(root, today=FIXTURE_TODAY)
+
+        self.assertFalse(report.passes)
+        self.assertNotIn("start-impl", report.exceptions)
+        self.assertTrue(
+            any(
+                "exception start-impl: overflow exceptions are forbidden" in item
+                for item in report.violations
+            ),
+            report.violations,
+        )
+
     def test_repository_kernel_and_compiled_brief_pass_the_ci_entry_point(self) -> None:
         result = subprocess.run(
             [
@@ -226,6 +329,7 @@ class SkillPayloadBudgetTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("**Gate status:** PASS", result.stdout)
         self.assertIn("start-impl/SKILL.md", result.stdout)
+        self.assertIn("**Start-impl kernel cap:**", result.stdout)
         self.assertIn("Compiled brief bytes", result.stdout)
         self.assertIn(ACTIVE_ROOT_CAUSE_CASE, result.stdout)
 
