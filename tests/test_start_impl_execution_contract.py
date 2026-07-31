@@ -15,7 +15,17 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from lineage import (
+    GraphError,
+    append_guide_bound_attempt,
+    append_integration_event,
+    append_lifecycle_event,
+    register_finalized_artifact,
+)
+from lineage.linter import lint
+from lineage.schema import attempt_progress_evidence_digest
 from lineage.snapshot import file_digest
+from tests.lineage_test_support import LedgerHarness
 from tools.skill_payload_budget import analyse
 
 
@@ -1656,6 +1666,315 @@ class GuideBoundAttemptDispatchTests(unittest.TestCase):
                     writer=writer,
                 )
             self.assertEqual([], calls)
+
+
+class GuideBoundAttemptEvidenceChainE2ETests(unittest.TestCase):
+    """The dispatcher, lifecycle writer, and integration writer share one proof."""
+
+    def test_real_guide_dispatch_progress_and_integration_bind_v1_evidence(
+        self,
+    ) -> None:
+        harness = LedgerHarness()
+        self.addCleanup(harness.close)
+
+        def guide_and_request(
+            *,
+            prefix: str,
+            case_id: str,
+            attempt_id: str,
+            event_id: str,
+        ) -> tuple[Path, dict[str, object]]:
+            hypothesis = f"The {prefix} fixture binds the guide bytes to one attempt."
+            root_cause = (
+                f"The {prefix} fixture needs the dedicated writer to bind its evidence."
+            )
+            hypothesis_digest = CONTRACT.sha256_digest({"hypothesis": hypothesis})
+            root_cause_digest = CONTRACT.sha256_digest({"root_cause": root_cause})
+            hypothesis_id = "hyp_" + hypothesis_digest.removeprefix("sha256:")[:16]
+            guide = harness.root / f"{prefix}.md"
+            guide.write_text(
+                "\n".join(
+                    (
+                        "# Proof-integrity E2E fixture",
+                        "",
+                        "## Workstream A — Evidence chain",
+                        "",
+                        f"**Attempt:** {attempt_id}",
+                        f"**Hypothesis ID:** {hypothesis_id} — {hypothesis_digest}",
+                        f"**Root cause digest:** {root_cause_digest}",
+                        "",
+                        f"**Hypothesis:** {hypothesis}",
+                        "",
+                        f"**Root cause:** {root_cause}",
+                        "",
+                        "### IMPL-1: Bind the fixture",
+                        "",
+                    )
+                ),
+                encoding="utf-8",
+            )
+            guide_artifact_id = harness.guide(
+                prefix,
+                harness.base_refs,
+                case_ids=[case_id],
+                content_digest=file_digest(guide),
+            )
+            worker_template = json.loads(FIXTURE.read_text(encoding="utf-8"))
+            worker_template.pop("attempt")
+            worker_template.pop("workstream_id")
+            exact_base = worker_template["exact_base"]
+            assert isinstance(exact_base, dict)
+            exact_base["ref_set"] = harness.base_refs
+            return guide, {
+                "guide_digest": file_digest(guide),
+                "case_ids": [case_id],
+                "expected_graph_heads": list(harness.heads),
+                "event": {
+                    "event_id": event_id,
+                    "project": harness.project,
+                    "scope": harness.scope(harness.base_refs),
+                    "payload": {
+                        "guide_artifact_id": guide_artifact_id,
+                        "base_ref_set": harness.base_refs,
+                        "head_ref_set": harness.base_refs,
+                        "expected_head_set": harness.base_refs,
+                    },
+                },
+                "worker_brief": worker_template,
+            }
+
+        def graph_state() -> tuple[tuple[str, ...], int, object]:
+            graph = harness.graph
+            event_count = len(
+                list((harness.root / ".review-lineage" / "v4" / "events").glob("*.json"))
+            )
+            return (
+                graph.heads,
+                event_count,
+                json.loads(json.dumps(graph.attempts, sort_keys=True)),
+            )
+
+        def assert_unchanged(before: tuple[tuple[str, ...], int, object]) -> None:
+            self.assertEqual(before, graph_state())
+
+        legacy_case = "case-proof-integrity-e2e-legacy"
+        harness.open_case(legacy_case)
+        legacy_guide = harness.guide(
+            "proof-integrity-e2e-legacy", harness.base_refs, case_ids=[legacy_case]
+        )
+        harness.start_attempt(
+            "attempt-proof-integrity-e2e-legacy",
+            legacy_guide,
+            [legacy_case],
+            harness.base_refs,
+        )
+        harness.progress_attempt("attempt-proof-integrity-e2e-legacy", harness.base_refs)
+        legacy_progress = harness.graph.attempts["attempt-proof-integrity-e2e-legacy"]
+        self.assertEqual("legacy", legacy_progress["evidence_digest_contract"])
+        self.assertNotIn("evidence", legacy_progress["progress_history"][-1])
+
+        missing_case = "case-proof-integrity-e2e-missing-marker"
+        harness.open_case(missing_case)
+        missing_guide, missing_request = guide_and_request(
+            prefix="proof-integrity-e2e-missing-marker",
+            case_id=missing_case,
+            attempt_id="attempt-proof-integrity-e2e-missing-marker",
+            event_id="evt-proof-integrity-e2e-missing-marker-attempt",
+        )
+        chain_case = "case-proof-integrity-e2e-chain"
+        chain_attempt = "attempt-proof-integrity-e2e-chain"
+        harness.open_case(chain_case)
+        chain_guide, chain_request = guide_and_request(
+            prefix="proof-integrity-e2e-chain",
+            case_id=chain_case,
+            attempt_id=chain_attempt,
+            event_id="evt-proof-integrity-e2e-chain-attempt",
+        )
+
+        with tempfile.TemporaryDirectory() as external:
+            external_root = Path(external)
+            request_path = external_root / "chain-request.json"
+            output_path = external_root / "chain-worker-brief.json"
+            request_path.write_text(json.dumps(chain_request), encoding="utf-8")
+            with redirect_stdout(StringIO()) as dispatch_stdout:
+                self.assertEqual(
+                    0,
+                    ATTEMPT_DISPATCH.main(
+                        [
+                            "--root",
+                            str(harness.root),
+                            "--guide-file",
+                            str(chain_guide),
+                            "--workstream",
+                            "A",
+                            "--request",
+                            str(request_path),
+                            "--output",
+                            str(output_path),
+                        ]
+                    ),
+                    dispatch_stdout.getvalue(),
+                )
+            self.assertEqual(
+                json.loads(dispatch_stdout.getvalue()),
+                json.loads(output_path.read_text(encoding="utf-8")),
+            )
+            chain = harness.graph.attempts[chain_attempt]
+            self.assertEqual("attempt-progress/v1", chain["evidence_digest_contract"])
+
+            missing_request["expected_graph_heads"] = list(harness.heads)
+            missing_prepared = ATTEMPT_DISPATCH.prepare_attempt_dispatch(
+                missing_guide, "A", missing_request
+            )
+            missing_event = json.loads(json.dumps(missing_prepared["event"]))
+            missing_payload = missing_event["payload"]
+            assert isinstance(missing_payload, dict)
+            missing_payload.pop("evidence_digest_contract")
+            before_missing_marker = graph_state()
+            with self.assertRaisesRegex(
+                GraphError, "ATTEMPT_EVIDENCE_DIGEST_CONTRACT_REQUIRED"
+            ):
+                append_guide_bound_attempt(
+                    harness.root,
+                    missing_event,
+                    harness.heads,
+                    missing_guide,
+                    "A",
+                )
+            assert_unchanged(before_missing_marker)
+
+            evidence = "real guide-bound dispatcher and writer completed"
+            wrong_progress_event = harness.raw_event(
+                "evt-proof-integrity-e2e-wrong-progress",
+                "attempt_progressed",
+                {
+                    "attempt_id": chain_attempt,
+                    "case_ids": [chain_case],
+                    "work_state": "implemented",
+                    "result_ref_set": harness.base_refs,
+                    "evidence_state": "unverified",
+                    "evidence": evidence + " altered",
+                    "evidence_digest": attempt_progress_evidence_digest(
+                        chain_attempt, "implemented", evidence
+                    ),
+                },
+                scope=harness.scope(harness.base_refs),
+            )
+            before_wrong_digest = graph_state()
+            with self.assertRaisesRegex(
+                GraphError, "ATTEMPT_PROGRESS_EVIDENCE_DIGEST_MISMATCH"
+            ):
+                append_lifecycle_event(
+                    harness.root, wrong_progress_event, harness.heads
+                )
+            assert_unchanged(before_wrong_digest)
+
+            progress_digest = attempt_progress_evidence_digest(
+                chain_attempt, "implemented", evidence
+            )
+            append_lifecycle_event(
+                harness.root,
+                harness.raw_event(
+                    "evt-proof-integrity-e2e-progress",
+                    "attempt_progressed",
+                    {
+                        "attempt_id": chain_attempt,
+                        "case_ids": [chain_case],
+                        "work_state": "implemented",
+                        "result_ref_set": harness.base_refs,
+                        "evidence_state": "unverified",
+                        "evidence": evidence,
+                        "evidence_digest": progress_digest,
+                    },
+                    scope=harness.scope(harness.base_refs),
+                ),
+                harness.heads,
+            )
+            progress = harness.graph.attempts[chain_attempt]["progress_history"][-1]
+            self.assertEqual(evidence, progress["evidence"])
+            self.assertEqual(progress_digest, progress["evidence_digest"])
+
+            receipt = external_root / "proof-integrity-e2e-receipt.md"
+            receipt.write_text("# proof-integrity e2e receipt\n", encoding="utf-8")
+            receipt_digest = file_digest(receipt)
+            proof_run_id = "run-proof-integrity-e2e-integration"
+            proof_artifact_id = "artifact-proof-integrity-e2e-integration"
+            append_lifecycle_event(
+                harness.root,
+                harness.raw_event(
+                    "evt-proof-integrity-e2e-integration-run",
+                    "run_recorded",
+                    {
+                        "run_id": proof_run_id,
+                        "run_type": "integration",
+                        "ref_set": harness.base_refs,
+                        "input_artifact_ids": [],
+                        "status": "completed",
+                    },
+                    scope=harness.scope(harness.base_refs),
+                ),
+                harness.heads,
+            )
+            repository = harness.graph.repositories[harness.primary_repo_id]
+            register_finalized_artifact(
+                harness.root,
+                harness.raw_event(
+                    "evt-proof-integrity-e2e-integration-artifact",
+                    "artifact_registered",
+                    {
+                        "artifact_id": proof_artifact_id,
+                        "artifact_type": "integration_receipt",
+                        "document_ref": (
+                            f"repo:{repository['repo_key']}@"
+                            f"{harness.base_refs[0]['head']}:"
+                            "docs/proof-integrity-e2e-receipt.md"
+                        ),
+                        "content_digest": receipt_digest,
+                        "ref_set": harness.base_refs,
+                        "run_id": proof_run_id,
+                        "based_on": [],
+                    },
+                    scope=harness.scope(harness.base_refs),
+                ),
+                harness.heads,
+                receipt,
+            )
+            integrated = append_integration_event(
+                harness.root,
+                harness.raw_event(
+                    "evt-proof-integrity-e2e-integration",
+                    "integration_recorded",
+                    {
+                        "operation": "merge",
+                        "expected_head_set": harness.base_refs,
+                        "result_ref_set": harness.base_refs,
+                        "attempt_ids": [chain_attempt],
+                        "attempt_source_ref_sets": [
+                            {
+                                "attempt_id": chain_attempt,
+                                "result_ref_set": harness.base_refs,
+                                "progress_evidence_digest": progress_digest,
+                            }
+                        ],
+                        "case_ids": [chain_case],
+                        "integration_proof_run_id": proof_run_id,
+                        "integration_proof_artifact_id": proof_artifact_id,
+                        "integration_proof_digest": receipt_digest,
+                    },
+                    scope=harness.scope(harness.base_refs),
+                ),
+                harness.heads,
+                receipt,
+            )
+            payload = integrated["payload"]
+            assert isinstance(payload, dict)
+            attempt_sources = payload["attempt_source_ref_sets"]
+            assert isinstance(attempt_sources, list)
+            self.assertEqual(progress_digest, attempt_sources[0]["progress_evidence_digest"])
+            chain = harness.graph.attempts[chain_attempt]
+            self.assertEqual("merged", chain["integration_state"])
+            self.assertEqual(receipt_digest, chain["integration_records"][-1]["proof_digest"])
+            self.assertEqual("complete", lint(harness.root)["status"])
 
 
 class KernelAndBudgetContractTests(unittest.TestCase):
