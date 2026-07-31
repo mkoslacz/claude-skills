@@ -106,3 +106,19 @@ bytes followed by the exact captured `stderr` bytes. On a child or ratchet
 failure, no success receipt is printed; stderr contains the digest-backed header
 and only the final 2 KiB of the transcript, the complete bytes remain in the
 external evidence file, and the command remains nonzero.
+
+### Renderer executable-quality ratchet
+
+`render.js` is owned by the design-prototype conversion boundary. Its public
+`main(argv, overrides)` and `renderFrames(directory, frameIds, overrides)` paths
+accept injected filesystem, path, logging and environment seams, so the
+executable-quality tests exercise conversion without a browser, Firebase or a
+network call.
+
+The initial `render.js` floor was measured locally on Node 25.8.2 from the
+retained coverage transcript: 64 tests, 62.98% lines, 37.31% branches and
+56.76% functions. The existing suite-count floor remains 52 tests; the new
+versioned renderer floor is 55% / 30% / 50%, a margin of at most eight
+percentage points for the Node >=22 support range. The local Node 25 reading is
+not evidence of a Node 22 CI run. Keep the first Node 22 coverage receipt as CI
+evidence before raising this floor; never lower a declared renderer floor.

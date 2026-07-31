@@ -2,13 +2,25 @@
 // usage: node render.js <dir> <frameId> [frameId...]
 const fs = require('fs');
 const path = require('path');
-const { assertSafeIdentifier } = require('./converter-policy.js');
+const { assertSafeIdentifier, writeFileAtomically } = require('./converter-policy.js');
 
-const dir = process.argv[2];
-const frameIds = process.argv.slice(3).map(frameId => assertSafeIdentifier(frameId, 'render frame id'));
+function rendererDependencies(overrides = {}) {
+  return {
+    assertSafeIdentifier: overrides.assertSafeIdentifier || assertSafeIdentifier,
+    environment: overrides.environment || process.env,
+    error: overrides.error || console.error,
+    fs: overrides.fs || fs,
+    log: overrides.log || console.log,
+    path: overrides.path || path,
+    pid: overrides.pid,
+    random: overrides.random,
+    warn: overrides.warn || console.warn,
+    writeFileAtomically: overrides.writeFileAtomically || writeFileAtomically,
+  };
+}
 
-function* jsonlLines(p) {
-  const buf = fs.readFileSync(p);
+function* jsonlLines(file, filesystem) {
+  const buf = filesystem.readFileSync(file);
   let start = 0;
   for (let i = 0; i <= buf.length; i++) {
     if (i === buf.length || buf[i] === 10) {
@@ -18,24 +30,27 @@ function* jsonlLines(p) {
   }
 }
 
-console.error('loading nodes...');
-const byId = new Map();
-const children = new Map(); // parent -> [{id,pos}]
-for (const line of jsonlLines(path.join(dir, 'nodes.jsonl'))) {
-  const n = JSON.parse(line);
-  // drop heavy fields we never render
-  delete n.pluginData;
-  delete n.fillGeometry;
-  delete n.strokeGeometry;
-  delete n.componentPropDefs; // keep? needed for defaults — keep actually
-  byId.set(n._id, n);
-  if (n._parent) {
-    if (!children.has(n._parent)) children.set(n._parent, []);
-    children.get(n._parent).push({ id: n._id, pos: n.parentIndex ? n.parentIndex.position : '' });
+function loadNodes(directory, state) {
+  state.error('loading nodes...');
+  const byId = new Map();
+  const children = new Map(); // parent -> [{id,pos}]
+  for (const line of jsonlLines(state.path.join(directory, 'nodes.jsonl'), state.fs)) {
+    const n = JSON.parse(line);
+    // drop heavy fields we never render
+    delete n.pluginData;
+    delete n.fillGeometry;
+    delete n.strokeGeometry;
+    delete n.componentPropDefs; // keep? needed for defaults — keep actually
+    byId.set(n._id, n);
+    if (n._parent) {
+      if (!children.has(n._parent)) children.set(n._parent, []);
+      children.get(n._parent).push({ id: n._id, pos: n.parentIndex ? n.parentIndex.position : '' });
+    }
   }
+  for (const arr of children.values()) arr.sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : 0));
+  state.error('loaded', byId.size, 'nodes');
+  return { byId, children };
 }
-for (const arr of children.values()) arr.sort((a, b) => (a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : 0));
-console.error('loaded', byId.size, 'nodes');
 
 const gid = g => (g ? `${g.sessionID}:${g.localID}` : null);
 const okey = n => (n ? (n.overrideKey ? gid(n.overrideKey) : n._id) : null);
@@ -47,18 +62,18 @@ function cssColor(c, opacity) {
   return a >= 1 ? `rgb(${f(c.r)},${f(c.g)},${f(c.b)})` : `rgba(${f(c.r)},${f(c.g)},${f(c.b)},${a.toFixed(3)})`;
 }
 
-function imageFile(hashHex) {
-  const p = path.join(dir, 'images', hashHex);
-  return fs.existsSync(p) ? `images/${hashHex}` : null;
+function imageFile(hashHex, state) {
+  const file = state.path.join(state.directory, 'images', hashHex);
+  return state.fs.existsSync(file) ? `images/${hashHex}` : null;
 }
 
-function paintCss(p) {
+function paintCss(p, state) {
   // returns {image, color} pieces for background stack
   if (p.visible === false) return null;
   if (p.type === 'SOLID') return { color: cssColor(p.color, p.opacity) };
   if (p.type === 'IMAGE') {
-    let f = p.image && imageFile(p.image.hash);
-    if (!f && p.imageThumbnail) f = imageFile(p.imageThumbnail.hash);
+    let f = p.image && imageFile(p.image.hash, state);
+    if (!f && p.imageThumbnail) f = imageFile(p.imageThumbnail.hash, state);
     if (!f) return { color: 'rgba(200,200,200,0.5)' };
     const size =
       p.imageScaleMode === 'FIT'
@@ -96,12 +111,12 @@ function paintCss(p) {
   return null;
 }
 
-function backgroundCss(paints) {
+function backgroundCss(paints, state) {
   if (!paints || !paints.length) return '';
   const layers = [];
   let solid = null;
   for (const p of paints) {
-    const r = paintCss(p);
+    const r = paintCss(p, state);
     if (!r) continue;
     if (r.color !== undefined && !r.image)
       solid = r.color; // last solid wins as base
@@ -253,11 +268,10 @@ function buildAssigns(inst) {
 }
 
 const MAX_NODES = 250000;
-let emitted = 0;
 
-function renderNodeClean(id, ctx, out, depth) {
-  if (emitted > MAX_NODES || depth > 100) return;
-  const orig = byId.get(id);
+function renderNodeClean(id, ctx, out, depth, state) {
+  if (state.emitted > MAX_NODES || depth > 100) return;
+  const orig = state.byId.get(id);
   if (!orig) return;
   let n = orig;
   let override = null,
@@ -324,19 +338,19 @@ function renderNodeClean(id, ctx, out, depth) {
   if (n.opacity != null && n.opacity < 1) style += `opacity:${n.opacity};`;
 
   const type = n.type;
-  const kids = children.get(id) || [];
+  const kids = state.children.get(id) || [];
   const title = esc((n.name || '') + ' ' + id);
 
   if (type === 'TEXT') {
     const chars = n.characters != null ? n.characters : (n.textData && n.textData.characters) || '';
-    if (process.env.DBG) {
+    if (state.environment.DBG) {
       const rels = ctx.stack.map(l =>
         ctx.chain
           .slice(l.baseLen)
           .concat([okey(orig)])
           .join('/')
       );
-      console.error(
+      state.error(
         'TEXT',
         id,
         'ok=' + okey(orig),
@@ -350,12 +364,12 @@ function renderNodeClean(id, ctx, out, depth) {
     out.push(
       `<div style="${style}" title="${title}"><span>${esc(chars).replace(/[\u2028\u2029]/g, '<br>')}</span></div>`
     );
-    emitted++;
+    state.emitted++;
     return;
   }
 
   style += 'box-sizing:border-box;';
-  style += backgroundCss(n.fillPaints);
+  style += backgroundCss(n.fillPaints, state);
   style += radiusCss(n);
   style += strokeCss(n);
   style += effectsCss(n);
@@ -382,11 +396,11 @@ function renderNodeClean(id, ctx, out, depth) {
   }
 
   out.push(`<div style="${style}" title="${title}">`);
-  emitted++;
+  state.emitted++;
 
   const symId = n._swapSymbol || (type === 'INSTANCE' && n.symbolData ? gid(n.symbolData.symbolID) : null);
   if (symId) {
-    const sym = byId.get(symId);
+    const sym = state.byId.get(symId);
     if (sym) {
       const usf = (n.symbolData && n.symbolData.uniformScaleFactor) || 1;
       if (usf !== 1)
@@ -399,55 +413,104 @@ function renderNodeClean(id, ctx, out, depth) {
         assigns: buildAssigns(n),
       };
       const newStack = ctx.stack.concat([layer]);
-      for (const c of children.get(symId) || []) {
-        renderNodeClean(c.id, { chain: newChain, stack: newStack }, out, depth + 1);
+      for (const c of state.children.get(symId) || []) {
+        renderNodeClean(c.id, { chain: newChain, stack: newStack }, out, depth + 1, state);
       }
       if (usf !== 1) out.push('</div>');
     }
   } else {
     for (const c of kids) {
-      renderNodeClean(c.id, ctx, out, depth + 1);
+      renderNodeClean(c.id, ctx, out, depth + 1, state);
     }
   }
   out.push('</div>');
 }
 
-const outDir = path.join(dir, 'render');
-fs.mkdirSync(outDir, { recursive: true });
-// symlink images dir for relative refs
-const imgLink = path.join(outDir, 'images');
-if (!fs.existsSync(imgLink)) {
+function createRenderer(directory, overrides = {}) {
+  const state = {
+    ...rendererDependencies(overrides),
+    directory,
+    emitted: 0,
+  };
+  ({ byId: state.byId, children: state.children } = loadNodes(directory, state));
+
+  function renderFrame(frameId) {
+    state.emitted = 0;
+    const node = state.byId.get(frameId);
+    if (!node) return null;
+    const out = [];
+    renderNodeClean(frameId, { chain: [], stack: [] }, out, 0, state);
+    const html = `<!doctype html><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,100..1000&family=Outfit:wght@100..900&family=Work+Sans:wght@100..900&family=Plus+Jakarta+Sans:wght@200..800&family=Inter:wght@100..900&family=Roboto:wght@100..900&display=swap" rel="stylesheet">
+<style>body{margin:0;background:#888;}*{box-sizing:border-box;}div{pointer-events:auto;}span{white-space:pre-wrap;}</style>
+<body>${out.join('\n')}</body>`;
+    return { emitted: state.emitted, frameId, html, name: node.name };
+  }
+
+  return { renderFrame };
+}
+
+function ensureImageLink(directory, outputDirectory, state) {
+  const imageLink = state.path.join(outputDirectory, 'images');
+  if (state.fs.existsSync(imageLink)) return;
   try {
-    fs.symlinkSync(path.join(dir, 'images'), imgLink);
-  } catch (e) {
+    state.fs.symlinkSync(state.path.join(directory, 'images'), imageLink);
+  } catch (error) {
     // Non-fatal: the HTML still renders, but every raster asset will be a broken image.
-    console.warn(
+    state.warn(
       'could not link ' +
-        imgLink +
+        imageLink +
         ' → ' +
-        path.join(dir, 'images') +
+        state.path.join(directory, 'images') +
         ' — ' +
-        e.message +
+        error.message +
         '; rendered pages will show broken images'
     );
   }
 }
 
-for (const fid of frameIds) {
-  emitted = 0;
-  const n = byId.get(fid);
-  if (!n) {
-    console.error('frame not found:', fid);
-    continue;
+function renderFrames(directory, frameIds, overrides = {}) {
+  if (typeof directory !== 'string' || !directory) throw new TypeError('render directory must be a non-empty path');
+  if (!Array.isArray(frameIds)) throw new TypeError('render frame ids must be an array');
+  const state = rendererDependencies(overrides);
+  // Frame IDs name output files, so refuse them before loading any input or creating output state.
+  const safeFrameIds = frameIds.map(frameId => state.assertSafeIdentifier(frameId, 'render frame id'));
+  const renderer = createRenderer(directory, state);
+  const outputDirectory = state.path.join(directory, 'render');
+  state.fs.mkdirSync(outputDirectory, { recursive: true });
+  ensureImageLink(directory, outputDirectory, state);
+  const renderedFrames = [];
+
+  for (const frameId of safeFrameIds) {
+    const rendered = renderer.renderFrame(frameId);
+    if (!rendered) {
+      state.error('frame not found:', frameId);
+      continue;
+    }
+    const fileName = `${frameId.replace(':', '_')}.html`;
+    const output = state.path.join(outputDirectory, fileName);
+    state.writeFileAtomically(output, rendered.html, {
+      fs: state.fs,
+      pid: state.pid,
+      random: state.random,
+    });
+    state.log(
+      `rendered ${frameId} "${rendered.name}" -> render/${fileName} (${rendered.emitted} nodes, ${Math.round(rendered.html.length / 1024)}KB)`
+    );
+    renderedFrames.push({ frameId, output });
   }
-  const out = [];
-  renderNodeClean(fid, { chain: [], stack: [] }, out, 0);
-  const html = `<!doctype html><meta charset="utf-8">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,100..1000&family=Outfit:wght@100..900&family=Work+Sans:wght@100..900&family=Plus+Jakarta+Sans:wght@200..800&family=Inter:wght@100..900&family=Roboto:wght@100..900&display=swap" rel="stylesheet">
-<style>body{margin:0;background:#888;}*{box-sizing:border-box;}div{pointer-events:auto;}span{white-space:pre-wrap;}</style>
-<body>${out.join('\n')}</body>`;
-  const fname = `${fid.replace(':', '_')}.html`;
-  fs.writeFileSync(path.join(outDir, fname), html);
-  console.log(`rendered ${fid} "${n.name}" -> render/${fname} (${emitted} nodes, ${Math.round(html.length / 1024)}KB)`);
+  return { frames: renderedFrames, outputDirectory };
 }
+
+function main(argv = process.argv.slice(2), overrides = {}) {
+  if (!Array.isArray(argv)) throw new TypeError('render arguments must be an array');
+  return renderFrames(argv[0], argv.slice(1), overrides);
+}
+
+if (require.main === module) main();
+
+module.exports = {
+  main,
+  renderFrames,
+};

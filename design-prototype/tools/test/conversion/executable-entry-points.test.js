@@ -8,6 +8,7 @@ const test = require('node:test');
 const { ConverterPolicyError } = require('../../converter-policy.js');
 const { GenerateFigError, main: generateFig } = require('../../generate-fig.js');
 const { inspectNodes, main: inspect } = require('../../inspect.js');
+const { main: render, renderFrames } = require('../../render.js');
 
 function figSchema() {
   const source = Buffer.alloc(16);
@@ -19,7 +20,7 @@ function figSchema() {
 
 function memoryFs(files = {}) {
   const stored = new Map(Object.entries(files).map(([file, value]) => [file, Buffer.from(value)]));
-  const calls = { removes: [], renames: [], writes: [] };
+  const calls = { mkdirs: [], reads: [], removes: [], renames: [], symlinks: [], writes: [] };
   let temporaryDirectory = 0;
   return {
     calls,
@@ -28,7 +29,9 @@ function memoryFs(files = {}) {
     existsSync(file) {
       return stored.has(file);
     },
-    mkdirSync() {},
+    mkdirSync(file) {
+      calls.mkdirs.push(file);
+    },
     mkdtempSync(prefix) {
       return `${prefix}fixture-${temporaryDirectory++}`;
     },
@@ -37,6 +40,7 @@ function memoryFs(files = {}) {
       return file;
     },
     readFileSync(file, encoding) {
+      calls.reads.push(file);
       const value = stored.get(file);
       if (!value) throw new Error(`ENOENT: ${file}`);
       return encoding ? value.toString(encoding) : Buffer.from(value);
@@ -56,6 +60,10 @@ function memoryFs(files = {}) {
     rmSync(file) {
       calls.removes.push(file);
       stored.delete(file);
+    },
+    symlinkSync(source, target) {
+      calls.symlinks.push([source, target]);
+      stored.set(target, Buffer.from(`symlink:${source}`));
     },
     statSync(file) {
       const value = stored.get(file);
@@ -113,6 +121,51 @@ function generatorDependencies(filesystem, execFileSync, argv = []) {
     random: () => 0.5,
     warn: () => {},
     zlib: { zstdCompressSync: () => Buffer.from('zstd') },
+  };
+}
+
+function rendererFixture(nodes) {
+  const root = '/fixture';
+  const fixtureNodes = nodes || [
+    {
+      _id: 'frame:1',
+      fillPaints: [{ color: { b: 0.2, g: 0.4, r: 0.8 }, type: 'SOLID' }],
+      name: 'Frame <unsafe>',
+      size: { x: 320, y: 180 },
+      type: 'FRAME',
+    },
+    {
+      _id: 'copy',
+      _parent: 'frame:1',
+      characters: '<strong>& copy',
+      fillPaints: [{ color: { b: 0, g: 0, r: 0 }, type: 'SOLID' }],
+      name: 'Text <unsafe>',
+      size: { x: 180, y: 24 },
+      transform: { m00: 1, m01: 0, m02: 12, m10: 0, m11: 1, m12: 18 },
+      type: 'TEXT',
+    },
+  ];
+  return { fs: memoryFs({ [`${root}/nodes.jsonl`]: fixtureNodes.map(node => JSON.stringify(node)).join('\n') }), root };
+}
+
+function rendererSeams(filesystem, extra = {}) {
+  const errors = [];
+  const logs = [];
+  const warnings = [];
+  return {
+    errors,
+    logs,
+    overrides: {
+      error: (...parts) => errors.push(parts.join(' ')),
+      fs: filesystem,
+      log: (...parts) => logs.push(parts.join(' ')),
+      path,
+      pid: 77,
+      random: () => 0.5,
+      warn: (...parts) => warnings.push(parts.join(' ')),
+      ...extra,
+    },
+    warnings,
   };
 }
 
@@ -238,4 +291,82 @@ test('inspect exposes an importable, deterministic analysis seam for raw JSONL f
     lines.filter(line => line.startsWith('== sample ')),
     ['== sample TEXT ==', '== sample INSTANCE ==', '== sample AUTOLAYOUT FRAME ==']
   );
+});
+
+test('render exposes a hermetic public entry point that converts and escapes fixture frames', () => {
+  const { fs, root } = rendererFixture();
+  const { logs, overrides } = rendererSeams(fs);
+
+  const result = render([root, 'frame:1'], overrides);
+  const output = `${root}/render/frame_1.html`;
+  const html = fs.readFileSync(output, 'utf8');
+
+  assert.deepEqual(result, {
+    frames: [{ frameId: 'frame:1', output }],
+    outputDirectory: `${root}/render`,
+  });
+  assert.deepEqual(fs.calls.symlinks, [[`${root}/images`, `${root}/render/images`]]);
+  assert.match(html, /&lt;strong&gt;&amp; copy/);
+  assert.match(html, /title="Text &lt;unsafe&gt; copy"/);
+  assert.doesNotMatch(html, /<strong>& copy/);
+  assert.match(logs.join('\n'), /rendered frame:1 "Frame <unsafe>" -> render\/frame_1\.html/);
+});
+
+test('render rejects a traversal frame identifier before input or output I/O', () => {
+  const { fs, root } = rendererFixture();
+  const { overrides } = rendererSeams(fs);
+
+  assert.throws(
+    () => renderFrames(root, ['../outside'], overrides),
+    error => error instanceof ConverterPolicyError && error.code === 'CONVERTER_UNSAFE_IDENTIFIER'
+  );
+  assert.deepEqual(fs.calls.reads, []);
+  assert.deepEqual(fs.calls.mkdirs, []);
+  assert.deepEqual(fs.calls.symlinks, []);
+  assert.deepEqual(fs.calls.writes, []);
+});
+
+test('render fails malformed JSON before it promotes a render directory, image link, or HTML file', () => {
+  const root = '/fixture';
+  const fs = memoryFs({ [`${root}/nodes.jsonl`]: '{"_id":"frame:1"}\n{"broken"' });
+  const { overrides } = rendererSeams(fs);
+
+  assert.throws(() => renderFrames(root, ['frame:1'], overrides), SyntaxError);
+  assert.deepEqual(fs.calls.mkdirs, []);
+  assert.deepEqual(fs.calls.symlinks, []);
+  assert.deepEqual(fs.calls.writes, []);
+});
+
+test('render keeps a failed image-link nonfatal and produces HTML without browser, Firebase, or network work', () => {
+  const { fs, root } = rendererFixture();
+  const { overrides, warnings } = rendererSeams(fs);
+  fs.symlinkSync = (source, target) => {
+    fs.calls.symlinks.push([source, target]);
+    throw new Error('fixture link denied');
+  };
+
+  const result = renderFrames(root, ['frame:1'], overrides);
+
+  assert.deepEqual(result.frames, [{ frameId: 'frame:1', output: `${root}/render/frame_1.html` }]);
+  assert.equal(fs.files.has(`${root}/render/frame_1.html`), true);
+  assert.match(warnings.join('\n'), /fixture link denied/);
+});
+
+test('render atomically cleans a failed HTML promotion without replacing the previous page', () => {
+  const { fs, root } = rendererFixture();
+  const { overrides } = rendererSeams(fs);
+  const output = `${root}/render/frame_1.html`;
+  const temporary = `${output}.tmp-77-i`;
+  fs.files.set(output, Buffer.from('known-good page'));
+  fs.writeFileSync = (file, value) => {
+    fs.calls.writes.push(file);
+    fs.files.set(file, Buffer.from(value));
+    if (file === temporary) throw new Error('fixture disk full');
+  };
+
+  assert.throws(() => renderFrames(root, ['frame:1'], overrides), /fixture disk full/);
+  assert.equal(fs.readFileSync(output, 'utf8'), 'known-good page');
+  assert.deepEqual(fs.calls.renames, []);
+  assert.deepEqual(fs.calls.removes, [temporary]);
+  assert.equal(fs.files.has(temporary), false);
 });
