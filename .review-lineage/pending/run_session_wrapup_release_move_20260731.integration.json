@@ -1,0 +1,44 @@
+{
+  "schema": "review-lineage/v4",
+  "event_id": "evt_session_wrapup_release_movement_20260731",
+  "event_type": "integration_recorded",
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "scope": [
+    {
+      "repo_id": "repo_claude_skills",
+      "component": "toolkit"
+    }
+  ],
+  "recorded_at": "2026-07-31T09:12:42Z",
+  "payload": {
+    "operation": "manual_hotfix",
+    "expected_head_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c",
+        "tree": "tree:sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c",
+        "content_digest": "sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c"
+      }
+    ],
+    "result_ref_set": [
+      {
+        "repo_id": "repo_claude_skills",
+        "component": "toolkit",
+        "head": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed",
+        "tree": "tree:sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed",
+        "content_digest": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed"
+      }
+    ],
+    "attempt_ids": [],
+    "case_ids": [],
+    "attempt_source_ref_sets": [],
+    "integration_proof_run_id": "run_session_wrapup_release_move_20260731",
+    "integration_proof_artifact_id": "art_session_wrapup_release_move_20260731",
+    "integration_proof_digest": "sha256:9959500f51f6d0147953f4d51f5b18baaf9ed472a9f045cae9878ba8f4b10ca5",
+    "reason": "Merged release v1.31.0 reached main through commit a78adb3bc33665367bddb94d035e464f0ce3fa8b outside a single graph-bound implementation attempt; no repair claimed."
+  }
+}

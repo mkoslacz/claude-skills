@@ -1,0 +1,1565 @@
+{
+  "component": "toolkit",
+  "entries": [
+    {
+      "digest": "sha256:970a8ac640dfd0e3507ad277d1c9ee8399691d5dc34274c3036daf2f1d25a29e",
+      "mode": "regular",
+      "path": ".claude/settings.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ed2cb47b0cc359cbd3e96e94d198ee61258798420f62e38d93911e55a50546d4",
+      "mode": "regular",
+      "path": ".coverage",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9798418713cdb14b6fae461706f793f59042f765bdb90e6654251077cb312d80",
+      "mode": "regular",
+      "path": ".github/workflows/tests.yml",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1bd8e1177626f4b91fb43964f7ada97bdfe803fa8c040de838dd7a9e2d942f10",
+      "mode": "regular",
+      "path": ".gitignore",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1d2347d5c92201c57a0792d0331a442dd089f3254a1c1af99141e2aa366dc4ff",
+      "mode": "regular",
+      "path": "AGENTS.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e505c7e0867aa0f096352b6d288ac21b5049bd17114425a7b5a8462faf4606ec",
+      "mode": "regular",
+      "path": "CHANGELOG.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1d6b832e3e82f78dd6d4c46ef7ba789ced0bb5530a6f0b6c01f28ed9412f0404",
+      "mode": "regular",
+      "path": "CLAUDE.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:524113e29203a4ced6737639f6ab48fb32f6c6845166fa58d8ca76106efd5660",
+      "mode": "regular",
+      "path": "LICENSE",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e5e04d90a93e0199de5f3b4ef06b24560f7a8b9a9c2f854c06b26ed54391c9df",
+      "mode": "regular",
+      "path": "README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f1c9f1c20f30c2459a0ea8433455fd659ead71d54288d4f8c82ce1ea2e965ab2",
+      "mode": "regular",
+      "path": "brain-memory/SKILL.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f5a5fcc31a16b39c05fd382213c6c1cd936f544c67a5792ae83f5a347578d532",
+      "mode": "regular",
+      "path": "brain-memory/codex-setup/PROMPT.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a019437df8fc09bc4f4d8933e3b706fd828953a482b344f97c61a0cc630f1468",
+      "mode": "executable",
+      "path": "brain-memory/codex-setup/install.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5a541965358d1211a057ba8b8e494fe0bb3ed2eba472fcb193e5bc7118e7cf48",
+      "mode": "executable",
+      "path": "brain-memory/codex-setup/uninstall.sh",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "brain-memory/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:0dfc514b6e0be24c0521d0253414177462ef7d051800eb2cf480afb158bf0815",
+      "mode": "regular",
+      "path": "brain-memory/setup/PROMPT-OTHER-MACHINE.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ec296e05e3152443a9079511b6bf03d454341ef4209ec5bca3695f5623fc2d95",
+      "mode": "regular",
+      "path": "brain-memory/setup/README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3ee542dbd95e9a3e151af59f6edc6ac8567c55c1164f374ad48487915873884b",
+      "mode": "executable",
+      "path": "brain-memory/setup/doctor.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:42d4450f9f379b8229ff62bb0394db30e7e2b7d331f3f7a5a9144789554f1c49",
+      "mode": "regular",
+      "path": "brain-memory/setup/fixtures/retrieval-eval.example.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5c52ab2cd075a0515640c649a2be3df9d5a36f448902c39af4690559b770e9a1",
+      "mode": "executable",
+      "path": "brain-memory/setup/retrieval-eval.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:75ce31c59210fdace29f39a9f838c695157d4879030114957a6a61dd6ab2010f",
+      "mode": "executable",
+      "path": "brain-memory/setup/setup.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8e32c2a7c7018ace5f388911356b75782d868ca95a8c6d6a4f40e72478e5f80d",
+      "mode": "executable",
+      "path": "brain-memory/setup/templates/claude-session-start.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:17ccce7c6137730a0add007eee862457242bd18e226c3533f2d7c93d0924a8b8",
+      "mode": "executable",
+      "path": "brain-memory/setup/templates/codex-session-start.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f184bede9254ea52f26d15562400f132c6474e64c0ee998bc850f3221180a322",
+      "mode": "executable",
+      "path": "brain-memory/setup/uninstall.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:952f16ad3a89893d3f18127698d7e1ecd6d73bcb8d955bb87d0a57ad65a47b0d",
+      "mode": "executable",
+      "path": "brain-memory/tools/record-terminal-continuation.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5392d0682a6e01fd071fd58242357a1300b541d9f3b4adf83fd47cf1811df452",
+      "mode": "regular",
+      "path": "brain-memory/tools/terminal_continuation.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:bfdf7b3fdf57ed107ee5bc2ec2443b211ff05d629c9b81144eb5e42703d66cd6",
+      "mode": "regular",
+      "path": "conversion-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "conversion-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:e9d92e0d8f933b3a37fb5011155810a7edf1d4d6305e3b2185beb78b80314010",
+      "mode": "regular",
+      "path": "design-prototype/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "design-prototype/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:8262f483640a24649a85050ecda76c32956d03f67066df63a45b1732c2ca7dce",
+      "mode": "regular",
+      "path": "design-prototype/templates/comments.config.example.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:72e971f8554a1fbe7736425425d7e12e7e8ed2d3f7913e17eae12f4f6170e9dc",
+      "mode": "regular",
+      "path": "design-prototype/templates/comments.config.schema.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:239a70913e183b0551e297b4d68992bc057b6ff4ac7beac940832fa3c6fae1f5",
+      "mode": "regular",
+      "path": "design-prototype/templates/comments.rules",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:85a7953302b926049325b4ffa524185b42e60f555c381fa289c36a99b6de7743",
+      "mode": "regular",
+      "path": "design-prototype/templates/index.html",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:bf7142b6c1e19714eae71a2a1241f436a58ad06e98f40460d0f9ed8952d9f59a",
+      "mode": "regular",
+      "path": "design-prototype/templates/proto-comments.css",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:37db9786ca7eeb5a3eac6c8194e95edab0181a489238d88fc2720a461628304b",
+      "mode": "regular",
+      "path": "design-prototype/templates/proto-comments.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:04325546f57724a54e7315f9110f2be4b46dd19b68d15bfa875e68e401bbe00a",
+      "mode": "regular",
+      "path": "design-prototype/templates/proto-tools.css",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:49ce358eebd8eab2c9eafba1eeeb49f62a9929e451bf5bff760d6e4604b590be",
+      "mode": "regular",
+      "path": "design-prototype/templates/proto-tools.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ea67f7acf423ea410f2a4f88bf1c93dbd92649b227d5dadd16c46a2749111a2e",
+      "mode": "regular",
+      "path": "design-prototype/templates/prototype-refresh.yml",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:408c433d7c4fbaf08f65181df35b7f6681e3917d40e52a98313e15ac2cd50c30",
+      "mode": "regular",
+      "path": "design-prototype/tools/README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:acb3768bd17307353817af954d205d8b0886b14bc887fd8ab683b8a5a14efddd",
+      "mode": "regular",
+      "path": "design-prototype/tools/build-changelog.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:6ecb6bfbf8a4e622c674445b7e29f690cd000f77d55d8d62a9d9bcf5c4e052d6",
+      "mode": "regular",
+      "path": "design-prototype/tools/build-usecases.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b57c9c8fefbb1ca34374ea6f8a9d21a7662ea526b83cb978fe93dfa7c6c3af06",
+      "mode": "regular",
+      "path": "design-prototype/tools/comments.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c3f3f49829366e866bb48f85accf508a6897d7deb0b87261b2683edbccf9a944",
+      "mode": "regular",
+      "path": "design-prototype/tools/converter-policy.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9bb78dcf6c0ebf427080229c5dfed84d4928ea4600920ef1878f5a84ff08e4b9",
+      "mode": "regular",
+      "path": "design-prototype/tools/decode.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:be77882e3fe14ec54986bdbb3f63786114a9eb7930be854f36ea68c1e43e0bdb",
+      "mode": "regular",
+      "path": "design-prototype/tools/dump-dom.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:11bf992e3997efdd9d839abfa5be54b906c010de67adb41f605f1e9807bf52aa",
+      "mode": "regular",
+      "path": "design-prototype/tools/dump-frames.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cd0e13d9e785b90d1c5dc60c66c2b225bc0d81f00564f03a7538091357065c53",
+      "mode": "regular",
+      "path": "design-prototype/tools/eslint.config.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3ea7ada39c8dac66e04e90292786fae827399a9cfade304d54e116351141d67c",
+      "mode": "regular",
+      "path": "design-prototype/tools/generate-fig.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2cae38d5ffb0b0dd9c157ff5f2eeaa2f8d6197fd2cd15795fc083cbd3c9b9421",
+      "mode": "regular",
+      "path": "design-prototype/tools/inspect.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e3380200d311a8ed90d78a8f8f6f76c150594426af0117c7b0caa088fd5c5a67",
+      "mode": "regular",
+      "path": "design-prototype/tools/package-lock.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9b80970d33625395a93adfd72db20d0b8e1eb4b09ba5be0ad3c5be2ef3fbeb6a",
+      "mode": "regular",
+      "path": "design-prototype/tools/package.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5c00ee2e2ed0561d12a0f3a48aea0340dcff3cee21f3040278b3a7ba78c4dc9e",
+      "mode": "regular",
+      "path": "design-prototype/tools/prettier.config.cjs",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cfa8591eeb33e0e73b9c6e0282486ecf1472b09b47e218b1fe7fd8455b60acd3",
+      "mode": "regular",
+      "path": "design-prototype/tools/prototype.example.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:687cbf04343e335b41fc6db5f4bcd3a5af7b4688d15d827cf733078baac5cf00",
+      "mode": "regular",
+      "path": "design-prototype/tools/quality/check-node-coverage.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b55fd8c5edb16272b241996096b21d667118a8c0d6772e3e4ed22a6348580a66",
+      "mode": "regular",
+      "path": "design-prototype/tools/quality/check-npm-audit.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ed2f6f3f602c3bdbedb691d15fd585d39b0f00b21ad764410278d812462a808a",
+      "mode": "regular",
+      "path": "design-prototype/tools/quality/check-python-coverage.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e5446c74fc98cbb2ca9e09b709a2aac26073654bbd7ed4b402e48d5afbfc7e7b",
+      "mode": "regular",
+      "path": "design-prototype/tools/quality/executable-quality-baseline.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:59edaaf35f258bfe4a82135439d167dbdbb89a070f0ff84aad17b4a3c4fda7cf",
+      "mode": "regular",
+      "path": "design-prototype/tools/quality/npm-audit-policy.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:53e0298644a6c3453419e07fc05e18cc50b12d28d14666e6322a89468a4f33d5",
+      "mode": "regular",
+      "path": "design-prototype/tools/quality/run-node-coverage.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2fc6ff643702e236e285d4dde5ae80107a4941a45605450c0c046efe0294af39",
+      "mode": "regular",
+      "path": "design-prototype/tools/refresh.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:63ae2f6d19d016d82cc50130bdb0a7fb20494531baf7b9e8d208ddafe653fec7",
+      "mode": "regular",
+      "path": "design-prototype/tools/render.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:bd5c0364632cd10a593753abbe470912cd59032a8986fab78af24ba7e33e4240",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/changelog/batching.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d255a5e3e27b9a6de69e00af655b470853a6fa1b56c618f998da009b824ea909",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/comments/config-contract.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3822db38ad9dc492af91f54f73ebbfbf61be6db0c1108242c3a019dbb87cc76a",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/comments/pagination.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f18b318539787aeac66f190d7373e2335f9dfb144e75fd4a703ef814678857d3",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/conversion/converter-policy.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1281d60f71e3b98521817efb401c2744b25b413da1fb1e28975b575dc130bcfc",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/conversion/decode.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:fecdf09ba68f059f20c4bcd55501adc0b3fe924839ecf25cd9ce018c0b5c146c",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/conversion/dump-dom.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:bd629c928e74e840b580d025be1e22c97b804b55fcf4d486edf2adfd2c111294",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/conversion/executable-entry-points.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f1d7344f1833777014a7610c41dc26220b557e480abef1d115624a4eeaaf6cde",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/frames/dump-frames.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:417a3570b4237c3cc07bdd4e1ba0d5c1b81a88c52b7f5d3a8ec90d8951cb925e",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/executable-quality.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f5c61ea1d3d105209c44e3562e416e1afa7f48e39cd02f9725e6bf3f9e9a97b5",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/fixtures/node-coverage.txt",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a91e7964903a4a1e89134e53ac68e258a6fd916c1e26604995a8b7f39f786232",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/fixtures/npm-audit/clean.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0f7e0c2993ab118ee5e4bcd0de372562150b57776eef7cdd001be9047163a2ab",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/fixtures/npm-audit/new-advisory.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9506eee5d2f3e49c95ab6f6d85d6ab4d77cca7eaa462b73ab6743e1150cd8828",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/fixtures/npm-audit/unavailable.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f53aff27ab4857e28048a3ad9daf0ddcb84c78ea301074f03789e335ad8541b9",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/npm-audit-policy.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cd8bd0b4a2ae51c9ee39a3398ac0e63a2895406f3ca3021163505ab63ad82f26",
+      "mode": "regular",
+      "path": "design-prototype/tools/test/quality/runtime-seams.test.js",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a2f464df359829564fba197348d6aa0d0fe93c03ea95c973fcb7b18fe70f5fd9",
+      "mode": "regular",
+      "path": "docs/lineage-profiling.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3c66e1bb12126bc345f8c85ccd72ddef9684cd9484631b6090f5532b3100c8ad",
+      "mode": "regular",
+      "path": "docs/pipeline-notes.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8e5acae8e0350c2d59ff91804ce70dcbb0837356a6a67670f5c130e4a48c8ef9",
+      "mode": "regular",
+      "path": "docs/tech-debt.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:bbc0ee50392dc6bf89bba79b82c0d4983e7797d35b3fbc4befdbed0345db5281",
+      "mode": "regular",
+      "path": "extended-code-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "extended-code-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:39f7407713fea120ab6283c6dca1ac0a004e7015388229a04c217c7e4a4fb5f7",
+      "mode": "regular",
+      "path": "impl-guide/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "impl-guide/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:08b5cb9d986ba7d83f0d2438ee85480a0ae1d6d357865c146566f8a681de713d",
+      "mode": "regular",
+      "path": "impl-verify/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "impl-verify/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:319ed16c285de8f553879df24d317ee0239013378eb09847f6b37b262393eb70",
+      "mode": "executable",
+      "path": "install.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8db79a66a65b68cff84a17c6c90543542d084e24abb1965bbd139b57747fc8a9",
+      "mode": "regular",
+      "path": "kickstart/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "kickstart/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:76b1b56f617f1ae94f40654dafc4297a325195d4b80731a51224e7be6e53f0e3",
+      "mode": "regular",
+      "path": "latest-changes-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "latest-changes-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:9dd9fd4d0ee7cf7d83c94abcc0f12857ab2d90c28b6b3ca9ef6c1f69c2657b9e",
+      "mode": "regular",
+      "path": "learn-project/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "learn-project/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:eb4e446d7d131f86340259255d5e7c22e0e8a66c10e30890292660b5a25eaf2e",
+      "mode": "regular",
+      "path": "legal-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "legal-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:27f796a8ed8bbe8727e88719fcec4e6677c3f0eda1afbe86d7c49cb645a3faeb",
+      "mode": "regular",
+      "path": "lineage/__init__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3d2438ae92f4746e9ffaa1f837b1fe803f6281091d1f31f8c95643716f257d9a",
+      "mode": "regular",
+      "path": "lineage/__main__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8025205bb1f9b5b1030105f745982bff679bd807734359283e7d64d1580716e4",
+      "mode": "regular",
+      "path": "lineage/active_planning.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:af94bcc0fc326c895fb020f789e25b13b06fc451d75a92ed58a2c7ef2d14c2f6",
+      "mode": "regular",
+      "path": "lineage/attempt_header.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2e584142cb10b2b04f81f990a26389ba9800a4f8fa3fad3bd520099fb261a274",
+      "mode": "regular",
+      "path": "lineage/cli.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:75bd36cd96b482d75d7aa12fa9a40fd062356ab920d97064dc6e43a4503204d8",
+      "mode": "regular",
+      "path": "lineage/findings_table.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2c68ca3830b40100148d3a0e98e42fdb2f0716d81d23db2f2be95f431d1feb70",
+      "mode": "regular",
+      "path": "lineage/ingress.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:31d20b0b9501ea3bcffff2fd4973538a66ed8c6de06c5f0d49948a4695c68a75",
+      "mode": "regular",
+      "path": "lineage/legacy_bootstrap.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:440edc99f66b0ea612ba4ab5db5144322127c38d9228937e3282b5881c60d4c1",
+      "mode": "regular",
+      "path": "lineage/linter.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d5f35ba753a25ea4d6ddf62e5019a1388bbd055d9be95ae67b89891e95eea9a2",
+      "mode": "regular",
+      "path": "lineage/locator.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:07ec48d1364679407331a4dfa50a267d13e7a1be9c53382c0acd27f61814f3ae",
+      "mode": "regular",
+      "path": "lineage/model.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a829d7c1f25e897dd0c83ca19f4930c5dd6eaee040ae760af956bc5392ccc1a4",
+      "mode": "regular",
+      "path": "lineage/profile_harness.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:50b94efb5d8b904549833b87f6f1b700f4c80e06cce463e05c8eebaeaade8848",
+      "mode": "regular",
+      "path": "lineage/profile_instrumentation.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8f1c1cc0656dfc434fe707ca6736739c0ff1db8e953e6ca031d5695dd2dc3009",
+      "mode": "regular",
+      "path": "lineage/projection.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:01c965e55ef96d3ca921961e54e92ac3021d5323c235433b45625e29f4f9c9db",
+      "mode": "regular",
+      "path": "lineage/projection_handlers.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:6824440158156da4f6cdeece8b1fb475a375b989365c48e7797f7fc206d80f2e",
+      "mode": "regular",
+      "path": "lineage/resolver.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a626ab660e2a2ac6050421f51b02d16c5b20d9e7aff9af63599377dfce20bff0",
+      "mode": "regular",
+      "path": "lineage/schema.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ef2c60b807f23659e66c3cca3b67685fe044daac4acfaa53956279b8045036da",
+      "mode": "regular",
+      "path": "lineage/snapshot.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ec1ed9889795f4eef3b9423c089c1d8e8b93206215dcaa3f6a9906cd6ea74728",
+      "mode": "regular",
+      "path": "merge-reviews/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "merge-reviews/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:b210d4bfb5acd4e82dcb4246300dc8525fcbfb6b22a9daa3263ea3915cce760b",
+      "mode": "regular",
+      "path": "open-threads/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "open-threads/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:457f799886a8ba28a708a63e56f0a27137978b23ad65fb7af3081f29fe07c22a",
+      "mode": "regular",
+      "path": "product-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "product-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:0f3c0541b61bd11e4f78f754b374ad97a89adbe6369e07406e7d361bb66c6d74",
+      "mode": "regular",
+      "path": "pyproject.toml",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9a76f480adb4733bedc88f0ef4714b25f5e2048b3d960d7cadfc6062d3e2ea6d",
+      "mode": "regular",
+      "path": "redo-code-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "redo-code-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:53a88352adacd6e3f9402227e7425aeff8ad720dd11f6e8549b76789ef912363",
+      "mode": "regular",
+      "path": "references/baseline-allowlist.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:34c911a4fa2223410e23db14f67a4e5f4abb7843fcdbe81dadac9e69feb6650d",
+      "mode": "regular",
+      "path": "references/claude-md-template.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:61b4f02eee50325712d086a7967452040d2166625c5a1cb25340ba8a5aa17c7c",
+      "mode": "regular",
+      "path": "references/conversion-review-areas-01-05.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:6d4b5f636b0647c1eff7e1fe05f74d25ca74e74ed1c80d05d13e7cee8bdbdc26",
+      "mode": "regular",
+      "path": "references/conversion-review-areas-06-09.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d65e9f76689c469255de985e8a6a63362c01cb63d543adbaddd8b5cf24b3f602",
+      "mode": "regular",
+      "path": "references/conversion-review-areas-10-16.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a83391ae48f127270e5594f5d1baa7e38c7eddada57aef43ff3a6b4fafa905dd",
+      "mode": "regular",
+      "path": "references/conversion-review-areas-17-23.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:01a809d5cf1898dcad15ac34e65357ef9ffc99c3d6e599238d5fa46010806427",
+      "mode": "regular",
+      "path": "references/conversion-review-areas-24-28.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cc1ac1321b781e18a603f3850b2793a6e816a701dee18690092d025b8c790dad",
+      "mode": "regular",
+      "path": "references/goal-loop.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c81deb6703f92b9b7ac6afe4f2b20af2b047db78b0217b37ac1a1b49852c1dc6",
+      "mode": "regular",
+      "path": "references/legal-review-areas-01-03.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9ccf032a3debc78125eea22365e05e486390aee37d86ace058fef2d144b6c4fd",
+      "mode": "regular",
+      "path": "references/legal-review-areas-04-09.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:82573c8504b8b6807c1efa44a087f1204d4a7275229de4a48019c75d0c69a148",
+      "mode": "regular",
+      "path": "references/legal-review-areas-10-13.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2de2cdd6e32b3600fda7dac0a300861d28e37d06cefdb965b1b62a040e1138ce",
+      "mode": "regular",
+      "path": "references/legal-review-areas-14-17.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f551e20d8c78f5516862a18b7324a90876f691adce162eb5af4f1ceffdf31397",
+      "mode": "regular",
+      "path": "references/legal-review-areas-18-21.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c0ff548ffa01450247e8d6ba5a95a36dafbfc54680a1785ec8a94d2e1582b27f",
+      "mode": "regular",
+      "path": "references/legal-review-areas-22-24.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:80f4c6407ef45164248c3a85e70f15f9afbb289acf32e54adee3551215a0736f",
+      "mode": "regular",
+      "path": "references/lineage-profile.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:18e29798b71f49cf847cfe6261c2d82c0acdc0c60126353e7da2eac2fa125403",
+      "mode": "regular",
+      "path": "references/lineage-profile.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:94bf479f895229ec9165748a121c6530e2c2ee674f8e87195ab00884eed8dcc5",
+      "mode": "regular",
+      "path": "references/lineage-v4.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9103d9f33d7932a95cd99772db9c773098767d4991aaff159ce37d48ba432885",
+      "mode": "regular",
+      "path": "references/lineage-v4.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2342e46dcad2396d33b1a5a5a31c44efa429125f953116b6d00658fa639e2e15",
+      "mode": "regular",
+      "path": "references/memory-schema.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a4648c62fa6f3a954df0496c2ebc09c545401ec7eee6d7348c00d0dfb18ee80e",
+      "mode": "regular",
+      "path": "references/polish-output-profile.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:61b1d2a98a0f19c744f825f3100f0ea7ad8e459e1cdd64b0bb132d1c3e4b824a",
+      "mode": "regular",
+      "path": "references/post-report-apply.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:87d3a24655fc4e9daf2b2e47e045f3c648cd6cb82bcf4e6237c77ecfe5cad592",
+      "mode": "regular",
+      "path": "references/quality-feedback-loop.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cc079b67ff8cd48065e1b858242bb3cfe1dc6dc92cf99807fa2c63c2554ad39a",
+      "mode": "regular",
+      "path": "references/quality-gate-receipt.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:6ddedbbfea6533f98d26afc42983f989f98f50bed1fd7467d97157c258c21485",
+      "mode": "regular",
+      "path": "references/repo-language-policy.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2f0f3db58484f26bf8b1d5e819e22a23711ca8c352f60bdaea847dc22b0485c0",
+      "mode": "regular",
+      "path": "references/review-areas.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7c622ff5bc00bc9a69d8e6753864c394808fcb8eb9ca86cae3b5a0685e861746",
+      "mode": "regular",
+      "path": "references/skill-byte-budget-exceptions.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:9a77f27af6bf1c6a8b693a22bb4819dda8b6e4ec7d9e03962a89e2d6e9282bae",
+      "mode": "regular",
+      "path": "references/skill-byte-budget.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:59f3811a1a095d1a49aef542eca48e9e85a65165a3dedd8935b57481bf139c12",
+      "mode": "regular",
+      "path": "references/start-impl-dispatch.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:dcb956f3de5ea84ee73bd4722a13f3e1c72e53b4d36ff54801298c757c531e3b",
+      "mode": "regular",
+      "path": "references/start-impl-execution.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ac44a53f381ce7f35c3065ae48de0f1333d0fab9464da4dd7987187412702ff7",
+      "mode": "regular",
+      "path": "references/start-impl-finalization.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7fc909d4803c87939a7391ca8f2c5022217b4ee1f30f3225e1cbb6044e648718",
+      "mode": "regular",
+      "path": "references/start-impl-local-ready-runner.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:33ab89f04f43b83f1b23db58e8cbf2ba1c3a485ed95375c861ee06dc21965343",
+      "mode": "regular",
+      "path": "references/start-impl-local-terminal-adapter.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7c0d1719e32b2e604bdefa48917e1acb8c392bdfc18ae76cbf861576b0a1b365",
+      "mode": "regular",
+      "path": "references/start-impl-round-manifest.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0e7f23b28341871ee6ad8344d5ff5c496a76ab004adc9958d2de2ac0f889724a",
+      "mode": "regular",
+      "path": "references/start-impl-routing.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f73169f41893d4febf725442ac44fae0d3048573bfdd046e106c5bc7515b00f3",
+      "mode": "regular",
+      "path": "references/start-impl-worker-brief-fixture.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d38a9f8a186978c72b3b32c3304c751bddeb4b1eb51723451f64bc13688117b9",
+      "mode": "regular",
+      "path": "references/start-impl-worker-brief.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e8e96601fc5ef569373bf69d01b82e6e775af30930b103e978a65122b44fd324",
+      "mode": "regular",
+      "path": "references/suggested-updates-template.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1a04ea6092a1018f4d57fc30a610b2297e5c1cda1bb794c7de7aef6f521cba30",
+      "mode": "regular",
+      "path": "references/terminal-continuation.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:5d53fbd32b062967d3d7b61db5c7f8ba4b5139eb88e0567458f0d2e230bbc973",
+      "mode": "regular",
+      "path": "references/untrusted-content.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:289215a0808af6fb8ac6f17cc4637a77fb89db08c19a9c4ba82afde5c5a62c90",
+      "mode": "regular",
+      "path": "references/ux-review-areas-01-04.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ec6fee7f6fd2ff2481d9961f79578d544bffb906275bd2d5ff45eb714fe16b5e",
+      "mode": "regular",
+      "path": "references/ux-review-areas-05-09.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:06e46b218521e56d78206f86e91b844a5915afb5ac52e95fe514642a1275d978",
+      "mode": "regular",
+      "path": "references/ux-review-areas-10-13.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0a7fd5462fa50a7d4e981b71391ccf0dae7c700a4baa35a03663214a1fb88330",
+      "mode": "regular",
+      "path": "references/ux-review-areas-14-18.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b74749a6bcef1754de917593997a24e21b4086e6c88125c9d149a3633f11f165",
+      "mode": "regular",
+      "path": "references/version-display.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d03f1acaad6fa81cea1ae8a7a7aa379e86d5d87fd8628cbf74d7181f22a5da04",
+      "mode": "regular",
+      "path": "session-wrap-up/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "session-wrap-up/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:dc051861d116bed7825b580830408c55431005ee6129ea931ff8c78f9677ce1f",
+      "mode": "regular",
+      "path": "start-impl/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "start-impl/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:c73ec037c6970bfd455a96dc816d7b5042e164e33cc56d44c6c9d8d07232d965",
+      "mode": "regular",
+      "path": "start-impl/tools/attempt_dispatch.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1ca5dfad7979e008e44f86a63485f1c55a159660069b9272f7fc4a594f5c146a",
+      "mode": "regular",
+      "path": "start-impl/tools/execution_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:02bd2043ff6d99c6105f6c5cdd586b658750e7c54c10a18f9f5f58bde3f4b1ec",
+      "mode": "regular",
+      "path": "start-impl/tools/local_ready_runner.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4b0b38d52861e3fdc0e3f49a9dd4f9a7f2b1285d0be26acf372e00adb6042691",
+      "mode": "regular",
+      "path": "start-impl/tools/local_terminal_adapter.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:03358a5829847a35c3a5dbf6365f6316df3f5d661e7ee098b7c989af740611ba",
+      "mode": "regular",
+      "path": "start-impl/tools/quality_gate_receipt.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7460927c08c92dfb1d394d92fec24dcad8f49a3931e4d599b3f185437787bb88",
+      "mode": "regular",
+      "path": "start-impl/tools/round_manifest.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:978ebc0ad125ae1d006a222cf276686ccc9486467f8bbb362d7bc58ce244ac73",
+      "mode": "regular",
+      "path": "start-impl/tools/worker_brief.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:00f0b28404b3cad02e88412a8874f2773177960d9053d028c0c7d1de67244e79",
+      "mode": "regular",
+      "path": "start-impl/tools/workstream_handoff.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1e19dd89dcf8a87f46175f204d5fc00bb4fd7ee3677f74bfc493a658ace4a30e",
+      "mode": "regular",
+      "path": "tests/__init__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a53d47d15d0664c03f3668b37a6e0164ab2962fb3691f291f8d5da07a9dbb726",
+      "mode": "regular",
+      "path": "tests/fixtures/lineage-profile/multirepo/docs/multirepo-review.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2c0d1523f75ba6f1311f5b660c2e9f380501da0389a6fa46ca858212a81992b8",
+      "mode": "regular",
+      "path": "tests/fixtures/review-findings/delta-code-review.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7034cf873f3dd5b7fe925d9a04f7ae6ebda996f5434994b6a8268ea5e41a4c0c",
+      "mode": "regular",
+      "path": "tests/fixtures/review-findings/full-code-review.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2158a27cb619e7508fb39173851b54844c401c299d2dcbcbb6a721c7a166ad2b",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/README.md",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4e513c9755ebe2d8ccf1b5e341f63ded8c221d212bc8c3f297ff371c7afb2ba5",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/case-outcomes.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d151a8464f7008fb2bc9d7afcb90d738a45d6e6a88e8b676ec7c8151a338d4ba",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/case-relations.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f55062668f9ad404e80b61e0f91687f1887af6f3293e1ef396bd74d1a3938dbc",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/flaky-retry.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b525936c7717001493496a27ecfa207002e27a98abf1bda4160add575e5e6284",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/graph-cycle.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ab2b8cfc589687254d701bc79493fbee47bad28907322110daebd30fd9c031b4",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/latest-selector.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e28596f17c5e39a0ad6a7bb33e8be1f78cd2dcaaff95f7c69041c098b26a8fd0",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/legacy-root.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0f31a24f07c612ca814f65f0cd80cfe92d0534f5d76ce14b5123e3cb0b0657df",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/manual-events.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a92d93a7b7d046bc88b2fb4d709aa8f4cb635efd80b1783067d21abb6486fdd2",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/many-findings-one-verify.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2a50ded2ff30324cd1b51830ad5d8bac0054e08b819576e6c3e22fb7968069a0",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/missing-ref.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:22c0404016cb8a857bf1d1292b2121f72210b60eccb7a3655fb5ada69d441c20",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/multirepo.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:34811ea8dbd0ee593a47d91c361c53260c27a4aadda7e33bf76b9f43c0a6e100",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/nonconclusive-verifies.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cc76ff4aa0ab3dfcb3a10fb973e3b6285f620db51833ca6e132d09ca4eecbbd6",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/one-fix-many-findings.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4be6ee76ec81d413e9127931b5efc52f2d0660e139de5a8b1ac6c3fd25a91bdf",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/parallel-heads.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:25641b38208f3384bbc5e34851ad348565904e0bde53afc63b256d5ec4a7b4eb",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/recurrence-v1-fix-v2-fix-v3.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4e677d490cdb876182bae6dc31642c2028333c99f74eff23a14f7b39061af904",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/revert-after-verify.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:a230657b101914c37f8ec953fb482994a8f0c5585546e53f00dcae0b98b77045",
+      "mode": "regular",
+      "path": "tests/fixtures/v4/state-separation.json",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:90a262ec0248754f70926753e220e1d3398bd70a7bb0d6c303231b3ae7df577d",
+      "mode": "regular",
+      "path": "tests/lineage_test_support.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:71ab4cd99170d8d6c5c0c6d05ee0808f361f24a63446b765216b2f45029a9135",
+      "mode": "regular",
+      "path": "tests/start_impl_test_support.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8524d11ed58b89d9241dee64ace3771c0cbeefd508b12152ca1c65d7bedbb569",
+      "mode": "regular",
+      "path": "tests/test_brain_memory_local_only.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b4dc9ab66a00a75b08e5b1effb6c4fefc938462fb4994956fe4a188f305be99e",
+      "mode": "regular",
+      "path": "tests/test_claude_md_enumerations.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7ac01b89141f397e72a941c96e7c64d05e5285e2a25aaae6081069b9309ee808",
+      "mode": "regular",
+      "path": "tests/test_design_prototype_scaffold_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:8bcafb1a381f4b0a46918c0a192d7c17108ae54dd409e3d1b42c82f4efcd242d",
+      "mode": "regular",
+      "path": "tests/test_design_prototype_stakeholder_loop.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:553982e3add4a329ead3254f5d97f2d487b5b567e08b8fd88a9ace7c1c79d646",
+      "mode": "regular",
+      "path": "tests/test_lineage_profile_harness.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e60d73620a4785a5936e44940ab801933e94e5b76056a88432225a6541eaca19",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_active_planning.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:414a2f6ff666a98abb555407ce45f31353a5c3f6c5ed18236caae18d083c4397",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_artifact_names.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:6213baf92048e7fbf23164023bd333b7f5e460bb1e922ac07724294f87375f09",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_attempt_verify_reconcile.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:98d8977d5e185769e696b7d3ab7bf3818045f1017d0e1f296224c16cbf57bb45",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_bootstrap.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:68cb08e00e2d86d46c950436ce0a5f1aa91056b4533b4a45427e6103c5c57a96",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_case_kind_and_head_carry.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d3b41137a2a2b3b25b29a3d61c889ad6e68e080e8c50bf8afcf0d805fe566537",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_cli_flags.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b98cbb23f9bf5646d46a3bc01b663f5165fabd03b2b7e641686a59438c693b25",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_code_product_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:31468920ba9db2b3aa496cc8df1f7be75ccda5d700b768fbef9305ec703bdfbb",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_conversion_ux_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c55e99ac341d48e09fd09c9261d91ff41f92d83d052f7e270ecb46c83a2a4c9a",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_e2e.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:dbfaf1983e786c473d00f9a40064f2b1a59e3c02711c428e5ba886e7ff6d79f0",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_findings_ingress.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:56f6511af999e33e852fdcd695c7a40b7e4c102b27e5ae58ec8cd5515fb593c4",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_function_length.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c02eef5dd3067888f7573591d97fe91b607b3a7e094b23389b7666f6b660e685",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_graph_engine.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b25d192804b36dc98f1e68f49eba3b2b74139ceca8947dac73719798845b52e9",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_hardening.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e9d986aab612cb4b51861d540013a26a4955f64dc8062574d7a7d032c9311f2a",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_legacy_bootstrap.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:39f18d74977d1eb82f7c2dd9b435b2256149cfc3fce21d0ec6599871d4e28da3",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_load_graph_cost.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:7508becf483160e0669f48234334f667100fb1d90491f7ffc77feadcfeb6503a",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_merge.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:db21834cf45851e3dd8d07bad35a53b1b1dcbf85d74952f977d40c38c14fcd63",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_partial_bootstrap.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:da5d82b16d5c5e7ae5a1f6f8d716b2f0f0d6943c5761b383c1784d2737514b14",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_planner_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:b15e52f05ae0b444690dfab58d9889ab659031207c51e1f713d230587cdd4647",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_planning_window.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:16fb90caadd3fe8aab7797763b37f38baca4b6fe23ea278f67253574b7c1441d",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_projection.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:22440717bb13dff8e2806f4a634eee60ce107790d573f494db452f95113bf4c6",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_proposal_ingress.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:577efe429692514c335508fb50428d3c091ca3decbf0940cc9e305175c104756",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_review_ingress.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:4d327833645cefc929e17f3806f4e5e0aaa54b5e325aede03af569aff7b5c9b2",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_routing_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:d8a3cb99bdbc971c9cb0c92c4d6d730219765c72cf63a0ad921931a58d18ca6e",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_scenarios.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:51b36a54d5a88e3435355b98cc93f2486b3e1cce0e7456a9dd6fd1390c5ed3e8",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_universal_preflight.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:fd6b499e54d225c966e921a1250cec7851ed40c4703fc0982ae821f2a74e2eee",
+      "mode": "regular",
+      "path": "tests/test_lineage_v4_validation.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:3298d46b9fd6c5eb7404f9e154f34894da2ac755ba926b527aad0515f87dec7f",
+      "mode": "regular",
+      "path": "tests/test_local_terminal_adapter.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f919b1a6fb8bc5b80860a80200eada8717bd99b6ae929f43e95ed148ed8142e0",
+      "mode": "regular",
+      "path": "tests/test_npm_audit_workflow_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ef356354bfa39142458a67c2e31689ee9682b40a4d96bda20e76e626efae3191",
+      "mode": "regular",
+      "path": "tests/test_repo_language_policy.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f82940d2f7ab1123983b6a421b90811c682d5ae747a54f5eff4d0e2448a8b2b8",
+      "mode": "regular",
+      "path": "tests/test_retrieval_eval.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:60dff7336ff50955a3f3a00cee0e1f8b1c6787f0653ab8f50ba8de17b96e409c",
+      "mode": "regular",
+      "path": "tests/test_review_findings_schema.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:13d40f75955adf49d12ccb4e79edccf8348131e7e3c60c7a65414533ba48bce1",
+      "mode": "regular",
+      "path": "tests/test_review_open_graph_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:0adcd5ae52199e858fb3cedb7d19621de3b641cf715667d8ebdf11b795e75b4e",
+      "mode": "regular",
+      "path": "tests/test_shared_reference_integrity.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:21e016cfba259d1e06967c9f3dfb102dcddb006cd7e327e79fcf555fb006887c",
+      "mode": "regular",
+      "path": "tests/test_skill_payload_budget.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c6bc402bdffb2fd3908d71b2921214eaaaa5525fcb7d3028e1d6bac60001fc19",
+      "mode": "regular",
+      "path": "tests/test_start_impl_execution_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:2c1ff553c0a1a20c72a3feae4792e72b6a60973083cc5800ea382477badd2964",
+      "mode": "regular",
+      "path": "tests/test_start_impl_handoff_contract.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:840d2e552457218fec67e1a8cf055d3628b414f93cbf81c6ea42e893b737a64a",
+      "mode": "regular",
+      "path": "tests/test_start_impl_local_ready_runner.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:1339dd4b1345a717849ed0ab38d5008324d98740c1d711d52a1814facb989bd8",
+      "mode": "regular",
+      "path": "tests/test_start_impl_local_ready_runner_docs.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:761adfa83861045440f49393fe20d4ace048b101176df29b0a1e5fd95116a5c6",
+      "mode": "regular",
+      "path": "tests/test_terminal_continuation_adoption.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:173e2b14773a2f7678d102f0d4074541bc682e60a44d4ec9a1cbe613bfa85b70",
+      "mode": "regular",
+      "path": "tests/test_terminal_continuation_quality.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:f145f4d4c957df3e548f88bd5adf83e78de148cc72d7c26b4b048dc1133eba89",
+      "mode": "regular",
+      "path": "tests/test_terminal_continuation_router.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:e701f10eb4f64424c02b3e34134afa48a06eb05be391f2b4e77fd8ebc6682de2",
+      "mode": "regular",
+      "path": "tests/test_terminal_continuation_writer.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:cde6a6235ca5b90c1ba6bf96d2ffe932ed3c271648ff6b7842d8b2103e64dcb8",
+      "mode": "regular",
+      "path": "tools/__init__.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:844b8ff698ff68ee426debfcb04ca0ab6a4dbafec248ba5de0adee4d71e17d47",
+      "mode": "regular",
+      "path": "tools/skill_payload_budget.py",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:ba53f74d2fa8e870b74aec1b046a45a763d5206fb1a84f0aa83f19577696e910",
+      "mode": "executable",
+      "path": "uninstall.sh",
+      "type": "file"
+    },
+    {
+      "digest": "sha256:c9eb1233e7e7801a8be5748af25c8a7daf9ecf6194221149006ffaacd907cf31",
+      "mode": "regular",
+      "path": "ux-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "ux-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:6e250f1753235ed5120c74fd4649d7b5acb9f986350df02d688f578da11418b0",
+      "mode": "regular",
+      "path": "vault-review/SKILL.md",
+      "type": "file"
+    },
+    {
+      "mode": "symlink",
+      "path": "vault-review/references",
+      "target": "../references",
+      "type": "symlink"
+    },
+    {
+      "digest": "sha256:b4808e6e33fef47c318b7a15f93484ea3656ce673ddde651b5cc4375087f3739",
+      "mode": "regular",
+      "path": "version.txt",
+      "type": "file"
+    }
+  ],
+  "exclusions": [
+    ".DS_Store",
+    ".claude/settings.local.json",
+    ".claude/worktrees",
+    ".git",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".review-lineage",
+    ".ruff_cache",
+    "__pycache__",
+    "docs/audits",
+    "docs/impl-guides",
+    "node_modules"
+  ],
+  "ref_set": [
+    {
+      "component": "toolkit",
+      "content_digest": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed",
+      "head": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed",
+      "repo_id": "repo_claude_skills",
+      "tree": "tree:sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed"
+    }
+  ],
+  "ref_set_digest": "sha256:41bbd302ef7497a394f6e434c7b6b49eb1b1ef95d6eaf90998486d08cfac1b6a",
+  "repository": {
+    "repo_id": "repo_claude_skills",
+    "repo_key": "github.com/mkoslacz/claude-skills"
+  },
+  "schema": "review-lineage/v4-snapshot",
+  "snapshot_digest": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed"
+}

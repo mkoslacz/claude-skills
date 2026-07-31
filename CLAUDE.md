@@ -221,84 +221,37 @@ python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
 python3 references/lineage-v4.py project-cases --root .
 ```
 
-**Both sections are re-derived, never edited in place.** Run the second command,
-then the first per ID here: anything but `open` leaves *Open cases*. For *Not
-graph cases*, match each subject against the `title` the same full-graph run
-returns for every case — that is the only subject text the graph holds, and
-`references/lineage-v4.md` `#### Matching a described subject to a case` states
-how to report it. A match becomes a bullet with its ID; a miss is reported with
-the number of titles compared. A case whose `absent` list carries
-`TITLE_TRUNCATED` is inconclusive, never a miss — name it by ID and settle it
-against its `earliest_observation` artifact.
-`ambiguous` (divergent frontier) or `unavailable` (unknown ID) blocks it — say
-so, don't fall back to reading. **No test asserts these outcomes**: the ledger
-changes on every legitimate append, so one would fail on each; it belongs to the
-post-report procedure. Last re-derived 2026-07-29, after the implementation
-round admitted its own findings, over **113** cases — 93 `verified_resolved`
-and 20 `open`, eight of which carry one `implemented` attempt each.
+**Graph state is re-derived, never edited in place.** Run the full command, then
+the per-ID command: anything but `open` leaves *Open cases*. A title match is
+not a keyword match; `TITLE_TRUNCATED` is inconclusive, and `ambiguous` or
+`unavailable` blocks the update rather than authorizing a fallback to prose.
 
+Last re-derived 2026-07-31 after
+`evt_session_wrapup_release_movement_20260731`: **248 cases** — 119
+`verified_resolved`, 33 `verified_delivered`, 95 `open`, and one `deferred`.
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
-**Every case planned before 2026-07-29 is `verified_resolved`** — the last 20,
-the process-debt round, closed against `sha256:b68e01fb…` by four verification
-reports run as one session, one per guide, all four postflights `complete` with
-`outstanding_case_ids` empty:
-[v5-process](docs/impl-guides/v5-process-verify-art_pd_v5p_verify_20260728.md) (12),
-[pc-process](docs/impl-guides/pc-process-verify-art_pd_pcp_verify_20260728.md) (5),
-[v5-verify](docs/impl-guides/v5-verify-findings-art_pd_v5v_verify_20260728.md) (2),
-[pc-verify](docs/impl-guides/pc-verify-findings-art_pd_pcv_verify_20260728.md) (1).
-
-**An engineering verdict in a report changes no case outcome — only a
-`verification_recorded` event does.** One earlier verification run was BLOCKED
-and appended nothing (`docs/impl-guides/…-verify-report-BLOCKED-20260727.md`,
-deliberately unregistered); it is kept because its findings unblocked the
-pipeline, not because it has authority.
+An engineering verdict changes no outcome; only `verification_recorded` does.
+**No test asserts these outcomes** because every legitimate graph append changes
+them; the written re-derivation is the durable guard.
 
 ### Open cases on the graph
 
-**20 cases.** Eight carry exactly one attempt, all `implemented` / `unverified`
-and integrated by the 2026-07-29 run; twelve have `attempt_count: 0`.
+Of the 95 open cases, 77 are unstarted; 15 are implemented but unverified, two
+have failed evidence, and one is inconclusive. `implemented` is not resolved:
+read its attempt, guide, and exact ref set through `project-cases` before
+planning or verifying it.
 
-- **5 defects + 3 capabilities — implemented, awaiting `/impl-verify`.** The
-  five came from the process-debt round's two verification reports
-  ([verify-round-debt](docs/impl-guides/verify-round-debt-art_v5p_findings_plan_20260729.md),
-  [attempt-hypothesis-provenance](docs/impl-guides/attempt-hypothesis-provenance-art_pcp_findings_plan_20260729.md));
-  the three are the findings-on-graph proposal
-  ([findings-graph-plan](docs/impl-guides/findings-graph-plan-art_fg_plan_20260729.md)).
-  **`implemented` is not resolved** — only an `impl-verify` event closes one, so
-  they stay here until that runs.
-- **8 process defects** the 2026-07-29 run observed while executing itself,
-  admitted from its own `## Findings` table by `art_impl_20260729` — the first
-  use of `ingest-findings --artifact-file`. Unplanned.
-- **4 capabilities** from the prototype stakeholder-loop proposals, **in
-  implementation and awaiting integration / `/impl-verify`**:
-  `art_prototype_loop_plan_20260728` covers exactly those four cases across 15
-  cards. Read the guide's `case_ids` and the graph for authoritative state,
-  never this summary prose.
+### Unobserved work
 
-The 2026-07-29 run took the three guides sequentially — all three edit
-`start-impl/SKILL.md`; its receipts are the four `*_integration_20260729`
-artifacts.
+[Unobserved debt](docs/pipeline-notes.md#unobserved-debt--not-graph-cases) is
+not case authority. It needs a scoped review or a finalized findings row before
+it can be planned; never reconstruct a case from a guide or a keyword hit.
 
-### Not graph cases — no review has observed these, so nothing can plan them
+### Closed work
 
-Seven items, in
-[docs/pipeline-notes.md](docs/pipeline-notes.md#unobserved-debt--not-graph-cases):
-the commit/cherry-pick recovery tension, the exclusion set not being bound to
-the ref it produced, the POST-REPORT write that invalidates its own snapshot,
-`legal-review` and `vault-review` not being graph nodes, silent parallel agent
-execution, the template's missing monorepo guidance, and `/impl-verify`'s
-missing capability-specific DoD check. Getting one planned means getting it
-**observed** first — a scoped review, or a row in the next audit's findings
-table.
-
-**A keyword hit is not a match — read the title.** The 2026-07-28 re-derivation
-over all 97 titles found one of these seven was a graph case all along; that
-entry is rewritten above, and the episode is in
-[docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list).
-
-### Closed work — kept for the lessons, not the cases
-
-The pipeline review's 22 cases are `verified_resolved` and not listed here. What that round proved — mutation-probe against *the artifact the DoD names*, which mechanisms are validated and must not be "fixed", when to implement against the code rather than the card — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#lessons-from-closed-work).
+Historical lessons from the pipeline-review closure — probe the artifact a DoD
+names and prefer code over a stale card — remain in
+[docs/pipeline-notes.md](docs/pipeline-notes.md#lessons-from-closed-work).
 
 ## Project Intelligence
 

@@ -1,0 +1,38 @@
+{
+  "event_digest": "sha256:8360f6d24a70f14c795a8688d4e305bd151de44f2184faa414200802e84450a5",
+  "event_id": "evt_session_wrapup_release_move_run_20260731",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_token_efficiency_reverify_recorded_20260731"
+  ],
+  "parents": [
+    "evt_token_efficiency_reverify_recorded_20260731"
+  ],
+  "payload": {
+    "input_artifact_ids": [],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed",
+        "head": "sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:10ddc22831e3da51d1292388c073eee54dd45e1781e5468aa3bd17a35286dbed"
+      }
+    ],
+    "run_id": "run_session_wrapup_release_move_20260731",
+    "run_type": "integration",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T09:12:40Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
