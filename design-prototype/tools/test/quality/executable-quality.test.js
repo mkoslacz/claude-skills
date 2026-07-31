@@ -292,9 +292,7 @@ test(
     t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
     const explicitFile = path.join(directory, 'explicit.log');
 
-    const explicitReceipt = finalReceipt(
-      runCoveragePackageCommand(['--evidence-file', explicitFile]).stdout
-    );
+    const explicitReceipt = finalReceipt(runCoveragePackageCommand(['--evidence-file', explicitFile]).stdout);
     assertVerifiableEvidenceReceipt(explicitReceipt, explicitFile);
 
     const defaultReceipt = finalReceipt(runCoveragePackageCommand().stdout);

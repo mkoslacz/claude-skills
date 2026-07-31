@@ -924,9 +924,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
         output = artifacts / "nested-target" / "fresh-parent" / "project-cases.json"
-        operations: dict[
-            str, list[tuple[tuple[object, ...], dict[str, object]]]
-        ] = {
+        operations: dict[str, list[tuple[tuple[object, ...], dict[str, object]]]] = {
             "mkdir": [],
             "open": [],
             "lstat": [],
@@ -956,11 +954,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
             # Do not observe caller-path preflight.  Recording starts only
             # after the trusted filesystem-root descriptor was accepted; every
             # later open must therefore be relative to a retained descriptor.
-            if (
-                not armed
-                and args[0] == output.anchor
-                and kwargs.get("dir_fd") is None
-            ):
+            if not armed and args[0] == output.anchor and kwargs.get("dir_fd") is None:
                 descriptor = real_open(*args, **kwargs)
                 accepted_anchor_descriptor = descriptor
                 armed = True
