@@ -398,6 +398,61 @@ class GitStaleHeadTests(unittest.TestCase):
         self.assertEqual(11, exit_code)  # stale
 
 
+class StagingDirectoryDoesNotDirtyTheTreeTests(unittest.TestCase):
+    """IMPL-1 — `case_9e12a41ba2267f5108723c20`.
+
+    `references/review-ingress.md` tells every review producer to write its
+    ingress request under `.review-lineage/pending/` and then run
+    `ingest-review`.  Since the lean cutover that command derives its ref set
+    from the checkout and refuses a dirty tree, so an un-ignored staging file
+    makes the documented recipe refuse itself with `GIT_TREE_DIRTY:1` — measured
+    on this repository at commit b135439 before the ignore rule existed.
+
+    The assertion is on the **property the ingress depends on**, not on the
+    presence of a particular `.gitignore` line: staging must leave `git status`
+    with nothing to say about it, however that is achieved.  The second half is
+    the containment direction — the rule must not reach the event log, which is
+    history and stays tracked.
+    """
+
+    REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+    STAGING = Path(".review-lineage/pending")
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(self.REPOSITORY_ROOT), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_a_staged_request_is_invisible_to_git_status(self) -> None:
+        staging = self.REPOSITORY_ROOT / self.STAGING
+        created = not staging.exists()
+        staging.mkdir(parents=True, exist_ok=True)
+        probe = staging / "invariant-probe.review-ingress.json"
+        probe.write_text("{}\n", encoding="utf-8")
+        try:
+            status = self.git("status", "--porcelain")
+            self.assertEqual(0, status.returncode, status.stderr)
+            offending = [
+                line
+                for line in status.stdout.splitlines()
+                if ".review-lineage/pending" in line
+            ]
+            self.assertEqual([], offending)
+        finally:
+            probe.unlink()
+            if created:
+                staging.rmdir()
+
+    def test_the_rule_does_not_reach_the_event_log(self) -> None:
+        tracked = self.git("check-ignore", "-q", ".review-lineage/v4/events/probe.json")
+        # `check-ignore -q` exits 1 when the path is *not* ignored, which is the
+        # answer this test wants: event files are history and stay tracked.
+        self.assertEqual(1, tracked.returncode)
+
+
 class PlanningSourceContainmentTests(unittest.TestCase):
     """Re-homed from the deleted planning-window file: the schema guards.
 

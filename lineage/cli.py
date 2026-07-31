@@ -64,6 +64,19 @@ def load_json(path: str) -> Any:
         raise ValueError(f"INVALID_JSON:{path}") from exc
 
 
+def host_io_reason(exc: OSError) -> str:
+    """Name a host filesystem failure without leaking an absolute host path.
+
+    The package's reason codes are ``CODE:context`` (``GIT_TREE_DIRTY:<n>``,
+    ``ARTIFACT_UNREADABLE:<name>``), and the context here is which operation
+    failed on which name — never the full path, which is volatile host state
+    that no other host can act on.
+    """
+
+    name = Path(exc.filename).name if isinstance(exc.filename, str) else "-"
+    return f"HOST_IO_UNAVAILABLE:{type(exc).__name__}:{name}"
+
+
 def emit(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2))
 
@@ -1644,6 +1657,26 @@ def main(argv: list[str] | None = None) -> int:
     except (GraphError, DigestError, GitHeadError, ValueError) as exc:
         emit({"status": "invalid", "reasons": [str(exc)], "warnings": []})
         return EXIT_BY_STATUS["invalid"]
+    except OSError as exc:
+        # Last, so no named family above can be shadowed — none of them is an
+        # `OSError` subclass today, and this ordering keeps that true if one
+        # ever becomes one.
+        #
+        # Without this clause the host filesystem is the one failure the status
+        # contract does not cover: `run_gc` unlinks staging files outside a
+        # `try`, and `lineage/model.py` creates the ledger's directories and
+        # lock files the same way, so a read-only mount or a permission-denied
+        # directory escaped as a traceback with **nothing on stdout** and exit
+        # `1` — a code outside `EXIT_BY_STATUS` entirely, which every skill
+        # reading these results keys off.
+        emit(
+            {
+                "status": "unavailable",
+                "reasons": [host_io_reason(exc)],
+                "warnings": [],
+            }
+        )
+        return EXIT_BY_STATUS["unavailable"]
 
 
 if __name__ == "__main__":

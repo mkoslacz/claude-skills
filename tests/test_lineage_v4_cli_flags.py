@@ -14,13 +14,16 @@ them with different values is refused rather than silently resolved.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
+from lineage.cli import EXIT_BY_STATUS, host_io_reason
 from lineage.cli import main as cli_main
 from lineage.digests import file_digest
 from lineage.linter import lint
@@ -423,6 +426,88 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             )
             self.assertIn("--expect ", help_text)
             self.assertIn("--expected-heads", help_text)
+
+
+class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
+    """IMPL-2 — `case_2ac682b7662ff5255ffe70a0`.
+
+    `main()` converts five exception families into a status plus an
+    `EXIT_BY_STATUS` code, and `OSError` was not one of them.  `run_gc` unlinks
+    staging files outside a `try`, so a permission-denied directory escaped as a
+    traceback with nothing on stdout and exit `1` — a code the contract does not
+    define.  Reproduced before the fix on this repository.
+
+    Both assertions are required together: a test that only checks "it did not
+    raise" passes against a handler that prints nothing and returns an
+    undefined code, which is the defect itself.
+    """
+
+    def test_gc_on_an_unwritable_staging_directory_reports_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="lineage-hostio-") as directory:
+            root = Path(directory)
+            staging = root / ".review-lineage" / "pending"
+            staging.mkdir(parents=True)
+            (staging / "request.json").write_text("{}", encoding="utf-8")
+            staging.chmod(0o500)
+            try:
+                exit_code, output = run_cli("gc", "--root", str(root))
+            finally:
+                # Restore before the temporary directory unwinds: an unwritable
+                # directory would make its own cleanup the next failure.
+                staging.chmod(0o700)
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+        payload = json.loads(output)
+        self.assertEqual("unavailable", payload["status"])
+        self.assertEqual(1, len(payload["reasons"]))
+        reason = payload["reasons"][0]
+        self.assertTrue(
+            reason.startswith("HOST_IO_UNAVAILABLE:"),
+            f"reason must be a named host-io code, got {reason!r}",
+        )
+        self.assertIn("request.json", reason)
+        self.assertNotIn(str(root), reason)  # no absolute host path in a reason
+
+    def test_the_reason_names_the_operation_without_a_host_path(self) -> None:
+        error = PermissionError(13, "Permission denied", "/private/var/x/y.json")
+        self.assertEqual(
+            "HOST_IO_UNAVAILABLE:PermissionError:y.json", host_io_reason(error)
+        )
+        self.assertEqual(
+            "HOST_IO_UNAVAILABLE:OSError:-", host_io_reason(OSError("no filename"))
+        )
+
+    def test_every_handled_family_maps_into_the_declared_exit_codes(self) -> None:
+        """The containment direction: no handler may return an undeclared code.
+
+        Asserted over the source of `main()` rather than by invoking every
+        subcommand, because the property is about the set of `return` statements
+        in that function — a new handler added tomorrow is covered by
+        construction, while an enumeration of today's subcommands is not.
+        """
+
+        source = inspect.getsource(cli_main)
+        returned = set(re.findall(r'EXIT_BY_STATUS\["([a-z]+)"\]', source))
+        self.assertTrue(returned, "no EXIT_BY_STATUS return found — matcher broken")
+        self.assertTrue(
+            returned <= set(EXIT_BY_STATUS),
+            f"main() returns undeclared statuses: {returned - set(EXIT_BY_STATUS)}",
+        )
+        bare_returns = re.findall(
+            r"^\s+return (?!SUBCOMMAND_HANDLERS)(\d+)", source, re.M
+        )
+        self.assertEqual(
+            [], bare_returns, f"main() returns raw exit codes: {bare_returns}"
+        )
+
+    def test_oserror_is_caught_after_the_named_families(self) -> None:
+        """Ordering guard: a named family must never fall into the host-io clause."""
+
+        source = inspect.getsource(cli_main)
+        self.assertLess(
+            source.index("except (GraphError, DigestError, GitHeadError, ValueError)"),
+            source.index("except OSError"),
+            "OSError must be the last clause so no named family is shadowed",
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover
