@@ -12,10 +12,7 @@ const {
   assertNodeCoverage,
   parseCoverageReport,
 } = require('../../quality/check-node-coverage.js');
-const {
-  NodeCoverageEvidenceError,
-  run: runNodeCoverage,
-} = require('../../quality/run-node-coverage.js');
+const { NodeCoverageEvidenceError, run: runNodeCoverage } = require('../../quality/run-node-coverage.js');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'node-coverage.txt');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
@@ -65,8 +62,9 @@ function passingCoverageTranscript() {
   const quality = JSON.parse(
     fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'executable-quality-baseline.json'), 'utf8')
   ).node;
-  const rows = Object.entries(quality.required_files).map(([file, minimums]) =>
-    `ℹ ${file} | ${minimums.lines.toFixed(2)} | ${minimums.branches.toFixed(2)} | ${minimums.functions.toFixed(2)} |`
+  const rows = Object.entries(quality.required_files).map(
+    ([file, minimums]) =>
+      `ℹ ${file} | ${minimums.lines.toFixed(2)} | ${minimums.branches.toFixed(2)} | ${minimums.functions.toFixed(2)} |`
   );
   return Buffer.from(`ℹ tests ${quality.minimum_tests}\n${rows.join('\n')}\n`, 'utf8');
 }
