@@ -1,0 +1,49 @@
+{
+  "event_digest": "sha256:f3cecb7fc656e078aa884e0b889cffe6b9388860aff43225f20c5ff5a1a17d89",
+  "event_id": "evt_proof_integrity_e2e_plan_r2_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_proof_integrity_e2e_plan_r2_run_20260731"
+  ],
+  "parents": [
+    "evt_proof_integrity_e2e_plan_r2_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_proof_integrity_e2e_plan_r2_20260731",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_proof_integrity_verify_20260731"
+    ],
+    "case_ids": [
+      "case_b8a49c07b8be2a01608cf233"
+    ],
+    "content_digest": "sha256:2dab50e1aca6e918e340ae8c9d98a75ae74e8281f6128ff68ea67bd83fcbb165",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d:docs/impl-guides/proof-integrity-e2e-art_proof_integrity_verify_plan_r2_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "run_id": "run_proof_integrity_e2e_plan_r2_20260731",
+    "source_artifact_ids": [
+      "art_proof_integrity_verify_20260731"
+    ],
+    "supersedes": "art_proof_integrity_e2e_plan_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:41:31Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

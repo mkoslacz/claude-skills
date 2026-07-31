@@ -1,9 +1,0 @@
-{
-  "project_id": "project_claude_skills",
-  "project_key": "github.com/mkoslacz/claude-skills",
-  "artifact_id": "art_pipeline_contract_20260728",
-  "artifact_digest": "sha256:07511f77e7063aa3e82bfd5115932f53f88d1902b12ef729e5880695c0c06885",
-  "run_id": "run_pipeline_contract_review_20260728",
-  "producer": "extended-code-review",
-  "expected_graph_heads": ["evt_7cd29d6f9f42b68f68b8b2f6"]
-}

@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:f01bc6e2b617453c636522a42ab61ca74ba61c52e420022363f1428a4a5ef1ad",
+  "event_id": "evt_audit_v7_terminal_implementation_artifact_20260730",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_audit_v7_terminal_implementation_run_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_terminal_implementation_run_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_audit_v7_terminal_implementation_20260730",
+    "artifact_type": "implementation_report",
+    "based_on": [
+      "art_audit_v7_remediation_plan_20260730"
+    ],
+    "content_digest": "sha256:5b10d655d0e0cfb414c468830e1e25b927c0a2392b9deb2ebb973af52eec0d78",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b:docs/impl-guides/audit-terminal-art_audit_v7_terminal_implementation_20260730.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b",
+        "head": "sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b"
+      }
+    ],
+    "run_id": "run_audit_v7_terminal_implementation_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T22:50:51Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

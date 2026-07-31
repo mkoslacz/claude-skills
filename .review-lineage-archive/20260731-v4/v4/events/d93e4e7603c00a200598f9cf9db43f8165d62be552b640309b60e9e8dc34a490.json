@@ -1,0 +1,62 @@
+{
+  "event_digest": "sha256:d93e4e7603c00a200598f9cf9db43f8165d62be552b640309b60e9e8dc34a490",
+  "event_id": "evt_skill_token_remediation_evidence_binding_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_descriptor_proof_started_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_descriptor_proof_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_evidence_binding_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "case_ids": [
+      "case_b8a49c07b8be2a01608cf233"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "guide_artifact_id": "art_skill_token_remediation_proof_integrity_plan_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "hypothesis": "A dedicated-writer v1 contract marker and projection-side digest recomputation will make new progress evidence reproducible without invalidating legacy events.",
+    "hypothesis_digest": "sha256:a5e3a63c1e2c6516694232b75571242a55492a4b5f6a4e42678f2fa2d6103583",
+    "hypothesis_id": "hyp_a5e3a63c1e2c6516",
+    "root_cause": "Attempt progress validates only digest syntax, while the dedicated dispatch path does not stamp a contract version or carry the evidence text needed to recompute it.",
+    "root_cause_digest": "sha256:666642446f4c93b412e3b390cf49b53e98cfb25a438569be7e5336e4482cff77"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T06:33:54Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

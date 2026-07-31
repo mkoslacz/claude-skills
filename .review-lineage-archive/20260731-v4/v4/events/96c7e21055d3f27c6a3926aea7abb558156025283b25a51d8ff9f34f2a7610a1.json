@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:96c7e21055d3f27c6a3926aea7abb558156025283b25a51d8ff9f34f2a7610a1",
+  "event_id": "evt_proof_integrity_e2e_verify_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_proof_integrity_e2e_verify_run_20260731"
+  ],
+  "parents": [
+    "evt_proof_integrity_e2e_verify_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_proof_integrity_e2e_verify_20260731",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "art_proof_integrity_e2e_plan_r2_20260731"
+    ],
+    "content_digest": "sha256:4aa09a9479aed869d9494b3f3dc37816af8aa8831bccaf27c8f21edf5f506bb1",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c:docs/impl-guides/proof-integrity-e2e-verify-art_proof_integrity_e2e_plan_r2_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c",
+        "head": "sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c"
+      }
+    ],
+    "run_id": "run_proof_integrity_e2e_verify_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:29:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:211d788d9df60853ed08d050106a54ef1385fb2a820bb12c9ad0b541323928c1",
+  "event_id": "evt_audit_v7_handoff_contract_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_audit_v7_graph_depth_progressed_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_graph_depth_progressed_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_audit_v7_handoff_contract_20260730",
+    "case_ids": [
+      "case_e14a7b859b6d91f8e21b3477"
+    ],
+    "evidence": "Audit IMPL-7: the pre-merge handoff gate now derives policy from a canonical brief and validates a protection-tagged commit with a fail-closed Git boundary. It rejects malformed scope, stale bases, Unicode spelling confusion, poisoned Git environment, replacement refs, grafts, and non-primary Git layouts. Focused 51 tests, routing 233 tests, full integration gates, and independent review passed. Unverified pending impl-verify.",
+    "evidence_digest": "sha256:569311c51d686b86fb9074472b7334b5550d7adbf4630b06f59f98fc3aa1e026",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+        "head": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:11:25Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

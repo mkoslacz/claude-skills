@@ -1,0 +1,49 @@
+{
+  "event_digest": "sha256:2ccc9b120572f19a834d93768746e7dd8a682ea65a1f222608f0ec721face53c",
+  "event_id": "evt_attempt_header_baseline_regression_plan_artifact_20260730",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_attempt_header_baseline_regression_plan_run_20260730"
+  ],
+  "parents": [
+    "evt_attempt_header_baseline_regression_plan_run_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_attempt_header_baseline_regression_plan_20260730",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_attempt_header_baseline_regression_proposal_20260730"
+    ],
+    "case_ids": [
+      "case_d546047a2e3fd42115d39347",
+      "case_70d98def184fc4748b431f57"
+    ],
+    "content_digest": "sha256:77baf2b6ec86b698e5f0344a4ec3930d6d954110dc67f0931624b5d37b221913",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965:docs/impl-guides/attempt-header-baseline-art_attempt_header_baseline_regression_plan_20260730.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+        "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+      }
+    ],
+    "run_id": "run_attempt_header_baseline_regression_plan_20260730",
+    "source_artifact_ids": [
+      "art_attempt_header_baseline_regression_proposal_20260730"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:40:43Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:956e5e919f9aeae731c013c8af4c5aec3151011abe5b74363e5ab1a20c7c7654",
+  "event_id": "evt_skill_token_remediation_integration_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_quality_progressed_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_quality_progressed_20260730"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_skill_token_remediation_plan_20260730"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "run_id": "run_skill_token_remediation_integration_20260730",
+    "run_type": "integration",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T01:09:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

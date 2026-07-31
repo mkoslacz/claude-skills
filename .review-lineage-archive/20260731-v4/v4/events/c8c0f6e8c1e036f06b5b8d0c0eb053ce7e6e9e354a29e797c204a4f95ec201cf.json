@@ -1,0 +1,39 @@
+{
+  "event_digest": "sha256:c8c0f6e8c1e036f06b5b8d0c0eb053ce7e6e9e354a29e797c204a4f95ec201cf",
+  "event_id": "evt_skill_token_remediation_verify_obs_graph_20260730",
+  "event_type": "observation_recorded",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_verify_artifact_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_verify_artifact_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_skill_token_remediation_verify_20260730",
+    "case_id": "case_9d813bdb714db5b314efc5f1",
+    "observation_id": "obs_skill_token_remediation_verify_graph_20260730",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "run_id": "run_skill_token_remediation_verify_20260730",
+    "status": "inconclusive"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T01:27:14Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

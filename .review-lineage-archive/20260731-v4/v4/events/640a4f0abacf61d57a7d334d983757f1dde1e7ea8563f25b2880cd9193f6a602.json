@@ -1,0 +1,117 @@
+{
+  "event_digest": "sha256:640a4f0abacf61d57a7d334d983757f1dde1e7ea8563f25b2880cd9193f6a602",
+  "event_id": "evt_cdf24e5b797fa2dfe998b3fd",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_flow_throughput_g_ui_delivery_deferred_20260730"
+  ],
+  "parents": [
+    "evt_flow_throughput_g_ui_delivery_deferred_20260730"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_local_ready_layer_proposal_20260730",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:dcf111eeac833d789262ef0071f19c76e2b32ae4607a30d779be62e68852f8f5",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc:docs/impl-guides/local-ready-layer-art_local_ready_layer_proposal_20260730.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+          "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+        }
+      ],
+      "run_id": "run_local_ready_layer_proposal_20260730"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_23fda91e92d3b1cd6c1f01ed",
+          "fingerprint": "sha256:f85f9078d66074143fc665f8e78966f00e26bf72da868bf287e8bd4120bb4dfe",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Document the local ready-layer runner and its non-authority boundary."
+        },
+        "case_id": "case_23fda91e92d3b1cd6c1f01ed",
+        "fingerprint": "sha256:f85f9078d66074143fc665f8e78966f00e26bf72da868bf287e8bd4120bb4dfe",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_local_ready_layer_proposal_20260730",
+          "case_id": "case_23fda91e92d3b1cd6c1f01ed",
+          "observation_id": "obs_7cc216a0320fc2c654afe0ff",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+              "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+            }
+          ],
+          "run_id": "run_local_ready_layer_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-LOCAL-PROCEDURE"
+      },
+      {
+        "case": {
+          "case_id": "case_ba9d276e4e3f6992c05a3ed8",
+          "fingerprint": "sha256:c90bdd80a1b70097f2942162d39750d428c775eb1bd113b92912c91d4178469c",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Execute a compiled ready layer with bounded local process fan-out."
+        },
+        "case_id": "case_ba9d276e4e3f6992c05a3ed8",
+        "fingerprint": "sha256:c90bdd80a1b70097f2942162d39750d428c775eb1bd113b92912c91d4178469c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_local_ready_layer_proposal_20260730",
+          "case_id": "case_ba9d276e4e3f6992c05a3ed8",
+          "observation_id": "obs_450668120ef27b299139e93f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+              "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+            }
+          ],
+          "run_id": "run_local_ready_layer_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-LOCAL-RUNNER"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+          "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+        }
+      ],
+      "run_id": "run_local_ready_layer_proposal_20260730",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T22:16:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

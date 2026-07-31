@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:b823ac524c65c7a395954e1fbfaa997e3a3b95b9195b4e0bbf0eb6ebdca6664d",
+  "event_id": "evt_flow_f_audit_a_audit_f_integration_artifact_20260730",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_flow_f_audit_a_audit_f_integration_run_20260730"
+  ],
+  "parents": [
+    "evt_flow_f_audit_a_audit_f_integration_run_20260730"
+  ],
+  "payload": {
+    "artifact_id": "art_flow_f_audit_a_audit_f_integration_20260730",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_audit_v7_remediation_plan_20260730",
+      "art_flow_throughput_plan_20260730_r2"
+    ],
+    "content_digest": "sha256:f6020457226d42b6d3c5ff2f3b43f92f83db3193bf34cb474f9d17b5022c0035",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f:docs/impl-guides/flow-f-audit-a-audit-f-integration-art_flow_f_audit_a_audit_f_integration_20260730.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+        "head": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f"
+      }
+    ],
+    "run_id": "run_flow_f_audit_a_audit_f_integration_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:12:32Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "event_digest": "sha256:0b9d299d1d736855e0379687f9a766d4ccb2adcf3eb2169015252afe31842bd2",
+  "event_id": "evt_skill_token_remediation_verify_recorded_20260730",
+  "event_type": "verification_recorded",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_verify_obs_quality_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_verify_obs_quality_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_skill_token_remediation_graph_20260730",
+      "attempt_skill_token_remediation_quality_20260730"
+    ],
+    "case_results": [
+      {
+        "case_id": "case_9d813bdb714db5b314efc5f1",
+        "result": "inconclusive"
+      },
+      {
+        "case_id": "case_83d4d3ae2bd4565d0de6e1d1",
+        "result": "inconclusive"
+      }
+    ],
+    "emitted_by": "impl-verify",
+    "guide_artifact_id": "art_skill_token_remediation_plan_20260730",
+    "outcome": "inconclusive",
+    "verification_run_id": "run_skill_token_remediation_verify_20260730",
+    "verified_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "verify_artifact_digest": "sha256:0ea2703b61e323e86acf4bdf11099897f570886537001c77dc847d7cbd4b0555",
+    "verify_artifact_id": "art_skill_token_remediation_verify_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T01:27:14Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

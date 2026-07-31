@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:6fe91e82d73dec9000b804a4b86ad7bb7d5a405b475e9708cb451b29826a9a17",
+  "event_id": "evt_audit_proof_handoff_renderer_integration_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_audit_proof_handoff_renderer_integration_run_20260731"
+  ],
+  "parents": [
+    "evt_audit_proof_handoff_renderer_integration_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_audit_proof_handoff_renderer_integration_20260731",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_proof_integrity_e2e_plan_r2_20260731",
+      "art_audit_remediation_completion_plan_20260731"
+    ],
+    "content_digest": "sha256:ecd57ad77150d278aa15bf781a108cf95347fc0b1b6e742dd9d870e0e2947943",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7:docs/impl-guides/audit-proof-handoff-renderer-integration-art_audit_proof_handoff_renderer_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7",
+        "head": "sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7"
+      }
+    ],
+    "run_id": "run_audit_proof_handoff_renderer_integration_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:14:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

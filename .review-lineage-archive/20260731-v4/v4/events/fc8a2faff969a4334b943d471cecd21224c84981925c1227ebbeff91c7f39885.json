@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:fc8a2faff969a4334b943d471cecd21224c84981925c1227ebbeff91c7f39885",
+  "event_id": "evt_audit_remediation_renderer_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_proof_integrity_e2e_r2_progressed_20260731"
+  ],
+  "parents": [
+    "evt_proof_integrity_e2e_r2_progressed_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_audit_remediation_renderer_quality_20260731",
+    "case_ids": [
+      "case_37b727a130acf90da45f57bf"
+    ],
+    "evidence": "IMPL-2: protected commit 0cef91c6d680457fc642123031e68d60d0905973 makes render.js importable through main/renderFrames while preserving its CLI, adds injected filesystem/path/log/env seams, validates hostile identifiers before I/O, and adds a versioned render.js quality ratchet. Hermetic normal, escaping, traversal, malformed-input, link-failure and cleanup tests pass; npm test: 64 passed; lint and format passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:dc5bd097591a78c5b9abf374f4282194576eb8a76d644496e1ccf30d4ce08050",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7",
+        "head": "sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:11:58Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

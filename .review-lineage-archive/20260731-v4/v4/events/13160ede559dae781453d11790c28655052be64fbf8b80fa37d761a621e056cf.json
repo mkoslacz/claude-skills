@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:13160ede559dae781453d11790c28655052be64fbf8b80fa37d761a621e056cf",
+  "event_id": "evt_token_efficiency_reverify_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_token_efficiency_reverify_run_20260731"
+  ],
+  "parents": [
+    "evt_token_efficiency_reverify_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_token_efficiency_reverify_20260731",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "art_skill_token_efficiency_plan_r2_20260730"
+    ],
+    "content_digest": "sha256:230ff1c0e3ac2d5a54ec4c91535760d5b5ded1d0e958ea0235c777ccafa1ca5f",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c:docs/impl-guides/token-efficiency-reverify-art_skill_token_efficiency_plan_r2_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c",
+        "head": "sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:5e2dd3f3b123c24f90ec4c607ffa7c2450a2bf7c5f05fc13abff20edfb426d5c"
+      }
+    ],
+    "run_id": "run_token_efficiency_reverify_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:33:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

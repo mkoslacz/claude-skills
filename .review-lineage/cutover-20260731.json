@@ -1,0 +1,8 @@
+{
+  "schema": "review-lineage/lean-cutover-marker/v1",
+  "cutover_date": "2026-07-31",
+  "this_root": "fresh lean root, GENESIS state — the next review ingest initializes it",
+  "archived_predecessor": ".review-lineage-archive/20260731-v4/ (see cutover-receipt.json there)",
+  "open_work_backlog": "docs/lineage-backlog-20260731.md",
+  "plan_of_record": "docs/impl-guides/lineage-diet-plan-20260731.md"
+}

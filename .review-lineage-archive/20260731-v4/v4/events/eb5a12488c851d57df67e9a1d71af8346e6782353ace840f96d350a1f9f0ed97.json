@@ -1,0 +1,63 @@
+{
+  "event_digest": "sha256:eb5a12488c851d57df67e9a1d71af8346e6782353ace840f96d350a1f9f0ed97",
+  "event_id": "evt_start_impl_kernel_guard_r3_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_start_impl_kernel_guard_plan_r3_artifact_20260731"
+  ],
+  "parents": [
+    "evt_start_impl_kernel_guard_plan_r3_artifact_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_start_impl_kernel_guard_r3_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "head": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75"
+      }
+    ],
+    "case_ids": [
+      "case_b3950697f0ba9e5ae9611c8f"
+    ],
+    "evidence_digest_contract": "attempt-progress/v1",
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "head": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75"
+      }
+    ],
+    "guide_artifact_id": "art_start_impl_kernel_guard_plan_r3_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "head": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75"
+      }
+    ],
+    "hypothesis": "A non-waivable 35,000-byte kernel limit, enforced by the shared skill payload checker while retaining measured compiled brief evidence, will prevent the start-impl prompt packet from growing back into an unbounded execution cost.",
+    "hypothesis_digest": "sha256:305818bffe0f6f4bba9eea981792f35e23480e73133db91b3db295f9bb1135d3",
+    "hypothesis_id": "hyp_305818bffe0f6f4b",
+    "root_cause": "The prior reduction made start-impl small but left its 35,000-byte target only in a test; the reusable payload policy still permits the generic 88,000-byte cap and an exception path to bypass that target.",
+    "root_cause_digest": "sha256:b645162ae886a107449d3b14c0473a4c60b17ab139b32b293d78f8d8fff849d6"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:28:02Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

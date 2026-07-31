@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:dc54925d8ccbae09097bb22ab10dd27650b593cdb1c8104a072a4f569fc39004",
+  "event_id": "evt_attempt_header_baseline_regression_plan_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_2d69147a546f0ad0c35cdcbc"
+  ],
+  "parents": [
+    "evt_2d69147a546f0ad0c35cdcbc"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_attempt_header_baseline_regression_proposal_20260730"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+        "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+      }
+    ],
+    "run_id": "run_attempt_header_baseline_regression_plan_20260730",
+    "run_type": "planning",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:40:38Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "event_digest": "sha256:6d3b69eda98f862ef286e43675f1ffc7e838cc2b62d6a7552d78530cc604ee17",
+  "event_id": "evt_skill_token_remediation_integration_20260730",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_integration_artifact_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_integration_artifact_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_skill_token_remediation_graph_20260730",
+      "attempt_skill_token_remediation_quality_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_skill_token_remediation_graph_20260730",
+        "progress_evidence_digest": "sha256:c776510b42eb409997c4708a8a79a89afe3edf8f8c1b08527a0b37ed19f191e2",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+            "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_skill_token_remediation_quality_20260730",
+        "progress_evidence_digest": "sha256:d6d184f58cec7b3377db05b21d59f9957bd57299f096bedf6dc8065ed5fd5131",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+            "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_9d813bdb714db5b314efc5f1",
+      "case_83d4d3ae2bd4565d0de6e1d1"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "head": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21"
+      }
+    ],
+    "integration_proof_artifact_id": "art_skill_token_remediation_integration_20260730",
+    "integration_proof_digest": "sha256:bd8d18671cf98bafb6672c757652067a34e1c56b77ee925be72f226794590037",
+    "integration_proof_run_id": "run_skill_token_remediation_integration_20260730",
+    "operation": "cherry_pick",
+    "reason": "Two isolated local remediation workstreams were cherry-picked into one clean branch, then passed focused, full Python, Node, coverage, formatter, lint, and type-check gates. This records local integration only and does not claim verification, release, deployment, network audit, or client token savings.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T01:10:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "event_digest": "sha256:c8fcf121594c6280a43fda9b78fee24847fd07f4b22c7ee51ca235cccad934db",
+  "event_id": "evt_e0103bfca816d5d820840045",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_test_coverage_verify_recorded_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_test_coverage_verify_recorded_20260731"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:b5ec845f44828bd8f9c2027b6cefb228ddaf49a3cb6563728a21daf29a6afd18",
+    "artifact_id": "art_skill_token_remediation_test_coverage_verify_20260731",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_b8a49c07b8be2a01608cf233",
+          "fingerprint": "sha256:f21078559df122550c681a3d72a088a471e4ceae02442197862d1cab2b891c45",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Two attempt-progress evidence digests do not reproduce `sha256({attempt_id, work_state, evidence})`, so matching values copied into integration do not bind the described evidence."
+        },
+        "case_id": "case_b8a49c07b8be2a01608cf233",
+        "fingerprint": "sha256:f21078559df122550c681a3d72a088a471e4ceae02442197862d1cab2b891c45",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_skill_token_remediation_test_coverage_verify_20260731",
+          "case_id": "case_b8a49c07b8be2a01608cf233",
+          "observation_id": "obs_5d0b594eb27e368521fe5a97",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+              "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+            }
+          ],
+          "run_id": "run_skill_token_remediation_test_coverage_verify_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_skill_token_remediation_test_coverage_verify_20260731:finding-1"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "run_id": "run_skill_token_remediation_test_coverage_verify_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T06:18:33Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

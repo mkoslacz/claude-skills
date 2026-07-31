@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:a0663627f71e413e8be95bcf82b6184d379f84f095b936bedebd79c8d40c0791",
+  "event_id": "evt_skill_token_remediation_evidence_binding_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_descriptor_proof_progressed_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_descriptor_proof_progressed_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_evidence_binding_20260731",
+    "case_ids": [
+      "case_b8a49c07b8be2a01608cf233"
+    ],
+    "evidence": "IMPL-2: commit 26c2f540a227910de37d54966d67670328a467bf stamps the v1 marker in the dedicated dispatcher, requires it in the guide-bound writer, recomputes and stores literal evidence in projection, and preserves markerless historical replay; explicit non-v1 values, including null, are refused. Affected lineage/dispatch/projection 99 passed; full Python 933 passed; Ruff, mypy, Node 59, and graph lint passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:2998fb5bcd76a180bc79b9e2e4deb8e54dd9e07e5497f2dca689b02a3a01283b",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+        "head": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T06:57:41Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

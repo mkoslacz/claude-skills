@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:24298ca2a7067d00a74a969eb092d8018afb8c0695f29ea212876313c564f850",
+  "event_id": "evt_audit_remediation_dependency_audit_integration_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_audit_remediation_dependency_audit_integration_run_20260731"
+  ],
+  "parents": [
+    "evt_audit_remediation_dependency_audit_integration_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_audit_remediation_dependency_audit_integration_20260731",
+    "artifact_type": "integration_receipt",
+    "based_on": [
+      "art_audit_remediation_completion_plan_20260731"
+    ],
+    "content_digest": "sha256:a15f3482e03cfcd6eddd1ea034e9d482fe7ac89b45f258622ed6be7c559f172c",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75:docs/impl-guides/audit-remediation-dependency-audit-integration-art_audit_remediation_completion_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "head": "sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:88292a66b79074bacc6ff75625b247dbfddf9afb958d8f80f8f28478f6339b75"
+      }
+    ],
+    "run_id": "run_audit_remediation_dependency_audit_integration_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:25:02Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "event_digest": "sha256:739c66f26ded029e58ff8942fab80721616a7c32510cbe18742a012b9e216028",
+  "event_id": "evt_e14e529e17410b9c93e1b99a",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_flow_f_audit_a_audit_f_integration_20260730"
+  ],
+  "parents": [
+    "evt_flow_f_audit_a_audit_f_integration_20260730"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_attempt_header_compatibility_proposal_20260730",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:38ee34a85a9e08c5936abbb3b0d5d2cd32bf6861399eaca28b9a24bdc143307f",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965:docs/impl-guides/attempt-header-art_attempt_header_compatibility_proposal_20260730.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+        }
+      ],
+      "run_id": "run_attempt_header_compatibility_proposal_20260730"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_0d83003319a63256300084a5",
+          "fingerprint": "sha256:1eb860a90fcaf1032687901d506fd6b6a7befdf9b98208a7a4aa238f1940981a",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Parse the exact legacy Markdown attempt-header layouts already present in registered guides while preserving raw-byte guide binding, literal statement text, and canonical digest validation before any attempt is recorded."
+        },
+        "case_id": "case_0d83003319a63256300084a5",
+        "fingerprint": "sha256:1eb860a90fcaf1032687901d506fd6b6a7befdf9b98208a7a4aa238f1940981a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_attempt_header_compatibility_proposal_20260730",
+          "case_id": "case_0d83003319a63256300084a5",
+          "observation_id": "obs_adc772bf2b1b6aaf30c4fb6e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+            }
+          ],
+          "run_id": "run_attempt_header_compatibility_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-1EB860A90FCA"
+      },
+      {
+        "case": {
+          "case_id": "case_720b8d25a7e620e4b13b7f0a",
+          "fingerprint": "sha256:f13a98f885be4331d247f44fe2fc6f4aa54c760fd456e502c2ab2cfa437659c8",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Write a worker brief to an external output only after its byte-bound attempt event has been appended successfully, so a refused dispatch leaves no worker-visible instruction artifact."
+        },
+        "case_id": "case_720b8d25a7e620e4b13b7f0a",
+        "fingerprint": "sha256:f13a98f885be4331d247f44fe2fc6f4aa54c760fd456e502c2ab2cfa437659c8",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_attempt_header_compatibility_proposal_20260730",
+          "case_id": "case_720b8d25a7e620e4b13b7f0a",
+          "observation_id": "obs_39ceb4ff26f41a9d15d0e845",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+            }
+          ],
+          "run_id": "run_attempt_header_compatibility_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-F13A98F885BE"
+      }
+    ],
+    "observed_movement": {
+      "expected_head_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+          "head": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f"
+        }
+      ],
+      "result_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+        }
+      ]
+    },
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+        }
+      ],
+      "run_id": "run_attempt_header_compatibility_proposal_20260730",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:22:02Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

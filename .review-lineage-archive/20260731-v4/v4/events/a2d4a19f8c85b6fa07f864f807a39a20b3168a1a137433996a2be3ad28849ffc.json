@@ -1,0 +1,62 @@
+{
+  "event_digest": "sha256:a2d4a19f8c85b6fa07f864f807a39a20b3168a1a137433996a2be3ad28849ffc",
+  "event_id": "evt_skill_token_remediation_descriptor_proof_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_proof_integrity_plan_artifact_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_proof_integrity_plan_artifact_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_descriptor_proof_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "case_ids": [
+      "case_0b2978fe2f357ee691a32bd9"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "guide_artifact_id": "art_skill_token_remediation_proof_integrity_plan_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "hypothesis": "A descriptor-aware trace that maps every post-acceptance filesystem call to the retained directory chain will reject AT_FDCWD and pin all-operation cleanup semantics.",
+    "hypothesis_digest": "sha256:3ed6b22e07b91da2f9eda96c545a3586eb120395a04e228cc16f29649cd8e024",
+    "hypothesis_id": "hyp_3ed6b22e07b91da2",
+    "root_cause": "The prior tracer proved only integer descriptors and omitted os.stat, so it could accept AT_FDCWD or an unrelated descriptor chain.",
+    "root_cause_digest": "sha256:438c42ef9f8703dc6bb91e4a8fe02ec59e54a10fddb6a4c9547f4dcf02c32d3a"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T06:32:52Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

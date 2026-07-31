@@ -1,0 +1,62 @@
+{
+  "event_digest": "sha256:d4cb963ae587cd71bf813da96b5ccd744bd318086ba9137f8156265e86ae7e21",
+  "event_id": "evt_skill_token_remediation_test_node_attempt_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_test_descriptor_attempt_started_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_test_descriptor_attempt_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_test_node_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "case_ids": [
+      "case_99adb6520fdb45cc131b6abe"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "guide_artifact_id": "art_skill_token_remediation_test_coverage_plan_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "hypothesis": "Deterministic child and filesystem failure seams plus real local wrapper invocations in both evidence modes will lock in the coverage receipt’s failure and retrieval contract.",
+    "hypothesis_digest": "sha256:0d39b827f7fcf68771a3d7e29f0969906bde21aae95b9b5b334a9ba48a16ed28",
+    "hypothesis_id": "hyp_0d39b827f7fcf687",
+    "root_cause": "The existing Node test suite mocks a successful child only, leaving malformed coverage, evidence persistence failure, and real explicit/default execution unpinned.",
+    "root_cause_digest": "sha256:33dc83c401308c6a318fb961512fdf4bc7152a3821bbe4712dd7cd9609da7f3d"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T05:31:28Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

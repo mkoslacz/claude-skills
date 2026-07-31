@@ -1,0 +1,117 @@
+{
+  "event_digest": "sha256:02e47f7e4208dfc37a56b0ea4340ad1c86209fe15a86c617b1e775fa0c4e7beb",
+  "event_id": "evt_8f86ad7cfea855bc20490a1e",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_audit_v7_executable_quality_implementation_artifact_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_executable_quality_implementation_artifact_20260730"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_skill_token_efficiency_proposal_20260730",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:c827d0127c53784b4e5269cbc36777ecdbb1fc280ce0ad36ee563dc74b4e9cac",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6:docs/impl-guides/skill-token-efficiency-art_skill_token_efficiency_proposal_20260730.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+          "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+        }
+      ],
+      "run_id": "run_skill_token_efficiency_proposal_20260730"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_94350212ede69330afd000f7",
+          "fingerprint": "sha256:b91388f80d51fa19b44cd5196f256926506d3a13de74ea02ccf8b100d43e0e70",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Keep full local test evidence while bounding successful output."
+        },
+        "case_id": "case_94350212ede69330afd000f7",
+        "fingerprint": "sha256:b91388f80d51fa19b44cd5196f256926506d3a13de74ea02ccf8b100d43e0e70",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_skill_token_efficiency_proposal_20260730",
+          "case_id": "case_94350212ede69330afd000f7",
+          "observation_id": "obs_2f4e3126419ae2fbf80205bc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+              "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+            }
+          ],
+          "run_id": "run_skill_token_efficiency_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-COMPACT-QUALITY-EVIDENCE"
+      },
+      {
+        "case": {
+          "case_id": "case_cf8cf55d3d77ed246cebb0fd",
+          "fingerprint": "sha256:bf04464e5c4831d0ed627c1f29cfafdca2cc61609ab0ec171888e09f341d245a",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Retain complete graph facts without forcing them through stdout."
+        },
+        "case_id": "case_cf8cf55d3d77ed246cebb0fd",
+        "fingerprint": "sha256:bf04464e5c4831d0ed627c1f29cfafdca2cc61609ab0ec171888e09f341d245a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_skill_token_efficiency_proposal_20260730",
+          "case_id": "case_cf8cf55d3d77ed246cebb0fd",
+          "observation_id": "obs_f3e8b6c2a058aa3d61161c59",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+              "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+            }
+          ],
+          "run_id": "run_skill_token_efficiency_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-LOSSLESS-GRAPH-TRANSPORT"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+          "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+        }
+      ],
+      "run_id": "run_skill_token_efficiency_proposal_20260730",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T23:39:30Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

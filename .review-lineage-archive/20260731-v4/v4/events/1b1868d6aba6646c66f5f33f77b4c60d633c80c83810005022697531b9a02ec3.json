@@ -1,0 +1,41 @@
+{
+  "event_digest": "sha256:1b1868d6aba6646c66f5f33f77b4c60d633c80c83810005022697531b9a02ec3",
+  "event_id": "evt_flow_f_audit_a_audit_f_integration_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_audit_v7_handoff_contract_progressed_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_handoff_contract_progressed_20260730"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_audit_v7_remediation_plan_20260730",
+      "art_flow_throughput_plan_20260730_r2"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+        "head": "sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b22b42c84526d2e1f26e73ed6cccda6c1e53019a918e7b47fd5df3004e60ca2f"
+      }
+    ],
+    "run_id": "run_flow_f_audit_a_audit_f_integration_20260730",
+    "run_type": "integration",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:12:32Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

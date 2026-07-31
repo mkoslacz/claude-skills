@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:ca9475fb64bac4774c53dadd6349fd75f1589a51ca04de7e10e675734ad5dbc1",
+  "event_id": "evt_attempt_header_baseline_regression_integration_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_attempt_header_baseline_regression_progressed_20260730"
+  ],
+  "parents": [
+    "evt_attempt_header_baseline_regression_progressed_20260730"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_attempt_header_baseline_regression_plan_20260730"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "head": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7"
+      }
+    ],
+    "run_id": "run_attempt_header_baseline_regression_integration_20260730",
+    "run_type": "integration",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:53:34Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

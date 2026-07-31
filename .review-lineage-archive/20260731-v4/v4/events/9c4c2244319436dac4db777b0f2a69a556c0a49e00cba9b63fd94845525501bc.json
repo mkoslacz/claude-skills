@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:9c4c2244319436dac4db777b0f2a69a556c0a49e00cba9b63fd94845525501bc",
+  "event_id": "evt_local_terminal_adapter_entrypoint_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_local_terminal_adapter_entrypoint_started_20260731"
+  ],
+  "parents": [
+    "evt_local_terminal_adapter_entrypoint_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_local_terminal_adapter_entrypoint_20260731",
+    "case_ids": [
+      "case_60599644eb6a9b8b158f0153"
+    ],
+    "evidence": "IMPL-2: protected commit d1c5aa975671e80ea1d2858141307ff8428465a1 adds strict run-ready argv passthrough to local_ready_runner, a shared local-adapter reference and adoption/contract tests. The renderer and process receipts remain separate and neither claims shown, delivery, graph, verification, release or deployment. Focused adapter/ready/router suite: 55 passed; full Python suite: 945 passed; Ruff check passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:751548829fb6f473f4a8df7016c300e16d71244823f6531d09734a7bea0fe9e5",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:35:25Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

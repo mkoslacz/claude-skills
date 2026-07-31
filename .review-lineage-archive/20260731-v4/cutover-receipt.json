@@ -1,0 +1,71 @@
+{
+  "schema": "review-lineage/lean-cutover-receipt/v1",
+  "cutover_date": "2026-07-31",
+  "authority": "archive-only",
+  "reason": "Lineage diet Step 2 (docs/impl-guides/lineage-diet-plan-20260731.md): archive the snapshot-manifest-era V4 root byte-for-byte and start a lean fresh root bound to plain git commit SHAs on a clean tree.",
+  "mechanism_note": "The shipped bootstrap-legacy-ledger cutover archives only a recognized pre-hardening invalid ledger (LEGACY_PROFILE v4-pre-hardening-2026-07); this ledger is valid under current rules, so the archive was performed as a one-time scripted move mirroring that mechanism's guarantees: the event directory moved unmodified, nothing repaired in place, and this receipt is the tombstone.",
+  "archived": {
+    "path": ".review-lineage-archive/20260731-v4/",
+    "contents": {
+      "v4/": "the complete active ledger at cutover, byte-for-byte, including its .append.lock",
+      "receipts/": "the 3 detached sidecar receipt copies (convenience copies, never authority)",
+      "snapshot-exclusions.json": "the recorded snapshot-exclusion convention of the manifest era"
+    },
+    "event_files": 945,
+    "lint_at_cutover": {
+      "status": "complete",
+      "graph_heads": ["evt_session_wrapup_final_movement_20260731"],
+      "warnings": [],
+      "counts": {
+        "events": 945,
+        "runs": 207,
+        "artifacts": 204,
+        "cases": 248,
+        "observations": 432,
+        "merge_projections": 0,
+        "attempts": 129
+      },
+      "unadmitted_findings_rows": 0,
+      "mutated_artifacts": 0
+    },
+    "case_census_at_cutover": {
+      "total_cases": 248,
+      "verified_resolved": 119,
+      "verified_delivered": 33,
+      "open": 95,
+      "deferred": 1,
+      "active_split": {
+        "open/implemented/failed": 2,
+        "open/implemented/inconclusive": 1,
+        "open/implemented/unverified": 15,
+        "open/unstarted/unverified": 77
+      }
+    }
+  },
+  "pending_gc": {
+    "note": "pending/ was caller-written staging with no code reader (Step 2 inventory: zero lineage-code sites). Its 555 git-tracked files remain recoverable from git history before this commit; the 225 untracked files were disposable request/receipt staging whose resulting events are all inside the archived ledger.",
+    "tracked_files_removed_from_head": 555,
+    "untracked_files_deleted": 225,
+    "total_files_removed": 780
+  },
+  "backlog_export": {
+    "path": "docs/lineage-backlog-20260731.md",
+    "sha256": "27697afb74996b8406bb5809f0a46276a15848848f5dd09bd4c435dca383d2f9",
+    "active_cases_exported": 95,
+    "deferred_cases_listed": 1
+  },
+  "not_continued": [
+    "guide_continuity",
+    "attempt_continuity",
+    "verification",
+    "verified_resolved",
+    "verified_delivered"
+  ],
+  "fresh_root": {
+    "path": ".review-lineage/",
+    "state": "GENESIS — no events; the next review ingest initializes it atomically through the lean CLI",
+    "ref_binding": "git commit SHA + git tree SHA on a clean working tree (git:<sha>/git-tree:<sha> ref forms already admitted by the V4 schema)",
+    "case_migration": "none by design — the one-time markdown backlog export above replaces event-by-event migration (explicitly rejected in the plan)"
+  },
+  "reading_the_archive": "The archived ledger stays readable with the pre-cutover toolkit: check out tag v1.32.0 and point references/lineage-v4.py at a root whose .review-lineage/v4 is this archive's v4/. The lean toolkit does not read it."
+}

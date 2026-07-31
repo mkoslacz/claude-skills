@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:f31f629a836f201cf165a07612c86ffb5eeaac878c57f7eebcbac76bd97a04b3",
+  "event_id": "evt_skill_token_remediation_test_descriptor_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_test_node_attempt_started_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_test_node_attempt_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_test_descriptor_20260731",
+    "case_ids": [
+      "case_0b2978fe2f357ee691a32bd9"
+    ],
+    "evidence": "IMPL-1: commit f0549f9 adds a descriptor-chain regression that records every post-acceptance mkdir, open, lstat, link, unlink, and fsync operation; a late directory-fsync failure leaves no final or temporary artifact. Targeted Python 39 tests, full Python 930 tests, Ruff, mypy, and 77.7% branch coverage passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:8bc1b8d79c92efdda71ddbd9a0c66d64fc2f925a24299da745a08d1bc905616c",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T05:50:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

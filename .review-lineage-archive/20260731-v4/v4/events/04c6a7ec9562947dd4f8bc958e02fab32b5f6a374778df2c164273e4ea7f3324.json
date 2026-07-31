@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:04c6a7ec9562947dd4f8bc958e02fab32b5f6a374778df2c164273e4ea7f3324",
+  "event_id": "evt_skill_token_efficiency_quality_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_skill_token_efficiency_graph_progressed_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_efficiency_graph_progressed_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_efficiency_quality_20260730",
+    "case_ids": [
+      "case_94350212ede69330afd000f7"
+    ],
+    "evidence": "IMPL-2: e674629 and b439d3 make the passing terminal router matrix quiet while preserving full diagnostics on assertion failure, and retain complete Node coverage child bytes in a fresh external file before a bounded SHA-256 summary. Unsafe targets and failures fail closed with a bounded tail. Focused Node and Python gates, full Node 56-test suite, Node coverage ratchet, format, and lint passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:34aa1fc0028d899c6686a5488fe12f82b3d0360b98873cd2412715b389c0fe82",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "head": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T00:23:05Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

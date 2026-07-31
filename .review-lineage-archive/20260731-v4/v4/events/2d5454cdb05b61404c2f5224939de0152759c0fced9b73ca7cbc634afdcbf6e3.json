@@ -1,0 +1,70 @@
+{
+  "event_digest": "sha256:2d5454cdb05b61404c2f5224939de0152759c0fced9b73ca7cbc634afdcbf6e3",
+  "event_id": "evt_audit_v7_executable_quality_integration_20260730",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_audit_v7_executable_quality_integration_artifact_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_executable_quality_integration_artifact_20260730"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_audit_v7_executable_quality_20260730"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_audit_v7_executable_quality_20260730",
+        "progress_evidence_digest": "sha256:a030d87c2771c7ca098f828dd9eb59367664b9aa01929e0b7e7606266a71ee23",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+            "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+            "repo_id": "repo_claude_skills",
+            "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_37b727a130acf90da45f57bf",
+      "case_272b60f8dd01b11c5262b6ed"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b",
+        "head": "sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:dfb4d9026a508b5f34b2a569bd701e2a1541016bbd0742cd7cbdad33449d271b"
+      }
+    ],
+    "integration_proof_artifact_id": "art_audit_v7_executable_quality_integration_20260730",
+    "integration_proof_digest": "sha256:e809852a75afa963ed46efff3cb4e9b7973495f3d7310b3f335d18c05e16fee2",
+    "integration_proof_run_id": "run_audit_v7_executable_quality_integration_20260730",
+    "operation": "cherry_pick",
+    "reason": "The C workstream started from the recorded base snapshot in an isolated local worktree. Its committed result was cherry-picked into one clean tree and exercised through the full Python and Node quality gates. This binds the existing attempt and result snapshot without claiming independent verification, release, or a real registry audit.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T23:32:08Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

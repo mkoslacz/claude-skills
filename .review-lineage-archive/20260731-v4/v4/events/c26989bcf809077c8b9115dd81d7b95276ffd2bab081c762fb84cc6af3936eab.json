@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:c26989bcf809077c8b9115dd81d7b95276ffd2bab081c762fb84cc6af3936eab",
+  "event_id": "evt_skill_token_remediation_graph_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_quality_attempt_started_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_quality_attempt_started_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_graph_20260730",
+    "case_ids": [
+      "case_9d813bdb714db5b314efc5f1"
+    ],
+    "evidence": "IMPL-1: d79d1eb anchors compact publication to a complete no-follow directory-descriptor chain, verifies it before and after link, and cleans only owned inodes. Static parent symlink and deterministic parent-swap tests refuse without a final or temporary checkout file; default stdout and receipt compatibility remain intact. Focused Python 274 tests, full Python 929 tests, Ruff, mypy, and 77.7% lineage coverage passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:c776510b42eb409997c4708a8a79a89afe3edf8f8c1b08527a0b37ed19f191e2",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "head": "sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:6cb1af3a332e0f0df7481c7e1c3501c6284596c40139d570ce95aa1c804a53f7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T01:07:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

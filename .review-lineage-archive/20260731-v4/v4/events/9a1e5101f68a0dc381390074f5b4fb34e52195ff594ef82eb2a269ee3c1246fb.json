@@ -1,0 +1,62 @@
+{
+  "event_digest": "sha256:9a1e5101f68a0dc381390074f5b4fb34e52195ff594ef82eb2a269ee3c1246fb",
+  "event_id": "evt_local_ready_layer_a_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_audit_v7_terminal_contract_attempt_started_20260730"
+  ],
+  "parents": [
+    "evt_audit_v7_terminal_contract_attempt_started_20260730"
+  ],
+  "payload": {
+    "approach": "Accept one externally stored compiled manifest and one exact local launch descriptor per ready workstream; validate identity and ownership, start all argv commands with subprocess.Popen before any wait, then emit an out-of-repository local-process receipt that records only observed process outcomes.",
+    "approach_digest": "sha256:2b3f4e67008513cfe52d29043a825499202f468b4dc39de7fafdfee86c10a5cf",
+    "attempt_id": "attempt_local_ready_layer_a_20260730",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+      }
+    ],
+    "case_ids": [
+      "case_ba9d276e4e3f6992c05a3ed8"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+      }
+    ],
+    "guide_artifact_id": "art_local_ready_layer_plan_20260730",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+      }
+    ],
+    "hypothesis": "A bounded local process runner that validates a compiled ready layer and starts each declared local command before waiting can execute lawful fan-out without a client host or a UI claim.",
+    "hypothesis_digest": "sha256:d45ac0cdd0266dc4cea5ed3bf31bc8b745571c7e244a2195fdd57e05b86d0786",
+    "hypothesis_id": "hyp_d45ac0cdd0266dc4"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T22:21:15Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

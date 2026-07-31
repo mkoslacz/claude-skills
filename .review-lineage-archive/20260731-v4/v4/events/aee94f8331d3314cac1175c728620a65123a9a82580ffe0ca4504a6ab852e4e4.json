@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:aee94f8331d3314cac1175c728620a65123a9a82580ffe0ca4504a6ab852e4e4",
+  "event_id": "evt_attempt_header_compatibility_progressed_20260730",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_header_compatibility_attempt_started_20260730"
+  ],
+  "parents": [
+    "evt_attempt_header_compatibility_attempt_started_20260730"
+  ],
+  "payload": {
+    "attempt_id": "attempt_attempt_header_compatibility_20260730",
+    "case_ids": [
+      "case_0d83003319a63256300084a5",
+      "case_720b8d25a7e620e4b13b7f0a"
+    ],
+    "evidence": "IMPL-1: afea4f5 accepts only the registered inline-code-span and immediate-next-line header grammar while preserving raw-byte binding and canonical semantic derivation. IMPL-2: 299d575 writes a worker brief only after the dedicated append and rejects an existing output before append without weakening O_EXCL. Focused gates passed: 35 dispatch tests and 108 affected-surface tests; full unittest suite exited successfully. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:8d196af85baf3d93a1802f8c69e0d21fcb5d9e28fcbbac603c0c6eedd8789624",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "head": "sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:55bef93c05458f48934b3ecc1dedc2f95a27fa25bb9453b7d0f55c46740979dc"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T22:09:56Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

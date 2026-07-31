@@ -1,9 +1,0 @@
-{
-  "project_id": "project_claude_skills",
-  "project_key": "github.com/mkoslacz/claude-skills",
-  "artifact_id": "artifact_v4_impl_report_20260728",
-  "artifact_digest": "sha256:6f02fdd22b7e507b3cc62bc84bc05c4ef66f05ad3c2876e83fd7570812dddbe9",
-  "run_id": "run_v4_impl_20260728",
-  "producer": "start-impl",
-  "expected_graph_heads": ["evt_e0295353a2daf55d7d5a4400"]
-}

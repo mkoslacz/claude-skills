@@ -1,9 +1,0 @@
-{
-  "event_id": "evt_graph_profile_verify_run_20260729",
-  "event_type": "run_recorded",
-  "project": {"project_id": "project_claude_skills", "project_key": "github.com/mkoslacz/claude-skills"},
-  "scope": [{"repo_id": "repo_claude_skills", "component": "toolkit"}],
-  "payload": {"run_id": "run_graph_profile_verify_20260729", "run_type": "verification", "status": "completed", "input_artifact_ids": ["art_graph_profile_plan_20260729", "art_graph_profile_impl_20260729"], "ref_set": [{"repo_id": "repo_claude_skills", "component": "toolkit", "head": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8", "tree": "tree:sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8", "content_digest": "sha256:c32bf41e266623179862aada33ea78c09d7086502aaebd76222269eec92702d8"}]},
-  "expected_graph_heads": ["evt_prototype_loop_verify_recorded_20260729"],
-  "recorded_at": "2026-07-29T21:18:11Z"
-}

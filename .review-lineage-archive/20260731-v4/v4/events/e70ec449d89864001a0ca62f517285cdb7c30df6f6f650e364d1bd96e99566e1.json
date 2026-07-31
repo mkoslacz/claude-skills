@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:e70ec449d89864001a0ca62f517285cdb7c30df6f6f650e364d1bd96e99566e1",
+  "event_id": "evt_local_terminal_adapter_verify_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_local_terminal_adapter_verify_run_20260731"
+  ],
+  "parents": [
+    "evt_local_terminal_adapter_verify_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_local_terminal_adapter_verify_20260731",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "art_local_terminal_adapter_plan_20260731"
+    ],
+    "content_digest": "sha256:6e8bfacd515c9df9a081c1a7b054829d36cc44d9529fde44375375e6b9daccc0",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d:docs/impl-guides/local-terminal-adapter-verify-art_local_terminal_adapter_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "run_id": "run_local_terminal_adapter_verify_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:37:42Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

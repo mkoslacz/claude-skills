@@ -1,0 +1,117 @@
+{
+  "event_digest": "sha256:8e27354947f40fbf3cf48270fce1d45ba8d0dc4a768c1fecc1ed39c03e626d90",
+  "event_id": "evt_2d69147a546f0ad0c35cdcbc",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_attempt_header_compatibility_plan_artifact_20260730"
+  ],
+  "parents": [
+    "evt_attempt_header_compatibility_plan_artifact_20260730"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_attempt_header_baseline_regression_proposal_20260730",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:07315ad050f21b6517408811c25f541e9fce0fab20287687ea41ab86763c6088",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965:docs/impl-guides/attempt-header-baseline-art_attempt_header_baseline_regression_proposal_20260730.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+        }
+      ],
+      "run_id": "run_attempt_header_baseline_regression_proposal_20260730"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_70d98def184fc4748b431f57",
+          "fingerprint": "sha256:7379e4aca3c786c951b15c7ec77166cf7ce1657c36664900edcf3611f781f2c4",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Keep the lineage inventory and attempt-opening contract synchronized with the dedicated writer."
+        },
+        "case_id": "case_70d98def184fc4748b431f57",
+        "fingerprint": "sha256:7379e4aca3c786c951b15c7ec77166cf7ce1657c36664900edcf3611f781f2c4",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_attempt_header_baseline_regression_proposal_20260730",
+          "case_id": "case_70d98def184fc4748b431f57",
+          "observation_id": "obs_69feb7f0f1e6ff49834b17d0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+            }
+          ],
+          "run_id": "run_attempt_header_baseline_regression_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-CONTRACT"
+      },
+      {
+        "case": {
+          "case_id": "case_d546047a2e3fd42115d39347",
+          "fingerprint": "sha256:5fabc7b2e95ade18d94c66cd6f54e62fe1fe05123676405570ca93c5f308c7b3",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Keep fixture-only causal history linear without weakening production guide-bound attempts."
+        },
+        "case_id": "case_d546047a2e3fd42115d39347",
+        "fingerprint": "sha256:5fabc7b2e95ade18d94c66cd6f54e62fe1fe05123676405570ca93c5f308c7b3",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_attempt_header_baseline_regression_proposal_20260730",
+          "case_id": "case_d546047a2e3fd42115d39347",
+          "observation_id": "obs_37fc9aff40fe829bf2e116bb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+            }
+          ],
+          "run_id": "run_attempt_header_baseline_regression_proposal_20260730",
+          "status": "open"
+        },
+        "producer_key": "PROP-FIXTURE"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "head": "sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:9cedfbb05378aef67f5d24b75028d42a4a3033756c77611a7df75ae3eebef965"
+        }
+      ],
+      "run_id": "run_attempt_header_baseline_regression_proposal_20260730",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:39:27Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

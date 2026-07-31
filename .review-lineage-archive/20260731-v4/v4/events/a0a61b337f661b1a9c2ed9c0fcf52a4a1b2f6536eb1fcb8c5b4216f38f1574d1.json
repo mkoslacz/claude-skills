@@ -1,0 +1,63 @@
+{
+  "event_digest": "sha256:a0a61b337f661b1a9c2ed9c0fcf52a4a1b2f6536eb1fcb8c5b4216f38f1574d1",
+  "event_id": "evt_proof_integrity_e2e_r2_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_proof_integrity_e2e_plan_r2_artifact_20260731"
+  ],
+  "parents": [
+    "evt_proof_integrity_e2e_plan_r2_artifact_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_proof_integrity_e2e_r2_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "case_ids": [
+      "case_b8a49c07b8be2a01608cf233"
+    ],
+    "evidence_digest_contract": "attempt-progress/v1",
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "guide_artifact_id": "art_proof_integrity_e2e_plan_r2_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "hypothesis": "A committed end-to-end test that exercises the real guide-bound dispatcher, writer, progress and integration chain will prevent an evidence-binding regression from returning unnoticed.",
+    "hypothesis_digest": "sha256:93061ee2475c20e69218721670920d2b1a87fdc87d5c65c5e57d01354a7b8ebc",
+    "hypothesis_id": "hyp_93061ee2475c20e6",
+    "root_cause": "The implementation was tested in isolated temporary code, but no committed repository fixture exercises the whole authoritative chain and its refusal boundaries.",
+    "root_cause_digest": "sha256:9cade01d5411655e1158ec4ec4a04a0322c85297620acf783ab6625de0790ba8"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:42:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

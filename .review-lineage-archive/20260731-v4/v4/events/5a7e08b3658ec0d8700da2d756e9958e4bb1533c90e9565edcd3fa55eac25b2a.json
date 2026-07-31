@@ -1,0 +1,103 @@
+{
+  "event_digest": "sha256:5a7e08b3658ec0d8700da2d756e9958e4bb1533c90e9565edcd3fa55eac25b2a",
+  "event_id": "evt_25dce0d2c9965b807cb1d331",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_skill_token_efficiency_verify_recorded_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_efficiency_verify_recorded_20260730"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:a8bb5cf77aa6cfa71ea71de2ebbeb9529500a630265f7c628664a9b4e3d483d3",
+    "artifact_id": "art_skill_token_efficiency_verify_20260730",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_9d813bdb714db5b314efc5f1",
+          "fingerprint": "sha256:b112ef1d35df66beb52834a3299d1bc0d31dfe650d27255112e5911d05e9ef45",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Compact publication validates a resolved path but re-traverses parent names, so a concurrent parent-directory symlink swap can write inside the checkout despite the outside-root guarantee."
+        },
+        "case_id": "case_9d813bdb714db5b314efc5f1",
+        "fingerprint": "sha256:b112ef1d35df66beb52834a3299d1bc0d31dfe650d27255112e5911d05e9ef45",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_skill_token_efficiency_verify_20260730",
+          "case_id": "case_9d813bdb714db5b314efc5f1",
+          "observation_id": "obs_ce40998621a5959582989d49",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+              "head": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21"
+            }
+          ],
+          "run_id": "run_skill_token_efficiency_verify_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_skill_token_efficiency_verify_20260730:finding-1",
+        "related_case_ids": [
+          "case_cf8cf55d3d77ed246cebb0fd"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_83d4d3ae2bd4565d0de6e1d1",
+          "fingerprint": "sha256:086bdbb75163de5f2d2b5cac359a0872c585fd9b17a985e80dcbfc8429b641c3",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A successful default evidence run retains the transcript but does not expose its generated external path, so callers cannot retrieve the promised full evidence."
+        },
+        "case_id": "case_83d4d3ae2bd4565d0de6e1d1",
+        "fingerprint": "sha256:086bdbb75163de5f2d2b5cac359a0872c585fd9b17a985e80dcbfc8429b641c3",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_skill_token_efficiency_verify_20260730",
+          "case_id": "case_83d4d3ae2bd4565d0de6e1d1",
+          "observation_id": "obs_8cfd707a78d2224513770974",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+              "head": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21"
+            }
+          ],
+          "run_id": "run_skill_token_efficiency_verify_20260730",
+          "status": "open"
+        },
+        "producer_key": "art_skill_token_efficiency_verify_20260730:finding-2",
+        "related_case_ids": [
+          "case_94350212ede69330afd000f7"
+        ]
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "head": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21"
+      }
+    ],
+    "run_id": "run_skill_token_efficiency_verify_20260730"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T00:38:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

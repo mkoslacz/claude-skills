@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:72eb18548f509cf14e35e7a45b8ca1898d8a0e5ad7d877e0142f5065a65187ae",
+  "event_id": "evt_audit_remediation_handoff_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_audit_remediation_renderer_progressed_20260731"
+  ],
+  "parents": [
+    "evt_audit_remediation_renderer_progressed_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_audit_remediation_handoff_20260731",
+    "case_ids": [
+      "case_e14a7b859b6d91f8e21b3477"
+    ],
+    "evidence": "IMPL-1: protected commit a7811c64d34886b1c32b0ca2d9c2ff2bb69a799a restores the bounded local workstream-handoff/v1 validator without replacing the current local runner or v1 evidence binding. It adds canonical brief binding, protected full-tag enforcement, read-only Git discovery and refusal coverage for stale bases, injected Git/PATH, replacement refs, grafts, gitfile/symlink/commondir and extra-file diffs. Focused tests: 49 passed; full Python suite: 945 passed; mypy, Ruff and graph lint passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:4931ed08bb129d7802f2c4cdcf90aff1f3e8d2c4a473394af34055d65cc0871c",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7",
+        "head": "sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:72b31347ce942b261ea970f58f46209acb1e26a88452969353e996e3d3dd0cf7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T08:11:58Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "event_digest": "sha256:ef652d44bfb7d736f596f66514b8ee36ed3f4539c92e58370cf8ced57e8f2817",
+  "event_id": "evt_skill_token_efficiency_implementation_run_20260730",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_skill_token_efficiency_integration_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_efficiency_integration_20260730"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_skill_token_efficiency_plan_r2_20260730",
+      "art_skill_token_efficiency_integration_20260730"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "head": "sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b1a46cbc8719233e765b65266f30941b1aa2b19dd8181e7a8d72a3aa47b29d21"
+      }
+    ],
+    "run_id": "run_skill_token_efficiency_implementation_20260730",
+    "run_type": "implementation",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T00:26:18Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

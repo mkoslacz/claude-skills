@@ -1,0 +1,63 @@
+{
+  "event_digest": "sha256:69f1de145ce2d678741ea2766e01eda7655a68d03cc86e1a694b527d8ac3d255",
+  "event_id": "evt_attempt_header_compatibility_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_attempt_header_baseline_regression_implementation_artifact_20260730"
+  ],
+  "parents": [
+    "evt_attempt_header_baseline_regression_implementation_artifact_20260730"
+  ],
+  "payload": {
+    "approach": "Extend the parser with exact legacy token and adjacency rules, then prove the accepted historical bytes and malformed near-misses in focused tests.",
+    "approach_digest": "sha256:abaab52ea44babfb3a17a3dde824c1c802461b1a0b3dce5986d91435203f3c27",
+    "attempt_id": "attempt_attempt_header_compatibility_20260730",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "head": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7"
+      }
+    ],
+    "case_ids": [
+      "case_0d83003319a63256300084a5",
+      "case_720b8d25a7e620e4b13b7f0a"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "head": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7"
+      }
+    ],
+    "guide_artifact_id": "art_attempt_header_compatibility_plan_20260730",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "head": "sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:b187bd8de114ebe56ef6d2a7fd34caf66eb5e85a55c5082a5a9e4c191d6118a7"
+      }
+    ],
+    "hypothesis": "A byte-bound parser that recognizes only the legacy code-span and adjacent-line layouts will admit the existing registered guide headers without accepting normalized or invented statements.",
+    "hypothesis_digest": "sha256:677019ccc9c8a6a332f429b8b342c70dca8081db89b88424176f3dc9a9c24541",
+    "hypothesis_id": "hyp_677019ccc9c8a6a3"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T21:57:34Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

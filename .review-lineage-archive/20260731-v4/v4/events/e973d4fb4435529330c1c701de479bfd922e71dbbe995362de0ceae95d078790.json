@@ -1,0 +1,63 @@
+{
+  "event_digest": "sha256:e973d4fb4435529330c1c701de479bfd922e71dbbe995362de0ceae95d078790",
+  "event_id": "evt_audit_remediation_renderer_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_audit_remediation_handoff_started_20260731"
+  ],
+  "parents": [
+    "evt_audit_remediation_handoff_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_audit_remediation_renderer_quality_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "case_ids": [
+      "case_37b727a130acf90da45f57bf"
+    ],
+    "evidence_digest_contract": "attempt-progress/v1",
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "guide_artifact_id": "art_audit_remediation_completion_plan_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "hypothesis": "An importable render seam with hermetic fixtures and a declared executable-quality ratchet will make the shipped renderer locally testable without browser, Firebase or network dependencies.",
+    "hypothesis_digest": "sha256:8634579e8aef0eb4c55c6add27dc4053a13a20e71051a73ded7a008cdada6889",
+    "hypothesis_id": "hyp_8634579e8aef0eb4",
+    "root_cause": "render.js executes CLI side effects at import time and is absent from the versioned executable-quality baseline.",
+    "root_cause_digest": "sha256:5fc11ea0ec9f1dba0399248c192be98f7fc0fbc36167e54dcdb46ef4d6d61d29"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:45:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

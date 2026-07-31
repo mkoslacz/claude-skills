@@ -1,0 +1,62 @@
+{
+  "event_digest": "sha256:4d95a009444d471c0d77d3b1acc98ba572233202193bc69f149e418efbec07a6",
+  "event_id": "evt_skill_token_efficiency_graph_r2_attempt_started_20260730",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_skill_token_efficiency_plan_r2_artifact_20260730"
+  ],
+  "parents": [
+    "evt_skill_token_efficiency_plan_r2_artifact_20260730"
+  ],
+  "payload": {
+    "approach": "Keep the project-cases default stdout unchanged; when an explicit external output path is supplied, atomically write the canonical full projection there, hash it, and emit only selection metadata and the immutable file receipt.",
+    "approach_digest": "sha256:f50e4bdf6a0acbc7dc6af3011fb9f48089d75234bec81fc81fb0cbac71e580a1",
+    "attempt_id": "attempt_skill_token_efficiency_graph_20260730",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+      }
+    ],
+    "case_ids": [
+      "case_cf8cf55d3d77ed246cebb0fd"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+      }
+    ],
+    "guide_artifact_id": "art_skill_token_efficiency_plan_r2_20260730",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "head": "sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:1170d00294824303894b975112442249b22c4a97f3707020ccd295261e8f39e6"
+      }
+    ],
+    "hypothesis": "An opt-in compact graph-query transport can preserve every selected graph byte outside the repository while a bounded stdout receipt supplies the facts needed for routing.",
+    "hypothesis_digest": "sha256:45db365b79a401de59e32ee2bac679a62ed0bfa060f3558f9855f41121f81860",
+    "hypothesis_id": "hyp_45db365b79a401de"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-30T23:50:50Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

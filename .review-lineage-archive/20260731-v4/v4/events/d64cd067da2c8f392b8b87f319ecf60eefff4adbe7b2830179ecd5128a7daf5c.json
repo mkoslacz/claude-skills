@@ -1,0 +1,117 @@
+{
+  "event_digest": "sha256:d64cd067da2c8f392b8b87f319ecf60eefff4adbe7b2830179ecd5128a7daf5c",
+  "event_id": "evt_a1cdc396997a29b595a0c567",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_proof_integrity_implementation_artifact_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_proof_integrity_implementation_artifact_20260731"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_local_terminal_adapter_proposal_20260731",
+      "artifact_type": "proposal",
+      "based_on": [],
+      "content_digest": "sha256:d642f101ef3482f437b395cc3cd369d6432bbec3cc6f4f5ebb53c6e586a9a169",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c:docs/impl-guides/local-terminal-adapter-art_local_terminal_adapter_proposal_20260731.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+          "head": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c"
+        }
+      ],
+      "run_id": "run_local_terminal_adapter_proposal_20260731"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_e16414c02471d2c29a1cd7d3",
+          "fingerprint": "sha256:dfd903313278f1b3004a577024e1dd64f01d1f0a30a077a2127aa9eddff4b883",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Render one verified prepared continuation locally."
+        },
+        "case_id": "case_e16414c02471d2c29a1cd7d3",
+        "fingerprint": "sha256:dfd903313278f1b3004a577024e1dd64f01d1f0a30a077a2127aa9eddff4b883",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_local_terminal_adapter_proposal_20260731",
+          "case_id": "case_e16414c02471d2c29a1cd7d3",
+          "observation_id": "obs_39545e1cfd5e5eb7a68af3c3",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+              "head": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c"
+            }
+          ],
+          "run_id": "run_local_terminal_adapter_proposal_20260731",
+          "status": "open"
+        },
+        "producer_key": "PROP-LOCAL-TERMINAL-RENDERER"
+      },
+      {
+        "case": {
+          "case_id": "case_60599644eb6a9b8b158f0153",
+          "fingerprint": "sha256:89d41b3eb6fc3cc01638e2fe14cdbfc53604829f5015aa714272278a48715fd7",
+          "history_incomplete": false,
+          "kind": "capability",
+          "title": "Make local render and local ready execution one documented entrypoint."
+        },
+        "case_id": "case_60599644eb6a9b8b158f0153",
+        "fingerprint": "sha256:89d41b3eb6fc3cc01638e2fe14cdbfc53604829f5015aa714272278a48715fd7",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_local_terminal_adapter_proposal_20260731",
+          "case_id": "case_60599644eb6a9b8b158f0153",
+          "observation_id": "obs_8131b3224e2b03da28f18a81",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+              "head": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+              "repo_id": "repo_claude_skills",
+              "tree": "tree:sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c"
+            }
+          ],
+          "run_id": "run_local_terminal_adapter_proposal_20260731",
+          "status": "open"
+        },
+        "producer_key": "PROP-LOCAL-TERMINAL-RUNNER"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+          "head": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+          "repo_id": "repo_claude_skills",
+          "tree": "tree:sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c"
+        }
+      ],
+      "run_id": "run_local_terminal_adapter_proposal_20260731",
+      "run_type": "proposal",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:05:41Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:5c903053cfe60e1a1b827263f35452c337f404413d93bc421d870de3e17cd752",
+  "event_id": "evt_skill_token_remediation_descriptor_proof_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_evidence_binding_started_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_evidence_binding_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_descriptor_proof_20260731",
+    "case_ids": [
+      "case_0b2978fe2f357ee691a32bd9"
+    ],
+    "evidence": "IMPL-1: commit b6f7d485e6a1320b258be7b27fbd99c90760f904 completes the descriptor-chain regression with three nested parents, all seven filesystem operations, real open/fstat provenance, rejection of AT_FDCWD and foreign descriptors, and deterministic cleanup after final-parent fsync failure. Descriptor-focused class 17 passed; affected lineage/dispatch/projection 99 passed; full Python 933 passed; Ruff, mypy, Node 59, and graph lint passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:1ef504bebf9b2fdd2f6f29d50e807ea962ab8b08d102c7f3fac522785a4c122a",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+        "head": "sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:49245034e5f20ca607442d51cd54b3d5c042e0de994ccfbc0e4a753105375a5c"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T06:57:40Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

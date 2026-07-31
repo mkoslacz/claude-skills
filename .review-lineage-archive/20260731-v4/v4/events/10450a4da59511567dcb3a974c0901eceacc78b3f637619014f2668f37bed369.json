@@ -1,0 +1,63 @@
+{
+  "event_digest": "sha256:10450a4da59511567dcb3a974c0901eceacc78b3f637619014f2668f37bed369",
+  "event_id": "evt_audit_remediation_handoff_started_20260731",
+  "event_type": "attempt_started",
+  "expected_graph_heads": [
+    "evt_audit_remediation_completion_plan_artifact_20260731"
+  ],
+  "parents": [
+    "evt_audit_remediation_completion_plan_artifact_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_audit_remediation_handoff_20260731",
+    "base_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "case_ids": [
+      "case_e14a7b859b6d91f8e21b3477"
+    ],
+    "evidence_digest_contract": "attempt-progress/v1",
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "guide_artifact_id": "art_audit_remediation_completion_plan_20260731",
+    "head_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "head": "sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:75dded76856bc2c58fdd86be28c34faaf0907efa835b9947dd7e90439529ed2d"
+      }
+    ],
+    "hypothesis": "A bounded versioned handoff record validated against the real worker brief, ownership policy and protected commit will stop invalid workstream reports before merge coordination.",
+    "hypothesis_digest": "sha256:a2b02b53efb61ee72ce00d06a7ce76ae88896f62ed8adde5c601075002e81097",
+    "hypothesis_id": "hyp_a2b02b53efb61ee7",
+    "root_cause": "The historical final handoff validator never reached the current frontier, and later local-runner work overwrote its shared integration surface.",
+    "root_cause_digest": "sha256:467785273236e64e5cac2a8cb02b95079abaec1d34c32d81e8d971e1d5797337"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T07:45:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

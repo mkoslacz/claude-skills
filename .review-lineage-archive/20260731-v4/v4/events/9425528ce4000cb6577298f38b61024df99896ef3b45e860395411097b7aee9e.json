@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:9425528ce4000cb6577298f38b61024df99896ef3b45e860395411097b7aee9e",
+  "event_id": "evt_skill_token_remediation_test_node_progressed_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_skill_token_remediation_test_descriptor_progressed_20260731"
+  ],
+  "parents": [
+    "evt_skill_token_remediation_test_descriptor_progressed_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_skill_token_remediation_test_node_20260731",
+    "case_ids": [
+      "case_99adb6520fdb45cc131b6abe"
+    ],
+    "evidence": "IMPL-2: commit 4a85d65 adds malformed-output and fsync-persistence regressions with no success receipt, plus real explicit and default npm coverage executions that independently verify evidence digest and bytes while skipping self-coverage recursion. Targeted Node 9 tests, full Node 59 tests, lint, format, and coverage passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:ecbdceb29d8e945c3b60dab0800c92f0db9ed3e46b708f9c6d6453694408c0d6",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "head": "sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930",
+        "repo_id": "repo_claude_skills",
+        "tree": "tree:sha256:afd0d1f71762992f72e28764f992902ef2f063f4b907293fffbd5bc6a399e930"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T05:50:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
