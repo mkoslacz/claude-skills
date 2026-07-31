@@ -918,6 +918,152 @@ class CaseProjectionObservationTests(unittest.TestCase):
         self.assertFalse((held_parent / "project-cases.json").exists())
         self.assertEqual([], list(held_parent.glob(".project-cases.json.*.tmp")))
 
+    def test_compact_output_uses_descriptors_for_every_post_acceptance_operation(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        output = artifacts / "nested-target" / "fresh-parent" / "project-cases.json"
+        operations: dict[
+            str, list[tuple[tuple[object, ...], dict[str, object]]]
+        ] = {
+            "mkdir": [],
+            "open": [],
+            "lstat": [],
+            "unlink": [],
+            "fsync": [],
+            "link": [],
+        }
+        real_mkdir = os.mkdir
+        real_open = os.open
+        real_lstat = os.lstat
+        real_unlink = os.unlink
+        real_fsync = os.fsync
+        real_link = os.link
+        armed = False
+        accepted_anchor_descriptor: int | None = None
+        final_parent_descriptor: int | None = None
+        forced_final_parent_fsync_failure = False
+
+        def record(
+            operation: str, args: tuple[object, ...], kwargs: dict[str, object]
+        ) -> None:
+            if armed:
+                operations[operation].append((args, dict(kwargs)))
+
+        def recording_open(*args: object, **kwargs: object) -> int:
+            nonlocal armed, accepted_anchor_descriptor
+            # Do not observe caller-path preflight.  Recording starts only
+            # after the trusted filesystem-root descriptor was accepted; every
+            # later open must therefore be relative to a retained descriptor.
+            if (
+                not armed
+                and args[0] == output.anchor
+                and kwargs.get("dir_fd") is None
+            ):
+                descriptor = real_open(*args, **kwargs)
+                accepted_anchor_descriptor = descriptor
+                armed = True
+                return descriptor
+            record("open", args, kwargs)
+            return real_open(*args, **kwargs)
+
+        def recording_mkdir(*args: object, **kwargs: object) -> None:
+            record("mkdir", args, kwargs)
+            real_mkdir(*args, **kwargs)
+
+        def recording_lstat(*args: object, **kwargs: object) -> os.stat_result:
+            record("lstat", args, kwargs)
+            return real_lstat(*args, **kwargs)
+
+        def recording_unlink(*args: object, **kwargs: object) -> None:
+            record("unlink", args, kwargs)
+            real_unlink(*args, **kwargs)
+
+        def recording_link(*args: object, **kwargs: object) -> None:
+            nonlocal final_parent_descriptor
+            record("link", args, kwargs)
+            real_link(*args, **kwargs)
+            final_parent_descriptor = kwargs["dst_dir_fd"]
+
+        def recording_fsync(*args: object, **kwargs: object) -> None:
+            nonlocal forced_final_parent_fsync_failure
+            record("fsync", args, kwargs)
+            if args[0] == final_parent_descriptor:
+                forced_final_parent_fsync_failure = True
+                raise OSError("forced final parent-directory fsync failure")
+            real_fsync(*args, **kwargs)
+
+        with (
+            mock.patch("lineage.cli.os.mkdir", side_effect=recording_mkdir),
+            mock.patch("lineage.cli.os.open", side_effect=recording_open),
+            mock.patch("lineage.cli.os.lstat", side_effect=recording_lstat),
+            mock.patch("lineage.cli.os.unlink", side_effect=recording_unlink),
+            mock.patch("lineage.cli.os.fsync", side_effect=recording_fsync),
+            mock.patch("lineage.cli.os.link", side_effect=recording_link),
+        ):
+            exit_code, raw_stdout = run_cli_raw(
+                [
+                    "project-cases",
+                    "--root",
+                    str(root),
+                    "--compact-output",
+                    str(output),
+                ]
+            )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(12, exit_code)
+        self.assertEqual("unavailable", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_UNWRITABLE:project-cases.json"],
+            payload["reasons"],
+        )
+        self.assertIsInstance(accepted_anchor_descriptor, int)
+        self.assertIsInstance(final_parent_descriptor, int)
+        self.assertTrue(forced_final_parent_fsync_failure)
+        self.assertTrue(output.parent.is_dir())
+        self.assertFalse(output.exists())
+        self.assertEqual([], list(output.parent.glob(".project-cases.json.*.tmp")))
+
+        # Both missing directories are created after the anchor was accepted,
+        # so their creation proves the test exercised the descriptor walk.
+        created_names = {args[0] for args, _ in operations["mkdir"]}
+        self.assertTrue({"nested-target", "fresh-parent"}.issubset(created_names))
+        for operation in ("mkdir", "open", "lstat", "unlink"):
+            self.assertTrue(operations[operation], operation)
+            for args, kwargs in operations[operation]:
+                with self.subTest(operation=operation, args=args):
+                    self.assertIsInstance(kwargs.get("dir_fd"), int)
+
+        self.assertTrue(operations["link"])
+        for args, kwargs in operations["link"]:
+            with self.subTest(operation="link", args=args):
+                self.assertIsInstance(kwargs.get("src_dir_fd"), int)
+                self.assertIsInstance(kwargs.get("dst_dir_fd"), int)
+                self.assertEqual(kwargs.get("src_dir_fd"), kwargs.get("dst_dir_fd"))
+                self.assertFalse(kwargs.get("follow_symlinks"))
+
+        self.assertTrue(operations["fsync"])
+        fsync_descriptors = []
+        for args, kwargs in operations["fsync"]:
+            with self.subTest(operation="fsync", args=args):
+                self.assertEqual({}, kwargs)
+                self.assertEqual(1, len(args))
+                self.assertIsInstance(args[0], int)
+            fsync_descriptors.append(args[0])
+        self.assertIn(final_parent_descriptor, fsync_descriptors)
+        unlinked_names = [args[0] for args, _ in operations["unlink"]]
+        self.assertIn(output.name, unlinked_names)
+        self.assertTrue(
+            any(
+                isinstance(name, str)
+                and name.startswith(f".{output.name}.")
+                and name.endswith(".tmp")
+                for name in unlinked_names
+            )
+        )
+
     def test_compact_output_refuses_replacing_an_existing_external_file(
         self,
     ) -> None:
