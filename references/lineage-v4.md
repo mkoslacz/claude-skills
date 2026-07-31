@@ -425,6 +425,37 @@ a review ingest is atomic, a non-`complete` ingress appended nothing, so a
 missing verdict is never `new`. Filling any of these values from a previous
 report instead is the banned carry-forward.
 
+#### The bounded census
+
+`--summary` answers the one question that never wanted the rows: how many cases
+exist, how they came out, and which are still active. It returns `schema`,
+`status`, `graph_heads`, `case_count`, `outcome_counts`, `active_case_count`,
+`active_case_counts` and `active_cases` — every case whose outcome is **not** in
+the graph's inactive set, grouped by `outcome/work_state/evidence_state` and
+listed by ID. Active is that set complement, not `outcome == "open"`: a
+`regressed` case is live work, and a census that dropped it would silently
+truncate the list it is read for.
+
+It carries no titles, attempts, observations or ingress verdicts, and names
+every per-case field it drops in `omitted_case_fields`. Its `schema`,
+`lineage-project-cases-summary/v1`, is what tells a consumer it is holding a
+census rather than a projection with the rows left out. Measured on this
+toolkit's own ledger on 2026-07-31: 4,629 bytes against the full projection's
+479,563 for the same 248 cases.
+
+The census is derived from the same projection, so it cannot disagree with it,
+and every refusal arrives unchanged — a divergent frontier is `ambiguous` with
+no counts attached, a missing ledger `unavailable`. `--summary` refuses
+`--case-id` (`PROJECT_CASES_SUMMARY_REJECTS_CASE_ID`) and `--compact-output`
+(`PROJECT_CASES_SUMMARY_REJECTS_COMPACT_OUTPUT`): the census is whole-graph by
+definition and already bounded, so either combination would hand back a document
+that reads like something it is not.
+
+Use the census wherever counts and active IDs are the whole answer — a Known
+Issues re-derivation is the case it was built for. Use the full projection
+whenever titles or per-case history *are* the answer, and never substitute the
+census for the subject match below.
+
 #### Active-planning set
 
 `active-planning-set` is the separate, read-only answer to a different
@@ -531,6 +562,12 @@ read every `title`, and for each subject report **matched** with the case ID, or
 **no title describes this subject** with the number of titles compared. The
 count is what makes the negative checkable — a re-derivation naming no
 denominator is indistinguishable from one that skipped.
+
+**The bounded census cannot stand in here.** `--summary` drops `title`, which is
+the only text there is to compare, so running it and concluding "no case exists"
+is a negative derived from a document that never held the evidence. This is the
+one consumer that keeps the full-graph read; every other one it replaced was
+counting.
 
 A title an ingesting skill cut short reports `TITLE_TRUNCATED` in that case's
 `absent` list. Such a case is **inconclusive, never a miss**: the wording that
@@ -1425,6 +1462,7 @@ python3 references/lineage-v4.py impl-verify-record --root . --event verificatio
 python3 references/lineage-v4.py resolve --root . --request preflight.json
 python3 references/lineage-v4.py lint    --root .
 python3 references/lineage-v4.py project-cases --root . [--case-id case_exact ...] [--compact-output /absolute/out.json]   # read-only; optional external full projection
+python3 references/lineage-v4.py project-cases --root . --summary   # read-only bounded census; no titles, attempts or observations
 python3 references/lineage-v4.py active-planning-set --root . --request active-planning-set.json   # read-only
 ```
 

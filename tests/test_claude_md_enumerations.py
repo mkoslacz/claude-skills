@@ -332,10 +332,22 @@ class KnownIssuesDerivationTests(unittest.TestCase):
                 "python3 references/lineage-v4.py project-cases --root . --case-id {case_id}\n",
                 raw,
             ),
-            # Not a prefix collision with the line above: this one ends at the
-            # newline where that one continues into `--case-id`.
-            ("python3 references/lineage-v4.py project-cases --root .\n", raw),
+            # The census replaced the full-graph dump here: same four numbers,
+            # ~4.6 KB instead of ~480 KB. Not a prefix collision with the line
+            # above — each ends at the newline where the other continues.
+            (
+                "python3 references/lineage-v4.py project-cases --root . --summary\n",
+                raw,
+            ),
             ("re-derived, never edited in place", prose),
+            # The one thing the census cannot do. Without this caveat the next
+            # re-derivation answers "no case exists for this subject" from a
+            # document that carries no titles to compare it against.
+            (
+                "cannot answer *does a case already exist for this described subject*",
+                prose,
+            ),
+            ("check keeps the full-graph `project-cases --root .`", prose),
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(

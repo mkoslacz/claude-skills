@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from lineage import create_snapshot, ingest_review, load_graph, review_case_fingerprint
-from lineage.cli import main
+from lineage.cli import EXIT_BY_STATUS, main
 from lineage.model import (
     LOCK_FILE,
     _acquire_local_lock as acquire_local_lock,
@@ -32,9 +32,14 @@ from lineage.projection import (
     NO_ATTEMPT_RECORDED,
     NO_INGRESS_MATCH_RECORDED,
     NO_OBSERVATION_RECORDED,
+    PROJECT_CASES_SUMMARY_SCHEMA,
+    SUMMARY_OMITTED_CASE_FIELDS,
+    SUMMARY_RETAINED_CASE_FIELDS,
     TITLE_TRUNCATED,
     project_cases,
+    summarize_cases,
 )
+from lineage.schema import INACTIVE_OUTCOMES
 
 from .lineage_test_support import LedgerHarness, digest, ref_set
 
@@ -1388,6 +1393,427 @@ class CaseProjectionOrderingTests(unittest.TestCase):
         self.assertEqual(other_refs, row["earliest_observation"]["ref_set"])
 
 
+class CaseCensusTests(unittest.TestCase):
+    """The bounded whole-graph census that replaced the full-dump re-derivation.
+
+    Every assertion here defends one of the two properties that make it usable:
+    it agrees with the projection it summarizes, and its size is a function of
+    how many cases are active — never of how much history they carry.
+    """
+
+    def setUp(self) -> None:
+        self.h = LedgerHarness()
+        self.addCleanup(self.h.close)
+
+    def populate(self) -> None:
+        """One case per outcome the census has to tell apart."""
+
+        refs = self.h.base_refs
+        self.h.open_case("case-unstarted")
+        self.h.open_case("case-implemented")
+        self.h.open_case("case-resolved")
+        self.h.open_case("case-regressed")
+        self.h.open_case("case-deferred")
+        guide = self.h.guide(
+            "guide-census", refs, case_ids=["case-implemented", "case-resolved"]
+        )
+        self.h.start_attempt(
+            "attempt-implemented", guide, ["case-implemented"], refs, hypothesis="h-1"
+        )
+        self.h.progress_attempt("attempt-implemented", refs)
+        self.h.start_attempt(
+            "attempt-resolved", guide, ["case-resolved"], refs, hypothesis="h-2"
+        )
+        self.h.progress_attempt("attempt-resolved", refs)
+        self.h.verify(
+            "census-verify",
+            guide_artifact_id=guide,
+            attempt_ids=["attempt-resolved"],
+            refs=refs,
+            outcome="passed",
+            case_results=[{"case_id": "case-resolved", "result": "resolved"}],
+        )
+        self.h.observe("census-regression", "case-regressed", refs, "regressed")
+        self.h.append(
+            "evt-census-deferred",
+            "case_outcome_recorded",
+            {
+                "outcome": "deferred",
+                "case_ids": ["case-deferred"],
+                "reason": "delivery sequence makes this work intentionally later",
+                "review_after": "2026-09-15",
+            },
+        )
+
+    def test_census_counts_are_the_projection_it_summarizes(self) -> None:
+        self.populate()
+
+        census = summarize_cases(self.h.root)
+        rows = project_cases(self.h.root)["cases"]
+
+        # Derived from the projection rather than written out, so a census that
+        # drifted from the rows fails here rather than in a reader's report.
+        expected_outcomes: dict[str, int] = {}
+        for row in rows:
+            expected_outcomes[row["outcome"]] = (
+                expected_outcomes.get(row["outcome"], 0) + 1
+            )
+        self.assertEqual("complete", census["status"])
+        self.assertEqual(len(rows), census["case_count"])
+        self.assertEqual(expected_outcomes, census["outcome_counts"])
+        expected_active = sorted(
+            row["case_id"] for row in rows if row["outcome"] not in INACTIVE_OUTCOMES
+        )
+        self.assertEqual(
+            expected_active,
+            sorted(
+                case_id
+                for group in census["active_cases"].values()
+                for case_id in group
+            ),
+        )
+        self.assertEqual(len(expected_active), census["active_case_count"])
+        self.assertEqual(
+            census["active_case_count"], sum(census["active_case_counts"].values())
+        )
+        # Each list's own length, beside it — the reader is an agent, and a
+        # count read off a key is a fact where a count taken down a list is not.
+        self.assertEqual(
+            {key: len(group) for key, group in census["active_cases"].items()},
+            census["active_case_counts"],
+        )
+
+    def test_active_means_not_inactive_never_outcome_equals_open(self) -> None:
+        self.populate()
+
+        census = summarize_cases(self.h.root)
+
+        # `regressed` is live work. A census keyed on `outcome == "open"` would
+        # drop it silently, which is the one failure the list is read to avoid.
+        self.assertIn("regressed/unstarted/failed", census["active_cases"])
+        self.assertEqual(
+            ["case-regressed"], census["active_cases"]["regressed/unstarted/failed"]
+        )
+        self.assertEqual(
+            ["case-implemented"],
+            census["active_cases"]["open/implemented/unverified"],
+        )
+        self.assertEqual(
+            ["case-unstarted"], census["active_cases"]["open/unstarted/unverified"]
+        )
+        # Both inactive outcomes are counted and neither is listed as active.
+        self.assertEqual(1, census["outcome_counts"]["deferred"])
+        self.assertEqual(1, census["outcome_counts"]["verified_resolved"])
+        self.assertNotIn("case-deferred", json.dumps(census["active_cases"]))
+        self.assertNotIn("case-resolved", json.dumps(census["active_cases"]))
+
+    def test_declared_omissions_are_exactly_what_a_full_row_carries(self) -> None:
+        self.populate()
+
+        census = summarize_cases(self.h.root)
+        rows = project_cases(self.h.root)["cases"]
+
+        # Derived, not listed: a field added to `_project_case` must be either
+        # retained or declared omitted, or this fails on the next projection
+        # change rather than silently escaping the census contract.
+        row_fields = {field for row in rows for field in row}
+        self.assertEqual(
+            sorted(row_fields - set(SUMMARY_RETAINED_CASE_FIELDS)),
+            census["omitted_case_fields"],
+        )
+        self.assertEqual(
+            list(SUMMARY_OMITTED_CASE_FIELDS), census["omitted_case_fields"]
+        )
+        # And the omission is real, not just declared. Titles, attempt IDs and
+        # observation IDs are absent from the whole document, not merely from
+        # its top level.
+        # Everything but the declaration itself: `omitted_case_fields` names
+        # `title`, so leaving it in would let the declaration satisfy the
+        # absence check it is supposed to be checked against.
+        emitted = json.dumps(
+            {
+                key: value
+                for key, value in census.items()
+                if key != "omitted_case_fields"
+            }
+        )
+        for absent in (
+            "title",
+            "attempt-implemented",
+            "observation-",
+            "artifact-",
+            "run-",
+        ):
+            with self.subTest(absent=absent):
+                self.assertNotIn(absent, emitted)
+
+    def test_census_size_does_not_grow_with_per_case_history(self) -> None:
+        refs = self.h.base_refs
+        self.h.open_case("case-history")
+        guide = self.h.guide("guide-history", refs, case_ids=["case-history"])
+        self.h.start_attempt(
+            "attempt-1", guide, ["case-history"], refs, hypothesis="h-1"
+        )
+        self.h.progress_attempt("attempt-1", refs)
+
+        def census_without_the_frontier() -> str:
+            # The frontier event legitimately moves with every append; the
+            # census body is what must not grow with history.
+            census = summarize_cases(self.h.root)
+            del census["graph_heads"]
+            return json.dumps(census, sort_keys=True)
+
+        before = census_without_the_frontier()
+        full_before = json.dumps(project_cases(self.h.root), sort_keys=True)
+        self.h.start_attempt(
+            "attempt-2", guide, ["case-history"], refs, hypothesis="h-2"
+        )
+        self.h.progress_attempt("attempt-2", refs)
+        self.h.start_attempt(
+            "attempt-3", guide, ["case-history"], refs, hypothesis="h-3"
+        )
+        self.h.progress_attempt("attempt-3", refs)
+        after = census_without_the_frontier()
+        full_after = json.dumps(project_cases(self.h.root), sort_keys=True)
+
+        # The whole point of the census: two more attempts on the same case in
+        # the same state cost the reader nothing, while the full projection
+        # grows by every one of them.
+        self.assertEqual(before, after)
+        self.assertGreater(len(full_after), len(full_before))
+
+    def test_divergent_frontier_reaches_the_census_without_counts(self) -> None:
+        refs = self.h.base_refs
+        self.h.open_case("case-parallel")
+        guide = self.h.guide("guide-parallel", refs, case_ids=["case-parallel"])
+        common_parent = list(self.h.heads)
+
+        def payload(attempt_id: str, hypothesis: str) -> dict:
+            return {
+                "attempt_id": attempt_id,
+                "guide_artifact_id": guide,
+                "case_ids": ["case-parallel"],
+                "hypothesis_id": hypothesis,
+                "hypothesis_digest": digest(hypothesis),
+                "root_cause_digest": digest("root-cause-parallel"),
+                "base_ref_set": refs,
+                "head_ref_set": refs,
+                "expected_head_set": refs,
+            }
+
+        for suffix in ("a", "b"):
+            self.h.unchecked(
+                f"evt-census-parallel-{suffix}",
+                "attempt_started",
+                payload(f"attempt-census-{suffix}", f"hypothesis-{suffix}"),
+                parents=common_parent,
+                scope=self.h.scope(refs),
+            )
+
+        census = summarize_cases(self.h.root)
+
+        # A count over a state the graph has not decided would be the one
+        # refusal the projection makes, silently answered by its summary.
+        self.assertEqual("ambiguous", census["status"])
+        self.assertEqual(PROJECT_CASES_SUMMARY_SCHEMA, census["schema"])
+        self.assertEqual(2, len(census["graph_heads"]))
+        for field in ("case_count", "outcome_counts", "active_cases"):
+            with self.subTest(field=field):
+                self.assertNotIn(field, census)
+
+    def test_history_incomplete_warning_survives_into_the_census(self) -> None:
+        self.h.open_case("case-legacy", history_incomplete=True, legacy_root="root-old")
+
+        census = summarize_cases(self.h.root)
+
+        # The per-case field is omitted; the graph-level warning that names the
+        # case is not, or dropping the rows would drop the caveat with them.
+        self.assertIn("HISTORY_INCOMPLETE:case-legacy", census["warnings"])
+        self.assertIn("history_incomplete", census["omitted_case_fields"])
+
+    def test_missing_ledger_is_unavailable_with_no_graph_heads(self) -> None:
+        with tempfile.TemporaryDirectory() as empty:
+            census = summarize_cases(Path(empty))
+
+        self.assertEqual("unavailable", census["status"])
+        self.assertEqual(PROJECT_CASES_SUMMARY_SCHEMA, census["schema"])
+        self.assertTrue(census["reasons"])
+        self.assertNotIn("graph_heads", census)
+
+
+class CaseCensusCommandTests(unittest.TestCase):
+    """`--summary` on the command line, including what it refuses to combine."""
+
+    def setUp(self) -> None:
+        self.h = LedgerHarness()
+        self.addCleanup(self.h.close)
+        self.h.open_case("case-cli-census")
+
+    def test_summary_flag_emits_the_census(self) -> None:
+        exit_code, payload = run_cli(
+            ["project-cases", "--root", str(self.h.root), "--summary"]
+        )
+
+        self.assertEqual(0, exit_code)
+        self.assertEqual(PROJECT_CASES_SUMMARY_SCHEMA, payload["schema"])
+        self.assertEqual(1, payload["case_count"])
+        self.assertEqual(
+            ["case-cli-census"], payload["active_cases"]["open/unstarted/unverified"]
+        )
+        self.assertNotIn("cases", payload)
+
+    def test_default_invocation_is_unchanged_by_the_new_flag(self) -> None:
+        exit_code, payload = run_cli(["project-cases", "--root", str(self.h.root)])
+
+        # The census is opt-in. Three skills read the all-case rows for titles
+        # and attempt counts, so the default staying the full projection is the
+        # contract, not an oversight.
+        self.assertEqual(0, exit_code)
+        self.assertEqual(
+            ["case-cli-census"], [row["case_id"] for row in payload["cases"]]
+        )
+        self.assertNotIn("schema", payload)
+
+    def test_summary_refuses_a_case_id_restriction(self) -> None:
+        exit_code, payload = run_cli(
+            [
+                "project-cases",
+                "--root",
+                str(self.h.root),
+                "--summary",
+                "--case-id",
+                "case-cli-census",
+            ]
+        )
+
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(["PROJECT_CASES_SUMMARY_REJECTS_CASE_ID"], payload["reasons"])
+
+    def test_summary_refuses_the_external_transport_and_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as external:
+            output = Path(external) / "project-cases.json"
+            exit_code, payload = run_cli(
+                [
+                    "project-cases",
+                    "--root",
+                    str(self.h.root),
+                    "--summary",
+                    "--compact-output",
+                    str(output),
+                ]
+            )
+
+            self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+            self.assertEqual(
+                ["PROJECT_CASES_SUMMARY_REJECTS_COMPACT_OUTPUT"], payload["reasons"]
+            )
+            self.assertFalse(output.exists())
+
+
+def census_section(raw: str) -> str:
+    """Slice `#### The bounded census` out of the contract.
+
+    Scoped for the same reason every other section here is: the enumeration
+    above it and the subject-matching section below it both mention the census
+    by name, and an unscoped `assertIn` would be satisfied by either mention
+    while the rule itself was gone.
+    """
+
+    start = raw.index("\n#### The bounded census\n")
+    end = raw.index("\n#### Active-planning set\n", start)
+    return raw[start:end]
+
+
+def known_issues_bullets(raw: str) -> str:
+    """Slice session-wrap-up's Known Issues maintenance bullets."""
+
+    start = raw.index("**Known Issues & Tech Debt** — Actively maintain")
+    end = raw.index("**Project Intelligence**", start)
+    return raw[start:end]
+
+
+class CensusContractTests(unittest.TestCase):
+    """`references/lineage-v4.md` states what the census is and is not."""
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        self.raw = (root / "references" / "lineage-v4.md").read_text(encoding="utf-8")
+        self.section = census_section(self.raw)
+
+    def test_the_active_set_is_defined_as_the_complement_not_as_open(self) -> None:
+        for fragment in (
+            "every case whose outcome is **not** in\nthe graph's inactive set",
+            'Active is that set complement, not `outcome == "open"`',
+            "a census that dropped it would silently\ntruncate the list it is read for",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_schema_and_the_declared_omissions_are_stated(self) -> None:
+        for fragment in (
+            "names\nevery per-case field it drops in `omitted_case_fields`",
+            "`lineage-project-cases-summary/v1`",
+            "census rather than a projection with the rows left out",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_both_refusals_are_named_with_their_reason_codes(self) -> None:
+        for fragment in (
+            "`PROJECT_CASES_SUMMARY_REJECTS_CASE_ID`",
+            "`PROJECT_CASES_SUMMARY_REJECTS_COMPACT_OUTPUT`",
+            "a divergent frontier is `ambiguous` with\nno counts attached",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_measurement_carries_the_date_it_was_taken(self) -> None:
+        # A byte count with no date is a claim that ages into a false one.
+        self.assertIn(
+            "Measured on this\ntoolkit's own ledger on 2026-07-31: 4,629 bytes against the full "
+            "projection's\n479,563 for the same 248 cases.",
+            self.section,
+        )
+
+    def test_the_subject_match_refusal_lives_where_the_check_is(self) -> None:
+        # Containment direction: the census section points at the subject match,
+        # but the refusal itself must sit in the section that runs that check —
+        # or a reader arriving from the Known Issues re-derivation never sees it.
+        refusal = "**The bounded census cannot stand in here.**"
+        self.assertIn(refusal, subject_matching_section(self.raw))
+        self.assertNotIn(refusal, self.section)
+
+
+class CensusConsumerContractTests(unittest.TestCase):
+    """session-wrap-up reads the census, not the dump, when it re-derives."""
+
+    def setUp(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / "session-wrap-up" / "SKILL.md").read_text(encoding="utf-8")
+        self.bullets = known_issues_bullets(raw)
+
+    def test_the_re_derivation_bullet_names_the_census_command(self) -> None:
+        self.assertIn(
+            "`python3 references/lineage-v4.py project-cases --root . --summary`",
+            self.bullets,
+        )
+
+    def test_the_bullet_forbids_the_full_dump_for_this_read(self) -> None:
+        for fragment in (
+            "Do not read the full-graph projection for this",
+            "~480 KB to answer what the census answers in ~5 KB",
+            "`#### Matching a described subject to a case`, which the census cannot answer",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.bullets)
+
+    def test_a_non_complete_census_blocks_rather_than_degrades(self) -> None:
+        self.assertIn(
+            "A non-`complete` census blocks the update and is reported as its own status",
+            self.bullets,
+        )
+
+
 def subject_matching_section(raw: str) -> str:
     """Slice `#### Matching a described subject to a case` out of the contract.
 
@@ -1548,6 +1974,15 @@ class SubjectMatchingContractTests(unittest.TestCase):
             "reports `TITLE_TRUNCATED` in that case's\n`absent` list",
             "**inconclusive, never a miss**",
             "settle it by opening that case's\n`earliest_observation` artifact",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, self.section)
+
+    def test_the_census_is_refused_for_this_check_with_its_reason(self) -> None:
+        for fragment in (
+            "**The bounded census cannot stand in here.**",
+            "`--summary` drops `title`, which is\nthe only text there is to compare",
+            "This is the\none consumer that keeps the full-graph read",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.section)

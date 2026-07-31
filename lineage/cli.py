@@ -40,7 +40,7 @@ from .model import (
     verify_finalized_artifact,
     write_atomic_json,
 )
-from .projection import project_cases
+from .projection import project_cases, summarize_cases
 from .active_planning import project_active_planning_set
 from .profile_instrumentation import increment, stage
 from .resolver import resolve
@@ -457,6 +457,11 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help="write the full canonical projection to this path outside --root and emit a bounded receipt",
+    )
+    projection_parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="bounded whole-graph census: counts per outcome plus every active case ID, with no titles, attempts or observations",
     )
 
     active_planning_parser = subparsers.add_parser(
@@ -1751,6 +1756,20 @@ def project_cases_compact_receipt(
 def run_project_cases(args: argparse.Namespace) -> int:
     # Read-only: no writer lock, no append. `load_graph` is side-effect
     # free, so this is safe to run against a live ledger.
+    if args.summary:
+        # Both refusals are about what the answer would be mistaken for. The
+        # census is whole-graph by definition, so a `--case-id` restriction has
+        # no census to report; and `--compact-output` exists because the full
+        # projection is too large for a bounded transport, which is the one
+        # thing the census already is. Answering either combination would hand
+        # back a document that reads like something it is not.
+        if args.case_id is not None:
+            raise ValueError("PROJECT_CASES_SUMMARY_REJECTS_CASE_ID")
+        if args.compact_output is not None:
+            raise ValueError("PROJECT_CASES_SUMMARY_REJECTS_COMPACT_OUTPUT")
+        summary = summarize_cases(args.root)
+        emit(summary)
+        return EXIT_BY_STATUS[summary["status"]]
     output_path = (
         project_cases_compact_output_path(args.root, args.compact_output)
         if args.compact_output is not None

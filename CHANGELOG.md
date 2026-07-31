@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.32.0] - 2026-07-31
+
+### Added
+
+- `project-cases --summary`: a bounded whole-graph census — counts per outcome
+  plus every active case ID, grouped by `outcome/work_state/evidence_state` —
+  under its own `lineage-project-cases-summary/v1` schema. It declares the
+  per-case fields it drops in `omitted_case_fields`, is derived from the full
+  projection so it cannot disagree with it, and refuses `--case-id` and
+  `--compact-output` rather than answering a combination that would read as
+  something it is not.
+
+### Changed
+
+- The Known Issues re-derivation in `CLAUDE.md` and session-wrap-up's Known
+  Issues maintenance now read the census instead of the full projection:
+  4,629 bytes against 479,563 on this toolkit's own ledger, same four numbers.
+  The full-graph dump stays the answer for `--case-id` per-case history and for
+  the title comparison in `#### Matching a described subject to a case`, which
+  the census explicitly cannot perform.
+- `extended-code-review`, `redo-code-review` and `open-threads` are unchanged:
+  they read all-case titles and attempt counts, so the default `project-cases`
+  output stays the full projection, byte for byte.
+
 ## [1.31.0] - 2026-07-31
 
 ### Added

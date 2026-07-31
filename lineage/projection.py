@@ -10,11 +10,13 @@ is the carry-forward this module exists to remove.
 Nothing here appends, locks, or mutates.  ``load_graph`` is side-effect free, so
 running this against a live ledger cannot change it.
 
-Two questions reach this module from opposite directions.  Every skill that
-cites it asks the first — *given this case ID, what is its history* — and passes
-``--case-id``.  One consumer asks the second, the Known Issues re-derivation:
-*given this described subject, does a case already exist for it*, with no ID in
-hand and the whole graph to search.  Only ``title`` can answer that, because it
+Three questions reach this module.  Every skill that cites it asks the first —
+*given this case ID, what is its history* — and passes ``--case-id``.  The
+second is the census ``summarize_cases`` answers — *how many cases, how did they
+come out, which are still active* — which wants no rows at all and used to be
+paid for with the whole projection.  The Known Issues re-derivation asks the
+third: *given this described subject, does a case already exist for it*, with no
+ID in hand and the whole graph to search.  Only ``title`` can answer that, because it
 is the only subject text the graph stores: no event type in the schema carries a
 ``problem`` or a ``location`` field, so an observation can report where it was
 made — artifact, run, ref set — but never what it was about.  ``title`` is
@@ -41,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import Graph, GraphError, LedgerError, load_graph, require_id
+from .schema import INACTIVE_OUTCOMES
 
 
 # A case can lack each of the three values for a reason the consumer must print
@@ -60,6 +63,33 @@ NO_INGRESS_MATCH_RECORDED = "NO_INGRESS_MATCH_RECORDED"
 # for a subject that has one.  Reported as an absence, the consumer is told the
 # comparison was inconclusive instead of reading a miss as a clean answer.
 TITLE_TRUNCATED = "TITLE_TRUNCATED"
+
+# The whole-graph census answers a different question from the per-case read and
+# says so in its own schema key: a consumer that finds this value is holding a
+# summary and must not read it as a projection with the rows left out.
+PROJECT_CASES_SUMMARY_SCHEMA = "lineage-project-cases-summary/v1"
+
+# The four per-case values the census keeps.  `case_id` so a case can be opened,
+# and the three state fields because the question the census exists to answer —
+# how much work is open, and in what condition — is exactly those three counted.
+SUMMARY_RETAINED_CASE_FIELDS = ("case_id", "evidence_state", "outcome", "work_state")
+
+# Everything a full row carries that the census does not.  Stated in the output
+# rather than left to be discovered, for the same reason `absent` exists: an
+# omission a consumer has to infer is one it will eventually infer wrongly.
+# `title` is the load-bearing member — without it the census cannot answer
+# "does a case already exist for this described subject", and that check keeps
+# the full-graph read (`#### Matching a described subject to a case`).
+SUMMARY_OMITTED_CASE_FIELDS = (
+    "absent",
+    "attempt_count",
+    "attempts",
+    "earliest_observation",
+    "history_incomplete",
+    "last_ingress_match",
+    "observation_count",
+    "title",
+)
 
 # Detected by the ellipsis an ingesting skill writes, never by a length
 # threshold.  Nothing in this package caps a title, so a threshold would be a
@@ -292,3 +322,71 @@ def project_cases(
             for case_id in selected
         ],
     }
+
+
+def _active_state_key(row: dict[str, Any]) -> str:
+    """Group one active case by the three states that decide what to do with it."""
+
+    return f"{row['outcome']}/{row['work_state']}/{row['evidence_state']}"
+
+
+def summarize_cases(root: Path | str) -> dict[str, Any]:
+    """Return the bounded whole-graph census: counts per outcome, active IDs.
+
+    One consumer of the full projection never wanted the rows.  A Known Issues
+    re-derivation asks how many cases exist, how they came out, and which ones
+    are still active — and paid 480 KB on this project's own ledger to read 248
+    titles, 216 observations and every attempt in order to count four numbers.
+    That is the read this exists to replace; measured on the same ledger the
+    census is ~4 KB.
+
+    Derived from ``project_cases`` rather than from a second graph walk, so the
+    census cannot disagree with the projection it summarizes, and every status
+    the projection can answer with — ``ambiguous`` on a divergent frontier,
+    ``unavailable`` on a missing ledger — arrives here unchanged and with no
+    counts attached.  A summary of a graph that has not decided its own state
+    would be the projection's one refusal, silently answered.
+
+    ``active`` is *outcome not in* ``INACTIVE_OUTCOMES``, not ``outcome ==
+    "open"``: ``regressed`` is live work too, and a census that dropped it would
+    be a silent truncation of exactly the list it is read for.
+    """
+
+    result = project_cases(root)
+    summary: dict[str, Any] = {
+        "schema": PROJECT_CASES_SUMMARY_SCHEMA,
+        "status": result["status"],
+        "reasons": list(result["reasons"]),
+        "warnings": list(result["warnings"]),
+    }
+    # Absent on `unavailable` and `invalid`, where no graph was loaded at all.
+    if "graph_heads" in result:
+        summary["graph_heads"] = list(result["graph_heads"])
+    rows = result.get("cases")
+    if not isinstance(rows, list):
+        return summary
+
+    outcome_counts: dict[str, int] = {}
+    active_counts: dict[str, int] = {}
+    active_cases: dict[str, list[str]] = {}
+    for row in rows:
+        outcome = row["outcome"]
+        outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+        if outcome in INACTIVE_OUTCOMES:
+            continue
+        key = _active_state_key(row)
+        active_counts[key] = active_counts.get(key, 0) + 1
+        active_cases.setdefault(key, []).append(row["case_id"])
+
+    summary["case_count"] = len(rows)
+    summary["outcome_counts"] = dict(sorted(outcome_counts.items()))
+    # The counts are emitted beside the lists they are the lengths of because
+    # the consumer is an agent reading JSON, and "77" read off a key is a fact
+    # while 77 counted by eye down a list is a guess.
+    summary["active_case_count"] = sum(active_counts.values())
+    summary["active_case_counts"] = dict(sorted(active_counts.items()))
+    summary["active_cases"] = {
+        key: sorted(case_ids) for key, case_ids in sorted(active_cases.items())
+    }
+    summary["omitted_case_fields"] = list(SUMMARY_OMITTED_CASE_FIELDS)
+    return summary

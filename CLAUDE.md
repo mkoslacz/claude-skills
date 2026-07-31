@@ -206,7 +206,7 @@ Local ready runner: [local execution contract](references/start-impl-local-ready
 - The review lineage graph is repo-local, content-addressed, and append-only. [`references/lineage-v4.md`](references/lineage-v4.md) owns the full authority/lifecycle contract; only impl-verify may set `verified_resolved`, and a V3 vault note or terminal continuation is only a pointer.
 - Four skills sit outside the repo-auditing norm; their design arguments — conversion's money-only axis, UX's Screen Job Map, legal's counsel handoff, and design-prototype's `.fig` ↔ HTML, comment and generated-artifact contracts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#review-skill-design-decisions). The Key Modules table owns their I/O
 - Skill ownership is fenced explicitly: product-review asks *does this capability exist*, conversion-review *what does it cost at this funnel step*, ux-review *can the user understand and operate this*, legal-review *is it permitted, and what exactly is the question for counsel*, extended-code-review *is the implementation sound*
-- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `attempt_header.py` (guide-bound attempt-header parsing), `findings_table.py` (canonical `## Findings` table reading, importing nothing from `lineage`), `projection.py` (the read-only `project-cases` path), `active_planning.py`, `linter.py` (`lint`), `profile_instrumentation.py` (opt-in context-local stage collection), `profile_harness.py` (derived routine census and disposable diagnostic runner), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 18 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Dependency-free stdlib, a fully offline `unittest` suite, branch coverage **78.3%** gated at `fail_under=73` plus a diff-coverage gate on PRs
+- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the twenty `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and the writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `ingress.py` (review and merge admission), `resolver.py`, `snapshot.py`, `locator.py` (canonical document-locator parsing and ref binding), `attempt_header.py` (guide-bound attempt-header parsing), `findings_table.py` (canonical `## Findings` table reading, importing nothing from `lineage`), `projection.py` (the read-only `project-cases` path), `active_planning.py`, `linter.py` (`lint`), `profile_instrumentation.py` (opt-in context-local stage collection), `profile_harness.py` (derived routine census and disposable diagnostic runner), plus `cli.py` — one `run_*` handler per subcommand — and `legacy_bootstrap.py`; with the two package entry points that is 18 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Dependency-free stdlib, a fully offline `unittest` suite, branch coverage **78.2%** gated at `fail_under=73` plus a diff-coverage gate on PRs
 - How the current pipeline and lineage design was arrived at — the 1.17.0 rewrite-from-execution-evidence and the 1.18.0 currency window — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#release-history)
 
 ## Known Issues & Tech Debt
@@ -215,20 +215,25 @@ Case IDs are authority; `CR-`/`IMPL-` keys are report-local. Read outcomes and
 attempt history from the graph, never from this file:
 
 ```bash
+# the census both sections are derived against: counts per outcome plus every
+# active case ID. 4.6 KB, against 480 KB for the same answer read off the rows
+python3 references/lineage-v4.py project-cases --root . --summary
 # one case: attempts, earliest observation
 python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
-# every case on the graph — what both sections are derived against
-python3 references/lineage-v4.py project-cases --root .
 ```
 
-**Graph state is re-derived, never edited in place.** Run the full command, then
-the per-ID command: anything but `open` leaves *Open cases*. A title match is
-not a keyword match; `TITLE_TRUNCATED` is inconclusive, and `ambiguous` or
-`unavailable` blocks the update rather than authorizing a fallback to prose.
+**Graph state is re-derived, never edited in place.** Run the census, then the
+per-ID command for each case you are about to describe: an outcome outside the
+graph's inactive set leaves *Open cases*. The census carries no titles, so it
+cannot answer *does a case already exist for this described subject* — that one
+check keeps the full-graph `project-cases --root .` and the rules in
+`references/lineage-v4.md`. A title match is not a keyword match;
+`TITLE_TRUNCATED` is inconclusive, and `ambiguous` or `unavailable` blocks the
+update rather than authorizing a fallback to prose.
 
-Last re-derived 2026-07-31 after
-`evt_session_wrapup_release_movement_20260731`: **248 cases** — 119
-`verified_resolved`, 33 `verified_delivered`, 95 `open`, and one `deferred`.
+Last re-derived 2026-07-31 at `evt_session_wrapup_final_movement_20260731`:
+**248 cases** — 119 `verified_resolved`, 33 `verified_delivered`, 95 `open`, and
+one `deferred`.
 Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
 An engineering verdict changes no outcome; only `verification_recorded` does.
 **No test asserts these outcomes** because every legitimate graph append changes
@@ -237,7 +242,9 @@ them; the written re-derivation is the durable guard.
 ### Open cases on the graph
 
 Of the 95 open cases, 77 are unstarted; 15 are implemented but unverified, two
-have failed evidence, and one is inconclusive. `implemented` is not resolved:
+have failed evidence, and one is inconclusive — the census reports that split
+under `active_case_counts`, keyed `outcome/work_state/evidence_state`, with the
+IDs beside it. `implemented` is not resolved:
 read its attempt, guide, and exact ref set through `project-cases` before
 planning or verifying it.
 
