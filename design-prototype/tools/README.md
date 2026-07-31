@@ -77,3 +77,24 @@ node tools/generate-fig.js prototype.json out.fig   # one importable file
   already bounds its own navigation at 60 s, so the default only fires on a child that has hung past its
   own timeout. That child is SIGKILLed and counted as one failed frame, instead of stalling the whole
   export forever.
+
+## Node coverage evidence
+
+`npm run test:coverage` keeps the child Node test transcript outside the
+repository before it evaluates the coverage ratchet. A passing run prints only a
+short result containing the byte count and `sha256:` digest, never an unbounded
+temporary path.
+By default it creates a fresh, private directory under the system temporary
+directory. To retain the transcript at a known location, pass a fresh absolute
+path whose existing parent is outside the repository:
+
+```bash
+node quality/run-node-coverage.js --evidence-file /private/tmp/node-coverage.log
+```
+
+The command refuses relative, in-tree, or pre-existing evidence paths before
+starting the child test process. The file contains the exact captured `stdout`
+bytes followed by the exact captured `stderr` bytes. On a child or ratchet
+failure, stderr contains the digest-backed header and only the final 2 KiB of
+the transcript; the complete bytes remain in the external evidence file and the
+command remains nonzero.

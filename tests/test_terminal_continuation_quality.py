@@ -86,6 +86,26 @@ class TerminalContinuationExecutableQualityTests(unittest.TestCase):
         self.assertEqual("unobserved", prepared["handoff_delivery"])
         self.assertEqual("pending", prepared["memory_write"])
 
+    def test_passing_router_matrix_keeps_stdout_empty(self) -> None:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "tests.test_terminal_continuation_router.TerminalContinuationRouterTests.test_priority_matrix_selects_one_primary_and_proactive_branch",
+            ],
+            capture_output=True,
+            check=False,
+            cwd=REPO_ROOT,
+            text=True,
+            timeout=30,
+        )
+
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual("", completed.stdout)
+        self.assertIn("Ran 1 test", completed.stderr)
+        self.assertIn("OK", completed.stderr)
+
     def test_writer_success_and_rejection_preserve_the_atomic_append_only_boundary(
         self,
     ) -> None:

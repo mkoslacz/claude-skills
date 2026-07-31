@@ -410,22 +410,20 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         for label, raw, expected in matrix:
             with self.subTest(label=label):
                 result = self.route(raw)
-                print(
-                    json.dumps(
-                        {
-                            "matrix_row": label,
-                            "facts": raw,
-                            "primary": result["primary"],
-                            "proactive": result["proactive"],
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    )
+                diagnostics = json.dumps(
+                    {
+                        "matrix_row": label,
+                        "facts": raw,
+                        "primary": result["primary"],
+                        "proactive": result["proactive"],
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
                 )
-                self.assertEqual(expected, result["primary"]["branch"])
-                self.assertTrue(result["primary"]["why"])
-                self.assertTrue(result["proactive"]["why"])
-                self.assertTrue(result["proactive"]["not_before"])
+                self.assertEqual(expected, result["primary"]["branch"], diagnostics)
+                self.assertTrue(result["primary"]["why"], diagnostics)
+                self.assertTrue(result["proactive"]["why"], diagnostics)
+                self.assertTrue(result["proactive"]["not_before"], diagnostics)
 
     def test_stale_matrix_requires_proof_and_distinguishes_confirmation_modes(
         self,
