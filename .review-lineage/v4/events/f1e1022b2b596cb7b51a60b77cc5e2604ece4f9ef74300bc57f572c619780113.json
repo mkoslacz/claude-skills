@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:f1e1022b2b596cb7b51a60b77cc5e2604ece4f9ef74300bc57f572c619780113",
+  "event_id": "evt_lean_impl_artifact_20260731",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_lean_impl_run_20260731"
+  ],
+  "parents": [
+    "evt_lean_impl_run_20260731"
+  ],
+  "payload": {
+    "artifact_id": "art_lean_defect_repair_20260731",
+    "artifact_type": "implementation_report",
+    "based_on": [
+      "art_lean_root_defects_20260731"
+    ],
+    "content_digest": "sha256:70356f50d46df4c69655d3dc953c2842f1f8ea34a9264abc396d1a3af145cbaf",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:44833baddeced425d4853ba3cd9d455807dc6020:docs/impl-guides/lean-defect-repair-art_lean_defect_repair_20260731.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+        "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+      }
+    ],
+    "run_id": "run_lean_defect_repair_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T14:20:27Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
