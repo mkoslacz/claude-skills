@@ -239,25 +239,24 @@ check keeps the full-graph `project-cases --root .` and the rules in
 `TITLE_TRUNCATED` is inconclusive, and `ambiguous` or `unavailable` blocks the
 update rather than authorizing a fallback to prose.
 
-Last re-derived 2026-07-31, immediately after the Step 2 lean cutover: the
-fresh root is at **GENESIS** — zero cases — so the census answers
-`LEDGER_UNAVAILABLE` until the next review ingest initializes it.
-Low-impact and cosmetic items live in [docs/tech-debt.md](docs/tech-debt.md).
-An engineering verdict changes no outcome; only `verification_recorded` does.
+Last re-derived 2026-07-31, after the Step 5 cycle initialized the fresh root:
+**11 cases — 9 `open`, 2 `verified_resolved`**, head `evt_d3c5bbb4059754fd9bbb425e`.
+Two block a documented route — `case_4a632e27cc17ad3637f7a549` (`start-impl`
+names a tool Step 2 deleted) and `case_86d42222526980d99c61da59` (a guide must
+carry its *source's* ref set, stated nowhere); the rest are documentation
+outliving its machinery, plus two duplications Step 5 planned and did not
+implement. All nine, with evidence:
+[the Step 5 record](docs/impl-guides/lineage-diet-step5-measurements-20260731.md).
+Low-impact items: [docs/tech-debt.md](docs/tech-debt.md). An engineering
+verdict changes no outcome; only `verification_recorded` does.
 **No test asserts these outcomes** because every legitimate graph append changes
 them; the written re-derivation is the durable guard.
 
 ### Open work carried over the cutover
 
-The archived graph closed with **248 cases** — 119 `verified_resolved`, 33
-`verified_delivered`, 95 `open`, one `deferred` — and the 95 active ones (77
-unstarted, 15 implemented-unverified, 2 failed, 1 inconclusive) were exported
-with evidence links to
-[docs/lineage-backlog-20260731.md](docs/lineage-backlog-20260731.md). That file
-is the working backlog now: its case IDs reference the archive at
-`.review-lineage-archive/20260731-v4/` (readable with the pre-cutover toolkit at
-tag `v1.32.0`), carry no live graph authority, and re-enter the fresh graph only
-through a new review or proposal ingest.
+The archived graph's 95 active cases are a markdown backlog, not graph
+authority: [docs/lineage-backlog-20260731.md](docs/lineage-backlog-20260731.md),
+[how to read it](docs/pipeline-notes.md#lineage-graph-operation).
 
 ### Unobserved work
 
@@ -286,12 +285,12 @@ names and prefer code over a stale card — remain in
 - **`git merge-base --is-ancestor` cannot tell you whether cherry-picked work landed.** Cherry-pick mints a new hash, so the tagged commit is never an ancestor of `main` even when its content merged perfectly — measured `ancestor-of-main=no`, `patch-on-main=yes` on every tag this round. Use `git cherry main {tag}` (`-` = already in, `+` = not in) or `git log --cherry-pick --right-only main...{tag}` (empty = in). Ancestry is still the right check for the *other* question — did this agent build on the base I declared — and both uses now sit in `start-impl/SKILL.md` cross-referenced to each other. Beware when probing this: cherry-picking onto an unchanged parent reproduces the identical hash, so a naive experiment "proves" ancestry works
 - **A fix that names its sites will be incomplete, and the guard is an absence test.** Five rounds have hit this ([first three](docs/pipeline-notes.md#gotchas--full-list)). A DoD phrased against whichever site the reviewer looked at is satisfied while the defect is live. Two habits fix it: `start-impl`'s "find all occurrences" step, and a test asserting the **absence of the pattern across every file that could hold it** (`tests/test_lineage_v4_artifact_names.py`) rather than the presence of the fix where you touched. Where two sets must agree, assert the **containment direction** (`tests/test_lineage_lean_invariants.py`) — equality is the wrong assertion and a list drifts. **The shape to copy**: `SilentRequestDefaultInventoryTests` classifies every `request.get` default in `lineage/cli.py` from the source, asserts no unguarded one survives, and separately asserts the classifier is not vacuously empty. All three parts are needed — the first two both pass when the matcher is broken. It also found four sites the card's own wording would have missed (fail-open scalars), which is the rule applying to the card that states it. **Derive the set instead where you can**: `FINDINGS_TABLE_ARTIFACT_TYPES` is `CASE_OPENING_ARTIFACT_TYPES` minus one member, so a future case-opening type is covered by default rather than silently exempt
 - **Splitting a document is a test-rehoming exercise, not a loosening one — and the split must carry the pointers with it.** The 2026-07-31 contract diet moved `references/lineage-v4.md` from 130,267 B to a 40,103-byte entry contract plus three on-demand companions, and 95 assertions across 8 test files failed at once. Every one was fixed by following the rule to its new file and re-anchoring, never by widening a pin: the pins are what proved each moved rule survived intact. Two traps repeat. A heading promoted from `###` to `##` breaks every skill that cited it by exact string, so grep the **backticked** heading and the wrapped form separately — a citation broken across two lines survives a one-line substitution. And a pinned sentence is pinned **with its line wrapping**: re-flowing "The\nsequence is the contract" to "The sequence is the contract" is a byte change the pin does not forgive
-- **A capability whose command was deleted is still advertised until someone edits the `description`.** Step 2 removed `legacy-detached-verify-preflight`; `impl-verify`'s frontmatter went on offering "a detached legacy assessment … with its own preflight" for a whole release, and a test pinned that promise as a *feature*. Deleting a subcommand means sweeping the frontmatter of every skill that names its mode, not only the body
+- **A capability whose command was deleted is still advertised until someone edits the `description`.** Step 2 removed `legacy-detached-verify-preflight`; `impl-verify`'s frontmatter went on offering "a detached legacy assessment … with its own preflight" for a whole release, and a test pinned that promise as a *feature*. Deleting a subcommand means sweeping the frontmatter of every skill that names its mode, not only the body. Step 5 hit two more — a deleted *tool* still called "the only route", and a deleted *tracked path* nobody ignored — each stopping the pipeline on its documented route ([both](docs/pipeline-notes.md#gotchas--full-list)). After a deletion, grep the shipped prose for the removed name and ask whether an untracked path now needs ignoring
 - **Scope an exact-string pin between anchors *and* assert the cross-reference is absent from the slice.** `MergeReviewsMatchColumnContractTests` (`tests/test_lineage_v4_merge.py`) goes one step past the anchor rule: it asserts the restating sentence is **not** inside the scoped region, so a pointer provably cannot satisfy the pin. Anchors alone still let a nearby cross-reference pass; this is the shape to copy
 - **Broken symlinks are silent, and a worktree makes a healthy repo look broken.** `install.sh` now fails loudly on a non-resolving `{skill}/references`, and a test asserts every skill — but that test **skips** inside Claude Code's `isolation: "worktree"`, which is a `core.symlinks=false` checkout where every link materializes as a 13-byte regular file and `git status` still reports clean. Run the check in the main tree only; an agent that "fixes" it from inside a worktree commits regular files over the real symlinks. Full history in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
 - **Source admission requires a clean git tree, so the cache-redirected gate commands are load-bearing.** The lean cutover replaced snapshot manifests with `git status --porcelain`-clean commit SHAs; an untracked cache file makes the tree dirty and the admission refuses with `GIT_TREE_DIRTY`. The gate commands under Environment & Setup redirect `.coverage`, `.ruff_cache/` and `.mypy_cache/` outside the tree for exactly this reason (the manifest-era history of the same rule is in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list))
 - Test descriptor cleanup and coverage recursion.
-- **A probe that "passes" may be pointed at nothing, and the byte count will not tell you.** One verification session produced four vacuous probes in a row, each reporting `BYTE-IDENTICAL` over a usage error or a short-circuit — one of them the same 288 bytes as the real answer. Assert on the exit code **and** the output's first characters before believing any purity comparison or CLI reproduction ([shapes](docs/pipeline-notes.md#gotchas--full-list))
+- **A probe that "passes" may be pointed at nothing, and the byte count will not tell you.** One verification session produced four vacuous probes in a row, each reporting `BYTE-IDENTICAL` over a usage error or a short-circuit — one of them the same 288 bytes as the real answer. Assert on the exit code **and** the output's first characters before believing any purity comparison or CLI reproduction ([shapes](docs/pipeline-notes.md#gotchas--full-list)). **A mutation check fails the same way**: `str.replace(clause, …, 1)` mutates the first copy in the file, not the one under test. Anchor on a neighbouring unique line (`source.index(target, source.index(anchor))`) and confirm the failure names the tests you expected ([three in one session](docs/pipeline-notes.md#gotchas--full-list))
 - **Line-number citations are already ~75% stale before anyone moves code** ([the measurement](docs/pipeline-notes.md#gotchas--full-list)). Cite the **symbol**, not the line; a symbol reference cannot drift on a move. Grep both `(model|cli)\.py:[0-9]+` **and** bare `` `:NNN` `` continuations — the second form sits on a different line from its anchor and survived the first sweep
 
 The overflow — a defect surviving a large suite on a boundary no test crosses, a two-commit refactor halved by a single-commit pick, a gate carrying a second rule documented in another skill's `SKILL.md`, a marker phrase satisfied by prose that merely quotes it, a report-the-result DoD bullet closing by omission, a Files-changed column that comes from card scope rather than the diff, hand-authored `recorded_at` blocking the ledger for the length of the offset, the four vacuous-probe shapes, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the silent-symlink history, the `fs.readFileSync` `length` trap, and three install/settings facts — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list). Count it there, not here

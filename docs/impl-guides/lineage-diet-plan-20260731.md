@@ -84,12 +84,40 @@ restated NEXT-STEP-FACTS / graph-freshness paragraphs. Split impl-guide
 pipeline-notes). **DoD**: ≥ 60 KB removed from SKILL.md mass; no skill's
 mandatory entry > ~60 KB total; enumeration tests green.
 
-### Step 5 — verification run (the "puść testowo" step)
+### Step 5 — verification run (the "puść testowo" step) — DONE (4.1.0)
 On the lean system, run one real cycle on this repo: small review →
 impl-guide → start-impl (1–2 cards) → impl-verify. Measure and record
 against the baseline table above: entry bytes per skill, bytes written per
 cycle, `pending/` residue, wall-clock. **DoD**: per-cycle lineage overhead
 ≤ 20% of baseline; the three invariants each demonstrated once in the live run.
+
+**Measured 2026-07-31, full numbers in
+[lineage-diet-step5-measurements-20260731.md](lineage-diet-step5-measurements-20260731.md).**
+DoD met: per-cycle overhead **19.4%** of baseline (2,463 B/event against
+12,685 B/event), and all three invariants forced once each —
+`VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER`,
+`ARTIFACT_FINDINGS_UNADMITTED` naming all six rows, and both halves of
+stale-head detection (`GIT_TREE_DIRTY:1`, `STALE_CODE_HEAD:attempt`). The cycle
+wrote 20 events / 49,255 B and left `pending/` empty; skill entry bytes fell
+24.9% overall.
+
+Three things the measurement says that the plan did not predict, carried
+forward rather than smoothed over:
+
+1. **The whole saving is staging, not events.** Snapshot manifests and request
+   files were 83% of baseline lineage bytes and are now zero, but event bodies
+   grew 12% per event (2,208 → 2,463 B) — git ref sets are no shorter than the
+   digests they replaced, and no step targeted event size.
+2. **The cycle failed twice on its own documented routes**, which is what a live
+   run is for: `references/review-ingress.md` stages inside the tree the
+   admission requires to be clean (fixed this round,
+   `case_9e12a41ba2267f5108723c20`), and `start-impl/SKILL.md` still names
+   `start-impl/tools/attempt_dispatch.py`, which Step 2 deleted
+   (`case_4a632e27cc17ad3637f7a549`, open). Seven defects total reached the
+   graph from the cycle's own artifacts; nine cases are open.
+3. **Six skills' static profile grew ~8.7 KB each** because Step 4 turned
+   inlined prose into citations and the payload checker counts a pointer at full
+   size. Real entry cost fell; the instrument cannot see the difference.
 
 ## Execution: model & effort per step
 

@@ -5,6 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-07-31
+
+Lineage diet Step 5 (docs/impl-guides/lineage-diet-plan-20260731.md): the
+verification run. One real review → impl-guide → start-impl → impl-verify cycle
+on this repository against the lean root, measured against the plan's baseline
+table. **Per-cycle lineage overhead is 19.4% of baseline** (2,463 B/event
+against 12,685 B/event), meeting the ≤ 20% DoD, and all three protected
+invariants were forced once each in the live run. Full numbers in
+[docs/impl-guides/lineage-diet-step5-measurements-20260731.md](docs/impl-guides/lineage-diet-step5-measurements-20260731.md).
+
+The cycle failed twice on the pipeline's own documented routes, which is what it
+was run to find out. Both are recorded as cases on the now-initialized graph.
+
+### Fixed
+
+- **The review ingress no longer refuses itself.** `references/review-ingress.md`
+  tells every review producer to stage its request under
+  `.review-lineage/pending/` and then run `ingest-review`; nothing ignored that
+  directory after the Step 2 cutover deleted the 555 files it used to track, so
+  the staging step made the tree dirty and the next line of the same recipe
+  refused it with `GIT_TREE_DIRTY:1`, exit 11. One `.gitignore` rule fixes all
+  four recipes that stage there (`case_9e12a41ba2267f5108723c20`,
+  `verified_resolved`).
+- **`OSError` is inside the CLI status contract.** `lineage/cli.py`'s `main()`
+  mapped five exception families onto `EXIT_BY_STATUS` and `OSError` was not one
+  of them, so `run_gc` — which unlinks staging files outside a `try` — escaped as
+  a traceback with nothing on stdout and exit `1`, a code the contract does not
+  define. `main()` now emits `{"status": "unavailable"}` with a named
+  `HOST_IO_UNAVAILABLE:<type>:<name>` reason and exit `12`, at the one seam every
+  handler returns through rather than at the single handler where it was
+  observed (`case_2ac682b7662ff5255ffe70a0`, `verified_resolved`).
+
+### Added
+
+- `tests/test_lineage_lean_invariants.py::StagingDirectoryDoesNotDirtyTheTreeTests`
+  — asserts the property the ingress depends on (staging leaves `git status`
+  silent) plus the containment direction (the rule must not reach
+  `.review-lineage/v4/events/`, which is history).
+- `tests/test_lineage_v4_cli_flags.py::HostIoStaysInsideTheStatusContractTests`
+  — the reproduction asserting status **and** exit code, the reason format, a
+  source-derived guard that no `main()` return escapes `EXIT_BY_STATUS`, and a
+  clause-ordering pin. Both new groups were mutation-checked: break the subject,
+  confirm the failure, restore.
+- `docs/audits/code-review-report-v8.md` (areas 3 and 7), the guide, the
+  implementation report and the verification report the cycle produced — the
+  first artifacts on the fresh lean root.
+
+### Changed
+
+- `CLAUDE.md`'s Known Issues re-derived against the initialized graph: **11
+  cases, 9 open, 2 `verified_resolved`**. Two of the nine block a documented
+  route — `start-impl/SKILL.md` still names `start-impl/tools/attempt_dispatch.py`
+  as the only way to open an attempt, which Step 2 deleted, and nothing states
+  that a guide must carry its *source's* ref set rather than the checkout's.
+- Two gotchas extended and their detail moved to `docs/pipeline-notes.md` to stay
+  under CLAUDE.md's 40,000-byte cap: the deletion-shaped sibling of "a fix that
+  names its sites will be incomplete", and the wrong-target mutation probe (a
+  first-occurrence `str.replace` mutates the wrong copy and reports green).
+
 ## [4.0.0] - 2026-07-31
 
 Lineage diet Step 4 (docs/impl-guides/lineage-diet-plan-20260731.md): prose
