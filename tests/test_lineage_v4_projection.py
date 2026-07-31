@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -643,7 +644,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
             heads="GENESIS",
         )
         case_id = ingested["case_mapping"][0]["case_id"]
-        output = artifacts / "project-cases.json"
+        output = artifacts / "nested" / "evidence" / "project-cases.json"
         ledger = events_path(root).parent
         before_tree = {
             str(path.relative_to(ledger)): path.read_bytes()
@@ -829,6 +830,94 @@ class CaseProjectionObservationTests(unittest.TestCase):
         self.assertEqual(b"external evidence remains unchanged\n", target.read_bytes())
         self.assertTrue(output.is_symlink())
 
+    def test_compact_output_refuses_an_existing_parent_symlink(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        redirected_parent = artifacts / "redirected-parent"
+        external_target = artifacts / "external-target"
+        external_target.mkdir()
+        redirected_parent.symlink_to(external_target, target_is_directory=True)
+        output = redirected_parent / "project-cases.json"
+
+        exit_code, raw_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--compact-output",
+                str(output),
+            ]
+        )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_UNSAFE_PARENT:redirected-parent"],
+            payload["reasons"],
+        )
+        self.assertFalse((external_target / "project-cases.json").exists())
+        self.assertFalse((root / "project-cases.json").exists())
+
+    def test_compact_output_parent_swap_after_descriptor_acquisition_fails_closed(
+        self,
+    ) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        publication_parent = artifacts / "publication-parent"
+        publication_parent.mkdir()
+        held_parent = artifacts / "held-parent"
+        output = publication_parent / "project-cases.json"
+        real_link = os.link
+
+        def swap_parent_then_link(
+            source: str,
+            destination: str,
+            *,
+            src_dir_fd: int,
+            dst_dir_fd: int,
+            follow_symlinks: bool,
+        ) -> None:
+            # The test hook runs after the publisher has acquired every
+            # descriptor and immediately before it publishes the hard link.
+            # A pathname-based publisher would now follow this route into the
+            # checkout. The retained descriptor still points at held_parent.
+            self.assertIsInstance(src_dir_fd, int)
+            self.assertEqual(src_dir_fd, dst_dir_fd)
+            self.assertFalse(follow_symlinks)
+            publication_parent.rename(held_parent)
+            publication_parent.symlink_to(root, target_is_directory=True)
+            real_link(
+                source,
+                destination,
+                src_dir_fd=src_dir_fd,
+                dst_dir_fd=dst_dir_fd,
+                follow_symlinks=follow_symlinks,
+            )
+
+        with mock.patch("lineage.cli.os.link", side_effect=swap_parent_then_link):
+            exit_code, raw_stdout = run_cli_raw(
+                [
+                    "project-cases",
+                    "--root",
+                    str(root),
+                    "--compact-output",
+                    str(output),
+                ]
+            )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_PARENT_CHANGED:publication-parent"],
+            payload["reasons"],
+        )
+        self.assertTrue(publication_parent.is_symlink())
+        self.assertFalse((root / "project-cases.json").exists())
+        self.assertFalse((held_parent / "project-cases.json").exists())
+        self.assertEqual([], list(held_parent.glob(".project-cases.json.*.tmp")))
+
     def test_compact_output_refuses_replacing_an_existing_external_file(
         self,
     ) -> None:
@@ -942,6 +1031,32 @@ class CaseProjectionObservationTests(unittest.TestCase):
         )
         self.assertFalse(output.exists())
         self.assertEqual([], list(artifacts.glob(".project-cases.json.*.tmp")))
+
+    def test_compact_output_refuses_an_existing_directory_target(self) -> None:
+        temporary, root, artifacts = self.workspace()
+        self.addCleanup(temporary.cleanup)
+        output = artifacts / "directory-target"
+        output.mkdir()
+
+        exit_code, raw_stdout = run_cli_raw(
+            [
+                "project-cases",
+                "--root",
+                str(root),
+                "--compact-output",
+                str(output),
+            ]
+        )
+
+        payload = json.loads(raw_stdout)
+        self.assertEqual(13, exit_code)
+        self.assertEqual("invalid", payload["status"])
+        self.assertEqual(
+            ["PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:directory-target"],
+            payload["reasons"],
+        )
+        self.assertTrue(output.is_dir())
+        self.assertEqual([], list(output.iterdir()))
 
     def test_unavailable_ledger_is_reported_not_raised(self) -> None:
         temporary, root, _ = self.workspace()
