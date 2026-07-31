@@ -399,6 +399,17 @@ copies case rows, graph heads, warnings, or reasons. Read those facts from the
 external file only after comparing its bytes to that receipt. This external
 transport never appends a graph event or takes the writer lock.
 
+After the root-exclusion preflight, the publisher canonicalizes only a
+system-owned first-level filesystem alias such as macOS `/tmp`, then opens every
+remaining parent component with a no-follow directory descriptor. It creates a
+missing external parent only through that retained descriptor. The temporary
+file, final hard link, cleanup, and directory `fsync` are all relative to the
+same final parent descriptor; the absolute path is receipt text, never a second
+write route. An existing non-system parent symlink, a changed parent entry, a
+directory target, or a final-name collision is refused without following or
+replacing it. This makes a parent swap fail closed rather than redirecting a
+read-only graph command into the checkout.
+
 `root_cause_digest` is the projection's historical strategy-slot name. For an
 all-capability attempt its value is the accepted `approach_digest`, not an
 invented root cause; the projection keeps that output key so historical

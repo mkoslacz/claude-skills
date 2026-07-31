@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
+import secrets
+import stat
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -1358,16 +1363,60 @@ def run_resolve(args: argparse.Namespace) -> int:
 PROJECT_CASES_COMPACT_RECEIPT_SCHEMA = "lineage-project-cases-compact-receipt/v1"
 
 
-def require_new_project_cases_compact_output(path: Path) -> None:
-    """Refuse every pre-existing final target, including a dangling symlink."""
+@dataclass(frozen=True)
+class _ProjectCasesCompactOutputAnchor:
+    """One verified parent-to-child link kept live by directory descriptors."""
+
+    parent_fd: int
+    name: str
+    device: int
+    inode: int
+
+
+@dataclass
+class ProjectCasesCompactOutput:
+    """An output name tied to the no-follow directory chain that owns it.
+
+    The display path is deliberately retained for the receipt only.  All
+    publication operations use ``parent_fd`` and ``name``; reopening the
+    display path would turn a parent rename or symlink swap into a write route.
+    """
+
+    output: Path
+    name: str
+    parent_fd: int
+    anchors: tuple[_ProjectCasesCompactOutputAnchor, ...]
+    descriptors: list[int]
+
+    def close(self) -> None:
+        """Release every retained directory descriptor exactly once."""
+
+        _close_project_cases_compact_output_descriptors(self.descriptors)
+
+
+def _close_project_cases_compact_output_descriptors(descriptors: list[int]) -> None:
+    """Release local directory capabilities without masking the real failure."""
+
+    while descriptors:
+        descriptor = descriptors.pop()
+        with suppress(OSError):
+            os.close(descriptor)
+
+
+def require_new_project_cases_compact_output(
+    name: str,
+    *,
+    dir_fd: int,
+) -> None:
+    """Refuse every pre-existing final target without following any pathname."""
 
     try:
-        os.lstat(path)
+        os.lstat(name, dir_fd=dir_fd)
     except FileNotFoundError:
         return
     except OSError as exc:
         raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID") from exc
-    raise ValueError(f"PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:{path.name}")
+    raise ValueError(f"PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:{name}")
 
 
 def project_cases_compact_output_path(root: Path | str, output: str) -> Path:
@@ -1383,33 +1432,213 @@ def project_cases_compact_output_path(root: Path | str, output: str) -> Path:
     """
 
     try:
-        candidate = Path(output).expanduser()
-        if not candidate.is_absolute():
+        supplied = Path(output).expanduser()
+        if not supplied.is_absolute():
             raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_ABSOLUTE")
-        destination = candidate.resolve()
-        root_path = Path(root).expanduser().resolve()
+        # ``abspath`` normalizes only lexical ``.`` and ``..`` components; it
+        # does not follow a parent.  The descriptor walk below is the only
+        # route used to reach the final parent for publication.
+        candidate = Path(os.path.abspath(supplied))
+        supplied_root = Path(os.path.abspath(Path(root).expanduser()))
+        resolved_root = supplied_root.resolve()
+        _reject_untrusted_project_cases_compact_output_parent_symlink(candidate)
+        resolved_candidate = candidate.resolve()
     except (OSError, RuntimeError) as exc:
         raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID") from exc
+
+    for root_path in (supplied_root, resolved_root):
+        try:
+            candidate.relative_to(root_path)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_OUTSIDE_ROOT")
     try:
-        destination.relative_to(root_path)
+        resolved_candidate.relative_to(resolved_root)
     except ValueError:
-        require_new_project_cases_compact_output(candidate)
-        return destination
+        try:
+            os.lstat(candidate)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID") from exc
+        else:
+            raise ValueError(
+                f"PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:{candidate.name}"
+            )
+        return resolved_candidate
     raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_MUST_BE_OUTSIDE_ROOT")
 
 
-def fsync_project_cases_compact_output_directory(path: Path) -> None:
-    """Persist an externally published directory entry before returning it."""
+def _reject_untrusted_project_cases_compact_output_parent_symlink(
+    candidate: Path,
+) -> None:
+    """Reject an existing symlink below the immutable filesystem root.
 
-    descriptor = os.open(path, os.O_RDONLY)
+    macOS exposes the system-owned ``/tmp`` and ``/var`` aliases as first-level
+    symlinks. Canonicalizing that one root-owned alias preserves ordinary
+    absolute temporary paths; any symbolic component below it is caller- or
+    workspace-controlled and is refused before the descriptor walk begins.
+    """
+
+    current = Path(candidate.anchor)
+    for position, component in enumerate(candidate.parts[1:-1]):
+        current /= component
+        try:
+            metadata = os.lstat(current)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID") from exc
+        if stat.S_ISLNK(metadata.st_mode) and position != 0:
+            raise ValueError(f"PROJECT_CASES_COMPACT_OUTPUT_UNSAFE_PARENT:{component}")
+
+
+def _project_cases_compact_output_directory_flags() -> int:
+    """Return the primitives required for a no-follow directory walk.
+
+    A compact projection is optional.  On a platform that cannot bind every
+    parent lookup to a directory descriptor, refusing the optional mode is
+    safer than quietly restoring a pathname race.
+    """
+
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    directory = getattr(os, "O_DIRECTORY", 0)
+    if not no_follow or not directory:
+        raise LedgerError("PROJECT_CASES_COMPACT_OUTPUT_SAFE_DESCRIPTORS_UNAVAILABLE")
+    return os.O_RDONLY | no_follow | directory
+
+
+def _open_or_create_project_cases_compact_output_directory(
+    parent_fd: int,
+    name: str,
+    flags: int,
+) -> int:
+    """Open one child directory, creating it through the retained parent fd."""
+
     try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+        return os.open(name, flags, dir_fd=parent_fd)
+    except FileNotFoundError:
+        with suppress(FileExistsError):
+            os.mkdir(name, mode=0o777, dir_fd=parent_fd)
+        # A concurrent creator is fine only if the second no-follow open
+        # proves that it made a real directory rather than a symlink.
+        return os.open(name, flags, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise ValueError(
+                f"PROJECT_CASES_COMPACT_OUTPUT_UNSAFE_PARENT:{name}"
+            ) from exc
+        raise
+
+
+def _assert_project_cases_compact_output_directory_chain(
+    output: ProjectCasesCompactOutput,
+) -> None:
+    """Fail closed if a retained parent link no longer names the same directory.
+
+    Each check is relative to the already-open parent descriptor and uses
+    ``follow_symlinks=False``.  It therefore validates a directory entry
+    without reopening the caller-controlled absolute route.
+    """
+
+    for anchor in output.anchors:
+        try:
+            current = os.stat(
+                anchor.name,
+                dir_fd=anchor.parent_fd,
+                follow_symlinks=False,
+            )
+        except OSError as exc:
+            raise ValueError(
+                f"PROJECT_CASES_COMPACT_OUTPUT_PARENT_CHANGED:{anchor.name}"
+            ) from exc
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or current.st_dev != anchor.device
+            or current.st_ino != anchor.inode
+        ):
+            raise ValueError(
+                f"PROJECT_CASES_COMPACT_OUTPUT_PARENT_CHANGED:{anchor.name}"
+            )
+
+
+def open_project_cases_compact_output(output: Path) -> ProjectCasesCompactOutput:
+    """Bind a new output name to an entire no-follow external parent chain."""
+
+    parts = output.parts
+    if len(parts) < 2 or not output.name:
+        raise ValueError("PROJECT_CASES_COMPACT_OUTPUT_INVALID")
+
+    flags = _project_cases_compact_output_directory_flags()
+    descriptors: list[int] = []
+    try:
+        # An absolute output always has an anchor.  Opening that anchor begins
+        # the traversal from a trusted directory descriptor rather than from a
+        # later-resolved parent pathname.
+        current_fd = os.open(output.anchor, flags)
+        descriptors.append(current_fd)
+        anchors: list[_ProjectCasesCompactOutputAnchor] = []
+        for component in parts[1:-1]:
+            child_fd = _open_or_create_project_cases_compact_output_directory(
+                current_fd,
+                component,
+                flags,
+            )
+            child_stat = os.fstat(child_fd)
+            anchors.append(
+                _ProjectCasesCompactOutputAnchor(
+                    parent_fd=current_fd,
+                    name=component,
+                    device=child_stat.st_dev,
+                    inode=child_stat.st_ino,
+                )
+            )
+            descriptors.append(child_fd)
+            current_fd = child_fd
+        prepared = ProjectCasesCompactOutput(
+            output=output,
+            name=output.name,
+            parent_fd=current_fd,
+            anchors=tuple(anchors),
+            descriptors=descriptors,
+        )
+        _assert_project_cases_compact_output_directory_chain(prepared)
+        require_new_project_cases_compact_output(
+            prepared.name, dir_fd=prepared.parent_fd
+        )
+        return prepared
+    except (OSError, TypeError) as exc:
+        _close_project_cases_compact_output_descriptors(descriptors)
+        raise LedgerError(
+            f"PROJECT_CASES_COMPACT_OUTPUT_UNWRITABLE:{output.name}"
+        ) from exc
+    except Exception:
+        _close_project_cases_compact_output_descriptors(descriptors)
+        raise
+
+
+def _unlink_project_cases_compact_output_if_owned(
+    parent_fd: int,
+    name: str,
+    *,
+    device: int,
+    inode: int,
+) -> None:
+    """Remove only a name that still denotes this command's own inode."""
+
+    try:
+        current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except OSError:
+        return
+    if current.st_dev != device or current.st_ino != inode:
+        return
+    with suppress(OSError):
+        os.unlink(name, dir_fd=parent_fd)
 
 
 def write_new_project_cases_compact_output(
-    output: Path,
+    output: ProjectCasesCompactOutput,
     projection_bytes: bytes,
 ) -> None:
     """Atomically publish one new full projection without replacing a target.
@@ -1421,21 +1650,23 @@ def write_new_project_cases_compact_output(
     structured collision instead of having its evidence replaced.
     """
 
-    temporary = output.parent / (
-        f".{output.name}.{os.getpid()}.{hashlib.sha256(projection_bytes).hexdigest()[:12]}.tmp"
-    )
-    temporary_created = False
+    temporary_name = f".{output.name}.{os.getpid()}.{secrets.token_hex(16)}.tmp"
+    temporary_identity: tuple[int, int] | None = None
+    final_created = False
     try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        # Repeat the no-follow/new-file check after parent creation: the caller
-        # may have raced this read-only command between preflight and publish.
-        require_new_project_cases_compact_output(output)
+        # The chain check and final-name check are both descriptor-relative.
+        # Repeating them immediately before the temporary create narrows a
+        # concurrent swap to a clean refusal instead of a redirected write.
+        _assert_project_cases_compact_output_directory_chain(output)
+        require_new_project_cases_compact_output(output.name, dir_fd=output.parent_fd)
         descriptor = os.open(
-            temporary,
+            temporary_name,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
             0o644,
+            dir_fd=output.parent_fd,
         )
-        temporary_created = True
+        temporary_stat = os.fstat(descriptor)
+        temporary_identity = (temporary_stat.st_dev, temporary_stat.st_ino)
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(projection_bytes)
             handle.flush()
@@ -1444,24 +1675,46 @@ def write_new_project_cases_compact_output(
             # `link` does not replace an existing destination. The source is
             # the regular file just created with O_EXCL, so no symlink is ever
             # followed on either end of this publication step.
-            os.link(temporary, output)
+            _assert_project_cases_compact_output_directory_chain(output)
+            os.link(
+                temporary_name,
+                output.name,
+                src_dir_fd=output.parent_fd,
+                dst_dir_fd=output.parent_fd,
+                follow_symlinks=False,
+            )
+            final_created = True
         except FileExistsError as exc:
             raise ValueError(
                 f"PROJECT_CASES_COMPACT_OUTPUT_ALREADY_EXISTS:{output.name}"
             ) from exc
-        fsync_project_cases_compact_output_directory(output.parent)
+        try:
+            # Catch a deterministic parent swap that lands during publication;
+            # remove the owned hard link through the retained descriptor before
+            # returning the refusal.
+            _assert_project_cases_compact_output_directory_chain(output)
+            os.fsync(output.parent_fd)
+        except Exception:
+            if final_created and temporary_identity is not None:
+                _unlink_project_cases_compact_output_if_owned(
+                    output.parent_fd,
+                    output.name,
+                    device=temporary_identity[0],
+                    inode=temporary_identity[1],
+                )
+            raise
     except OSError as exc:
         raise LedgerError(
             f"PROJECT_CASES_COMPACT_OUTPUT_UNWRITABLE:{output.name}"
         ) from exc
     finally:
-        if temporary_created:
-            try:
-                temporary.unlink()
-            except FileNotFoundError:
-                pass
-            except OSError:
-                pass
+        if temporary_identity is not None:
+            _unlink_project_cases_compact_output_if_owned(
+                output.parent_fd,
+                temporary_name,
+                device=temporary_identity[0],
+                inode=temporary_identity[1],
+            )
 
 
 def project_cases_compact_receipt(
@@ -1498,13 +1751,13 @@ def project_cases_compact_receipt(
 def run_project_cases(args: argparse.Namespace) -> int:
     # Read-only: no writer lock, no append. `load_graph` is side-effect
     # free, so this is safe to run against a live ledger.
-    output = (
+    output_path = (
         project_cases_compact_output_path(args.root, args.compact_output)
         if args.compact_output is not None
         else None
     )
     result = project_cases(args.root, args.case_id)
-    if output is None:
+    if output_path is None:
         # This branch deliberately retains the original stdout bytes for every
         # caller that did not opt into the external transport.
         emit(result)
@@ -1512,18 +1765,22 @@ def run_project_cases(args: argparse.Namespace) -> int:
         projection_bytes = (
             json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         ).encode("utf-8")
-        write_new_project_cases_compact_output(
-            output,
-            projection_bytes,
-        )
-        emit(
-            project_cases_compact_receipt(
-                result,
-                requested_case_ids=args.case_id,
-                output=output,
-                projection_bytes=projection_bytes,
+        output = open_project_cases_compact_output(output_path)
+        try:
+            write_new_project_cases_compact_output(
+                output,
+                projection_bytes,
             )
-        )
+            emit(
+                project_cases_compact_receipt(
+                    result,
+                    requested_case_ids=args.case_id,
+                    output=output.output,
+                    projection_bytes=projection_bytes,
+                )
+            )
+        finally:
+            output.close()
     return EXIT_BY_STATUS[result["status"]]
 
 
