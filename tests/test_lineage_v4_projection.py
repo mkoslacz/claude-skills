@@ -923,11 +923,18 @@ class CaseProjectionObservationTests(unittest.TestCase):
     ) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
-        output = artifacts / "nested-target" / "fresh-parent" / "project-cases.json"
+        output = (
+            artifacts
+            / "nested-target"
+            / "fresh-parent"
+            / "final-parent"
+            / "project-cases.json"
+        )
         operations: dict[str, list[tuple[tuple[object, ...], dict[str, object]]]] = {
             "mkdir": [],
             "open": [],
             "lstat": [],
+            "stat": [],
             "unlink": [],
             "fsync": [],
             "link": [],
@@ -935,13 +942,25 @@ class CaseProjectionObservationTests(unittest.TestCase):
         real_mkdir = os.mkdir
         real_open = os.open
         real_lstat = os.lstat
+        real_stat = os.stat
         real_unlink = os.unlink
         real_fsync = os.fsync
         real_link = os.link
+        real_fstat = os.fstat
         armed = False
         accepted_anchor_descriptor: int | None = None
         final_parent_descriptor: int | None = None
         forced_final_parent_fsync_failure = False
+        directory_identities: dict[int, tuple[int, int]] = {}
+        directory_parents: dict[int, int | None] = {}
+        directory_edges: list[tuple[str, int, int]] = []
+        temporary_identities: dict[int, tuple[int, int]] = {}
+        temporary_names: dict[int, str] = {}
+        temporary_parents: dict[int, int] = {}
+
+        def descriptor_identity(descriptor: int) -> tuple[int, int]:
+            metadata = real_fstat(descriptor)
+            return metadata.st_dev, metadata.st_ino
 
         def record(
             operation: str, args: tuple[object, ...], kwargs: dict[str, object]
@@ -957,10 +976,31 @@ class CaseProjectionObservationTests(unittest.TestCase):
             if not armed and args[0] == output.anchor and kwargs.get("dir_fd") is None:
                 descriptor = real_open(*args, **kwargs)
                 accepted_anchor_descriptor = descriptor
+                directory_identities[descriptor] = descriptor_identity(descriptor)
+                directory_parents[descriptor] = None
                 armed = True
                 return descriptor
             record("open", args, kwargs)
-            return real_open(*args, **kwargs)
+            descriptor = real_open(*args, **kwargs)
+            name = args[0]
+            parent_descriptor = kwargs.get("dir_fd")
+            flags = args[1]
+            if not isinstance(name, str):
+                self.fail(f"descriptor-relative open used a non-string name: {name!r}")
+            if not isinstance(parent_descriptor, int):
+                self.fail("post-acceptance open omitted its retained parent descriptor")
+            if isinstance(flags, int) and flags & getattr(os, "O_DIRECTORY", 0):
+                directory_identities[descriptor] = descriptor_identity(descriptor)
+                directory_parents[descriptor] = parent_descriptor
+                directory_edges.append((name, parent_descriptor, descriptor))
+            else:
+                # The sole non-directory descriptor is the private temporary
+                # file. Its identity is retained so the fsync assertion below
+                # cannot accidentally bless an unrelated integer descriptor.
+                temporary_identities[descriptor] = descriptor_identity(descriptor)
+                temporary_names[descriptor] = name
+                temporary_parents[descriptor] = parent_descriptor
+            return descriptor
 
         def recording_mkdir(*args: object, **kwargs: object) -> None:
             record("mkdir", args, kwargs)
@@ -970,6 +1010,10 @@ class CaseProjectionObservationTests(unittest.TestCase):
             record("lstat", args, kwargs)
             return real_lstat(*args, **kwargs)
 
+        def recording_stat(*args: object, **kwargs: object) -> os.stat_result:
+            record("stat", args, kwargs)
+            return real_stat(*args, **kwargs)
+
         def recording_unlink(*args: object, **kwargs: object) -> None:
             record("unlink", args, kwargs)
             real_unlink(*args, **kwargs)
@@ -978,7 +1022,9 @@ class CaseProjectionObservationTests(unittest.TestCase):
             nonlocal final_parent_descriptor
             record("link", args, kwargs)
             real_link(*args, **kwargs)
-            final_parent_descriptor = kwargs["dst_dir_fd"]
+            destination_parent = kwargs.get("dst_dir_fd")
+            if isinstance(destination_parent, int):
+                final_parent_descriptor = destination_parent
 
         def recording_fsync(*args: object, **kwargs: object) -> None:
             nonlocal forced_final_parent_fsync_failure
@@ -992,6 +1038,7 @@ class CaseProjectionObservationTests(unittest.TestCase):
             mock.patch("lineage.cli.os.mkdir", side_effect=recording_mkdir),
             mock.patch("lineage.cli.os.open", side_effect=recording_open),
             mock.patch("lineage.cli.os.lstat", side_effect=recording_lstat),
+            mock.patch("lineage.cli.os.stat", side_effect=recording_stat),
             mock.patch("lineage.cli.os.unlink", side_effect=recording_unlink),
             mock.patch("lineage.cli.os.fsync", side_effect=recording_fsync),
             mock.patch("lineage.cli.os.link", side_effect=recording_link),
@@ -1015,48 +1062,150 @@ class CaseProjectionObservationTests(unittest.TestCase):
         )
         self.assertIsInstance(accepted_anchor_descriptor, int)
         self.assertIsInstance(final_parent_descriptor, int)
+        if not isinstance(accepted_anchor_descriptor, int):
+            self.fail("publisher never accepted the trusted anchor descriptor")
+        if not isinstance(final_parent_descriptor, int):
+            self.fail("publisher never retained a final-parent descriptor")
         self.assertTrue(forced_final_parent_fsync_failure)
         self.assertTrue(output.parent.is_dir())
         self.assertFalse(output.exists())
         self.assertEqual([], list(output.parent.glob(".project-cases.json.*.tmp")))
 
-        # Both missing directories are created after the anchor was accepted,
-        # so their creation proves the test exercised the descriptor walk.
-        created_names = {args[0] for args, _ in operations["mkdir"]}
-        self.assertTrue({"nested-target", "fresh-parent"}.issubset(created_names))
-        for operation in ("mkdir", "open", "lstat", "unlink"):
+        # Exactly three missing parents are created after the anchor was
+        # accepted, so the trace includes the entire descriptor walk rather
+        # than just publication into an existing directory.
+        self.assertEqual(
+            ["nested-target", "fresh-parent", "final-parent"],
+            [args[0] for args, _ in operations["mkdir"]],
+        )
+        self.assertEqual(3, len(operations["mkdir"]))
+        self.assertIn(accepted_anchor_descriptor, directory_identities)
+        self.assertEqual(None, directory_parents[accepted_anchor_descriptor])
+        self.assertEqual(
+            len(directory_edges),
+            len(directory_identities) - 1,
+        )
+
+        # Each directory descriptor is recorded from a successful real open
+        # and a real fstat identity. Every descendant must lead back through
+        # retained parents to the one accepted filesystem anchor.
+        for descriptor, identity in directory_identities.items():
+            self.assertIsInstance(identity[0], int)
+            self.assertIsInstance(identity[1], int)
+            cursor = descriptor
+            seen: set[int] = set()
+            while directory_parents[cursor] is not None:
+                self.assertNotIn(cursor, seen)
+                seen.add(cursor)
+                parent = directory_parents[cursor]
+                self.assertIsInstance(parent, int)
+                if not isinstance(parent, int):
+                    self.fail("directory provenance omitted a parent descriptor")
+                self.assertIn(parent, directory_identities)
+                cursor = parent
+            self.assertEqual(accepted_anchor_descriptor, cursor)
+
+        at_fdcwd = getattr(os, "AT_FDCWD", -100)
+        self.assertIsInstance(at_fdcwd, int)
+
+        def assert_retained_directory_descriptor(
+            descriptor: object, *, operation: str
+        ) -> None:
+            self.assertIsInstance(descriptor, int, operation)
+            if not isinstance(descriptor, int):
+                self.fail(f"{operation} omitted its directory descriptor")
+            self.assertNotEqual(at_fdcwd, descriptor, operation)
+            self.assertIn(
+                descriptor,
+                directory_identities,
+                f"{operation} used a descriptor outside the retained chain",
+            )
+
+        for operation in ("mkdir", "open", "lstat", "stat", "unlink"):
             self.assertTrue(operations[operation], operation)
             for args, kwargs in operations[operation]:
                 with self.subTest(operation=operation, args=args):
-                    self.assertIsInstance(kwargs.get("dir_fd"), int)
+                    assert_retained_directory_descriptor(
+                        kwargs.get("dir_fd"), operation=operation
+                    )
+                    if operation == "stat":
+                        self.assertFalse(kwargs.get("follow_symlinks"))
 
-        self.assertTrue(operations["link"])
+        # Four complete retained-chain checks run: after opening the directory
+        # chain, before temporary creation, before the hard link, and after it.
+        # The final and temporary ownership checks add one stat each.
+        self.assertEqual(4 * len(directory_edges) + 2, len(operations["stat"]))
+        for name, parent_descriptor, _ in directory_edges:
+            self.assertEqual(
+                4,
+                sum(
+                    args[0] == name and kwargs.get("dir_fd") == parent_descriptor
+                    for args, kwargs in operations["stat"]
+                ),
+                (name, parent_descriptor),
+            )
+        self.assertEqual(1, len(temporary_names))
+        temporary_descriptor, temporary_name = next(iter(temporary_names.items()))
+        self.assertEqual(
+            1,
+            sum(
+                args[0] == output.name
+                and kwargs.get("dir_fd") == final_parent_descriptor
+                for args, kwargs in operations["stat"]
+            ),
+        )
+        self.assertEqual(
+            1,
+            sum(
+                args[0] == temporary_name
+                and kwargs.get("dir_fd") == final_parent_descriptor
+                for args, kwargs in operations["stat"]
+            ),
+        )
+        self.assertEqual(2, len(operations["lstat"]))
+        for args, kwargs in operations["lstat"]:
+            self.assertEqual(output.name, args[0])
+            self.assertEqual(final_parent_descriptor, kwargs.get("dir_fd"))
+
+        self.assertEqual(1, len(operations["link"]))
         for args, kwargs in operations["link"]:
             with self.subTest(operation="link", args=args):
-                self.assertIsInstance(kwargs.get("src_dir_fd"), int)
-                self.assertIsInstance(kwargs.get("dst_dir_fd"), int)
+                assert_retained_directory_descriptor(
+                    kwargs.get("src_dir_fd"), operation="link source"
+                )
+                assert_retained_directory_descriptor(
+                    kwargs.get("dst_dir_fd"), operation="link destination"
+                )
                 self.assertEqual(kwargs.get("src_dir_fd"), kwargs.get("dst_dir_fd"))
+                self.assertEqual(final_parent_descriptor, kwargs.get("dst_dir_fd"))
                 self.assertFalse(kwargs.get("follow_symlinks"))
 
-        self.assertTrue(operations["fsync"])
-        fsync_descriptors = []
+        self.assertEqual(2, len(operations["fsync"]))
+        directory_fsync_descriptors = []
+        temporary_fsync_descriptors = []
         for args, kwargs in operations["fsync"]:
             with self.subTest(operation="fsync", args=args):
                 self.assertEqual({}, kwargs)
                 self.assertEqual(1, len(args))
                 self.assertIsInstance(args[0], int)
-            fsync_descriptors.append(args[0])
-        self.assertIn(final_parent_descriptor, fsync_descriptors)
+                if args[0] in directory_identities:
+                    assert_retained_directory_descriptor(args[0], operation="fsync")
+                    directory_fsync_descriptors.append(args[0])
+                elif args[0] in temporary_identities:
+                    self.assertEqual(temporary_descriptor, args[0])
+                    self.assertEqual(
+                        final_parent_descriptor,
+                        temporary_parents[args[0]],
+                    )
+                    temporary_fsync_descriptors.append(args[0])
+                else:
+                    self.fail("fsync used a descriptor outside the retained trace")
+        self.assertEqual([final_parent_descriptor], directory_fsync_descriptors)
+        self.assertEqual([temporary_descriptor], temporary_fsync_descriptors)
         unlinked_names = [args[0] for args, _ in operations["unlink"]]
-        self.assertIn(output.name, unlinked_names)
-        self.assertTrue(
-            any(
-                isinstance(name, str)
-                and name.startswith(f".{output.name}.")
-                and name.endswith(".tmp")
-                for name in unlinked_names
-            )
-        )
+        self.assertEqual([output.name, temporary_name], unlinked_names)
+        self.assertTrue(temporary_name.startswith(f".{output.name}."))
+        self.assertTrue(temporary_name.endswith(".tmp"))
 
     def test_compact_output_refuses_replacing_an_existing_external_file(
         self,
