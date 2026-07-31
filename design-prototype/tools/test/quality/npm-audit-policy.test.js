@@ -2,16 +2,31 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { NpmAuditPolicyError, assertAuditPolicy } = require('../../quality/check-npm-audit.js');
+const {
+  EVIDENCE_SCHEMA,
+  NpmAuditPolicyError,
+  assertAuditPolicy,
+  digest,
+  main,
+} = require('../../quality/check-npm-audit.js');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'npm-audit');
+const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
+const REPOSITORY_ROOT = path.resolve(TOOLS_ROOT, '..', '..');
 const EMPTY_POLICY = { exceptions: [], schema: 'design-prototype/npm-audit-policy/v1' };
+const POLICY_FILE = path.join(TOOLS_ROOT, 'quality', 'npm-audit-policy.json');
+const NOW = new Date('2026-07-30T00:00:00.000Z');
 
 function audit(name) {
   return JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8'));
+}
+
+function auditFile(name) {
+  return path.join(FIXTURES, name);
 }
 
 function exception(overrides = {}) {
@@ -32,15 +47,51 @@ function exception(overrides = {}) {
   };
 }
 
+function externalDirectory(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'npm-audit-evidence-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  return directory;
+}
+
+function runChecker(argv) {
+  return main(argv, { log: () => {}, now: NOW, root: TOOLS_ROOT });
+}
+
+function assertPolicyError(callback, code) {
+  assert.throws(callback, error => error instanceof NpmAuditPolicyError && error.code === code);
+}
+
 test('dependency-audit policy accepts a normalized clean v2 fixture', () => {
-  assert.deepEqual(assertAuditPolicy(audit('clean.json'), EMPTY_POLICY, new Date('2026-07-30T00:00:00.000Z')), {
+  assert.deepEqual(assertAuditPolicy(audit('clean.json'), EMPTY_POLICY, NOW), {
     advisories: [],
     exceptions: [],
   });
 });
 
+test('dependency-audit policy accepts the exact fixture exception', () => {
+  assert.deepEqual(assertAuditPolicy(audit('new-advisory.json'), exception(), NOW), {
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+    exceptions: [
+      {
+        expires: '2026-08-01',
+        id: '110001',
+        owner: 'tooling-quality',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+        reason: 'fixture-only policy exception',
+        reviewed_at: '2026-07-01',
+      },
+    ],
+  });
+});
+
 test('dependency-audit policy rejects new, expired, unmatched, and unavailable advisory results', () => {
-  const now = new Date('2026-07-30T00:00:00.000Z');
   const cases = [
     ['new', audit('new-advisory.json'), EMPTY_POLICY, 'UNAPPROVED_ADVISORY'],
     ['expired', audit('new-advisory.json'), exception({ expires: '2026-07-29' }), 'EXPIRED_EXCEPTION'],
@@ -55,7 +106,7 @@ test('dependency-audit policy rejects new, expired, unmatched, and unavailable a
   ];
   for (const [label, report, policy, code] of cases) {
     assert.throws(
-      () => assertAuditPolicy(report, policy, now),
+      () => assertAuditPolicy(report, policy, NOW),
       error => error instanceof NpmAuditPolicyError && error.code === code,
       label
     );
@@ -65,8 +116,103 @@ test('dependency-audit policy rejects new, expired, unmatched, and unavailable a
 test('dependency-audit policy requires an owner, review date, and exact package path', () => {
   const missingOwner = exception();
   delete missingOwner.exceptions[0].owner;
-  assert.throws(
-    () => assertAuditPolicy(audit('new-advisory.json'), missingOwner, new Date('2026-07-30T00:00:00.000Z')),
-    error => error instanceof NpmAuditPolicyError && error.code === 'POLICY_INVALID'
+  assertPolicyError(() => assertAuditPolicy(audit('new-advisory.json'), missingOwner, NOW), 'POLICY_INVALID');
+});
+
+test('dependency-audit checker writes byte-exact external normalized evidence before accepting a clean audit', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'normalized.json');
+  const raw = fs.readFileSync(auditFile('clean.json'));
+
+  assert.deepEqual(runChecker([auditFile('clean.json'), POLICY_FILE, '--normalized-output', output]), {
+    advisories: [],
+    exceptions: [],
+  });
+
+  const evidenceBytes = fs.readFileSync(output);
+  const evidence = JSON.parse(evidenceBytes);
+  assert.deepEqual(evidence, {
+    schema: EVIDENCE_SCHEMA,
+    status: 'available',
+    raw_audit: { bytes: raw.length, sha256: digest(raw) },
+    advisories: [],
+  });
+  assert.deepEqual(
+    evidenceBytes,
+    Buffer.from(`${JSON.stringify(evidence)}\n`, 'utf8'),
+    'the evidence has one canonical JSON representation and final newline'
   );
+  assert.equal(evidenceBytes.at(-1), 0x0a);
+  assert.equal(fs.statSync(output).mode & 0o777, 0o600);
+  assert.ok(path.relative(REPOSITORY_ROOT, output).startsWith('..'));
+  assert.doesNotMatch(evidenceBytes.toString('utf8'), new RegExp(REPOSITORY_ROOT.replaceAll('/', '\\/')));
+});
+
+test('dependency-audit checker retains available evidence before a policy refusal', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'unapproved.json');
+  const raw = fs.readFileSync(auditFile('new-advisory.json'));
+
+  assertPolicyError(
+    () => runChecker([auditFile('new-advisory.json'), POLICY_FILE, '--normalized-output', output]),
+    'UNAPPROVED_ADVISORY'
+  );
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    status: 'available',
+    raw_audit: { bytes: raw.length, sha256: digest(raw) },
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+  });
+});
+
+test('dependency-audit checker retains unavailable normalized evidence for incomplete and malformed audit bytes', t => {
+  const directory = externalDirectory(t);
+  const malformed = path.join(directory, 'malformed-audit.json');
+  fs.writeFileSync(malformed, '{this is not JSON}\n', { encoding: 'utf8', mode: 0o600 });
+  const cases = [
+    ['incomplete', auditFile('unavailable.json')],
+    ['malformed', malformed],
+  ];
+
+  for (const [label, input] of cases) {
+    const output = path.join(directory, `${label}.normalized.json`);
+    const raw = fs.readFileSync(input);
+    assertPolicyError(() => runChecker([input, POLICY_FILE, '--normalized-output', output]), 'AUDIT_UNAVAILABLE');
+    assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+      schema: EVIDENCE_SCHEMA,
+      status: 'unavailable',
+      raw_audit: { bytes: raw.length, sha256: digest(raw) },
+      advisories: [],
+      error_code: 'AUDIT_UNAVAILABLE',
+    });
+  }
+});
+
+test('dependency-audit checker rejects relative, repository, existing, and symlink normalized outputs', t => {
+  const directory = externalDirectory(t);
+  const existing = path.join(directory, 'existing.json');
+  const target = path.join(directory, 'target.json');
+  const symlink = path.join(directory, 'symlink.json');
+  fs.writeFileSync(existing, 'preserve-existing\n', { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(target, 'preserve-symlink-target\n', { encoding: 'utf8', mode: 0o600 });
+  fs.symlinkSync(target, symlink);
+  const base = [auditFile('clean.json'), POLICY_FILE, '--normalized-output'];
+
+  for (const output of [
+    'relative-normalized.json',
+    path.join(REPOSITORY_ROOT, 'normalized-audit-evidence.json'),
+    existing,
+    symlink,
+  ]) {
+    assertPolicyError(() => runChecker([...base, output]), 'NORMALIZED_OUTPUT_INVALID');
+  }
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'preserve-existing\n');
+  assert.equal(fs.readFileSync(target, 'utf8'), 'preserve-symlink-target\n');
 });

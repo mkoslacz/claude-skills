@@ -1,8 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+const EVIDENCE_SCHEMA = 'design-prototype/npm-audit-evidence/v1';
 const POLICY_SCHEMA = 'design-prototype/npm-audit-policy/v1';
 const POLICY_FIELDS = ['expires', 'id', 'owner', 'package', 'path', 'reason', 'reviewed_at'];
 
@@ -12,6 +14,93 @@ class NpmAuditPolicyError extends Error {
     this.name = 'NpmAuditPolicyError';
     this.code = code;
   }
+}
+
+function digest(buffer) {
+  return `sha256:${crypto.createHash('sha256').update(buffer).digest('hex')}`;
+}
+
+function inside(directory, candidate) {
+  const relative = path.relative(directory, candidate);
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+}
+
+function realDirectory(directory, label) {
+  try {
+    const resolved = fs.realpathSync(directory);
+    if (!fs.statSync(resolved).isDirectory()) {
+      throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', `${label} is not a directory`);
+    }
+    return resolved;
+  } catch (error) {
+    if (error instanceof NpmAuditPolicyError) throw error;
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', `${label} is unavailable`);
+  }
+}
+
+function repositoryRoot(root) {
+  let candidate = realDirectory(root, 'checker root');
+  while (true) {
+    if (fs.existsSync(path.join(candidate, '.git'))) return candidate;
+    const parent = path.dirname(candidate);
+    if (parent === candidate) return realDirectory(root, 'checker root');
+    candidate = parent;
+  }
+}
+
+function assertFreshOutput(file) {
+  try {
+    fs.lstatSync(file);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return;
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', 'normalized output is unavailable');
+  }
+  throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', 'normalized output must not already exist');
+}
+
+function normalizedOutputPath(root, requested) {
+  if (typeof requested !== 'string' || !path.isAbsolute(requested)) {
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', '--normalized-output must be an absolute path');
+  }
+  const candidate = path.resolve(requested);
+  const repository = repositoryRoot(root);
+  if (inside(repository, candidate)) {
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', 'normalized output must be outside the repository');
+  }
+  assertFreshOutput(candidate);
+  const parent = realDirectory(path.dirname(candidate), 'normalized output parent');
+  const output = path.join(parent, path.basename(candidate));
+  assertFreshOutput(output);
+  if (inside(repository, output)) {
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', 'normalized output must be outside the repository');
+  }
+  return output;
+}
+
+function persistNormalizedEvidence(output, evidence) {
+  let descriptor;
+  try {
+    descriptor = fs.openSync(output, 'wx', 0o600);
+  } catch (error) {
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_UNWRITABLE', 'could not create fresh normalized evidence');
+  }
+  let failure;
+  const bytes = Buffer.from(`${JSON.stringify(evidence)}\n`, 'utf8');
+  try {
+    fs.writeFileSync(descriptor, bytes);
+    fs.fsyncSync(descriptor);
+  } catch (error) {
+    failure = error;
+  }
+  try {
+    fs.closeSync(descriptor);
+  } catch (error) {
+    failure ||= error;
+  }
+  if (failure) {
+    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_UNWRITABLE', 'could not persist normalized evidence');
+  }
+  return { bytes: bytes.length, digest: digest(bytes), file: output };
 }
 
 function requireObject(value, label, code = 'AUDIT_UNAVAILABLE') {
@@ -89,32 +178,54 @@ function policyExceptions(policy) {
   return exceptions;
 }
 
+function auditUnavailable(error) {
+  if (error instanceof NpmAuditPolicyError && error.code === 'AUDIT_UNAVAILABLE') return error;
+  const message = error && error.message ? error.message : 'npm audit report is malformed';
+  return new NpmAuditPolicyError('AUDIT_UNAVAILABLE', message);
+}
+
+function sortAdvisories(advisories) {
+  return [...advisories].sort((left, right) => {
+    const leftKey = advisoryKey(left);
+    const rightKey = advisoryKey(right);
+    if (leftKey < rightKey) return -1;
+    if (leftKey > rightKey) return 1;
+    return 0;
+  });
+}
+
 function normalizeAdvisories(audit) {
-  const raw = requireObject(audit, 'audit report');
-  if (raw.error || raw.auditReportVersion !== 2 || !raw.metadata || !raw.vulnerabilities) {
-    throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit did not return a complete v2 report');
-  }
-  const vulnerabilities = requireObject(raw.vulnerabilities, 'vulnerabilities');
-  const advisories = new Map();
-  for (const [packageName, vulnerability] of Object.entries(vulnerabilities)) {
-    const record = requireObject(vulnerability, `vulnerability ${packageName}`);
-    if (!Array.isArray(record.via) || !Array.isArray(record.nodes) || !record.nodes.length) {
-      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${packageName}.via or nodes`);
+  try {
+    const raw = requireObject(audit, 'audit report');
+    if (raw.error || raw.auditReportVersion !== 2 || !raw.metadata || !raw.vulnerabilities) {
+      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit did not return a complete v2 report');
     }
-    const paths = record.nodes.map(node => canonicalPackagePath(node, `${packageName}.nodes`));
-    for (const source of record.via) {
-      if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
-      const id = canonicalId(source.source, `${packageName}.via.source`);
-      for (const packagePath of paths) {
-        const advisory = { id, package: packageName, path: packagePath };
-        advisories.set(advisoryKey(advisory), advisory);
+    requireObject(raw.metadata, 'metadata');
+    const vulnerabilities = requireObject(raw.vulnerabilities, 'vulnerabilities');
+    const advisories = new Map();
+    for (const [packageName, vulnerability] of Object.entries(vulnerabilities)) {
+      const record = requireObject(vulnerability, `vulnerability ${packageName}`);
+      const canonicalPackageName = requiredText(packageName, 'vulnerability package');
+      if (!Array.isArray(record.via) || !Array.isArray(record.nodes) || !record.nodes.length) {
+        throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${packageName}.via or nodes`);
+      }
+      const paths = record.nodes.map(node => canonicalPackagePath(node, `${packageName}.nodes`));
+      for (const source of record.via) {
+        if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+        const id = canonicalId(source.source, `${packageName}.via.source`);
+        for (const packagePath of paths) {
+          const advisory = { id, package: canonicalPackageName, path: packagePath };
+          advisories.set(advisoryKey(advisory), advisory);
+        }
       }
     }
+    if (Object.keys(vulnerabilities).length && !advisories.size) {
+      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'vulnerability advisory mapping');
+    }
+    return sortAdvisories(advisories.values());
+  } catch (error) {
+    throw auditUnavailable(error);
   }
-  if (Object.keys(vulnerabilities).length && !advisories.size) {
-    throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'vulnerability advisory mapping');
-  }
-  return [...advisories.values()].sort((left, right) => advisoryKey(left).localeCompare(advisoryKey(right)));
 }
 
 function advisoryIds(audit) {
@@ -152,12 +263,90 @@ function readJson(file, label) {
   }
 }
 
-function main(argv = process.argv.slice(2)) {
-  const auditPath = argv[0];
-  const policyPath = argv[1] || path.join(__dirname, 'npm-audit-policy.json');
-  if (!auditPath) throw new NpmAuditPolicyError('USAGE', 'node check-npm-audit.js <audit-json> [policy-json]');
-  const result = assertAuditPolicy(readJson(auditPath, 'audit report'), readJson(policyPath, 'policy'));
-  console.log(
+function readAuditInput(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file);
+  } catch (error) {
+    throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `audit report: ${error.message}`);
+  }
+  try {
+    return { raw, report: JSON.parse(raw.toString('utf8')) };
+  } catch (error) {
+    return { raw, error: new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit JSON is malformed') };
+  }
+}
+
+function normalizedEvidence(raw, advisories, error) {
+  const evidence = {
+    schema: EVIDENCE_SCHEMA,
+    status: error ? 'unavailable' : 'available',
+    raw_audit: {
+      bytes: raw.length,
+      sha256: digest(raw),
+    },
+    advisories: error ? [] : sortAdvisories(advisories),
+  };
+  if (error) evidence.error_code = 'AUDIT_UNAVAILABLE';
+  return evidence;
+}
+
+function parseArguments(argv) {
+  const positional = [];
+  let normalizedOutput;
+  for (let index = 0; index < argv.length; index += 1) {
+    const value = argv[index];
+    if (value === '--normalized-output') {
+      if (normalizedOutput !== undefined || index + 1 >= argv.length) {
+        throw new NpmAuditPolicyError(
+          'USAGE',
+          'node check-npm-audit.js <audit-json> [policy-json] [--normalized-output /absolute/path]'
+        );
+      }
+      normalizedOutput = argv[(index += 1)];
+      continue;
+    }
+    if (typeof value !== 'string' || value.startsWith('--')) {
+      throw new NpmAuditPolicyError(
+        'USAGE',
+        'node check-npm-audit.js <audit-json> [policy-json] [--normalized-output /absolute/path]'
+      );
+    }
+    positional.push(value);
+  }
+  if (!positional.length || positional.length > 2) {
+    throw new NpmAuditPolicyError(
+      'USAGE',
+      'node check-npm-audit.js <audit-json> [policy-json] [--normalized-output /absolute/path]'
+    );
+  }
+  return { auditPath: positional[0], normalizedOutput, policyPath: positional[1] };
+}
+
+function main(argv = process.argv.slice(2), overrides = {}) {
+  const root = overrides.root || path.resolve(__dirname, '..');
+  const log = overrides.log || console.log;
+  const now = overrides.now || new Date();
+  const { auditPath, normalizedOutput, policyPath } = parseArguments(argv);
+  const output = normalizedOutput === undefined ? undefined : normalizedOutputPath(root, normalizedOutput);
+  const input = readAuditInput(auditPath);
+  let advisories = [];
+  let auditError = input.error;
+  if (!auditError) {
+    try {
+      advisories = normalizeAdvisories(input.report);
+    } catch (error) {
+      auditError = auditUnavailable(error);
+    }
+  }
+  if (output !== undefined) persistNormalizedEvidence(output, normalizedEvidence(input.raw, advisories, auditError));
+  if (auditError) throw auditError;
+  const result = assertAuditPolicy(
+    input.report,
+    readJson(policyPath || path.join(__dirname, 'npm-audit-policy.json'), 'policy'),
+    now
+  );
+  log(
     `npm audit policy accepted ${result.advisories.length} advisory paths with ${result.exceptions.length} approved exceptions.`
   );
   return result;
@@ -173,12 +362,19 @@ if (require.main === module) {
 }
 
 module.exports = {
+  EVIDENCE_SCHEMA,
   NpmAuditPolicyError,
   advisoryIds,
   advisoryKey,
   assertAuditPolicy,
+  digest,
   main,
   normalizeAdvisories,
+  normalizedEvidence,
+  normalizedOutputPath,
+  parseArguments,
+  persistNormalizedEvidence,
   policyExceptions,
+  repositoryRoot,
   validDate,
 };

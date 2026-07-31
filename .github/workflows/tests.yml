@@ -264,6 +264,41 @@ jobs:
           test -f package-lock.json
           npm ci
 
+      # `npm audit` returns nonzero for an advisory as well as for an
+      # unavailable registry. Retain both streams first and let the checked-in
+      # policy distinguish an approved, new, or unavailable result. That keeps
+      # a transient registry failure fail-closed without hiding its evidence.
+      - name: Capture npm audit JSON evidence
+        if: ${{ !cancelled() }}
+        working-directory: design-prototype/tools
+        env:
+          NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+          NPM_AUDIT_STDERR: ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
+        run: |
+          npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true
+
+      - name: Enforce npm audit policy
+        if: ${{ !cancelled() }}
+        working-directory: design-prototype/tools
+        env:
+          NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+          NPM_AUDIT_NORMALIZED: ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
+        run: node quality/check-npm-audit.js "$NPM_AUDIT_RAW" --normalized-output "$NPM_AUDIT_NORMALIZED"
+
+      # This deliberately runs after the checker and even after its policy
+      # failure. A failing advisory must remain inspectable from the run rather
+      # than being collapsed into a red step with no machine-readable input.
+      - name: Upload npm audit evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-prototype-npm-audit-evidence
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+            ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
+            ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
+
       - name: Node behavior tests
         working-directory: design-prototype/tools
         run: npm run test
