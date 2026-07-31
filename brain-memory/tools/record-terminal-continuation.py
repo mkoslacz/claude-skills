@@ -210,28 +210,10 @@ def _safe_prepared_candidate(path: Path) -> dict[str, Any] | None:
         value = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, WriterError):
         return None
-    if not isinstance(value, dict) or set(value) != {
-        "contract",
-        "continuation_id",
-        "terminal_key",
-        "filename_stamp",
-        "filename_key",
-        "handoff",
-        "handoff_digest",
-        "memory_write",
-        "handoff_delivery",
-        "facts",
-        "routing",
-        "record",
-    }:
-        return None
     try:
-        expected = router.prepare_terminal_continuation(value["facts"])
-    except Exception:
+        return router.validate_prepared_terminal_continuation(value)
+    except (router.TerminalContinuationError, TypeError, ValueError, RecursionError):
         return None
-    if _canonical_json(value) != _canonical_json(expected):
-        return None
-    return expected
 
 
 def _parse_request_path(argv: list[str]) -> Path:
@@ -454,43 +436,20 @@ def _prepare_request(path: Path) -> dict[str, Any]:
             "Żądanie kontynuacji nie jest poprawnym JSON-em UTF-8.",
             "Przygotuj nowy zestaw danych bezpośrednio przez lokalny moduł trasujący.",
         ) from exc
-    if not isinstance(supplied, dict) or set(supplied) != {
-        "contract",
-        "continuation_id",
-        "terminal_key",
-        "filename_stamp",
-        "filename_key",
-        "handoff",
-        "handoff_digest",
-        "memory_write",
-        "handoff_delivery",
-        "facts",
-        "routing",
-        "record",
-    }:
+    try:
+        return router.validate_prepared_terminal_continuation(supplied)
+    except (
+        router.TerminalContinuationError,
+        TypeError,
+        ValueError,
+        RecursionError,
+    ) as exc:
         raise WriterError(
             "blocked",
             "REQUEST_INVALID",
             "Żądanie musi być dokładnym pełnym wynikiem prepare_terminal_continuation.",
-            "Przygotuj ponownie zestaw danych przez aktualny lokalny moduł trasujący.",
-        )
-    try:
-        expected = router.prepare_terminal_continuation(supplied["facts"])
-    except Exception as exc:
-        raise WriterError(
-            "blocked",
-            "REQUEST_INVALID",
-            "Fakty terminalne nie przechodzą walidacji wspólnego modułu trasującego.",
             "Napraw fakty terminalne i przygotuj nowy zestaw danych modułu trasującego.",
         ) from exc
-    if _canonical_json(supplied) != _canonical_json(expected):
-        raise WriterError(
-            "blocked",
-            "REQUEST_INVALID",
-            "Żądanie nie odpowiada dokładnie deterministycznemu wynikowi modułu trasującego.",
-            "Nie modyfikuj zestawu danych ręcznie; przekaż świeży wynik modułu trasującego.",
-        )
-    return expected
 
 
 def _continuation_filename(prepared: dict[str, Any]) -> str:

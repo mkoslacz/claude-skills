@@ -16,6 +16,7 @@ from typing import Any, Final
 CONTRACT_VERSION: Final = 2
 REFRESH_QUESTION: Final = "Czy odświeżyć ten stan i kontynuować?"
 MAX_PAYLOAD_BYTES: Final = 16 * 1024
+MAX_PREPARED_PAYLOAD_BYTES: Final = 64 * 1024
 MAX_TEXT_BYTES: Final = 2 * 1024
 MAX_LITERAL_BYTES: Final = 512
 MAX_GOAL_BYTES: Final = 4 * 1024
@@ -97,6 +98,22 @@ _REFRESH_STATES = frozenset(
 _REFRESH_SOURCE_STATUS = frozenset(
     {"same", "carried", "parallel", "changed", "missing"}
 )
+_PREPARED_PAYLOAD_FIELDS: Final = frozenset(
+    {
+        "contract",
+        "continuation_id",
+        "terminal_key",
+        "filename_stamp",
+        "filename_key",
+        "handoff",
+        "handoff_digest",
+        "memory_write",
+        "handoff_delivery",
+        "facts",
+        "routing",
+        "record",
+    }
+)
 
 
 class TerminalContinuationError(ValueError):
@@ -160,8 +177,13 @@ def _require_string(
     encoded = value.encode("utf-8")
     if len(encoded) > maximum_bytes:
         raise TerminalContinuationError("TEXT_TOO_LARGE", where)
-    if not allow_newlines and any(character in value for character in "\r\n\x00"):
-        raise TerminalContinuationError("CONTROL_TEXT_FORBIDDEN", where)
+    for character in value:
+        codepoint = ord(character)
+        allowed_lf = allow_newlines and codepoint == 0x0A
+        if not allowed_lf and (
+            codepoint <= 0x1F or codepoint == 0x7F or 0x80 <= codepoint <= 0x9F
+        ):
+            raise TerminalContinuationError("CONTROL_TEXT_FORBIDDEN", where)
     lowered = value.lower()
     is_goal_command = allow_goal_command and value.startswith("/goal")
     if (
@@ -1634,3 +1656,35 @@ def prepare_terminal_continuation(raw: object) -> dict[str, Any]:
         "routing": routing,
         "record": record,
     }
+
+
+def validate_prepared_terminal_continuation(value: object) -> dict[str, Any]:
+    """Return a normalized prepared payload only when every canonical byte matches.
+
+    Consumers receive the complete output of :func:`prepare_terminal_continuation`,
+    never a partially trusted ``record`` or a caller-composed object.  The
+    comparison covers the full canonical JSON payload, including duplicated
+    identity and handoff fields, so any changed, missing, or additional field
+    fails before a writer or renderer can perform I/O.
+    """
+
+    supplied = _require_mapping(value, "prepared")
+    _reject_unknown(supplied, set(_PREPARED_PAYLOAD_FIELDS), "prepared")
+    if set(supplied) != _PREPARED_PAYLOAD_FIELDS:
+        raise TerminalContinuationError("INCOMPLETE_PREPARED_PAYLOAD", "prepared")
+    try:
+        supplied_bytes = _canonical(supplied).encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as error:
+        raise TerminalContinuationError(
+            "NON_JSON_PREPARED_PAYLOAD", "prepared"
+        ) from error
+    if len(supplied_bytes) > MAX_PREPARED_PAYLOAD_BYTES:
+        raise TerminalContinuationError(
+            "PREPARED_PAYLOAD_TOO_LARGE", str(MAX_PREPARED_PAYLOAD_BYTES)
+        )
+
+    expected = prepare_terminal_continuation(supplied["facts"])
+    expected_bytes = _canonical(expected).encode("utf-8")
+    if supplied_bytes != expected_bytes:
+        raise TerminalContinuationError("PREPARED_PAYLOAD_MISMATCH", "prepared")
+    return expected

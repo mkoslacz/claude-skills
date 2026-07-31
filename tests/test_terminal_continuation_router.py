@@ -1025,6 +1025,91 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         self.assertIn(prepared["handoff_digest"], encoded)
         self.assertNotIn('"shown"', encoded)
 
+    def test_prepared_payload_validator_rederives_every_byte_and_normalizes(
+        self,
+    ) -> None:
+        prepared = ROUTER.prepare_terminal_continuation(facts())
+        validated = ROUTER.validate_prepared_terminal_continuation(
+            copy.deepcopy(prepared)
+        )
+        self.assertEqual(prepared, validated)
+        self.assertIsNot(prepared, validated)
+
+        mutations: list[tuple[str, object]] = [
+            ("altered handoff", {**prepared, "handoff": "altered"}),
+            (
+                "altered digest",
+                {**prepared, "handoff_digest": "sha256:" + "0" * 64},
+            ),
+            ("altered identity", {**prepared, "continuation_id": "tc_" + "0" * 20}),
+            (
+                "altered terminal key",
+                {**prepared, "terminal_key": "sha256:" + "0" * 64},
+            ),
+            ("extra field", {**prepared, "extra": True}),
+            (
+                "missing record",
+                {key: value for key, value in prepared.items() if key != "record"},
+            ),
+            ("structured handoff", {**prepared, "handoff": {"not": "text"}}),
+            ("null facts", {**prepared, "facts": None}),
+        ]
+        for label, changed in mutations:
+            with (
+                self.subTest(label=label),
+                self.assertRaises(ROUTER.TerminalContinuationError),
+            ):
+                ROUTER.validate_prepared_terminal_continuation(changed)
+
+    def test_terminal_controls_are_rejected_before_handoff_rendering(self) -> None:
+        mutations: list[tuple[str, dict[str, object]]] = [
+            (
+                "escape",
+                {
+                    **facts(),
+                    "context": {**facts()["context"], "project": "safe\x1b[2J"},
+                },
+            ),
+            (
+                "c0",
+                {
+                    **facts(),
+                    "terminal": {
+                        "outcome": "blocked",
+                        "state": "current",
+                        "blocker": "bad\x01",
+                    },
+                },
+            ),
+            (
+                "delete",
+                {**facts(), "context": {**facts()["context"], "project": "bad\x7f"}},
+            ),
+            (
+                "c1",
+                {**facts(), "context": {**facts()["context"], "project": "bad\x85"}},
+            ),
+            (
+                "goal carriage return",
+                {
+                    **facts(),
+                    "invocation": {
+                        **facts()["invocation"],
+                        "mode": "goal",
+                        "goal_condition": "/goal first\rsecond",
+                    },
+                },
+            ),
+        ]
+        for label, raw in mutations:
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(
+                    ROUTER.TerminalContinuationError, "CONTROL_TEXT_FORBIDDEN"
+                ),
+            ):
+                ROUTER.prepare_terminal_continuation(raw)
+
 
 if __name__ == "__main__":
     unittest.main()
