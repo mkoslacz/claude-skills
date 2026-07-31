@@ -1,0 +1,175 @@
+{
+  "event_digest": "sha256:6470bce04e190bcfae2c667fb68695386dd81e31f559ebecf527f163e6f97816",
+  "event_id": "evt_34abea1fac9d388997074176",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_repo_ae3b96aaf7cdd036"
+  ],
+  "parents": [
+    "evt_repo_ae3b96aaf7cdd036"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_code_review_v8_20260731",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:33d0527edf10c67fbd8abddb6286feb1ae90a79cd35672dc9718d277bcf42196",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@git:b135439435504a1935a71edcb1bb5c7fac4d5065:docs/audits/code-review-report-v8.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+          "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+        }
+      ],
+      "run_id": "run_code_review_v8_20260731"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_9e12a41ba2267f5108723c20",
+          "fingerprint": "sha256:c305f96c1bbf5ab64068d4bdb207188a451f4f6562147774d693a5339979c1ca",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The documented ingress recipe writes its request under `.review-lineage/pending/`, which no `.gitignore` rule covers, so `git status --porcelain` reports one untracked path; the lean admission introduced in diet step 2 then refuses that same tree with `GIT_TREE_DIRTY:1`. Following the recipe as written deterministically blocks every review ingress on the lean root. Three sibling procedures stage the same way — `references/impl-guide-proposal.md:41` blocks the proposal ingress identically, and `references/active-backlog-companion.md:19,35,36` plus `references/impl-guide-active-backlog.md:40,42` write read-only command output that leaves residue blocking the next admission. The predecessor root tracked 555 files under `.review-lineage/pending/`, so the conflict did not exist before the cutover deleted them without adding an ignore rule."
+        },
+        "case_id": "case_9e12a41ba2267f5108723c20",
+        "fingerprint": "sha256:c305f96c1bbf5ab64068d4bdb207188a451f4f6562147774d693a5339979c1ca",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v8_20260731",
+          "case_id": "case_9e12a41ba2267f5108723c20",
+          "observation_id": "obs_350e23be883f367f323e5dcc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+              "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+            }
+          ],
+          "run_id": "run_code_review_v8_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v8_20260731:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_2ac682b7662ff5255ffe70a0",
+          "fingerprint": "sha256:508e3e4a67037df45a9de578b6d81c662da68c356efcb3845b0db61a6da59ce3",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`run_gc` calls `lstat`, `unlink` and `rmdir` with no error handling, and `main()` (lineage/cli.py:1638) maps only `StaleGraphHead`, `LedgerError`, `GraphError`, `DigestError`, `GitHeadError` and `ValueError` onto `EXIT_BY_STATUS`. An `OSError` therefore escapes as a Python traceback on stderr with **nothing on stdout** and exit code `1`, which is not one of the contract's five statuses (0/10/11/12/13). Reproduced: `gc` against a `pending/` directory with mode 500 raises `PermissionError` and exits 1. The same class of escape exists in `lineage/model.py` at the unguarded `mkdir`/`touch`/`glob`/`unlink` calls in `_append_event`, `_initialize_ledger`, `_write_event_file`, `_load_event_files`, `_abort_initialization`, `append_verification_batch`, `recover_initialization` and `recover_verification_batch` — not reproduced here, but reachable on a read-only or permission-constrained checkout."
+        },
+        "case_id": "case_2ac682b7662ff5255ffe70a0",
+        "fingerprint": "sha256:508e3e4a67037df45a9de578b6d81c662da68c356efcb3845b0db61a6da59ce3",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v8_20260731",
+          "case_id": "case_2ac682b7662ff5255ffe70a0",
+          "observation_id": "obs_40181a41e25e1fe639bfef12",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+              "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+            }
+          ],
+          "run_id": "run_code_review_v8_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v8_20260731:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_70f57735fc7ab85112f5c53b",
+          "fingerprint": "sha256:77a676970f43c38c3ba1975cd7b8aa5453392e616ce5b8c023faf98c5c096716",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The divergent-frontier refusal is written out four times byte-identically — `lineage/ingress.py:363`, `lineage/ingress.py:1485`, `lineage/active_planning.py:508`, `lineage/projection.py:300` — plus a fifth warnings-shaped variant at `lineage/linter.py:397`. Rule of Three is exceeded, and the duplicated block is load-bearing: `references/lineage-v4.md` promises that a divergent frontier answers `ambiguous` and returns no rows on *every* read path, so the five copies must agree forever."
+        },
+        "case_id": "case_70f57735fc7ab85112f5c53b",
+        "fingerprint": "sha256:77a676970f43c38c3ba1975cd7b8aa5453392e616ce5b8c023faf98c5c096716",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v8_20260731",
+          "case_id": "case_70f57735fc7ab85112f5c53b",
+          "observation_id": "obs_ea8b322431ca232c509265fb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+              "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+            }
+          ],
+          "run_id": "run_code_review_v8_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v8_20260731:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_170425e9b3198680a10fbacd",
+          "fingerprint": "sha256:730b3c9abb0741b835da520f257311924c4ccfa25fe1f0993036f7a816a4fe78",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`current_git_ref_set` (lines 73–77) and `require_ref_set_matches_git` (lines 102–106) contain the same four-line block: `rev-parse HEAD`, `rev-parse HEAD^{tree}`, `status --porcelain`, and the `GIT_TREE_DIRTY:<n>` refusal. Two copies do not meet Rule of Three on their own, but what is duplicated is the write-time half of stale-head detection — one of the three invariants the diet plan protects — so a change applied to one copy silently weakens the invariant on the other path."
+        },
+        "case_id": "case_170425e9b3198680a10fbacd",
+        "fingerprint": "sha256:730b3c9abb0741b835da520f257311924c4ccfa25fe1f0993036f7a816a4fe78",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_code_review_v8_20260731",
+          "case_id": "case_170425e9b3198680a10fbacd",
+          "observation_id": "obs_a1e9ff4ebcdea972ec3fdfb9",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+              "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+            }
+          ],
+          "run_id": "run_code_review_v8_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_code_review_v8_20260731:finding-4"
+      }
+    ],
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+          "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+        }
+      ],
+      "run_id": "run_code_review_v8_20260731",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T14:04:37Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
