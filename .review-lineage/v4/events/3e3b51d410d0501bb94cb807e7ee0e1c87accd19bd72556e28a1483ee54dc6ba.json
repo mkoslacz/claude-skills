@@ -1,0 +1,62 @@
+{
+  "event_digest": "sha256:3e3b51d410d0501bb94cb807e7ee0e1c87accd19bd72556e28a1483ee54dc6ba",
+  "event_id": "evt_25a23701882e42adacd80cec",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_2c5c3b2574d0429e98e92b56"
+  ],
+  "parents": [
+    "evt_2c5c3b2574d0429e98e92b56"
+  ],
+  "payload": {
+    "artifact_id": "art_pointer_hygiene_plan_20260801",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_pointer_hygiene_20260801"
+    ],
+    "case_ids": [
+      "case_be740bddd1aa22d2e14da3c8",
+      "case_f95d73e3656579193d1c752e",
+      "case_b797543a18c1985a4105ee30",
+      "case_cba7978abf061174092d8709",
+      "case_25298e9efb9c28e85a35eb16",
+      "case_caf0732b0bc13ac42e0e19bf",
+      "case_2e04973f42108dffdd4b860a",
+      "case_bb986c5d619d3928de5ea443",
+      "case_c5b98abe72e3b93b7d39c7fc",
+      "case_0663704944d883cbec846b11",
+      "case_7ef59704fb1b79563d3b53c3",
+      "case_137b9eddc46d4ba43fcddf4a",
+      "case_9d9fc78ade8e1e2db908bde2",
+      "case_3341278b3799dc1663e891a7",
+      "case_e12dcc08fe16ebc975933f78"
+    ],
+    "content_digest": "sha256:1497d6950ff7b8df2e12b05992c116b1f5c4bd0a425c3b021eebe143a27d6029",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:6130083a0173754c30f28f4dc961b495a6f02f93:docs/impl-guides/pointer-hygiene-repair-art_pointer_hygiene_plan_20260801.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+        "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+      }
+    ],
+    "run_id": "run_pointer_hygiene_plan_20260801",
+    "source_artifact_ids": [
+      "art_pointer_hygiene_20260801"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T06:58:17Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

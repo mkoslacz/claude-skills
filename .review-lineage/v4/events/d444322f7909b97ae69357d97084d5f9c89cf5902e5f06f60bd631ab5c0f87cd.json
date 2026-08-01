@@ -1,0 +1,532 @@
+{
+  "event_digest": "sha256:d444322f7909b97ae69357d97084d5f9c89cf5902e5f06f60bd631ab5c0f87cd",
+  "event_id": "evt_7de36f864b5f4cf1ce94b7d0",
+  "event_type": "review_ingested",
+  "expected_graph_heads": [
+    "evt_d3c5bbb4059754fd9bbb425e"
+  ],
+  "parents": [
+    "evt_d3c5bbb4059754fd9bbb425e"
+  ],
+  "payload": {
+    "artifact": {
+      "artifact_id": "art_pointer_hygiene_20260801",
+      "artifact_type": "review",
+      "based_on": [],
+      "content_digest": "sha256:0d7e782bf1cbb2f4de1a1df1c10775808eb30441f947f772425d5c1c1a3aa23b",
+      "document_ref": "repo:github.com/mkoslacz/claude-skills@git:6130083a0173754c30f28f4dc961b495a6f02f93:docs/audits/pointer-hygiene-review-art_pointer_hygiene_20260801.md",
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+          "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+        }
+      ],
+      "run_id": "run_pointer_hygiene_review_20260801"
+    },
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_be740bddd1aa22d2e14da3c8",
+          "fingerprint": "sha256:4aa42fa2196d8daef55da9208b079e181dd746e055dcf4fb0318c39e5ed59a21",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The `.review-lineage/pending/` ignore rule that resolved the staging defect was added only to this repository's own `.gitignore`, while the shared recipes instruct producers in every consumer repository to stage requests under `.review-lineage/pending/`; no reference document, bootstrap skill, or template tells a consumer repository to add that rule, so every downstream repository deterministically reproduces `GIT_TREE_DIRTY:1` on its first `ingest-review`. The repair violated the repository's own \"a fix that names its sites will be incomplete\" convention inside a fix written under it."
+        },
+        "case_id": "case_be740bddd1aa22d2e14da3c8",
+        "fingerprint": "sha256:4aa42fa2196d8daef55da9208b079e181dd746e055dcf4fb0318c39e5ed59a21",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_be740bddd1aa22d2e14da3c8",
+          "observation_id": "obs_366b30cc0218fbca2961b6f4",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-1",
+        "related_case_ids": [
+          "case_9e12a41ba2267f5108723c20"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_0663704944d883cbec846b11",
+          "fingerprint": "sha256:b9625250424df9d891ff5efc25079f9468d41c95b69e44a03c4070a409acc6c1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`verify_source_head` is a public keyword on `ingest_review` and `ingest_proposal`, both exported in `lineage/__init__.py`, whose `False` value skips source ref-set verification entirely; the docstring asserts the CLI never sets it but nothing pins that, ten test call sites pass `False`, and the only trace of a bypassed admission is a preflight flag — a production bypass guarded by convention alone."
+        },
+        "case_id": "case_0663704944d883cbec846b11",
+        "fingerprint": "sha256:b9625250424df9d891ff5efc25079f9468d41c95b69e44a03c4070a409acc6c1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_0663704944d883cbec846b11",
+          "observation_id": "obs_71186348eaa9ed2ddc8d071f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_7ef59704fb1b79563d3b53c3",
+          "fingerprint": "sha256:1b5d35f136fa79f5bedbb78ca259abac8b29eae61656b14ec1c4c1238e91649a",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Ingress request handlers substitute silent defaults for omitted keys — `request.get(\"source_available\", True)`, `request.get(\"findings\", [])`, `request.get(\"items\", [])`, `request.get(\"source_artifacts\", [])`, `request.get(\"presentation_rows\", [])` — so an omitted `findings` key admits a review with zero cases and reports `complete`, while the sibling `expected_graph_heads` is explicitly required with a comment stating why substitution is a lie; this is the exact class the repository's own silent-default inventory test exists to prevent, one module over."
+        },
+        "case_id": "case_7ef59704fb1b79563d3b53c3",
+        "fingerprint": "sha256:1b5d35f136fa79f5bedbb78ca259abac8b29eae61656b14ec1c4c1238e91649a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_7ef59704fb1b79563d3b53c3",
+          "observation_id": "obs_3a85d481014f65b70a2cdb0b",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-11"
+      },
+      {
+        "case": {
+          "case_id": "case_137b9eddc46d4ba43fcddf4a",
+          "fingerprint": "sha256:109afcbbf61c1eb107ff9b3e8aa2de30b753a890b6c447559bb616f15bff3c6c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Three heading citations broke in the contract split and dedup: start-impl-finalization.md:210 cites \"Reading the rows out of the registered document\" as `####` in lineage-v4.md while it lives as `###` in lineage-v4-ingress.md:255; start-impl-dispatch.md:591 cites a heading that exists nowhere (the surviving owner is \"Attempts, integration, and verification\" in lineage-v4-artifacts.md); impl-guide/SKILL.md:502 cites \"The ledger in the agent briefing\" as living in start-impl while the dedup renamed and rehomed it to \"The ledger rule in the compiler input\" at references/start-impl-dispatch.md:330."
+        },
+        "case_id": "case_137b9eddc46d4ba43fcddf4a",
+        "fingerprint": "sha256:109afcbbf61c1eb107ff9b3e8aa2de30b753a890b6c447559bb616f15bff3c6c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_137b9eddc46d4ba43fcddf4a",
+          "observation_id": "obs_83e0f9b96b9cc3d6713343da",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-12"
+      },
+      {
+        "case": {
+          "case_id": "case_9d9fc78ade8e1e2db908bde2",
+          "fingerprint": "sha256:180fdfa6a39d77fb8c22f762a325387ef75a32bbfc282a3a76e7ba790d1880d9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The file measures 39,997 bytes against its own 40,000-byte hard cap — 3 bytes of headroom — while the repository's template narrates that a near-flush cap fires within one day of active work and cites the earlier 6-byte incident as the failure mode; the next Known Issues re-derivation or any addition blocks on the cap."
+        },
+        "case_id": "case_9d9fc78ade8e1e2db908bde2",
+        "fingerprint": "sha256:180fdfa6a39d77fb8c22f762a325387ef75a32bbfc282a3a76e7ba790d1880d9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_9d9fc78ade8e1e2db908bde2",
+          "observation_id": "obs_4034706db2fb01ef62a4d5b2",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-13"
+      },
+      {
+        "case": {
+          "case_id": "case_3341278b3799dc1663e891a7",
+          "fingerprint": "sha256:4b3ae123cc32d2f7a246f1cc26f61ab55186037794d5069f8a29b21d744996c7",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Three test defects in the new suite: the staging test writes a probe file into the real repository working tree (interrupted runs leave residue, `rmdir` races `ENOTEMPTY`, unsafe under parallel runners) where the sibling test's `git check-ignore` technique needs no file; the `gc` unwritable-staging test relies on `chmod(0o500)` making `unlink` fail, which root bypasses, so it fails on exit 0 in root CI containers; the exit-code coverage test reads only `main()`'s source while its docstring claims new handlers are covered by construction — a `return 7` inside a `run_*` handler is invisible to both regexes."
+        },
+        "case_id": "case_3341278b3799dc1663e891a7",
+        "fingerprint": "sha256:4b3ae123cc32d2f7a246f1cc26f61ab55186037794d5069f8a29b21d744996c7",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_3341278b3799dc1663e891a7",
+          "observation_id": "obs_66e975c14578397c9e501fdc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-14"
+      },
+      {
+        "case": {
+          "case_id": "case_e12dcc08fe16ebc975933f78",
+          "fingerprint": "sha256:6fe062fe80bb51b5e9b1f5eabc93d8063658d768d36fc1bb3a806998bc88a83c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Post-cutover residue across eleven sites: six Python docstrings and comments name deleted machinery (`resolve`, `recover-init`, `verify-artifact`, the deleted resolver); `.gitignore` still carries `.review-lineage/.legacy-bootstrap.lock` whose only writer was deleted; the archive tombstone's `contents` list omits the contract file step 3 later added beside it; quality-feedback-loop.md:159 justifies cache redirection by a snapshot mechanism that no longer exists while the lean reason is the opposite one; skill-byte-budget.md's derivation cites a 82,473-byte measurement and 17 skills against a live 68,285 bytes and 18 skills; start-impl-dispatch.md:349 forbids `resolve` and `snapshot` subcommands that no longer exist; and `GIT_TREE_DIRTY:<n>` reports a count with no offending paths although repo-relative paths violate no privacy rule."
+        },
+        "case_id": "case_e12dcc08fe16ebc975933f78",
+        "fingerprint": "sha256:6fe062fe80bb51b5e9b1f5eabc93d8063658d768d36fc1bb3a806998bc88a83c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_e12dcc08fe16ebc975933f78",
+          "observation_id": "obs_00dbf8d9b4435d8cd6934ece",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-15"
+      },
+      {
+        "case": {
+          "case_id": "case_f95d73e3656579193d1c752e",
+          "fingerprint": "sha256:334d43dc21f9f5b89da1b73417100f803fceab8482bc52840a608ee5db4287b9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The lean cutover deleted `start-impl/tools/attempt_dispatch.py`, yet six live prose sites still name it as the only continued-flow route that may open `attempt_started` — including a runnable fenced command — and two tests pin the deleted name as a contract, so the documented continued-flow `/start-impl` route is unexecutable as written; the graph's own case records one site while the class spans seven."
+        },
+        "case_id": "case_f95d73e3656579193d1c752e",
+        "fingerprint": "sha256:334d43dc21f9f5b89da1b73417100f803fceab8482bc52840a608ee5db4287b9",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_f95d73e3656579193d1c752e",
+          "observation_id": "obs_a071613f22ba9f14aac14eb5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-2",
+        "related_case_ids": [
+          "case_4a632e27cc17ad3637f7a549"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_b797543a18c1985a4105ee30",
+          "fingerprint": "sha256:edd086cea7f86d9af714bd86075a31b146789c01d9d4268ac35d0991f5192ec4",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`MISSING_REF:integration.integration_proof_run_id` has zero occurrences in `lineage/*.py` yet gates the PREPARATION step of two review skills and start-impl routing, with a remedy that routes to deleted snapshot machinery and to a recovery section that moved to `references/lineage-v4-recovery.md`; the sibling dead code `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` at references/start-impl-routing.md:99 is likewise presented as a recognized result while nothing can raise it, and the finalization template still requires the corresponding Integration-proof fields."
+        },
+        "case_id": "case_b797543a18c1985a4105ee30",
+        "fingerprint": "sha256:edd086cea7f86d9af714bd86075a31b146789c01d9d4268ac35d0991f5192ec4",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_b797543a18c1985a4105ee30",
+          "observation_id": "obs_bdb0e83f904d3326e18daee7",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-3",
+        "related_case_ids": [
+          "case_953c354730b1ca4e5b72f504"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_cba7978abf061174092d8709",
+          "fingerprint": "sha256:2a4bd9df0fc7a1a89f49173f599856127a0a3bc10f1d6225667a1b170dfa1e2a",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The live section \"The last snapshot follows the last in-scope write\" (references/start-impl-finalization.md:28-109 plus lines 218, 336, 350) instructs against `lineage/snapshot.py`, `DEFAULT_EXCLUSIONS`, `verify_snapshot` and `.review-lineage/snapshot-exclusions.json`, none of which exists after the cutover, and tests/test_lineage_v4_routing_contract.py:4322 pins verbatim the now-false sentence claiming ref sets are content digests from `create_snapshot` that cannot be passed to `git diff` — on the lean root they are exactly git revisions; the test currently defends the false statement as a feature."
+        },
+        "case_id": "case_cba7978abf061174092d8709",
+        "fingerprint": "sha256:2a4bd9df0fc7a1a89f49173f599856127a0a3bc10f1d6225667a1b170dfa1e2a",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_cba7978abf061174092d8709",
+          "observation_id": "obs_deff8dc3f281dc821103fb53",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-4",
+        "related_case_ids": [
+          "case_7d804baeeaec38b5f9682fb9"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_25298e9efb9c28e85a35eb16",
+          "fingerprint": "sha256:2638bc32a60e54ff88b130a9523aeead6ca5e13389357790bb88f6590182b1be",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The `## Accepted facts` block documents `contract: 1`, but `brain-memory/tools/terminal_continuation.py` sets `CONTRACT_VERSION = 2` and refuses any other value with `UNSUPPORTED_CONTRACT`; reproduced live in this session — a payload following the reference verbatim is rejected before any other validation runs."
+        },
+        "case_id": "case_25298e9efb9c28e85a35eb16",
+        "fingerprint": "sha256:2638bc32a60e54ff88b130a9523aeead6ca5e13389357790bb88f6590182b1be",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_25298e9efb9c28e85a35eb16",
+          "observation_id": "obs_a1cd47635e09f97fb3773dc5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_caf0732b0bc13ac42e0e19bf",
+          "fingerprint": "sha256:90482a5523a522a4457c600e4f50809d8d72526a5d4469703cfb78d8631f4143",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The dynamic-reference filter `re.search(r\"\\blatest\\b\", lowered)` rejects the registered skill name `latest-changes-review` because the word boundary matches at the hyphen, so one of the eighteen adopters of the shared terminal-continuation contract cannot record its own continuation; reproduced live: `DYNAMIC_REFERENCE: invocation.skill`."
+        },
+        "case_id": "case_caf0732b0bc13ac42e0e19bf",
+        "fingerprint": "sha256:90482a5523a522a4457c600e4f50809d8d72526a5d4469703cfb78d8631f4143",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_caf0732b0bc13ac42e0e19bf",
+          "observation_id": "obs_93d5741ffc0ff8ca875a40fa",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_2e04973f42108dffdd4b860a",
+          "fingerprint": "sha256:12895ee07b958bc67134eaf0997bce1731ef227d94f1c212a2d8a9dd8dfa6910",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The load-bearing source-identity seam runs `git` with four unhardened assumptions: no `timeout` and no `stdin` isolation, so a hung git (index.lock, credential prompt) blocks the CLI indefinitely; the ambient `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` environment overrides `-C <root>`, so an admission run from inside a git hook binds the ref set to a different repository or stale index silently; `text=True` without `encoding` lets a non-UTF-8 byte raise `UnicodeDecodeError`, which is not an `OSError` and escapes the `CODE:context` reason contract as a raw Python message; `completed.stderr` is discarded and only `args[0]` is used in reasons, so distinct failures collapse into one string."
+        },
+        "case_id": "case_2e04973f42108dffdd4b860a",
+        "fingerprint": "sha256:12895ee07b958bc67134eaf0997bce1731ef227d94f1c212a2d8a9dd8dfa6910",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_2e04973f42108dffdd4b860a",
+          "observation_id": "obs_f72273346fc46423ac4de1f5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-7",
+        "related_case_ids": [
+          "case_170425e9b3198680a10fbacd"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_bb986c5d619d3928de5ea443",
+          "fingerprint": "sha256:3ca93e034187d302106c73a529e9b74cf4df8abd8db880c4a91d2857b888e2d7",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The `OSError` repair covered `main()` but not its siblings: `load_json` maps `OSError` to `ValueError(\"INVALID_JSON:{path}\")`, reporting a permission-denied or missing request file as malformed JSON — the opposite routing signal from the repair's `unavailable`/12 — and embeds the full absolute host path in the reason, contradicting `host_io_reason`'s own no-full-path rule fifteen lines below; `emit`'s bare `print` inside the new handler re-raises `BrokenPipeError` against a closed pipe, escaping as a traceback with exit 1 or a shutdown-flush error with exit 120, both outside `EXIT_BY_STATUS`."
+        },
+        "case_id": "case_bb986c5d619d3928de5ea443",
+        "fingerprint": "sha256:3ca93e034187d302106c73a529e9b74cf4df8abd8db880c4a91d2857b888e2d7",
+        "match": "related",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_bb986c5d619d3928de5ea443",
+          "observation_id": "obs_20b5f0f2565131f517aedd97",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-8",
+        "related_case_ids": [
+          "case_2ac682b7662ff5255ffe70a0"
+        ]
+      },
+      {
+        "case": {
+          "case_id": "case_c5b98abe72e3b93b7d39c7fc",
+          "fingerprint": "sha256:00bc8f290c3b6a088cc278333eeff8400f7f66d7d9d040e9498095d768da3079",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The docstring promises that a ref set naming a repository this root is not a checkout of is refused rather than trusted, but the function compares only `head`, `tree` and `content_digest` and never reads `repo_id` or `component`, so a fork, vendored copy or superproject sharing the same commit passes source verification against the wrong repository identity."
+        },
+        "case_id": "case_c5b98abe72e3b93b7d39c7fc",
+        "fingerprint": "sha256:00bc8f290c3b6a088cc278333eeff8400f7f66d7d9d040e9498095d768da3079",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_20260801",
+          "case_id": "case_c5b98abe72e3b93b7d39c7fc",
+          "observation_id": "obs_f7fd8b96bbee817d5c4adba1",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+              "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_review_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_20260801:finding-9"
+      }
+    ],
+    "observed_movement": {
+      "expected_head_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+          "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+        }
+      ],
+      "result_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+          "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+        }
+      ]
+    },
+    "run": {
+      "input_artifact_ids": [],
+      "ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+          "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+        }
+      ],
+      "run_id": "run_pointer_hygiene_review_20260801",
+      "run_type": "review",
+      "status": "completed"
+    }
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T06:50:25Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
