@@ -1,0 +1,44 @@
+{
+  "event_digest": "sha256:c6181dd06f6c775d006a724bcca6f9344631e6e54412a6e23347d962767b0444",
+  "event_id": "evt_attempt_artifact_binding_truth_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_sidecar_transport_authority_20260801_progressed"
+  ],
+  "parents": [
+    "evt_attempt_sidecar_transport_authority_20260801_progressed"
+  ],
+  "payload": {
+    "attempt_id": "attempt_artifact_binding_truth_20260801",
+    "case_ids": [
+      "case_bddf05f472afc4a415d56d70",
+      "case_839ed0d62efb2e9c42929a2c",
+      "case_0421ac18ab12a17de400b1da"
+    ],
+    "evidence": "Round 1 result at the integrated cherry-pick and regression-fix source revision: revision-bound raw-byte artifact binding, correction-batch verification, and lint/projection truth surfaces are implemented; the merged A/C regression gate passed: 270 tests in 164.712s. Ruff format check and Ruff check also passed.",
+    "evidence_digest": "sha256:f8ee799c4c2d67cc8eec17f0052481b33da4f51723248266d05ca9691eba9081",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:7009ba5d1380dd4dafa4998c590f12da6c57deb9b108c52525f12155180d5b0c",
+        "head": "git:8c8d522d06337de77870315ee1e0803f760f67e1",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:462ddff36e96dd5ba372fc8feb92712caaac5bb4"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T19:47:25Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
