@@ -33,9 +33,11 @@ run makes.** `lineage/git_head.py` derives `head` from `git rev-parse HEAD`,
 later write leaves the recorded ref describing a tree that does not contain it.
 
 The lean root has no file-walking manifest or per-run exclusion union. Complete
-every write that belongs in the round's result, commit it, and derive
-`result_ref_set` only from that clean checkout. The artifact-specific lifecycle
-still follows `### Artifact finalization order` in
+every source-tree write that belongs in the round's result, commit it, and
+derive `result_ref_set` only from that clean checkout. A sidecar ledger append
+does not make the source tree dirty and is not an excuse to register uncommitted
+report bytes. The artifact-specific lifecycle still follows
+`### Artifact finalization order` in
 `references/lineage-v4-artifacts.md`.
 
 **The last round is ordered: merge → apply cross-file deferrals → final check →
@@ -185,13 +187,17 @@ of the guide's filename. Do not overwrite the prior report. Follow
 `### Artifact finalization order` in
 `references/lineage-v4-artifacts.md` (relative to this skill), which is:
 
-lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
+lint complete → finalize the bytes → commit the document source revision → verify document_ref_set and bytes at that commit → publish the same-invocation sidecar run + artifact binding + pipeline_settlement → append dependent lifecycle events only where the flow requires them → lint
 
-Here the run is an implementation `run_recorded` event, the artifact is the
-finished report registered from its finalized file so its raw bytes are bound,
-and the events that resolve it are each exact attempt plus all
-integration/reconciliation events. Write the whole summary before that
-registration, never after it: the digest covers what is on disk.
+Here the run is an implementation `run_recorded` record, the artifact is the
+finished report bound to exact bytes at its committed portable `document_ref`,
+and `pipeline_settlement` records the writer's own source commit in that same
+sidecar invocation. The semantic `ref_set` remains the code state the run
+implemented; `document_ref_set` is the distinct revision containing the report.
+Write the whole summary before the source commit, never after it: the digest
+covers immutable bytes another checkout can resolve. Do not substitute a
+generic append, direct Git-ref write, `HEAD`, or an attemptless
+`manual_hotfix` for this settlement.
 
 **The order's last step is `lint`, and it is read-only.** `start-impl` runs it
 per round, before that round's `integration_recorded`, so its result is already
@@ -210,6 +216,8 @@ verified or released.
 - **Project:** {project_id} / {project_key}
 - **Guide:** {guide_artifact_id}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
 - **Graph frontier:** {event_id and digest}
+- **Document binding:** {document_ref}; semantic {ref_set}; document bytes at {document_ref_set}
+- **Pipeline settlement:** {event_id and digest}; source {document_ref_set}; or `none` with reason for a legacy pre-cutover artifact
 - **Attempts:** one entry per attempt, in the order they were opened:
   - **Attempt:** {attempt_id}; attempt cases {case_ids}; hypothesis {hypothesis_id} ({hypothesis_digest}); {root cause {root_cause_digest} for an all-defect attempt | approach {approach_digest} for an all-capability attempt}
     **Base / expected / result refs:** {exact ref sets}
@@ -222,9 +230,9 @@ verified or released.
     **Attempts bound:** {attempt_ids}; **cases:** {case_ids} — the exact union of those attempts' scopes
     **Progress evidence:** {attempt_source_ref_sets} — each entry binds one attempt's result ref set and progress evidence digest
   - [... one such entry per integration, or `none` with reason if this run appended none]
-- **Movement records:** one entry per attemptless `manual_hotfix` this run appended, or `none`:
+- **External movement records:** one entry per explicitly confirmed attemptless `manual_hotfix` this run appended, or `none`:
   - **Movement:** {event_id}; **heads:** {expected_head_set} → {result_ref_set}; `attempt_ids` and `case_ids` both empty
-    **Reason:** {what moved the code}; the event ID and result ref set above are the record.
+    **Reason:** {external change that moved the code}; the event ID and result ref set above are the record.
   - [... one such entry per movement record]
 - **Evidence/release boundary:** unverified; {not merged / merged but not deployed / not deployed}; never infer live state.
 ```
@@ -253,7 +261,7 @@ improvise one global proof. Measured on this toolkit's own run: eight attempts,
 three integrations and four code heads reported under one label, as `Round 1 —
 … Rounds 2–3 — …`.
 
-**A movement record gets its own list, not a row in the integration one.** Both
+**An external movement record gets its own list, not a row in the integration one.** Both
 are `integration_recorded` events, but an attemptless `manual_hotfix` asserts no
 repair — empty `attempt_ids`, empty `case_ids`, nothing bound — and printing it
 among integrations that did bind attempts is the substitution
@@ -270,13 +278,14 @@ set is `git:<full SHA>`; the SHA after `git:` is a Git revision, so
 them from the result-set heads after removing the `git:` prefix. Then:
 
 ```bash
-git diff {base_sha}..{result_sha} --name-only -- . ':!.review-lineage'
+git diff {base_sha}..{result_sha} --name-only -- .
 ```
 
-`.review-lineage/` is excluded explicitly — its churn is graph bookkeeping, not
-code, and would dominate a naive diff. A file in the committed
-`{base_sha}..{result_sha}` range is still a file the diff finds; leave it in
-rather than special-casing it out.
+After cutover, sidecar transactions do not appear in this source-tree diff.
+The old `.review-lineage/v4/events/` directory is read-only legacy input, not
+run churn; `.review-lineage/pending/` remains caller staging and must not be
+committed. A file in the committed `{base_sha}..{result_sha}` range is still a
+file the diff finds; leave it in rather than special-casing it out.
 
 Keep the per-card attribution — which IMPL claims which file is still useful —
 but reconcile the two lists: **a file the diff contains that no card's own

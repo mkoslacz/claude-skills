@@ -50,8 +50,10 @@ Do not discover roots from a parent directory, a shell history, a branch name,
 or a list of recent repositories. Do not select a source artifact because its
 file name, timestamp, date, search ranking, or `latest` label looks right.
 Artifact ID, content digest, registered run, ref set, graph head, and the
-artifact's registered `document_ref` are authority; a local filename is only a
-way to re-read already identified bytes.
+artifact's registered `document_ref` at its distinct `document_ref_set` are
+authority; a local filename is only a way to re-read already identified bytes.
+The semantic `ref_set` describes the code context and is not a substitute for
+the document revision.
 
 The output path is exactly:
 
@@ -112,12 +114,31 @@ graph from a sweep. On a graph with cases, continue to the per-root read-only
 `lint` below, followed by the CAS precondition the dedicated findings ingress
 enforces for every admission.
 
+Resolve storage before each root's graph state. After cutover, canonical events
+live in the Git-ref sidecar and `.review-lineage/v4/events/` is read-only legacy
+input. A clean clone or other checkout must fetch/import and validate the
+declared sidecar namespace before census:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root {root} --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root {root}
+python3 references/lineage-v4.py lint --root {root}
+```
+
+The producing checkout publishes transactions through the approved sidecar
+transport; this sweep never copies events or writes refs. A missing marker,
+partial import, unreadable transaction, or ambiguous storage source makes that
+root **BLOCKED**, not NO GRAPH.
+
 One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a ref-set
 field, with exactly one graph head, means the code moved outside the pipeline.
-Record it via `## Out-of-pipeline code movement` in `references/lineage-v4.md`
-after its required confirmation, then repeat this root's routing and census
-preflight. Every other stale result is BLOCKED; never retarget an artifact or
-graph head by inference.
+The route proceeds only after proof that the move was external and explicit
+operator confirmation for the attemptless `manual_hotfix` in
+`## Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+auto-carry an observed checkout head. A producer's own document commit uses its
+bounded `pipeline_settlement`, not this route. Then repeat this root's routing
+and census preflight. Every other stale result is BLOCKED; never retarget an
+artifact or graph head by inference.
 
 If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
 surface it in one line with its source kind and recommend a full review: the
@@ -126,9 +147,11 @@ nobody wrote into a findings table has no case on this graph.
 
 For every named root, in the given order:
 
-1. Check whether `{root}/.review-lineage/v4/` exists. If it does not, record
-   the root as **NO GRAPH** in the sweep, including the checked absolute path;
-   do not silently skip it and do not create a graph from this sweep.
+1. Use `sidecar-status` to distinguish a post-cutover sidecar, a complete
+   pre-cutover legacy source, and **NO GRAPH**. Record a true NO GRAPH root in
+   the sweep with its checked absolute path; do not silently skip it and do not
+   create a graph from this sweep. Do not infer that state from a local events
+   directory.
 2. Run the graph's own preflight:
 
    ```text
@@ -183,8 +206,8 @@ Treat each artifact with `unadmitted_findings_rows` as an independent ingress
 candidate. Determine its age from its registered artifact/run event's immutable
 `recorded_at`, not from the filename or report date; process the oldest first,
 breaking a tie by artifact ID. Resolve the artifact through its ID and registered
-`document_ref`, then read its registered digest, producing run ID, and ref set
-from the graph. A row is admissible only while that artifact ref set is current
+`document_ref` at `document_ref_set`, then read its registered digest, producing
+run ID, and semantic ref set from the graph. A row is admissible only while that artifact ref set is current
 or carried forward into the root's current refs.
 
 The enforcing symbol is `ref_set_is_current_or_carried_forward` in
@@ -269,8 +292,8 @@ For the oldest eligible artifact first:
    `artifact_id`, `artifact_digest`, the artifact's producing `run_id`, the
    reproduced `producer`, and `expected_graph_heads`. It contains **no**
    `findings` key.
-3. Use the registered document path resolved from `document_ref`, not a glob,
-   and invoke exactly the derivation route:
+3. Use the registered document path resolved from `document_ref` at its
+   `document_ref_set`, not a glob, and invoke exactly the derivation route:
 
    ```text
    python3 references/lineage-v4.py ingest-findings --root {root} \

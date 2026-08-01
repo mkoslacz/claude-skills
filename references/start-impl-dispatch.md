@@ -4,6 +4,12 @@ Worktree agents branch from the repository's **committed `HEAD`**. Two separate
 failures follow from that one fact, and both are settled here, before any agent
 launches.
 
+After the lineage storage cutover, a sidecar transaction append does not alter
+the source tree. That removes ledger-generated dirt, not the clean-base rule:
+uncommitted code, documents, or legacy files are still real source inputs and
+still block a worker base until handled explicitly. `.review-lineage/pending/`
+remains caller staging and must be ignored rather than committed as ledger data.
+
 **Uncommitted work on the paths a pick touches blocks the merge.**
 `git cherry-pick` does not merge into a dirty path — it refuses outright
 (`error: The following untracked working tree files would be overwritten by
@@ -201,12 +207,14 @@ and the next round's attempts cannot open until it lands. Blocking it on the
 slowest cross-file item stalls every workstream of the next round behind one
 sentence.
 
-**A movement record never substitutes for the work.** The attemptless
-`manual_hotfix` of `### Out-of-pipeline code movement` in
-`references/lineage-v4.md` moves the head and asserts nothing else — no
-hypothesis, no case scope, no DoD claim. Where such a record carried a repair,
-the honest ledger is that event **plus** a real attempt over the same cases
-afterwards.
+**An explicit external movement record never substitutes for the work.** The
+attemptless `manual_hotfix` of `### Out-of-pipeline code movement` in
+`references/lineage-v4.md` is allowed only after stale/recovery preflight proves
+the movement external and the operator confirms it. It moves the head and
+asserts nothing else — no hypothesis, no case scope, no DoD claim. It is never
+an `observed` auto-carry and never replaces the writer's own
+`pipeline_settlement`. Where such a record carried a repair, the honest ledger
+is that event **plus** a real attempt over the same cases afterwards.
 
 ### Known dead ends in compiler evidence
 
@@ -326,15 +334,17 @@ archive, or raw feedback text.
 
 ### The ledger rule in the compiler input
 
-The ledger does not follow an agent into a worktree either, and this one fails
-quietly rather than emptily. A worktree materializes the committed tree, so
-`.review-lineage/` is either absent from it or a copy of the ledger as it stood
-at the branch point — never the ledger this run is appending to. Measured on
-this toolkit's own run: two agents reported `lint` → `complete` against a
-five-event ledger while the main checkout held twenty-seven. Both answers were
-true about the file the agent read and worth nothing as evidence about the
-graph, which is the failure mode where a check reports success and has verified
-nothing.
+The worker worktree is not the orchestrator's ledger boundary, and this fails
+quietly rather than emptily. After cutover, canonical events live in the
+Git-ref sidecar and a worktree may expose some shared Git state without holding
+the orchestrator's fetched/imported transaction set or its cutover proof. Before
+cutover, `.review-lineage/v4/events/` is either absent from the worktree or a
+stale legacy copy. In neither case can a worker establish the graph that this
+run is appending to. Measured on this toolkit's own run: two agents reported
+`lint` → `complete` against a five-event ledger while the main checkout held
+twenty-seven. Both answers were true about the file the agent read and worth
+nothing as evidence about the graph, which is the failure mode where a check
+reports success and has verified nothing.
 
 Use the following rule as `ledger_prohibition.rule` in every compiled brief;
 the compiler rejects `may_write: true`. This is source policy, not an additional
@@ -342,11 +352,15 @@ prompt wrapper:
 
 ```
 ## The lineage ledger is not yours
-`.review-lineage/` in your worktree is absent or a stale copy. Do not run
-`python3 references/lineage-v4.py lint` / `append` / `register-artifact` or any
-other graph command, and do not treat a result from one as meaningful — a
-`complete` there says nothing about the ledger your work will be recorded in.
-The orchestrator owns every graph append and every graph check.
+The canonical ledger is the orchestrator's imported Git-ref sidecar; any
+`.review-lineage/v4/events/` directory is read-only legacy input and
+`.review-lineage/pending/` is caller staging. Do not run
+`python3 references/lineage-v4.py lint` / `append` / `register-artifact`, a
+storage cutover/fetch/import operation, or any other graph command. Do not
+inspect or write the sidecar refs directly, and do not treat a result from a
+worktree as meaningful — a `complete` there says nothing about the ledger your
+work will be recorded in. The orchestrator owns every graph append, storage
+operation, and graph check.
 Reading `lineage/*.py` as source is a different thing and is expected: it is how
 you confirm what a command actually returns.
 ```
@@ -354,7 +368,9 @@ you confirm what a command actually returns.
 The orchestrator's own checks are unchanged and stay where they are: the
 current-frontier inspection and `lint` of `### Lineage preflight — mandatory for
 every continued flow`, and the `lint` in the artifact finalization order. All of
-them run in the main checkout, against the real ledger.
+them run in the main checkout, against the explicitly imported sidecar and
+validated cutover marker — or, before cutover, the complete validated legacy
+source.
 
 **A DoD item that names one of the forbidden commands is marked, not routed
 around.** `/impl-guide` writes the marker — `**(orchestrator-only)**` or

@@ -7,7 +7,38 @@ routing, vocabulary, the event envelope and the per-flow table; this file owns
 what happens between "the bytes are finalized" and "the graph holds cases".
 
 Nothing here grants authority the operating contract withholds. In particular:
-ingress opens cases and closes none, and only `impl-verify-batch` may close one.
+ingress opens cases and closes none, and only the dedicated `impl-verify`
+verification writer may close one.
+
+## Storage and document bindings
+
+Resolve storage before any ingress or replay. After cutover, the Git-ref
+sidecar is authoritative and `.review-lineage/v4/events/` is read-only legacy
+input. A clean clone or another checkout first fetches/imports the explicit
+transaction namespace from its declared remote, validates the cutover marker
+and imported immutable bytes, then runs `lint`:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The producing checkout publishes immutable transaction refs through the
+approved sidecar transport; no caller copies events, writes refs, or substitutes
+a normal branch fetch. Missing marker, partial import, unreadable transaction,
+or competing store selection is unavailable. Before cutover, only the complete
+readable legacy source may be replayed.
+
+Every post-cutover document has two different bindings. Its semantic `ref_set`
+or `source_ref_set` is the code context the report observed; its
+`document_ref_set` is the committed revision that contains the final bytes named
+by `document_ref`. They can be identical but are never interchangeable. The
+document-finalization writer verifies the bytes at `document_ref_set`; it does
+not infer a document revision from a semantic ref set, a worktree, or `HEAD`.
+It prepares its owned intent with `prepare-pipeline-settlement` before the
+source commit and publishes run, artifact, and settlement together only through
+`finalize-pipeline-artifact`; no standalone settlement command exists.
 
 ## Root-review ingress
 
@@ -20,14 +51,17 @@ python3 references/lineage-v4.py ingest-review --root . --request review-ingress
 
 The request carries the project/repository identity, the `component`, immutable
 run/artifact IDs, a portable `document_ref`, the expected graph frontier, the
-`source_ref_set`, and stable local producer keys plus normalized fingerprints.
-That frontier has no default at any entry point — a caller who states nothing
-receives `MISSING_REF:expected_graph_heads` and nothing is written.
+semantic `source_ref_set`, and stable local producer keys plus normalized
+fingerprints. Post-cutover receipt handling separately binds the final bytes at
+`document_ref_set`; it must not collapse that document revision into the
+semantic source ref set. That frontier has no default at any entry point — a
+caller who states nothing receives `MISSING_REF:expected_graph_heads` and
+nothing is written.
 
 The handler derives the checkout's git ref set itself and refuses a stated set
 that does not match it (`SOURCE_HEAD_STALE:<field>:<stated>:<actual>`), so a
 review of a dirty tree is refused rather than recorded. The receipt returns the
-final artifact/run/ref set, heads, created/related cases, mappings, and any
+final artifact/run/semantic ref set, document ref set, heads, created/related cases, mappings, and any
 blocked ambiguity. `new`, `exact`, `related`, and `regression` are distinct
 matching outcomes; ambiguity never silently deduplicates. A report with no
 verifiable source identity remains useful to a human but is `SOURCE_UNAVAILABLE`,
@@ -222,6 +256,13 @@ reopen it. That one condition is the whole difference between "the head moved
 for unrelated reasons, and this claim still holds" and "the head moved because
 this claim stopped being true".
 
+This is **recorded carry-forward only**. The reader follows an existing,
+validated integration edge; it never creates one because the checkout happens
+to be newer. An external difference first needs read-only proof and explicit
+operator confirmation for an attemptless `manual_hotfix`; a producer's own
+document commit is represented only by that producer's bounded
+`pipeline_settlement`. `observed` auto-carry is forbidden in both cases.
+
 **Planning uses the same window, and did not always.** A guide's
 `source_ref_set` passes the same carry-forward test, so a report whose findings
 this ingress admits can also be named as `/impl-guide`'s source. While that gate
@@ -232,6 +273,8 @@ an immutable artifact was written, which never stops being true.
 `expected_head_set`, `verified_ref_set` and `audited_ref_set` stay strict,
 because each asserts something about the head a caller is acting on *now*, where
 a carried-forward answer is a wrong answer rather than an old document.
+The separate `document_ref_set` stays a document-byte binding: it may locate an
+older report revision but does not make a stale semantic source current.
 
 For the same reason `/impl-guide` accepts an `implementation_report` as a
 planning source. Every artifact type that may open a case must be plannable, or
@@ -408,7 +451,8 @@ and projection.
 `review_merged` is deliberately separate from `review_ingested`. A merged report
 is a presentation layer, so reusing review ingress would incorrectly create
 fresh observations or cases. First supply an explicit receipt for every chosen
-source artifact (artifact ID/digest, review run ID, and exact ref set), then map
+source artifact (artifact ID/digest, review run ID, exact semantic ref set, and
+document ref set), then map
 every source observation exactly once into one or more presentation rows:
 
 ```text

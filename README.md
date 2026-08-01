@@ -20,6 +20,21 @@ old guide, attempt, verification or `verified_resolved` state continues, and
 still-open work crosses only as a markdown backlog export.
 Run a new root review before planning again.
 
+### V4 sidecar storage
+
+After the explicit V4 storage cutover, the live graph is stored as immutable,
+content-addressed Git transaction refs rather than event files in the checkout.
+`.review-lineage/v4/events/` is then a read-only legacy source: it can be
+replayed and imported byte-for-byte by the cutover procedure, but no active
+writer may append to it or use it as a fallback. A clone receives the ledger
+through the declared sidecar transport and validates it before reading or
+writing; an ordinary branch fetch alone is not evidence that those refs arrived.
+
+When a pipeline finalizes a report, `pipeline_settlement` atomically publishes
+the run, the committed document's exact byte/ref binding, and the graph move in
+one sidecar transaction. It records the producer's own document commit; it is
+not an external movement, a repair claim, or a shortcut around an attempt.
+
 ## What You Get
 
 ### Skills at a glance

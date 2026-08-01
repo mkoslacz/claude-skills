@@ -20,6 +20,26 @@ to prepare for it. Two states do not proceed — an incompatible pre-hardening
 ledger routes to archive → fresh root, and a repository with nothing worth
 reviewing yet answers "nothing to do yet".
 
+Resolve storage before graph state. On a post-cutover repository, the canonical
+ledger is the Git-ref sidecar: fetch/import its transaction namespace from the
+declared remote, validate the cutover marker and immutable bytes, then lint.
+For a clean clone or another checkout use the storage interface, not a normal
+branch fetch:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The producing checkout publishes its transaction refs through the approved
+sidecar transport before another checkout consumes the receipt. Never copy
+event files or write refs directly. `.review-lineage/v4/events/` is read-only
+legacy input after cutover; before cutover it is usable only as the complete,
+readable legacy ledger. A missing marker, partial import, unreadable
+transaction, or competing storage source is unavailable, not a fallback to a
+local directory.
+
 The Markdown report and its source evidence in the lineage graph are
 deliberately separate. A filename, report version, branch, path, header, live
 URL, screenshot, signed-in session, release-note claim, or report-local key is
@@ -39,6 +59,13 @@ git status --porcelain   # must be empty before ingress
 Redirect tool caches and coverage data outside the working tree rather than
 deleting them afterwards. A tree that moves after the findings are written makes
 this report non-plannable — do not re-point it at a different commit instead.
+
+For a post-cutover document kept in the repository, finalize and commit its
+bytes before ingress. The artifact carries two non-interchangeable bindings:
+semantic `source_ref_set` describes the code audited, while `document_ref_set`
+identifies the committed revision holding the bytes named by `document_ref`.
+They often coincide for a root review, but neither is inferred from a dirty
+worktree, `HEAD`, or the other binding.
 
 Capture the frontier the same way, with `lint --root .`, and keep its exact
 single `graph_heads` value (`GENESIS` only when the graph is genuinely empty).
@@ -77,6 +104,16 @@ case IDs; that is what makes the digest self-referential.
 
 - **Immutability rule:** never amend this Markdown after hashing to copy those
   values into it.
+
+For a post-cutover repository, the document-finalization path binds the source
+run and artifact at the committed `document_ref_set` and records the producer's
+own `pipeline_settlement` in the same sidecar invocation. That settlement only
+accounts for this document commit: it is not an attempt, repair, verification,
+or external `manual_hotfix`.
+Prepare that bounded intent before committing with
+`prepare-pipeline-settlement`, then use the atomic
+`finalize-pipeline-artifact` writer after the exact commit. There is no
+standalone settlement command to call or reproduce.
 
 ## 4. Call the common ingress, not hand-authored events
 
@@ -122,11 +159,14 @@ expected_graph_heads  source_available  bootstrap  recorded_at
 ```
 
 `component` and `repo_id` are what let the handler read the checkout's identity;
-the commit itself comes from the host, never from the request, so there is no
-`source_ref_set` key here. `document_ref` is the portable locator bound to that
-same commit — `repo:<repo_key>@git:<full-sha>:<report-path>` — and a revision the
-ingress did not admit is `DOCUMENT_REF_REVISION_NOT_ADMITTED`. An omitted
-`expected_graph_heads` is `MISSING_REF:expected_graph_heads` and writes nothing.
+the semantic commit itself comes from the host, never from the request, so there
+is no caller-controlled `source_ref_set` key here. `document_ref` is the
+portable locator bound to the document revision —
+`repo:<repo_key>@git:<full-sha>:<report-path>` — while its separately verified
+`document_ref_set` binds the final bytes. Neither binding may be supplied by
+retargeting the other. A revision the ingress did not admit is
+`DOCUMENT_REF_REVISION_NOT_ADMITTED`. An omitted `expected_graph_heads` is
+`MISSING_REF:expected_graph_heads` and writes nothing.
 
 ```text
 python3 references/lineage-v4.py ingest-review --root . \
@@ -143,7 +183,8 @@ event by hand.
 ## 5. Keep the receipt detached and authoritative
 
 On `complete`, retain the CLI JSON result: `review_run_id`, `artifact_id`,
-`artifact_digest`, `source_ref_set`, `event_id`, `event_digest`, `graph_heads`,
+`artifact_digest`, semantic `source_ref_set`, document binding
+`document_ref` / `document_ref_set`, `event_id`, `event_digest`, `graph_heads`,
 and `case_mapping`. Its mapping is the required retrieval table:
 
 | Producer key | Canonical case | Observation | Match |
@@ -184,9 +225,13 @@ against a different head under the old findings.
 
 `STALE_CODE_HEAD:source_ref_set` with exactly one graph head is the one such
 condition with a defined remedy rather than a stop: the code moved outside the
-pipeline since the last recorded head. Record it via
-`## Out-of-pipeline code movement` in `references/lineage-v4.md`,
-then repeat the ingress on the new frontier with the same finalized bytes.
+pipeline since the last recorded head. The remedy proceeds only when read-only
+preflight proves the move was external. Obtain explicit operator confirmation,
+then record the attemptless external `manual_hotfix` via
+`## Out-of-pipeline code movement` in `references/lineage-v4.md`; never
+auto-carry an observed checkout head. A same-invocation document commit uses its
+owned `pipeline_settlement`, not this route. Then repeat ingress on the new
+frontier with the same finalized bytes.
 
 If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
 surface it in one line with its source kind and recommend a full review: the root

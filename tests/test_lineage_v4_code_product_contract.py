@@ -11,9 +11,10 @@ from tests.start_impl_test_support import read_start_impl_bundle
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 ARTIFACT_FINALIZATION_ORDER = (
-    "lint complete → finalize the bytes → record the run → register those "
-    "exact bytes on the frontier the run left → append the events that resolve "
-    "the artifact → lint"
+    "lint complete → finalize the bytes → commit the document source revision → "
+    "verify document_ref_set and bytes at that commit → publish the same-invocation "
+    "sidecar run + artifact binding + pipeline_settlement → append dependent "
+    "lifecycle events only where the flow requires them → lint"
 )
 
 # The order moved out of the entry-point contract in the diet: it binds a flow

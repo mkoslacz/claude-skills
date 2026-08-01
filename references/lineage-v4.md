@@ -48,7 +48,7 @@ Read only the section you need.
 The mechanism is the **review lineage graph** (short forms: *the lineage graph*,
 *the graph*). `V4` is a version number on it, not another name for it. It
 versions this continuity contract and the on-disk event format
-(`.review-lineage/v4/`), and nothing else in this repository.
+(including its storage protocol), and nothing else in this repository.
 
 - It is not the toolkit version. That is the semver in `version.txt`, released
   through `CHANGELOG.md`; a toolkit release never renumbers this contract.
@@ -63,22 +63,44 @@ versions this continuity contract and the on-disk event format
 
 ## Authority and storage
 
-Each target project keeps the graph with its code:
+After an explicit V4 storage cutover, the canonical ledger is a Git-ref
+sidecar, not a directory of files in the checkout:
 
 ```text
-.review-lineage/v4/
-  events/
-    <event-digest-hex>.json       # one immutable event per file; digest stays in JSON
-  .append.lock                    # local CAS coordination only
+refs/review-lineage/v4/transactions/<transaction-id>
 ```
 
-An event file is content-addressed and created with exclusive-create semantics;
-its filename omits the `sha256:` prefix, and the body keeps the canonical full
-digest. Events are never rewritten, deleted, or compacted. The projection is
-materialized from all event files every time. A normal append compares its
-expected event frontier with the current frontier; concurrent worktrees that
-produce independent valid events remain as two graph heads until an explicit
+Each immutable transaction ref names a Git object containing the canonical
+bytes of one or more content-addressed events. The projection is materialized
+from the union of imported transaction objects; events are never rewritten,
+deleted, compacted, or inferred from a ref name. A normal append publishes one
+new transaction through compare-and-swap, without changing the target
+worktree. Concurrent writers can therefore publish independent valid
+transactions; their events remain as separate graph heads until an explicit
 reconciliation joins them.
+
+`.review-lineage/v4/events/` is a **read-only legacy source**. It remains
+readable only so a pre-cutover graph can be imported and replayed byte for byte;
+no post-cutover writer may append, rewrite, delete, compact, or silently prefer
+it over the sidecar. The old local append lock is likewise legacy recovery
+material, not authority for a sidecar append.
+
+Cutover is explicit and auditable. The storage procedure imports the complete
+legacy event set into immutable sidecar transactions, verifies every imported
+raw byte and digest, and publishes a cutover marker that binds the imported
+set. A repository with both stores is authoritative only when that marker and
+its imported set validate. A missing marker, a partial import, duplicate event
+bytes with different digests, or a transaction that cannot be read is a
+fail-closed storage error — never an invitation to fall back to whichever local
+directory happens to exist.
+
+Sidecar transport is explicit too. A fresh clone or another checkout first
+fetches the `refs/review-lineage/v4/transactions/*` namespace through the
+storage interface, then imports and validates those immutable transactions
+before a resolver, linter, or writer uses the graph. Normal branch fetches,
+machine-local Git directories, absolute paths, and an unverified ref listing
+are not substitutes for that import. The storage interface owns its final CLI
+spelling; callers do not hand-compose paths or ref updates.
 
 **A code head is a plain git commit on a clean tree.** `lineage/git_head.py` is
 the single source of that identity: `head` is `git:<commit-sha>`, `tree` is
@@ -122,7 +144,10 @@ not make the checkout dirty before admission.
 walk it re-reads every registered artifact whose `document_ref` resolves under
 `--root`, compares its bytes to the bound digest, and compares each registered
 case-opening artifact's `## Findings` table against the producer keys already
-admitted against it. Both results are **warnings, not errors** —
+admitted against it. For post-cutover artifacts, `document_ref` is resolved
+against the separately bound `document_ref_set`, not guessed from the semantic
+`ref_set`; a legacy record without that field remains readable under its
+historical binding. Both results are **warnings, not errors** —
 `ARTIFACT_BYTES_MUTATED:<ids>` and `ARTIFACT_FINDINGS_UNADMITTED:<ids>` leave
 `complete` as `complete`, because the graph is internally consistent and it is a
 local file, or work in progress, that moved. A document that is absent, moved or
@@ -232,7 +257,7 @@ expensive one and will simply be routed around.
 | No graph or no matching case, and a **finalized report exists** for this scope — review, verification, implementation, delta, or a session note | Ingest that report (`## Partial start from what the invocation has` and `## Partial-bootstrap ingress`, both in [`lineage-v4-ingress.md`](lineage-v4-ingress.md)). It is the same atomic ingest a review performs, so it also initializes the graph, marking the root when the source is narrower than a review. Then continue the original request. |
 | No graph or no matching case, and **no report exists** | Run a review **scoped to what this invocation touches**, not a full audit, and let its ingest be the root. Then continue. |
 | Graph and cases exist | Continue into the flow's own preflight. |
-| Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` on a ref-set field and the graph has exactly one head | The code moved outside the pipeline. An ingress carries the head itself and needs nothing; every other flow records the movement (`### Out-of-pipeline code movement`), then continues on the new frontier. |
+| Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` on a ref-set field and the graph has exactly one head | Stop and establish whether the movement was external. Only an explicitly confirmed external move may be recorded through `### Out-of-pipeline code movement`; a same-invocation document settlement follows the finalization protocol instead. No reader auto-carries an observed checkout head. |
 | A ledger this toolkit's code cannot read | Stop. It is an archived world, not a repairable one (`lineage-v4-recovery.md`). |
 | Nothing to review yet — empty greenfield repo | The one irreducible exception (`### The one state that cannot be routed`). |
 
@@ -265,15 +290,12 @@ movement or retarget a source.
 
 ### Out-of-pipeline code movement
 
-`current_refs` is the last code head the graph actually recorded, and only four
-events move it, one handler each in `lineage/projection_handlers.py`:
-`repository_registered` (`_apply_repository`), `repository_component_registered`
-(`_apply_repository_component`), `integration_recorded` (`_apply_integration`),
-and `reconciliation_recorded` (`_apply_reconciliation`). A review **pins** the
-head it audited; it never advances it. So any work done outside `start-impl` — a
-hand edit, a guide executed directly, a hotfix, a branch merged in — leaves the
-graph's head behind the working tree, and every flow then fails closed because
-they all require `ref_set_matches_current`.
+`current_refs` is the last code head the graph actually recorded. A review or
+ingress **pins** the head it audited; it never advances the graph merely because
+the reader can observe a newer checkout. So any work done outside `start-impl`
+— a hand edit, a guide executed directly, a hotfix, a branch merged in — leaves
+the graph's head behind the working tree, and every flow then fails closed
+because they all require `ref_set_matches_current`.
 
 That looks like a deadlock — review needs a current head, advancing the head
 needs an integration, an integration needs an attempt, and an attempt needs the
@@ -284,24 +306,28 @@ and are **not** this route: a stale *request* against an unmoved tree, more than
 one graph head, and `STALE_CODE_HEAD` raised for any other reason — each is
 triaged in [`lineage-v4-recovery.md`](lineage-v4-recovery.md).
 
-**An ingress does not need this procedure at all.** `ingest-review` and
-`ingest-proposal` read the checkout's git identity and compare it to the graph,
-so when they find the head behind that tree they carry it in their own atomic
-event, recorded as an `observed` head move, and return the warning
-`CODE_HEAD_CARRIED_BY_OBSERVATION`. The procedure below is for the flows that
-have nothing to ingest, and for any skill that needs the head moved without
-ingesting anything:
+An ingress does not bypass this procedure. Observing a checkout is evidence for
+the artifact it reads, not evidence that the graph received every intervening
+change. `observed` auto-carry is forbidden: it hides an external movement under
+an otherwise valid artifact append. The procedure below is for a proven external
+move and for any flow that needs the head moved without integrating a recorded
+attempt:
 
-1. Record the `integration` run with `append` at the checkout's git ref set.
-2. Append `integration_recorded` with `append`, using
+1. Establish in a read-only preflight that the graph has exactly one head, the
+   checkout is clean, and the difference is external rather than an unfinished
+   pipeline invocation. If that cannot be established, follow stale/recovery
+   handling; do not append.
+2. Propose the bounded external movement and obtain explicit confirmation.
+3. Record the `integration` run with `append` at the checkout's git ref set,
+   then append `integration_recorded` with `append`, using
    `operation: manual_hotfix`, `expected_head_set` equal to the graph's current
    refs, `result_ref_set` equal to the checkout's ref set, an empty
    `attempt_ids`, and a `reason` naming what moved the code.
-3. Leave `case_ids` empty. A movement record claims no repair, so it names no
+4. Leave `case_ids` empty. A movement record claims no repair, so it names no
    case: the model accepts an empty `case_ids` exactly when `attempt_ids` is
    empty (`_apply_integration`). The event records that code arrived. Only
    `impl-verify` may resolve one.
-4. `lint`, then re-run the flow's own preflight on the new frontier. Continue
+5. `lint`, then re-run the flow's own preflight on the new frontier. Continue
    only on `complete`.
 
 This costs an append to an append-only ledger, so it falls under **confirm only
@@ -310,6 +336,14 @@ must never stand in for work — it claims no implementation, closes no case, an
 is not an attempt. Where the movement *was* somebody's hand-made repair, the
 honest record is still this event plus a real attempt and verification
 afterwards, never an attempt backdated to a head the graph never held.
+
+`pipeline_settlement` is deliberately not this escape hatch. It is the bounded,
+same-invocation finalization record for a document producer: final bytes are
+committed first, then its run, artifact binding, and settlement are published
+together through the sidecar. It may carry the pipeline only from its known
+source commit to that commit's one direct, non-merge child; it cannot make an
+unrelated stale checkout current, bind an attempt, claim a repair, or replace
+external-movement recovery.
 
 ### Never prepare the graph for a review
 
@@ -466,6 +500,16 @@ host paths, `file:` URLs, `..` traversal, symbolic refs, and every spelling of
 content digest plus the producing `run_id`; an ID alone is not enough to bind a
 human-selected document to its exact revision.
 
+An artifact has two deliberately different reference roles. Its semantic
+`ref_set` says which code state its run observed, planned, implemented, or
+verified. Its `document_ref_set` says which committed revision contains the
+final document bytes named by `document_ref`. The latter is a locator binding,
+not a replacement semantic source: the two sets may be equal, but must never be
+collapsed just because they often point at the same commit. A post-cutover
+writer verifies the document bytes at the declared document revision before it
+publishes the artifact; it never substitutes the working tree, `HEAD`, or a
+later branch tip.
+
 Syntax is not enough either. At ingress the locator is *bound* to the ref set
 being admitted: its repository key must be the registered `repo_key` of a
 repository in that set, and its revision must equal the `head` of one of that
@@ -513,12 +557,18 @@ the operations that end it permanently, are in the ingress companion.
 ## The CLI surface
 
 The shared launcher is `references/lineage-v4.py` relative to an installed
-skill. It exposes twelve deterministic local operations and nothing else:
+skill. It exposes deterministic local lifecycle operations:
 
 ```text
 python3 references/lineage-v4.py recover              --root .
+python3 references/lineage-v4.py sidecar-status       --root .
+python3 references/lineage-v4.py sidecar-migrate      --root . --write-cutover-marker
+python3 references/lineage-v4.py sidecar-fetch        --root . --remote <declared-remote>
 python3 references/lineage-v4.py append               --root . --event event.json --expect evt_exact_frontier
 python3 references/lineage-v4.py register-artifact    --root . --event artifact-event.json --artifact-file finalized.md --expect evt_exact_frontier
+python3 references/lineage-v4.py prepare-pipeline-settlement --root . --request settlement-intent.json
+python3 references/lineage-v4.py finalize-pipeline-artifact --root . --request finalization.json --artifact-file finalized.md --expect evt_exact_frontier
+python3 references/lineage-v4.py finalize-pipeline-verification-batch --root . --request verification-finalization.json --artifact-file finalized-verify-report.md --expect evt_exact_frontier
 python3 references/lineage-v4.py ingest-review        --root . --request ingress.json --artifact-file finalized-review.md
 python3 references/lineage-v4.py ingest-proposal      --root . --request proposal-ingress.json --artifact-file finalized-proposal.md
 python3 references/lineage-v4.py ingest-findings      --root . --request findings.json [--artifact-file registered-document.md]
@@ -530,6 +580,15 @@ python3 references/lineage-v4.py active-planning-set  --root . --request active-
 python3 references/lineage-v4.py lint                 --root .
 python3 references/lineage-v4.py gc                   --root .
 ```
+
+The storage and finalization surface is explicit. Cutover/fetch validates the
+marker and immutable event bytes; a document producer persists one bounded
+settlement intent before its source commit, then uses the matching atomic
+finalizer. A caller must not emulate any of them by copying event files, writing
+Git refs, generic appends, or relying on ordinary branch fetches. In particular,
+post-cutover verification closes only through
+`finalize-pipeline-verification-batch`; `impl-verify-batch` remains the
+complete-legacy writer.
 
 There is no separate preflight command. Every rule a preflight layer once
 enforced before a write is enforced at apply time by the projection handlers —
@@ -624,7 +683,7 @@ concurrent head move strands every attempt open at that moment — both states,
 their sanctioned recoveries, and what reconciliation may never manufacture are
 in [`lineage-v4-recovery.md`](lineage-v4-recovery.md). If that evidence is not
 available, stop with the precise unavailable/conflict result; never repair the
-ledger by editing event files.
+ledger by editing legacy event files or sidecar Git objects.
 
 A revert does not erase previous verification; it sets the integration/case
 result to `reverted`. A later observation can then mark it `regressed`.
@@ -639,6 +698,12 @@ cannot become `verified_resolved` until a verification event includes
 ledger this toolkit's code cannot read: that one is archived, never repaired in
 place and never continued through its old guides or attempts
 ([`lineage-v4-recovery.md`](lineage-v4-recovery.md)).
+
+The same distinction applies to storage migration. A readable legacy event
+directory may be imported once through the explicit sidecar cutover protocol;
+it stays read-only afterwards. An unreadable, partial, or mismatched store is
+not "legacy" in this sense — it is unavailable until recovery establishes a
+complete immutable source.
 
 Use `case_related` rather than deleting or editing an old case:
 

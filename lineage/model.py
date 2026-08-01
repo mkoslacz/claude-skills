@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """V4 append-only event graph.
 
-The graph deliberately materializes state from immutable event files on every
-read.  It has no registry, no ``latest`` selector and no dependency on a
-semantic index.  Events are content-addressed JSON files under
-``.review-lineage/v4/events``.  A normal append is a compare-and-swap against
-the current event frontier; concurrent worktrees can therefore retain two
-heads, which requires an explicit reconciliation event rather than a silent
-overwrite.
+The graph deliberately materializes state from immutable, content-addressed
+event bytes on every read.  It has no registry, no ``latest`` selector and no
+dependency on a semantic index.  After the explicit V4 cutover, authoritative
+transactions live under the repository's Git-ref sidecar; pre-cutover event
+files remain a byte-preserved read-only import source.  A normal append is a
+compare-and-swap against the current event frontier; concurrent worktrees can
+therefore retain two heads, which requires an explicit reconciliation event
+rather than a silent overwrite.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import copy
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -35,6 +36,9 @@ except ImportError:  # pragma: no cover - exercised outside Windows.
 
 
 from .projection_handlers import ProjectionHandlers
+from .storage import SidecarError, git_common_dir, load_events as load_sidecar_events
+from .storage import publish_events as publish_sidecar_events
+from .storage import sidecar_status
 
 # The V4 vocabulary and its validators live in `schema.py`, one layer below both
 # this module and the projection handlers, so the two can share one definition of
@@ -1315,16 +1319,79 @@ def _raise_if_initialization_pending(root: Path | str) -> None:
 
 
 def _ledger_has_event_files(root: Path | str) -> bool:
+    if _sidecar_is_active(root):
+        return True
     directory = events_path(root)
     return directory.exists() and any(
         path.is_file() for path in directory.glob("*.json")
     )
 
 
+def _sidecar_is_active(root: Path | str) -> bool:
+    """Whether ``root`` has crossed to the Git-ref ledger.
+
+    Legacy fixtures and repositories remain readable until their explicit
+    migration publishes a sidecar transaction.  Once either a transaction ref
+    or the tracked cutover marker exists, a missing/broken sidecar is an
+    authority failure, never a reason to fall back to mutable worktree files.
+    """
+
+    root_path = Path(root)
+    marker = root_path / ".review-lineage" / "v4" / "cutover.json"
+    # The legacy graph engine is intentionally usable in filesystem-only test
+    # fixtures and detached import tools.  There cannot be a Git-ref sidecar
+    # there, so avoid even spawning Git before the first repository boundary.
+    if not marker.exists() and not (root_path / ".git").exists():
+        return False
+    try:
+        status = sidecar_status(root)
+    except SidecarError as exc:
+        # A Git-root may have an unreadable transaction namespace even when no
+        # marker has landed yet.  Falling back to legacy files in that state
+        # would create a second authority plane and let a writer hide the
+        # failure by reinitialising it.
+        raise LedgerError(str(exc)) from exc
+    if status.mode == "cutover-broken":
+        raise LedgerError("SIDECAR_CUTOVER_MISSING")
+    if status.mode == "cutover-pending":
+        raise LedgerError("SIDECAR_CUTOVER_MARKER_REQUIRED")
+    return status.mode == "sidecar"
+
+
+def _load_authoritative_events(root: Path | str) -> list[dict[str, Any]]:
+    """Read exactly one storage plane; a cutover never merges two histories."""
+
+    if _sidecar_is_active(root):
+        try:
+            return load_sidecar_events(root)
+        except SidecarError as exc:
+            raise LedgerError(str(exc)) from exc
+    return _load_event_files(events_path(root))
+
+
+@contextlib.contextmanager
+def _sidecar_lock(root: Path | str) -> Iterator[None]:
+    """Serialize local writers in Git metadata, never in the target worktree."""
+
+    try:
+        lock_path = git_common_dir(root) / "review-lineage-v4.append.lock"
+        lock_path.touch(exist_ok=True)
+        with lock_path.open("a+") as lock:
+            _acquire_local_lock(lock)
+            try:
+                yield
+            finally:
+                _release_local_lock(lock)
+    except SidecarError as exc:
+        raise LedgerError(str(exc)) from exc
+
+
 def load_graph(root: Path | str) -> Graph:
+    if _sidecar_is_active(root):
+        return build_graph(_load_authoritative_events(root))
     _raise_if_verification_batch_pending(root)
     _raise_if_initialization_pending(root)
-    events = _load_event_files(events_path(root))
+    events = _load_authoritative_events(root)
     return build_graph(events)
 
 
@@ -1332,6 +1399,8 @@ def graph_heads(root: Path | str) -> tuple[str, ...]:
     # Only an actually absent ledger is GENESIS.  Corruption, unreadable event
     # files and an interrupted initialization are unavailable states, never a
     # license to append a competing root.
+    if _sidecar_is_active(root):
+        return load_graph(root).heads
     _raise_if_verification_batch_pending(root)
     if (
         not _ledger_has_event_files(root)
@@ -1445,6 +1514,14 @@ def _append_event(
     reconciliation event.
     """
 
+    if _sidecar_is_active(root):
+        return _append_sidecar_event(
+            root,
+            event,
+            expected_heads,
+            authority_check=authority_check,
+        )
+
     directory = events_path(root)
     directory.mkdir(parents=True, exist_ok=True)
     lock_path = directory.parent / LOCK_FILE
@@ -1494,6 +1571,46 @@ def _append_event(
             _release_local_lock(lock)
 
 
+def _append_sidecar_event(
+    root: Path | str,
+    event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    *,
+    authority_check: Callable[[Graph, dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Append one event through an immutable Git-sidecar transaction.
+
+    The validation path deliberately mirrors the legacy writer: publication is
+    different, not the graph authority.  The local lock lives in the Git common
+    directory, and the final transaction-ref publication never changes the
+    checkout, index, or source ``HEAD``.
+    """
+
+    with _sidecar_lock(root), replay_ref_signatures():
+        existing_events = _load_authoritative_events(root)
+        graph = build_graph(existing_events)
+        actual_heads = graph.heads
+        normalized_expected = normalize_heads(expected_heads)
+        if not normalized_expected or normalized_expected != actual_heads:
+            raise StaleGraphHead(
+                "STALE_GRAPH_HEAD:expected="
+                + ",".join(normalized_expected)
+                + ";actual="
+                + ",".join(actual_heads)
+            )
+        sealed = seal_event(event, actual_heads)
+        _require_recorded_at_not_before_parents(sealed, existing_events)
+        _require_recorded_at_not_ahead_of_writer_clock(sealed, existing_events)
+        if authority_check is not None:
+            authority_check(graph, sealed)
+        _apply_candidate_to_authoritative_projection(graph, existing_events, sealed)
+        try:
+            publish_sidecar_events(root, [sealed])
+        except SidecarError as exc:
+            raise LedgerError(str(exc)) from exc
+        return sealed
+
+
 def append_event(
     root: Path | str, event: dict[str, Any], expected_heads: Iterable[str] | str | None
 ) -> dict[str, Any]:
@@ -1516,16 +1633,21 @@ def append_event(
     divergent worktree branch.  ``tests/test_lineage_v4_hardening.py`` asserts
     that containment, so a third in-tree caller fails rather than appearing.
 
-    The one refusal kept here is the verification closure, because it predates
-    that boundary and its error string is part of the published CLI contract.
-    That transition must enter through :func:`append_verification_batch`, the
-    journaled writer behind the ``impl-verify-batch`` CLI command.  This is a
-    workflow authority boundary, not a claim that an untrusted actor with
-    arbitrary repository write access cannot alter local source files.
+    The two refusals kept here are the verification closure and
+    ``pipeline_settlement``.  Both advance authority from information the graph
+    cannot independently inspect: the former must enter through
+    :func:`append_verification_batch`, while the latter must enter through an
+    atomic document finalizer with a prepared Git intent.  Keeping the check at
+    this lowest production writer means an in-package caller cannot bypass it
+    by skipping :func:`append_lifecycle_event`.  This is a workflow authority
+    boundary, not a claim that an untrusted actor with arbitrary repository
+    write access cannot alter local source files.
     """
 
     if isinstance(event, dict) and event.get("event_type") == "verification_recorded":
         raise _error("VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER")
+    if _is_pipeline_settlement_event(event):
+        raise _error("PIPELINE_SETTLEMENT_REQUIRES_DEDICATED_WRITER")
     return _append_event(root, event, expected_heads)
 
 
@@ -1543,6 +1665,17 @@ PROVENANCE_EVENT_WRITERS: dict[str, str] = {
     "review_merged": "ingest-merged-review",
     "verification_recorded": "impl-verify-batch",
 }
+
+
+def _is_pipeline_settlement_event(event: Any) -> bool:
+    """Whether an integration draft claims the protected document settlement."""
+
+    return (
+        isinstance(event, dict)
+        and event.get("event_type") == "integration_recorded"
+        and isinstance(event.get("payload"), dict)
+        and event["payload"].get("operation") == "pipeline_settlement"
+    )
 
 
 def append_lifecycle_event(
@@ -1575,6 +1708,8 @@ def append_lifecycle_event(
     """
 
     event_type = event.get("event_type") if isinstance(event, dict) else None
+    if _is_pipeline_settlement_event(event):
+        raise _error("PIPELINE_SETTLEMENT_REQUIRES_DEDICATED_WRITER")
     # A non-string ``event_type`` can never match a writer key, so narrowing here
     # changes nothing except making that reasoning visible.
     command = (
@@ -1818,6 +1953,10 @@ def recover_verification_batch(
 ) -> list[dict[str, Any]] | None:
     """Recover only the fixed pending verification batch, if one exists."""
 
+    if _sidecar_is_active(root):
+        # A sidecar transaction becomes visible at one immutable ref update, so
+        # no worktree journal can be pending or recovered.
+        return None
     _raise_if_initialization_pending(root)
     directory = events_path(root)
     directory.mkdir(parents=True, exist_ok=True)
@@ -1832,7 +1971,11 @@ def recover_verification_batch(
 
 
 def _validate_verification_batch_artifact(
-    graph: Graph, artifact_event: dict[str, Any], artifact_file: Path | str
+    graph: Graph,
+    artifact_event: dict[str, Any],
+    artifact_file: Path | str,
+    *,
+    require_document_ref_set: bool = False,
 ) -> None:
     """Re-read the verification report and bind its locator under the CAS lock."""
 
@@ -1840,6 +1983,8 @@ def _validate_verification_batch_artifact(
     from .locator import bind_document_ref
 
     payload = artifact_event["payload"]
+    if require_document_ref_set and "document_ref_set" not in payload:
+        raise _error("ARTIFACT_DOCUMENT_REF_SET_REQUIRED")
     declared_digest = validate_digest(
         payload.get("content_digest"), "artifact.content_digest"
     )
@@ -1852,7 +1997,10 @@ def _validate_verification_batch_artifact(
     bind_document_ref(
         payload.get("document_ref"),
         "document_ref",
-        ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
+        ref_set=validate_ref_set(
+            payload.get("document_ref_set", payload.get("ref_set")),
+            "artifact.document_ref_set",
+        ),
         repo_keys_by_repo_id={
             repo_id: repository["repo_key"]
             for repo_id, repository in graph.repositories.items()
@@ -1878,6 +2026,16 @@ def append_verification_batch(
     visibly unreadable until recovery completes.
     """
 
+    if _sidecar_is_active(root):
+        return _append_sidecar_verification_batch(
+            root,
+            run_event=run_event,
+            artifact_event=artifact_event,
+            observation_events=observation_events,
+            verification_event=verification_event,
+            expected_heads=expected_heads,
+            artifact_file=artifact_file,
+        )
     _raise_if_verification_batch_pending(root)
     _raise_if_initialization_pending(root)
     directory = events_path(root)
@@ -1933,6 +2091,138 @@ def append_verification_batch(
             _release_local_lock(lock)
 
 
+def finalize_pipeline_verification_batch(
+    root: Path | str,
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    observation_events: list[dict[str, Any]],
+    verification_event: dict[str, Any],
+    settlement_event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    artifact_file: Path | str,
+    invocation_id: str,
+) -> dict[str, Any]:
+    """Publish one verification closure and its report settlement atomically.
+
+    Verification has a fixed multi-event chain, so it cannot be routed through
+    the generic document finaliser.  The report's source commit is proven at
+    the original graph frontier; the closure then records what was verified at
+    that semantic code revision before the final settlement advances the graph
+    to the report-containing revision.  No intermediate receipt is visible.
+    """
+
+    if not _sidecar_is_active(root):
+        raise LedgerError("PIPELINE_SETTLEMENT_REQUIRES_SIDECAR")
+    normalized_expected = normalize_heads(expected_heads)
+    from .settlement import SettlementError, settle_pipeline_invocation as settle
+
+    with _sidecar_lock(root), replay_ref_signatures():
+        existing_events = _load_authoritative_events(root)
+        graph = build_graph(existing_events)
+        actual_heads = graph.heads
+        recovered = _recover_pipeline_verification_finalization(
+            graph,
+            run_event=run_event,
+            artifact_event=artifact_event,
+            observation_events=observation_events,
+            verification_event=verification_event,
+            settlement_event=settlement_event,
+            expected_heads=normalized_expected,
+            invocation_id=invocation_id,
+        )
+        if recovered is not None:
+            return {"events": recovered, "receipt": None, "recovered": True}
+        if not normalized_expected or normalized_expected != actual_heads:
+            raise StaleGraphHead(
+                "STALE_GRAPH_HEAD:expected="
+                + ",".join(normalized_expected)
+                + ";actual="
+                + ",".join(actual_heads)
+            )
+        try:
+            prepared = settle(
+                root,
+                settlement_event,
+                list(normalized_expected),
+                invocation_id=invocation_id,
+            )
+        except SettlementError as exc:
+            raise LedgerError(str(exc)) from exc
+        batch = _seal_verification_batch(
+            run_event=run_event,
+            artifact_event=artifact_event,
+            observation_events=observation_events,
+            verification_event=verification_event,
+            parents=actual_heads,
+            existing_events=existing_events,
+        )
+        _validate_pipeline_artifact_settlement_binding(
+            graph, batch[1], prepared.event, artifact_file
+        )
+        build_graph([*existing_events, *batch])
+        settlement = seal_event(prepared.event, batch[-1]["event_id"])
+        candidates = [*existing_events, *batch]
+        _require_recorded_at_not_before_parents(settlement, candidates)
+        _require_recorded_at_not_ahead_of_writer_clock(settlement, candidates)
+        build_graph([*candidates, settlement])
+        try:
+            publish_sidecar_events(root, [*batch, settlement])
+        except SidecarError as exc:
+            raise LedgerError(str(exc)) from exc
+        return {
+            "events": [*batch, settlement],
+            "receipt": prepared.receipt,
+            "recovered": False,
+        }
+
+
+def _append_sidecar_verification_batch(
+    root: Path | str,
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    observation_events: list[dict[str, Any]],
+    verification_event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    artifact_file: Path | str,
+) -> list[dict[str, Any]]:
+    """Publish the fixed verification chain as one immutable sidecar ref."""
+
+    with _sidecar_lock(root), replay_ref_signatures():
+        existing_events = _load_authoritative_events(root)
+        graph = build_graph(existing_events)
+        actual_heads = graph.heads
+        normalized_expected = normalize_heads(expected_heads)
+        if not normalized_expected or normalized_expected != actual_heads:
+            raise StaleGraphHead(
+                "STALE_GRAPH_HEAD:expected="
+                + ",".join(normalized_expected)
+                + ";actual="
+                + ",".join(actual_heads)
+            )
+        batch = _seal_verification_batch(
+            run_event=run_event,
+            artifact_event=artifact_event,
+            observation_events=observation_events,
+            verification_event=verification_event,
+            parents=actual_heads,
+            existing_events=existing_events,
+        )
+        _validate_verification_batch_artifact(
+            graph,
+            batch[1],
+            artifact_file,
+            require_document_ref_set=True,
+        )
+        build_graph([*existing_events, *batch])
+        try:
+            publish_sidecar_events(root, batch)
+        except SidecarError as exc:
+            raise LedgerError(str(exc)) from exc
+        return batch
+
+
 def register_finalized_artifact(
     root: Path | str,
     event: dict[str, Any],
@@ -1967,6 +2257,16 @@ def register_finalized_artifact(
     if not isinstance(payload, dict):
         raise _error("INVALID_PAYLOAD")
     declared_digest = payload.get("content_digest")
+    sidecar_active = _sidecar_is_active(root)
+    if sidecar_active and "document_ref_set" not in payload:
+        raise _error("ARTIFACT_DOCUMENT_REF_SET_REQUIRED")
+    if sidecar_active:
+        semantic_ref_set = validate_ref_set(payload.get("ref_set"), "artifact.ref_set")
+        document_ref_set = validate_ref_set(
+            payload.get("document_ref_set"), "artifact.document_ref_set"
+        )
+        if not ref_sets_equal(semantic_ref_set, document_ref_set):
+            raise _error("PIPELINE_FINALIZATION_REQUIRES_DEDICATED_WRITER")
 
     def authority_check(graph: Graph, _sealed: dict[str, Any]) -> None:
         try:
@@ -1978,14 +2278,377 @@ def register_finalized_artifact(
         bind_document_ref(
             payload.get("document_ref"),
             "document_ref",
-            ref_set=validate_ref_set(payload.get("ref_set"), "artifact.ref_set"),
+            ref_set=validate_ref_set(
+                payload.get("document_ref_set", payload.get("ref_set")),
+                "artifact.document_ref_set",
+            ),
             repo_keys_by_repo_id={
                 repo_id: repository["repo_key"]
                 for repo_id, repository in graph.repositories.items()
             },
         )
+        if sidecar_active and not ref_set_matches_current(
+            document_ref_set, graph.current_refs
+        ):
+            raise StaleGraphHead("STALE_CODE_HEAD:artifact.document_ref_set")
 
     return _append_event(root, event, expected_heads, authority_check=authority_check)
+
+
+def prepare_pipeline_settlement(
+    root: Path | str,
+    *,
+    invocation_id: str,
+    expected_ref_set: list[dict[str, Any]],
+    allowed_paths: list[str],
+    document_bindings: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Persist the non-worktree proof before a pipeline finalisation commit.
+
+    This is deliberately a separate, explicit phase: it records the base and
+    the only source paths an invocation is permitted to commit before it knows
+    the result SHA.  The graph itself is unchanged until
+    :func:`finalize_pipeline_artifact` verifies that result and publishes the
+    dedicated atomic sidecar transaction.
+    """
+
+    if not _sidecar_is_active(root):
+        raise LedgerError("PIPELINE_SETTLEMENT_REQUIRES_SIDECAR")
+    from .settlement import SettlementError, prepare_pipeline_settlement as prepare
+
+    try:
+        return prepare(
+            root,
+            invocation_id=invocation_id,
+            expected_ref_set=expected_ref_set,
+            allowed_paths=allowed_paths,
+            document_bindings=document_bindings,
+        )
+    except SettlementError as exc:
+        raise LedgerError(str(exc)) from exc
+
+
+def _validate_pipeline_artifact_settlement_binding(
+    graph: Graph,
+    artifact_event: dict[str, Any],
+    prepared_settlement_event: dict[str, Any],
+    artifact_file: Path | str,
+) -> None:
+    """Bind the registered artifact to the one source blob settlement proved.
+
+    The host proof must not merely show that *some* document changed in the
+    final commit.  The artifact being registered needs to name the same path,
+    digest, and document ref set, otherwise a caller could settle ``a.md`` and
+    smuggle a local ``b.md`` into the graph under that movement.
+    """
+
+    from .locator import parse_document_ref
+
+    payload = artifact_event.get("payload")
+    if not isinstance(payload, dict):
+        raise _error("INVALID_PAYLOAD")
+    if "document_ref_set" not in payload:
+        raise _error("ARTIFACT_DOCUMENT_REF_SET_REQUIRED")
+    document_ref_set = validate_ref_set(
+        payload.get("document_ref_set"), "artifact.document_ref_set"
+    )
+    settlement_payload = prepared_settlement_event.get("payload")
+    if not isinstance(settlement_payload, dict):
+        raise _error("PIPELINE_SETTLEMENT_PROOF_REQUIRED")
+    result_ref_set = validate_ref_set(
+        settlement_payload.get("result_ref_set"), "integration.result_ref_set"
+    )
+    if not ref_sets_equal(document_ref_set, result_ref_set):
+        raise _error("PIPELINE_FINALIZATION_DOCUMENT_REF_SET_MISMATCH")
+    proof = settlement_payload.get("pipeline_settlement")
+    if not isinstance(proof, dict):
+        raise _error("PIPELINE_SETTLEMENT_PROOF_REQUIRED")
+    bindings = proof.get("document_bindings")
+    if not isinstance(bindings, list):
+        raise _error("PIPELINE_SETTLEMENT_DOCUMENT_BINDINGS_REQUIRED")
+    locator = parse_document_ref(payload.get("document_ref"), "document_ref")
+    declared_digest = validate_digest(
+        payload.get("content_digest"), "artifact.content_digest"
+    )
+    matching = [
+        binding
+        for binding in bindings
+        if isinstance(binding, dict) and binding.get("path") == locator.path
+    ]
+    if len(matching) != 1:
+        raise _error("PIPELINE_FINALIZATION_DOCUMENT_BINDING_MISMATCH")
+    if matching[0].get("digest") != declared_digest:
+        raise _error("PIPELINE_FINALIZATION_DOCUMENT_DIGEST_MISMATCH")
+    _validate_verification_batch_artifact(
+        graph,
+        artifact_event,
+        artifact_file,
+        require_document_ref_set=True,
+    )
+
+
+def _same_pipeline_finalization_draft(
+    stored: dict[str, Any], draft: dict[str, Any], *, settlement: bool = False
+) -> bool:
+    """Compare a retry draft with a sealed finalisation event safely.
+
+    A retry seals at a different wall-clock second, so identity alone cannot
+    prove it is resuming the same invocation.  The static producer fields must
+    agree; the settlement event additionally acquires its host-proof and result
+    ref set only after the source commit exists.
+    """
+
+    for key in ("event_id", "event_type", "project", "scope"):
+        if stored.get(key) != draft.get(key):
+            return False
+    stored_payload = stored.get("payload")
+    draft_payload = draft.get("payload")
+    if not isinstance(stored_payload, dict) or not isinstance(draft_payload, dict):
+        return False
+    if not settlement:
+        return stored_payload == draft_payload
+    for key in (
+        "operation",
+        "expected_head_set",
+        "attempt_ids",
+        "attempt_source_ref_sets",
+        "case_ids",
+    ):
+        if stored_payload.get(key) != draft_payload.get(key):
+            return False
+    return stored_payload.get("operation") == "pipeline_settlement"
+
+
+def _recover_pipeline_artifact_finalization(
+    graph: Graph,
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    settlement_event: dict[str, Any],
+    expected_heads: tuple[str, ...],
+    invocation_id: str,
+) -> list[dict[str, Any]] | None:
+    """Recognize a fully published sidecar batch after a caller crash.
+
+    Sidecar publication has one visibility point.  Therefore the three event
+    IDs are either all absent or all present; a partial chain is corruption or
+    an attempt to reconstruct the protected writer with generic appends.
+    """
+
+    drafts = [run_event, artifact_event, settlement_event]
+    if not all(isinstance(draft, dict) for draft in drafts):
+        return None
+    raw_ids = [draft.get("event_id") for draft in drafts]
+    if not all(isinstance(event_id, str) for event_id in raw_ids):
+        return None
+    ids = [str(event_id) for event_id in raw_ids]
+    stored = [graph.events.get(event_id) for event_id in ids]
+    if not any(stored):
+        return None
+    if any(event is None for event in stored):
+        raise LedgerError("PIPELINE_FINALIZATION_RECOVERY_CONFLICT")
+    run, artifact, settlement = stored
+    assert run is not None and artifact is not None and settlement is not None
+    if (
+        run.get("parents") != list(expected_heads)
+        or artifact.get("parents") != [run["event_id"]]
+        or settlement.get("parents") != [artifact["event_id"]]
+        or not _same_pipeline_finalization_draft(run, run_event)
+        or not _same_pipeline_finalization_draft(artifact, artifact_event)
+        or not _same_pipeline_finalization_draft(
+            settlement, settlement_event, settlement=True
+        )
+    ):
+        raise LedgerError("PIPELINE_FINALIZATION_RECOVERY_CONFLICT")
+    proof = settlement.get("payload", {}).get("pipeline_settlement")
+    if not isinstance(proof, dict) or proof.get("invocation_id") != invocation_id:
+        raise LedgerError("PIPELINE_FINALIZATION_RECOVERY_CONFLICT")
+    return [run, artifact, settlement]
+
+
+def _same_pipeline_verification_draft(
+    stored: dict[str, Any], draft: dict[str, Any]
+) -> bool:
+    """Compare a verification draft after its canonical emitter default.
+
+    ``_seal_verification_batch`` owns the compatibility default for old callers
+    that omit ``emitted_by``.  A retry must compare the same canonical payload
+    rather than treating that harmless omission as a different invocation, but
+    it must never accept any other emitter or payload change.
+    """
+
+    normalized = copy.deepcopy(draft)
+    payload = normalized.get("payload")
+    if not isinstance(payload, dict):
+        return False
+    if normalized.get("event_type") == "verification_recorded":
+        supplied_emitter = payload.get("emitted_by")
+        if supplied_emitter is None:
+            payload["emitted_by"] = "impl-verify"
+        elif supplied_emitter != "impl-verify":
+            return False
+    return _same_pipeline_finalization_draft(stored, normalized)
+
+
+def _recover_pipeline_verification_finalization(
+    graph: Graph,
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    observation_events: list[dict[str, Any]],
+    verification_event: dict[str, Any],
+    settlement_event: dict[str, Any],
+    expected_heads: tuple[str, ...],
+    invocation_id: str,
+) -> list[dict[str, Any]] | None:
+    """Recognize exactly one fully published verification finalisation.
+
+    Sidecar publication is atomic, but a caller can still crash after that
+    publish and before it receives the result.  Retrying may therefore find a
+    different current graph head.  It is safe to return the old result only if
+    every member of the fixed chain is already present, each draft still means
+    the same thing, and the stored parent chain starts at the exact supplied
+    frontier.  A partial or altered chain is never a retry: fail closed rather
+    than allowing a generic prior event to masquerade as a verified closure.
+    """
+
+    if not isinstance(observation_events, list) or not observation_events:
+        return None
+    drafts: list[Any] = [
+        run_event,
+        artifact_event,
+        *observation_events,
+        verification_event,
+        settlement_event,
+    ]
+    if not all(isinstance(draft, dict) for draft in drafts):
+        return None
+    ids = [draft.get("event_id") for draft in drafts]
+    if not all(isinstance(event_id, str) for event_id in ids) or len(set(ids)) != len(
+        ids
+    ):
+        return None
+    stored = [graph.events.get(event_id) for event_id in ids]
+    if not any(stored):
+        return None
+    if any(event is None for event in stored):
+        raise LedgerError("PIPELINE_VERIFICATION_FINALIZATION_RECOVERY_CONFLICT")
+    chain = [event for event in stored if event is not None]
+    expected_types = [
+        "run_recorded",
+        "artifact_registered",
+        *("observation_recorded" for _ in observation_events),
+        "verification_recorded",
+        "integration_recorded",
+    ]
+    if [event.get("event_type") for event in chain] != expected_types:
+        raise LedgerError("PIPELINE_VERIFICATION_FINALIZATION_RECOVERY_CONFLICT")
+    parent_ids = list(expected_heads)
+    for event in chain:
+        if event.get("parents") != parent_ids:
+            raise LedgerError("PIPELINE_VERIFICATION_FINALIZATION_RECOVERY_CONFLICT")
+        parent_ids = [event["event_id"]]
+    if (
+        not _same_pipeline_finalization_draft(chain[0], run_event)
+        or not _same_pipeline_finalization_draft(chain[1], artifact_event)
+        or any(
+            not _same_pipeline_finalization_draft(stored_event, draft)
+            for stored_event, draft in zip(chain[2:-2], observation_events, strict=True)
+        )
+        or not _same_pipeline_verification_draft(chain[-2], verification_event)
+        or not _same_pipeline_finalization_draft(
+            chain[-1], settlement_event, settlement=True
+        )
+    ):
+        raise LedgerError("PIPELINE_VERIFICATION_FINALIZATION_RECOVERY_CONFLICT")
+    proof = chain[-1].get("payload", {}).get("pipeline_settlement")
+    if not isinstance(proof, dict) or proof.get("invocation_id") != invocation_id:
+        raise LedgerError("PIPELINE_VERIFICATION_FINALIZATION_RECOVERY_CONFLICT")
+    return chain
+
+
+def finalize_pipeline_artifact(
+    root: Path | str,
+    *,
+    run_event: dict[str, Any],
+    artifact_event: dict[str, Any],
+    settlement_event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+    artifact_file: Path | str,
+    invocation_id: str,
+) -> dict[str, Any]:
+    """Atomically publish a document run, its artifact, and owned settlement.
+
+    The source document has already been committed when this writer starts.
+    It validates the committed document through the settlement proof, validates
+    its local final bytes and locator, then publishes the complete graph chain
+    in one immutable sidecar transaction.  There is intentionally no generic
+    multi-event append API: this is the only legal shape that couples a
+    document finalisation to an automatic code-head settlement.
+    """
+
+    if not _sidecar_is_active(root):
+        raise LedgerError("PIPELINE_SETTLEMENT_REQUIRES_SIDECAR")
+    if run_event.get("event_type") != "run_recorded":
+        raise GraphError("PIPELINE_FINALIZATION_REQUIRES_RUN_EVENT")
+    if artifact_event.get("event_type") != "artifact_registered":
+        raise GraphError("PIPELINE_FINALIZATION_REQUIRES_ARTIFACT_EVENT")
+    normalized_expected = normalize_heads(expected_heads)
+    from .settlement import SettlementError, settle_pipeline_invocation as settle
+
+    with _sidecar_lock(root), replay_ref_signatures():
+        existing_events = _load_authoritative_events(root)
+        graph = build_graph(existing_events)
+        actual_heads = graph.heads
+        recovered = _recover_pipeline_artifact_finalization(
+            graph,
+            run_event=run_event,
+            artifact_event=artifact_event,
+            settlement_event=settlement_event,
+            expected_heads=normalized_expected,
+            invocation_id=invocation_id,
+        )
+        if recovered is not None:
+            return {"events": recovered, "receipt": None, "recovered": True}
+        if not normalized_expected or normalized_expected != actual_heads:
+            raise StaleGraphHead(
+                "STALE_GRAPH_HEAD:expected="
+                + ",".join(normalized_expected)
+                + ";actual="
+                + ",".join(actual_heads)
+            )
+        try:
+            prepared = settle(
+                root,
+                settlement_event,
+                list(normalized_expected),
+                invocation_id=invocation_id,
+            )
+        except SettlementError as exc:
+            raise LedgerError(str(exc)) from exc
+        drafts = [run_event, artifact_event, prepared.event]
+        sealed_events: list[dict[str, Any]] = []
+        for index, draft in enumerate(drafts):
+            parents = graph.heads
+            sealed = seal_event(draft, parents)
+            candidates = [*existing_events, *sealed_events]
+            _require_recorded_at_not_before_parents(sealed, candidates)
+            _require_recorded_at_not_ahead_of_writer_clock(sealed, candidates)
+            if index == 1:
+                _validate_pipeline_artifact_settlement_binding(
+                    graph, sealed, prepared.event, artifact_file
+                )
+            _apply_candidate_to_authoritative_projection(graph, candidates, sealed)
+            sealed_events.append(sealed)
+        try:
+            publish_sidecar_events(root, sealed_events)
+        except SidecarError as exc:
+            raise LedgerError(str(exc)) from exc
+        return {
+            "events": sealed_events,
+            "receipt": prepared.receipt,
+            "recovered": False,
+        }
 
 
 def verify_finalized_artifact(
@@ -2181,6 +2844,8 @@ def recover_initialization(root: Path | str) -> list[dict[str, Any]] | None:
     committed with its genesis; the replay is the same either way.
     """
 
+    if _sidecar_is_active(root):
+        return None
     directory = events_path(root)
     directory.mkdir(parents=True, exist_ok=True)
     lock_path = directory.parent / LOCK_FILE
@@ -2205,7 +2870,7 @@ def _initialize_ledger(
     receipt_event: dict[str, Any] | None,
     postflight: Callable[[], None] | None,
 ) -> list[dict[str, Any]]:
-    """Commit a whole initialization batch, or leave the ledger untouched.
+    """Deliberately left whole: commit one initialization batch or leave the ledger untouched.
 
     Everything from the compare-and-swap against ``GENESIS`` to the last event
     file happens under both locks, so a competitor either wins the race outright
@@ -2218,6 +2883,10 @@ def _initialize_ledger(
     has seen the files.  It is a callable rather than a direct ``lint`` call
     because :mod:`lineage.linter` imports this module, so calling it from here
     would be an import cycle.
+
+    Splitting this orchestration would separate checks from the single atomic
+    publication decision they protect, making bootstrap recovery harder to
+    audit without reducing the amount of state each helper must understand.
     """
 
     expected_project, expected_repository = _expected_initialization_events(
@@ -2241,6 +2910,72 @@ def _initialize_ledger(
         )
         batch.append(sealed_receipt)
         build_graph(batch)
+
+    # A Git repository born after the sidecar cutover has no legacy history to
+    # migrate.  Publish its complete genesis (and optional review receipt) as
+    # one immutable transaction instead of first creating tracked event files.
+    # Filesystem-only fixtures remain on the legacy recovery path below; they
+    # have no Git common directory in which a sidecar could exist.
+    try:
+        storage_mode = sidecar_status(root).mode
+    except SidecarError as exc:
+        if (Path(root) / ".git").exists():
+            raise LedgerError(str(exc)) from exc
+        storage_mode = None
+    if storage_mode in {"cutover-pending", "cutover-broken"}:
+        raise LedgerError(
+            "SIDECAR_CUTOVER_MARKER_REQUIRED"
+            if storage_mode == "cutover-pending"
+            else "SIDECAR_CUTOVER_MISSING"
+        )
+    # A fresh Git checkout may have no legacy events yet and still carry the
+    # only durable description of an interrupted legacy bootstrap or
+    # verification batch.  Sidecar genesis must not make that recovery route
+    # disappear merely because ``sidecar_status`` otherwise reports ``empty``.
+    # The caller must recover or explicitly resolve the journal before it can
+    # choose a new authority plane.
+    if initialization_transaction_path(root).exists():
+        raise LedgerError("LEDGER_INITIALIZATION_RECOVERY_REQUIRED")
+    if verification_batch_transaction_path(root).exists():
+        raise LedgerError("VERIFICATION_BATCH_RECOVERY_REQUIRED")
+    if storage_mode in {"empty", "sidecar"}:
+        with _sidecar_lock(root):
+            try:
+                current_mode = sidecar_status(root).mode
+            except SidecarError as exc:
+                raise LedgerError(str(exc)) from exc
+            if current_mode == "empty":
+                try:
+                    publish_sidecar_events(root, batch)
+                except SidecarError as exc:
+                    raise LedgerError(str(exc)) from exc
+                if postflight is not None:
+                    postflight()
+                return batch
+            if current_mode != "sidecar":
+                raise LedgerError("SIDECAR_INITIALIZATION_STORAGE_CHANGED")
+            existing_graph = build_graph(_load_authoritative_events(root))
+            existing_events = [
+                existing_graph.events[event_id]
+                for event_id in existing_graph.topological_order
+            ]
+            if _initialization_inputs_match(
+                existing_events,
+                project_id=project_id,
+                project_key=project_key,
+                repo_id=repo_id,
+                repo_key=repo_key,
+                initial_ref_set=initial_ref_set,
+                initiative_id=initiative_id,
+                receipt_event_id=None
+                if receipt_event is None
+                else batch[2]["event_id"],
+            ):
+                if postflight is not None:
+                    postflight()
+                return existing_events
+            raise GraphError("LEDGER_ALREADY_INITIALIZED")
+
     directory = events_path(root)
     directory.mkdir(parents=True, exist_ok=True)
     lock_path = directory.parent / LOCK_FILE
@@ -2402,6 +3137,12 @@ def write_unchecked_event(root: Path | str, event: dict[str, Any]) -> dict[str, 
     """
 
     sealed = seal_event(event, event.get("parents", []))
+    if _sidecar_is_active(root):
+        try:
+            publish_sidecar_events(root, [sealed])
+        except SidecarError as exc:
+            raise LedgerError(str(exc)) from exc
+        return sealed
     _write_event_file(events_path(root), sealed)
     return sealed
 
@@ -2438,6 +3179,8 @@ __all__ = [
     "canonical_json",
     "event_filename",
     "events_path",
+    "finalize_pipeline_artifact",
+    "finalize_pipeline_verification_batch",
     "graph_heads",
     "heads_carried_into",
     "init_ledger",
@@ -2445,6 +3188,7 @@ __all__ = [
     "initialization_transaction_path",
     "load_graph",
     "normalize_heads",
+    "prepare_pipeline_settlement",
     "recover_initialization",
     "recover_verification_batch",
     "ref_set_is_current_or_carried_forward",

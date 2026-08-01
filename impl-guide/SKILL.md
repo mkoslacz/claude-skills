@@ -116,7 +116,25 @@ failed continuation (`## Routing preflight`, *Graphless mode*): entered only
 after the operator declines the route, it binds no case, appends no event, and
 any `/start-impl` on it is a graphless root run too.
 
-1. Locate the target repository's `.review-lineage/v4/events/`. A graphless
+1. Resolve the target repository's **storage plane before graph state**. Run
+   `sidecar-status`; after a storage cutover, obtain the declared Git-ref
+   sidecar through the storage interface, then validate its cutover marker and
+   imported transaction bytes before resolving or linting. In a clean clone or
+   other checkout, the bounded transport is:
+
+   ```text
+   python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+   python3 references/lineage-v4.py sidecar-status --root .
+   python3 references/lineage-v4.py lint --root .
+   ```
+
+   Normal branch fetches do not fetch the sidecar namespace. Publish newly
+   created transaction refs through the repository's approved sidecar transport
+   before another checkout is asked to consume them; never hand-compose a Git
+   ref update. `.review-lineage/v4/events/` is read-only legacy input, never a
+   post-cutover writer target or fallback. Before cutover, use only the complete
+   readable legacy source. A missing marker, partial import, unreadable
+   transaction, or ambiguous store selection is BLOCKED. A graphless
    report/guide is discovery or bootstrap material only: it is not authority
    for this continuation and this skill must not initialize a ledger or invent
    events from it. A new root is always a finalized, snapshot-verified artifact
@@ -143,9 +161,13 @@ any `/start-impl` on it is a graphless root run too.
    a prompt to use a newer report.
    One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
    ref-set field, with exactly one graph head, means the code moved outside the
-   pipeline. Record it via `## Out-of-pipeline code movement` in
-   `references/lineage-v4.md`, then re-run this preflight on the new frontier.
-   Every other stale stays BLOCKED.
+   pipeline. The route proceeds only after that movement is proven external and
+   explicitly confirmed: an attemptless `manual_hotfix` records it via
+   `## Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+   auto-carry an observed checkout head or infer a repair from it. A producer's
+   own committed document revision uses its bounded same-invocation
+   `pipeline_settlement`, not this external route. Re-run preflight on the
+   resulting frontier. Every other stale stays BLOCKED.
    If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
    surface it in one line with its source kind and recommend a full review: the
    root was admitted from material narrower than a review of the code, so debt
@@ -288,12 +310,19 @@ carry them there in that section's required structure.
 5. Follow `### Artifact finalization order` in `references/lineage-v4-artifacts.md`
    (relative to this skill), which is:
 
-   lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
+   lint complete → finalize the bytes → commit the document source revision → verify document_ref_set and bytes at that commit → publish the same-invocation sidecar run + artifact binding + pipeline_settlement → append dependent lifecycle events only where the flow requires them → lint
+
+   Prepare the owned finalization intent before the source commit with
+   `prepare-pipeline-settlement`; after that exact commit, use the single
+   atomic `finalize-pipeline-artifact` writer for the run, artifact binding, and
+   settlement. There is no standalone settlement step to invoke or emulate.
 
    Here the run is a `run_recorded` planning event and the artifact is the
    guide, registered from its finalized file so its raw bytes are bound. Both
-   carry the exact full source artifact set, ref set, digests, and graph
-   frontier. For a merged source that set is the merged artifact
+   carry the exact full source artifact set, semantic ref set, document ref set,
+   digests, and graph frontier. `ref_set` states the code context; the distinct
+   `document_ref_set` binds the committed bytes named by `document_ref` and
+   neither may stand in for the other. For a merged source that set is the merged artifact
    **and every raw review artifact**, not only the merged Markdown.
    This skill creates a plan only: no attempt, integration, case closure, or
    release event belongs here.
@@ -551,6 +580,8 @@ plan without requiring a duplicated session note.
 - **Project:** `{project_id}` / `{project_key}`; initiative `{initiative_id or N/A}`
 - **Planning run / guide artifact:** `{run_id}` / `{artifact_id}`
 - **Based on:** source artifacts `{source_artifact_ids}` at exact `{ref_set}`; graph frontier `{event_id}`. For a merged review, include the merged artifact and every raw source receipt.
+- **Document binding:** `{document_ref}` at `{document_ref_set}`; semantic source `{ref_set}`.
+- **Pipeline settlement:** `{event_id}` / `{event_digest}` for this document commit, or `none` with the explicit legacy pre-cutover reason.
 - **Cases:** `{case_id}` ... — each card below names exactly one; each workstream's attempt scope is the union of its cards' cases.
 - **Authority:** this immutable plan is not an attempt, integration, verification, merge, deployment, or live proof.
 

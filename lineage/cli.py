@@ -32,10 +32,20 @@ from .model import (
     StaleGraphHead,
     append_lifecycle_event,
     append_verification_batch,
+    finalize_pipeline_artifact,
+    finalize_pipeline_verification_batch,
     load_graph,
+    prepare_pipeline_settlement,
     recover_initialization,
     recover_verification_batch,
     register_finalized_artifact,
+)
+from .storage import (
+    CUTOVER_MARKER,
+    CUTOVER_MARKER_SCHEMA,
+    fetch_namespace,
+    migrate_legacy,
+    sidecar_status,
 )
 from .projection import project_cases, summarize_cases
 from .active_planning import project_active_planning_set
@@ -346,6 +356,70 @@ def parser() -> argparse.ArgumentParser:
         help="delete leftover caller-written staging under .review-lineage/pending/",
     )
     gc_parser.add_argument("--root", required=True)
+
+    sidecar_status_parser = subparsers.add_parser(
+        "sidecar-status",
+        help="read the explicit lineage storage/cutover state without appending",
+    )
+    sidecar_status_parser.add_argument("--root", required=True)
+
+    sidecar_migrate = subparsers.add_parser(
+        "sidecar-migrate",
+        help="copy every legacy event byte into one immutable Git-sidecar transaction",
+    )
+    sidecar_migrate.add_argument("--root", required=True)
+    sidecar_migrate.add_argument(
+        "--write-cutover-marker",
+        action="store_true",
+        help="write the explicit source-tree marker after a successful immutable import",
+    )
+
+    sidecar_fetch = subparsers.add_parser(
+        "sidecar-fetch",
+        help="explicitly fetch refs/review-lineage/v4/transactions/* from one remote",
+    )
+    sidecar_fetch.add_argument("--root", required=True)
+    sidecar_fetch.add_argument("--remote", required=True)
+
+    settlement_prepare = subparsers.add_parser(
+        "prepare-pipeline-settlement",
+        help="persist an owned-finalisation intent in Git common metadata",
+    )
+    settlement_prepare.add_argument("--root", required=True)
+    settlement_prepare.add_argument(
+        "--request",
+        required=True,
+        help="JSON: invocation_id, expected_ref_set, allowed_paths, document_bindings",
+    )
+
+    finalise_artifact = subparsers.add_parser(
+        "finalize-pipeline-artifact",
+        help="atomically append a document run, artifact binding and owned settlement",
+    )
+    finalise_artifact.add_argument("--root", required=True)
+    finalise_artifact.add_argument(
+        "--request",
+        required=True,
+        help="JSON: run_event, artifact_event, settlement_event, invocation_id",
+    )
+    finalise_artifact.add_argument("--artifact-file", required=True)
+    add_expected_heads_argument(finalise_artifact)
+
+    finalise_verify = subparsers.add_parser(
+        "finalize-pipeline-verification-batch",
+        help="atomically append a verification batch and its report settlement",
+    )
+    finalise_verify.add_argument("--root", required=True)
+    finalise_verify.add_argument(
+        "--request",
+        required=True,
+        help=(
+            "JSON: run_event, artifact_event, observation_events, "
+            "verification_event, settlement_event, invocation_id"
+        ),
+    )
+    finalise_verify.add_argument("--artifact-file", required=True)
+    add_expected_heads_argument(finalise_verify)
     return result
 
 
@@ -354,6 +428,54 @@ def parser() -> argparse.ArgumentParser:
 #: them as disposable scratch, and ``gc`` is the shovel.  The event log is
 #: never under this path, so nothing authoritative can be deleted through it.
 PENDING_STAGING_DIRECTORY = Path(".review-lineage") / "pending"
+
+
+def _cutover_marker_value(published: Any) -> dict[str, Any]:
+    """Build the tracked, auditable boundary after an immutable import."""
+
+    return {
+        "schema": CUTOVER_MARKER_SCHEMA,
+        "storage": "git-ref-sidecar",
+        "transaction_ref": published.ref.ref,
+        "transaction_digest": published.ref.digest,
+        "event_digests": list(published.event_digests),
+    }
+
+
+def _write_cutover_marker(root: str, value: dict[str, Any]) -> bool:
+    """Create an idempotent cutover marker without replacing prior evidence."""
+
+    path = Path(root) / CUTOVER_MARKER
+    encoded = (
+        json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        try:
+            existing = path.read_bytes()
+        except OSError as exc:
+            raise LedgerError("SIDECAR_CUTOVER_MARKER_UNREADABLE") from exc
+        if existing != encoded:
+            raise LedgerError("SIDECAR_CUTOVER_MARKER_CONFLICT") from None
+        return False
+    except OSError as exc:
+        raise LedgerError("SIDECAR_CUTOVER_MARKER_UNWRITABLE") from exc
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        directory_descriptor = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_descriptor)
+        finally:
+            os.close(directory_descriptor)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return True
 
 
 def run_recover(args: argparse.Namespace) -> int:
@@ -401,6 +523,140 @@ def run_gc(args: argparse.Namespace) -> int:
             "deleted_bytes": deleted_bytes,
         }
     )
+    return 0
+
+
+def run_sidecar_status(args: argparse.Namespace) -> int:
+    """Emit storage facts only; this command never creates/fetches refs."""
+
+    status = sidecar_status(args.root)
+    emit(
+        {
+            "status": "complete",
+            "storage_mode": status.mode,
+            "cutover_marker_present": status.cutover_marker_present,
+            "legacy_event_count": status.legacy_event_count,
+            "transactions": [
+                {
+                    "ref": transaction.ref,
+                    "transaction_digest": transaction.digest,
+                    "object_id": transaction.object_id,
+                }
+                for transaction in status.transaction_refs
+            ],
+        }
+    )
+    return 0
+
+
+def run_sidecar_migrate(args: argparse.Namespace) -> int:
+    """Copy legacy bytes first, then optionally create the tracked cutover flag."""
+
+    published = migrate_legacy(args.root)
+    marker_written = False
+    if args.write_cutover_marker:
+        marker_written = _write_cutover_marker(
+            args.root, _cutover_marker_value(published)
+        )
+    emit(
+        {
+            "status": "complete",
+            "transaction": {
+                "ref": published.ref.ref,
+                "transaction_digest": published.ref.digest,
+                "object_id": published.ref.object_id,
+                "event_digests": list(published.event_digests),
+                "created": published.created,
+            },
+            "cutover_marker_written": marker_written,
+        }
+    )
+    return 0
+
+
+def run_sidecar_fetch(args: argparse.Namespace) -> int:
+    """Fetch only the explicit lineage namespace, never a moving branch."""
+
+    transactions = fetch_namespace(args.root, args.remote)
+    emit(
+        {
+            "status": "complete",
+            "transactions": [
+                {
+                    "ref": transaction.ref,
+                    "transaction_digest": transaction.digest,
+                    "object_id": transaction.object_id,
+                }
+                for transaction in transactions
+            ],
+        }
+    )
+    return 0
+
+
+def run_prepare_pipeline_settlement(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    required = {
+        "invocation_id",
+        "expected_ref_set",
+        "allowed_paths",
+        "document_bindings",
+    }
+    if not isinstance(request, dict) or set(request) != required:
+        raise ValueError("INVALID_PIPELINE_SETTLEMENT_REQUEST")
+    intent = prepare_pipeline_settlement(
+        args.root,
+        invocation_id=request["invocation_id"],
+        expected_ref_set=request["expected_ref_set"],
+        allowed_paths=request["allowed_paths"],
+        document_bindings=request["document_bindings"],
+    )
+    emit({"status": "complete", "intent": intent})
+    return 0
+
+
+def run_finalize_pipeline_artifact(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    required = {"run_event", "artifact_event", "settlement_event", "invocation_id"}
+    if not isinstance(request, dict) or set(request) != required:
+        raise ValueError("INVALID_PIPELINE_ARTIFACT_FINALIZATION_REQUEST")
+    result = finalize_pipeline_artifact(
+        args.root,
+        run_event=request["run_event"],
+        artifact_event=request["artifact_event"],
+        settlement_event=request["settlement_event"],
+        expected_heads=resolve_expected_heads(args),
+        artifact_file=args.artifact_file,
+        invocation_id=request["invocation_id"],
+    )
+    emit({"status": "complete", **result})
+    return 0
+
+
+def run_finalize_pipeline_verification_batch(args: argparse.Namespace) -> int:
+    request = load_json(args.request)
+    required = {
+        "run_event",
+        "artifact_event",
+        "observation_events",
+        "verification_event",
+        "settlement_event",
+        "invocation_id",
+    }
+    if not isinstance(request, dict) or set(request) != required:
+        raise ValueError("INVALID_PIPELINE_VERIFICATION_FINALIZATION_REQUEST")
+    result = finalize_pipeline_verification_batch(
+        args.root,
+        run_event=request["run_event"],
+        artifact_event=request["artifact_event"],
+        observation_events=request["observation_events"],
+        verification_event=request["verification_event"],
+        settlement_event=request["settlement_event"],
+        expected_heads=resolve_expected_heads(args),
+        artifact_file=args.artifact_file,
+        invocation_id=request["invocation_id"],
+    )
+    emit({"status": "complete", **result})
     return 0
 
 
@@ -1678,6 +1934,12 @@ SUBCOMMAND_HANDLERS = {
     "active-planning-set": run_active_planning_set,
     "lint": run_lint,
     "gc": run_gc,
+    "sidecar-status": run_sidecar_status,
+    "sidecar-migrate": run_sidecar_migrate,
+    "sidecar-fetch": run_sidecar_fetch,
+    "prepare-pipeline-settlement": run_prepare_pipeline_settlement,
+    "finalize-pipeline-artifact": run_finalize_pipeline_artifact,
+    "finalize-pipeline-verification-batch": run_finalize_pipeline_verification_batch,
 }
 
 

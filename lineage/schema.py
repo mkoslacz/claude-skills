@@ -93,7 +93,14 @@ ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
 # checkout — which is a stronger warrant than `manual_hotfix`, whose only
 # evidence is an operator-typed reason string.
 CARRY_FORWARD_OPERATIONS = frozenset(
-    {"merge", "cherry_pick", "rebase", "manual_hotfix", "observed"}
+    {
+        "merge",
+        "cherry_pick",
+        "rebase",
+        "manual_hotfix",
+        "observed",
+        "pipeline_settlement",
+    }
 )
 
 # Artifact types whose findings table may open a case through `findings_observed`.

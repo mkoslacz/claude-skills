@@ -1,17 +1,9 @@
-"""Two vocabulary/plumbing repairs that were felt on every single invocation.
+"""Case kinds and the ownership boundary around code-head movement.
 
-**The head always moved.** `current_refs` advanced only on integration, but
-*everything* moves a working tree — most often the pipeline's own documentation
-writes. So the graph fell behind after nearly every session and the next flow
-had to append a three-event `manual_hotfix` movement record before doing its
-job. Worse than the ceremony: a movement record's only evidence is a reason
-string somebody typed, so the ledger filled with unfalsifiable prose. An ingress
-already verifies the stated ref set against the actual clean git checkout, so it
-holds strictly better evidence and now carries the head in its own atomic event.
-
-**One word carried two predicates.** Every case closed as `verified_resolved`,
-so a delivered feature was recorded as a repaired fault, and an attempt over a
-capability had to supply a `root_cause_digest` for a fault that never existed.
+An ingress may verify a clean checkout, but that alone does not establish that
+the active pipeline invocation authored every change since ``current_refs``.
+Only a dedicated pipeline settlement may advance the graph without the explicit
+out-of-pipeline route; legacy ``observed`` events remain replayable.
 """
 
 from __future__ import annotations
@@ -141,13 +133,8 @@ class CaseKindTests(Fixture):
 
 
 @unittest.skipUnless(shutil.which("git"), "the head carry binds to git")
-class HeadCarryTests(Fixture):
-    """The carry is only reachable through a git-verified source ref set.
-
-    `verify_source_head=False` keeps the strict equality check, so these tests
-    run against a real repository: the ingress compares the stated head to the
-    actual clean checkout, and only that verification may carry the head.
-    """
+class ExternalMovementBoundaryTests(Fixture):
+    """A verified ingress must not silently adopt an external source move."""
 
     def git_workspace(self) -> tuple[tempfile.TemporaryDirectory[str], Path, Path]:
         temporary, root, documents = self.workspace()
@@ -207,7 +194,7 @@ class HeadCarryTests(Fixture):
             expected_graph_heads=heads,
         )
 
-    def test_a_review_of_a_moved_tree_needs_no_movement_record(self) -> None:
+    def test_a_review_of_a_moved_tree_stops_before_a_graph_write(self) -> None:
         temporary, root, documents = self.git_workspace()
         self.addCleanup(temporary.cleanup)
         self.assertEqual(
@@ -223,14 +210,13 @@ class HeadCarryTests(Fixture):
         self.commit(root, "moved outside the pipeline")
 
         outcome = self.review(root, documents, "two", graph_heads(root))
-        self.assertEqual("complete", outcome["status"], outcome.get("reasons"))
-        self.assertIn("CODE_HEAD_CARRIED_BY_OBSERVATION", outcome["warnings"])
+        self.assertEqual("stale", outcome["status"], outcome.get("reasons"))
+        self.assertEqual(["STALE_CODE_HEAD:source_ref_set"], outcome["reasons"])
         graph = load_graph(root)
-        # One event, not the four a run/artifact/integration movement took.
-        self.assertEqual(events_before + 1, len(graph.events))
-        self.assertEqual(outcome["source_ref_set"], list(graph.current_refs.values()))
+        self.assertEqual(events_before, len(graph.events))
+        self.assertNotEqual(self.current_refs(root), list(graph.current_refs.values()))
 
-    def test_the_carry_is_recorded_as_observed_not_as_an_integration(self) -> None:
+    def test_a_verified_external_move_does_not_create_an_observed_event(self) -> None:
         temporary, root, documents = self.git_workspace()
         self.addCleanup(temporary.cleanup)
         self.review(root, documents, "one", "GENESIS")
@@ -238,12 +224,13 @@ class HeadCarryTests(Fixture):
             "def run():\n    return 3\n", encoding="utf-8"
         )
         self.commit(root, "moved again outside the pipeline")
-        self.review(root, documents, "two", graph_heads(root))
+        outcome = self.review(root, documents, "two", graph_heads(root))
 
         moves = load_graph(root).head_moves
-        self.assertEqual(["observed"], [move["operation"] for move in moves])
-        # It carries work forward, so a later verification can still reach an
-        # attempt integrated before the move.
+        self.assertEqual("stale", outcome["status"])
+        self.assertEqual([], moves)
+        # Old immutable graphs may still contain observed carries, so replay
+        # vocabulary remains compatible even though no current ingress emits it.
         from lineage.model import CARRY_FORWARD_OPERATIONS
 
         self.assertIn("observed", CARRY_FORWARD_OPERATIONS)
@@ -261,9 +248,6 @@ class HeadCarryTests(Fixture):
         self.assertEqual([], load_graph(root).head_moves)
 
     def test_a_hand_written_ref_set_still_gets_the_strict_check(self) -> None:
-        # Only a caller that verified the actual checkout may carry the head.
-        # A stated ref set may simply be an old request, and silently
-        # retargeting it would append a move nobody verified.
         from lineage.ingress import root_review_preflight
 
         temporary, root, documents = self.git_workspace()

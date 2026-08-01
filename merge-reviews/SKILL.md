@@ -36,12 +36,15 @@ for every source:
   "artifact_digest": "sha256:...",
   "source_run_id": "run_code_review_20260726",
   "source_ref_set": [{"repo_id": "...", "component": "...", "head": "...", "tree": "...", "content_digest": "..."}],
+  "document_ref": "repo:github.com/acme/project@git:<full-sha>:docs/audits/report.md",
+  "document_ref_set": [{"repo_id": "...", "component": "...", "head": "...", "tree": "...", "content_digest": "sha256:..."}],
   "source_file": "docs/audits/code-review-report-v3.md"
 }
 ```
 
 The merge request also names one exact `project_id` / `project_key`, expected
-single graph frontier, output merge run/artifact IDs, canonical `source_ref_set`,
+single graph frontier, output merge run/artifact IDs, canonical semantic
+`source_ref_set`, distinct `document_ref_set` bindings for final report bytes,
 and a row-to-source-observation mapping. At least two sources are required.
 
 A directory listing may show candidate reports by these patterns:
@@ -75,12 +78,31 @@ to bootstrap from here: propose the specific reviews that would produce the
 missing receipts in one confirmation, then return to this merge. There is no
 graphless merge.
 
+Resolve storage before the merge's graph state. After cutover, canonical events
+live in the Git-ref sidecar and `.review-lineage/v4/events/` is read-only legacy
+input. A clean clone or another checkout must fetch/import and validate the
+declared transaction namespace before lint:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The producing checkout publishes immutable transaction refs through the
+approved sidecar transport. Never copy event files, write refs directly, or
+rely on a normal branch fetch. A missing marker, partial import, unreadable
+transaction, or ambiguous storage selection is BLOCKED.
+
 1. List files in `docs/audits/` only to show possible candidates.
 2. Require an explicit detached lineage receipt for each chosen source, including
-   artifact ID/digest, producing run ID, the complete source ref set, and
-   `source_file` — the local path holding that report's finalized bytes, which
-   the merge re-digests immediately before ingest. A source whose file is not
-   present in this checkout is `unavailable`; there is no opt-out.
+   artifact ID/digest, producing run ID, complete semantic source ref set,
+   `document_ref` / `document_ref_set`, and `source_file` — the local path
+   holding that report's finalized bytes, which the merge re-digests immediately
+   before ingest. The semantic source ref set and document binding are distinct;
+   neither is inferred from the other, `HEAD`, or a worktree. A source whose
+   file is not present at its bound document revision is `unavailable`; there is
+   no opt-out.
 3. Require at least two sources. If any candidate lacks a receipt, source
    snapshot/build identity, or exact compatible ref set, stop with its reason.
 4. Build the merge request with every chosen source and an exact expected graph
@@ -89,9 +111,12 @@ graphless merge.
    is `complete`.
    One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
    ref-set field, with exactly one graph head, means the code moved outside the
-   pipeline. Record it via `## Out-of-pipeline code movement` in
-   `references/lineage-v4.md`, then re-run this preflight on the new frontier.
-   Every other stale stays BLOCKED.
+   pipeline. The route proceeds only after external proof and explicit operator
+   confirmation before an attemptless `manual_hotfix` records it through
+   `## Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+   auto-carry an observed checkout head. A document producer's own commit uses
+   its bounded `pipeline_settlement`, not this external route. Re-run preflight
+   on the new frontier. Every other stale stays BLOCKED.
    If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
    surface it in one line with its source kind and recommend a full review: the
    root was admitted from material narrower than a review of the code, so debt
@@ -194,7 +219,10 @@ Use the output format below. The report must be compatible with what `/impl-guid
 
 ### Step 7: Finalize, ingress, and retain the detached receipt
 
-1. Determine an unused output filename (a versioned name is only a locator, never authority) and finalize the Markdown bytes before hashing.
+1. Determine an unused output filename (a versioned name is only a locator,
+   never authority), finalize the Markdown bytes, and commit that document
+   revision. Bind the document bytes with `document_ref_set`; keep it distinct
+   from the semantic merged `source_ref_set`.
 2. Run:
 
    ```text
@@ -204,7 +232,17 @@ Use the output format below. The report must be compatible with what `/impl-guid
    ```
 
 3. **The request's list keys are `source_artifacts` and `presentation_rows`.** Any unread key is refused with `UNKNOWN_MERGED_REVIEW_REQUEST_KEY:{key}`, and a sibling run identifier with `MERGED_REVIEW_VALUE_UNDER_WRONG_KEY:{key}:merge_run_id`; both append nothing. Neither `findings` nor `items` gets a correction here, because this command reads two lists and naming the wrong one is worse than naming the key you wrote. This matters most for `presentation_rows`: where every source found nothing the coverage rule accepts zero rows, so before this refusal existed a misspelling produced a `complete` merge carrying an empty presentation projection.
-4. The command appends exactly one atomic `review_merged` event or appends nothing. Retain its detached receipt: merge run/artifact IDs, output digest, full raw source set, presentation projection, event ID/digest, and graph heads.
+4. The document-finalization writer publishes the merge run, artifact binding,
+   and same-invocation `pipeline_settlement` through one sidecar transaction;
+   it does not claim implementation, verification, or repair. The merge command
+   appends exactly one atomic `review_merged` event or appends nothing. Retain
+   its detached receipt: merge run/artifact IDs, output digest, full raw source
+   set, semantic and document ref sets, settlement event ID/digest, presentation
+   projection, event ID/digest, and graph heads.
+   Prepare that bounded finalization intent before the document commit with
+   `prepare-pipeline-settlement`, then use `finalize-pipeline-artifact` for the
+   one atomic run/artifact/settlement publication. There is no standalone
+   settlement command.
 5. Run `python3 references/lineage-v4.py lint --root .` and `verify-artifact` on the final merged bytes. A mismatch, stale frontier, unavailable source, or parallel graph head is blocked; do not retry by selecting another file.
 6. Display the report and receipt. It proves a local merge presentation only; it proves no implementation, verification, integration, deployment, or live outcome.
 
@@ -219,7 +257,7 @@ Use the output format below. The report must be compatible with what `/impl-guid
 - **Date:** {now}
 - **Branch:** {current branch}
 - **Commit:** {current HEAD}
-- **Source receipts:** {one line per source: artifact ID/digest, producing run ID, exact ref set; name the review types not present}
+- **Source receipts:** {one line per source: artifact ID/digest, producing run ID, exact semantic ref set and document ref set; name the review types not present}
 - **Merge receipt:** pending detached ingress receipt — do not add a digest/frontier to these bytes after finalization
 - **Coverage caveats:** {the NOT CHECKED lists from any ux/conversion report, condensed — what no review examined}
 - **Toolkit version:** {version from version.txt}

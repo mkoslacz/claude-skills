@@ -1944,7 +1944,14 @@ class WriterClockGuardInventoryTests(unittest.TestCase):
     )
 
     # Every function here seals a *caller-supplied* event and writes it durably.
-    MUST_GUARD = {"_append_event", "_initialize_ledger", "_seal_verification_batch"}
+    MUST_GUARD = {
+        "_append_event",
+        "_append_sidecar_event",
+        "_initialize_ledger",
+        "_seal_verification_batch",
+        "finalize_pipeline_artifact",
+        "finalize_pipeline_verification_batch",
+    }
 
     # Exempt, with the reason recorded on each function's own docstring.
     # `write_unchecked_event` exists to reproduce the states the guards refuse;

@@ -265,15 +265,14 @@ def root_review_preflight(
 ) -> dict[str, Any]:
     """Read-only admission gate for a root review before it creates a ledger.
 
-    ``source_ref_set_verified`` says the caller did not merely *state* its ref
-    set — it compared the stated head to the actual clean git checkout, so the
-    ref set is known to describe what is on disk right now.  Only
-    :func:`ingest_review` can honestly claim that, and it is the difference
-    between the two states that share ``STALE_CODE_HEAD``: a head the graph has
-    not recorded yet (carry it) and a request written against an older head
-    (fix the request).  A caller supplying a hand-written ``source_ref_set``
-    stays on the strict check, because there the mismatch really might mean the
-    request is wrong.
+    ``source_ref_set_verified`` says the caller compared its stated ref set to
+    the actual clean checkout.  That proves where the checkout is, but it does
+    not prove *who* made a differing commit.  A graph ingress must therefore
+    never turn that observation into an implicit head movement: only the
+    dedicated pipeline-settlement writer can advance ``current_refs`` without
+    the explicit out-of-pipeline recovery route.  This keeps a hand edit,
+    unrelated commit, concurrent work, and a pipeline-owned finalization on
+    their distinct authority boundaries.
     """
 
     if not isinstance(request, dict):
@@ -367,20 +366,12 @@ def root_review_preflight(
             "warnings": [],
             "graph_heads": list(graph.heads),
         }
-    admission_warnings: list[str] = []
     if not ref_sets_equal(ref_set, list(graph.current_refs.values())):
-        if not source_ref_set_verified:
-            return {
-                "status": "stale",
-                "reasons": ["STALE_CODE_HEAD:source_ref_set"],
-                "warnings": [],
-            }
-        # The tree moved outside the pipeline and this ingress verified where it
-        # moved to.  It proceeds and carries the head in its own event; the
-        # operator is still told, because a head that moved without an
-        # integration is a fact about the repository, not an implementation
-        # detail of this call.
-        admission_warnings.append("CODE_HEAD_CARRIED_BY_OBSERVATION")
+        return {
+            "status": "stale",
+            "reasons": ["STALE_CODE_HEAD:source_ref_set"],
+            "warnings": [],
+        }
     if run_id in graph.runs or artifact_id in graph.artifacts:
         return {
             "status": "ambiguous",
@@ -390,7 +381,7 @@ def root_review_preflight(
     return {
         "status": "complete",
         "reasons": [],
-        "warnings": admission_warnings,
+        "warnings": [],
         "action": "ingest_review",
         "project_id": project_id,
         "project_key": project_key,
@@ -839,8 +830,6 @@ def _admit_review_ingress(
     return {
         "status": "complete",
         "reasons": [],
-        # A carried head is surfaced, never swallowed: suppressing it would hide
-        # that this repository's code arrived without an integration.
         "warnings": list(preflight.get("warnings", [])),
         "ref_set": ref_set,
         "artifact_digest": artifact_digest,
@@ -955,6 +944,12 @@ def _review_ingested_event(
                 "document_ref": document_ref,
                 "content_digest": artifact_digest,
                 "ref_set": ref_set,
+                # Review/proposal ingress finalizes its document at the same
+                # source revision it semantically observes.  The explicit
+                # field keeps new sidecar receipts unambiguous while legacy
+                # replay still receives its historical fallback in the
+                # projection handler.
+                "document_ref_set": ref_set,
                 "run_id": review_run_id,
                 "based_on": [],
             },
@@ -1047,9 +1042,6 @@ def ingest_review(
             repo_key=repo_key,
             ref_set=ref_set,
         )
-        observed_movement = _observed_head_movement(
-            prepared_graph, ref_set, bootstrapping=bootstrapping
-        )
         operations, mapping = _prepare_case_operations(
             prepared_graph,
             artifact_id=artifact_id,
@@ -1069,7 +1061,7 @@ def ingest_review(
             artifact_digest=artifact_digest,
             ref_set=ref_set,
             operations=operations,
-            observed_movement=observed_movement,
+            observed_movement=None,
             bootstrap_provenance=admission["bootstrap_provenance"],
         )
         if recorded_at is not None:
