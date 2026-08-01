@@ -48,9 +48,11 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    leave it out of your tally, so `DoD: 4/4 met, 1 orchestrator-owned` rather than `4/5`.
    Under `**(orchestrator-confirms)**` your half — the in-process equivalent the card
    names — is still yours, and reporting the item without it is a false report.
-   A criterion marked `**(record-required)**` is yours to close only when its
-   compiler-issued `record_required` key has one non-empty, card-bound fenced
-   block in `record_evidence`:
+   A criterion marked `**(record-required)**` is yours to close, but only with
+   the actual output pasted beside the checkbox — the scan result, the
+   measurement, the reproduction, or the explicit negative ("scanned `tests/`
+   for X, found none"). Its compiler-issued `record_required` key carries that
+   one non-empty, card-bound fenced block in `record_evidence`:
 
    ````markdown
    <!-- start-impl-record-evidence: IMPL-N/record_key -->
@@ -59,11 +61,13 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
    ```
    ````
 
-   The marker's card/key must equal the handoff record's card/key exactly. Use a
-   longer outer fence for captured Markdown fences. A negative ("scanned
-   `tests/` for X, found none") is valid evidence; an empty block or a bare
-   conclusion is refused before merge. Preserve the block unchanged for the
-   final report. Output too large to paste whole follows the baseline capture's
+   The marker's card/key must equal the handoff record's card/key exactly.
+   Checking the box on a bare conclusion does not close it; the merge step
+   re-reads this and reopens an item that has no pasted output. Use a longer
+   outer fence for captured Markdown fences. A negative ("scanned `tests/` for
+   X, found none") is valid evidence; an empty block or a bare conclusion is
+   refused before merge. Preserve the block unchanged for the final report.
+   Output too large to paste whole follows the baseline capture's
    own rule (`### Read the plan and establish a baseline`, step 6) — retention,
    not a byte cap: keep the full run outside the tree and paste the relevant
    stanza, never a summary line.

@@ -480,6 +480,21 @@ non-symlink `.git` directory and no `commondir`; its Git reads strip inherited
 `GIT_*` state, disable replacement objects and use a controlled `PATH`. A
 refusal means do not pick: repair the handoff or re-run the workstream.
 
+**Serial-base contamination is a topology refusal, not an ownership repair.**
+Before the ordinary ownership rule, the gate counts the protected
+base-to-result range. If it spans more than one commit and its real Git diff
+contains a path outside the compiler-bound workstream ownership, it refuses
+`serial_base_contamination` and tells the worker to rebuild on an isolated ref
+from the exact brief base. Do not reclassify that foreign path as
+`unclaimed_files`: an unclaimed row is lawful only for a changed path inside
+the workstream ownership but outside every selected card's attribution scope.
+A valid, already-documented minimal build/import restoration is the sole
+exception: the matrix lists its exact Git path in
+`approved_restoration_files`, not in `unclaimed_files`, and the final report
+keeps it visible as an ownership collision and deviation. A worker's own
+multi-commit range remains lawful when every changed path stays within its
+bound ownership.
+
 **Before each pick, verify the commit's base.** This is the orchestrator's half
 of the round-correctness condition stated in `### The expected base in the compiler
 input`; the worker's half is the mandatory `Started from base` field, and a
@@ -564,12 +579,14 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    state **this run has none of** — a graphless root has no ledger at all — is
    recorded `not applicable` with that reason, and counts as neither met nor
    unmet. Marking an item never makes it unsatisfiable; it moves who satisfies it.
-3. **Confirm every `**(record-required)**` DoD item through the accepted handoff
-   record matrix.** The accepted `workstream_handoff.py` output must contain
-   exactly one `record_evidence` block for every compiled card/key pair. Copy
-   those blocks byte-for-byte into the final artifact; do not replace them with
-   a checked-box conclusion. A negative ("scanned X, found none") is valid
-   output, while a missing or empty block is already a refused handoff.
+3. **Confirm every `**(record-required)**` DoD item closed with pasted output.**
+   The accepted handoff record matrix must contain exactly one
+   `record_evidence` block for every compiled card/key pair. Copy those blocks
+   byte-for-byte into the final artifact; a checked box with no pasted scan
+   result, measurement, reproduction, or explicit negative is not closed. A
+   negative ("scanned X, found none") is output and satisfies this; a restated
+   conclusion with no scan shown does not. A missing or empty block is already
+   a refused handoff.
 4. Run the one affected-surface gate selected by the quality ladder, save its
    complete log outside the repository, and create or exact-match-reuse the
    corresponding quality receipt. The full cross-runtime suite is finalization

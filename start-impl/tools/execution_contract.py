@@ -22,7 +22,7 @@ QUALITY_RECEIPT_SCHEMA = "start-impl/quality-gate-receipt/v1"
 ROUND_MANIFEST_SCHEMA = "start-impl/round-manifest/v1"
 WORKER_BRIEF_SCHEMA = "start-impl/worker-brief/v1"
 WORKSTREAM_HANDOFF_SCHEMA = "start-impl/workstream-handoff/v1"
-ATTEMPT_FILE_ATTRIBUTION_SCHEMA = "start-impl/attempt-file-attribution/v1"
+ATTEMPT_FILE_ATTRIBUTION_SCHEMA = "start-impl/attempt-file-attribution/v2"
 LOCAL_READY_LAUNCH_REQUEST_SCHEMA = "start-impl/local-ready-launch-request/v1"
 LOCAL_READY_PROCESS_RECEIPT_SCHEMA = "start-impl/local-ready-process-receipt/v1"
 SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -1077,7 +1077,11 @@ def _workstream_handoff(value: object) -> dict[str, object]:
 
 
 def validate_workstream_handoff(
-    worker_brief: object, handoff: object, changed_files: object
+    worker_brief: object,
+    handoff: object,
+    changed_files: object,
+    *,
+    protected_range_commit_count: int = 1,
 ) -> dict[str, object]:
     """Accept one exact worker handoff only before existing merge coordination.
 
@@ -1086,6 +1090,14 @@ def validate_workstream_handoff(
     writes lineage nor changes Git state.
     """
 
+    if (
+        not isinstance(protected_range_commit_count, int)
+        or isinstance(protected_range_commit_count, bool)
+        or protected_range_commit_count < 1
+    ):
+        raise ContractError(
+            "protected_range_commit_count: malformed: must be a positive integer"
+        )
     _request_within_budget(
         {
             "worker_brief": worker_brief,
@@ -1259,6 +1271,22 @@ def validate_workstream_handoff(
                 f"{path} is not in the committed file list"
             )
     cross_file_paths = {item["path"] for item in expected_cross_file_scope}
+    if protected_range_commit_count > 1:
+        for path in committed_files:
+            if any(_path_is_within(path, exclusion) for exclusion in exclusions):
+                continue
+            if any(_path_is_within(path, scope) for scope in expected_owned_scope):
+                continue
+            if path in collision_paths:
+                continue
+            raise ContractError(
+                "repository.diff: serial_base_contamination: protected commit spans "
+                f"{protected_range_commit_count} commits from the canonical "
+                "worker-brief base and its base-to-result diff contains "
+                f"{path} outside canonical worker ownership; re-run the worker on an "
+                "isolated ref from the exact canonical worker-brief base. Do not "
+                "reclassify foreign paths as unclaimed_files."
+            )
     for index, path in enumerate(committed_files):
         if any(_path_is_within(path, exclusion) for exclusion in exclusions):
             raise ContractError(
@@ -1286,6 +1314,8 @@ def validate_workstream_handoff(
         attempt_id,
         committed_files,
         card_ownership,
+        owned_scope=expected_owned_scope,
+        approved_restoration_files=sorted(collision_paths),
     )
     return {
         "schema": WORKSTREAM_HANDOFF_SCHEMA,
@@ -1353,24 +1383,54 @@ def derive_attempt_file_attribution(
     attempt_id: object,
     changed_files: object,
     card_ownership: object,
+    *,
+    owned_scope: object,
+    approved_restoration_files: object,
 ) -> dict[str, object]:
     """Reconcile one committed attempt diff with its card-level ownership rows.
 
     ``changed_files`` is intentionally a pre-derived, raw Git ``--name-only -z``
     list.  ``workstream_handoff.py`` is the repository-bound reader that obtains
     it from a protected commit; this pure function never accepts a claimed file
-    list from a report author as a substitute for that Git result.
+    list from a report author as a substitute for that Git result.  The caller
+    also supplies the canonical workstream scope and only already-validated
+    build/import restoration paths, so the matrix cannot relabel a foreign
+    source edit as ``unclaimed_files``.
     """
 
     identifier = _string(attempt_id, "attempt_id", limit=MAX_ATTEMPT_IDENTIFIER_BYTES)
     files = _raw_git_paths(changed_files, "changed_files")
     cards = _attribution_card_ownership(card_ownership)
+    scope = _handoff_paths(owned_scope, "owned_scope", minimum=1)
+    restoration_files = _raw_git_paths(
+        approved_restoration_files,
+        "approved_restoration_files",
+    )
     report_files = [
         path for path in files if not _path_is_within(path, ".review-lineage")
     ]
     bookkeeping_files = [
         path for path in files if _path_is_within(path, ".review-lineage")
     ]
+    for path in restoration_files:
+        if path not in report_files:
+            raise ContractError(
+                "approved_restoration_files: ownership_collision: must name a "
+                "non-bookkeeping path in the committed file list"
+            )
+        if any(_path_is_within(path, item) for item in scope):
+            raise ContractError(
+                "approved_restoration_files: ownership_collision: must remain "
+                "outside canonical workstream ownership"
+            )
+    restoration_set = set(restoration_files)
+    owned_report_files = [path for path in report_files if path not in restoration_set]
+    for path in owned_report_files:
+        if not any(_path_is_within(path, item) for item in scope):
+            raise ContractError(
+                "changed_files: ownership_collision: a non-restoration path is "
+                "outside canonical workstream ownership"
+            )
     ownership_rows: list[tuple[str, list[str]]] = []
     for card in cards:
         card_id = card["card_id"]
@@ -1382,7 +1442,8 @@ def derive_attempt_file_attribution(
     rows: list[dict[str, object]] = []
     shared_files: list[dict[str, object]] = []
     unclaimed_files: list[str] = []
-    for path in report_files:
+    claimed_files: list[str] = []
+    for path in owned_report_files:
         owners = [
             card_id
             for card_id, ownership in ownership_rows
@@ -1390,6 +1451,8 @@ def derive_attempt_file_attribution(
         ]
         if not owners:
             unclaimed_files.append(path)
+        else:
+            claimed_files.append(path)
         if len(owners) > 1:
             shared_files.append({"path": path, "card_ids": owners})
     for card_id, ownership in ownership_rows:
@@ -1398,12 +1461,11 @@ def derive_attempt_file_attribution(
                 "card_id": card_id,
                 "files": [
                     path
-                    for path in report_files
+                    for path in owned_report_files
                     if any(_path_is_within(path, scope) for scope in ownership)
                 ],
             }
         )
-    claimed_files = [path for path in report_files if path not in unclaimed_files]
     return {
         "schema": ATTEMPT_FILE_ATTRIBUTION_SCHEMA,
         "attempt_id": identifier,
@@ -1412,11 +1474,13 @@ def derive_attempt_file_attribution(
         "card_rows": rows,
         "shared_files": shared_files,
         "unclaimed_files": unclaimed_files,
+        "approved_restoration_files": restoration_files,
         "reconciliation": {
             "status": "complete",
             "report_files": report_files,
             "claimed_files": claimed_files,
             "unclaimed_files": unclaimed_files,
+            "approved_restoration_files": restoration_files,
         },
     }
 

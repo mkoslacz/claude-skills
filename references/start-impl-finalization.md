@@ -271,27 +271,49 @@ that moved no code from a run that forgot to say.
 
 ### The Files changed column is derived from the diff, not from card scope
 
-**Compute the `## Results` table's Files changed column from the accepted
-`workstream_handoff.py` `file_attribution` matrix, never from a card's prose
-Scope section.** The gate obtains its `changed_files` from the protected
-committed Git diff (`git diff --no-ext-diff --name-only -z --no-renames`), then
+**Compute the `## Results` table's Files changed column from a real `git diff`,
+never from what each card's own Scope section claims.** For worker-attributed
+rows, the accepted `workstream_handoff.py` `file_attribution` matrix is the
+only report input: the gate obtains its `changed_files` from the protected
+committed Git diff (`git diff --no-ext-diff --name-only -z --no-renames`) and
 reconciles that raw list against the card-level ownership which the compiler
 bound into the worker brief. A report author does not supply a second file list.
+
+For a round result, derive the committed source range from the recorded ref
+sets. The `head` in each ref set is `git:<full SHA>`; the SHA after `git:` is a
+Git revision, so `{base_sha}` and `{result_sha}` can be passed directly to `git
+diff`. Read them from the result-set heads after removing the `git:` prefix.
+Then run `git diff {base_sha}..{result_sha} --name-only -- .`. After cutover,
+sidecar transactions do not appear in this source-tree diff. A file in the
+committed `{base_sha}..{result_sha}` range is still a file the diff finds; leave
+it in rather than special-casing it out.
 
 The matrix has one `card_rows` entry for every selected card, including an empty
 list when that card touched no committed file; `shared_files` names files
 matching more than one card; and `unclaimed_files` retains every changed path
-which matches no card. `excluded_graph_bookkeeping_files` may contain only
-`.review-lineage` paths. Renames are represented by their old and new paths
-because the Git derivation deliberately uses `--no-renames`; deletions remain
-paths in the same matrix. Reprint these values rather than collapsing them into
-a narrative claim.
+which matches no card **only after the gate has proved it lies inside the
+workstream ownership**. More specifically, a file the diff contains that no
+card's own Scope claims still appears in the table; it never makes an outside-workstream path
+acceptable. `approved_restoration_files` is the separate, exact Git-path list
+of already-validated minimal build/import restorations outside that ownership;
+it is never folded into `unclaimed_files`. `excluded_graph_bookkeeping_files`
+may contain only `.review-lineage` paths. Renames are represented by their old
+and new paths because the Git derivation deliberately uses `--no-renames`;
+deletions remain paths in the same matrix. Reprint these values rather than
+collapsing them into a narrative claim.
 
-**A file in `unclaimed_files` still appears in the report.** Put it in the
-`(round — no card claims this)` row and in `Files changed by the round, claimed
-by no card`; do not silently assign it to a nearby card. That gap is the signal
-for a sanctioned cross-file edit (`Ownership collision:`, `#### Cross-file work
-an agent could not apply`) or a scope omission.
+**A file in `unclaimed_files` still appears in the report.** Put it in the Files
+changed column of a row attributed `(round — no card claims this)` rather than
+silently dropped, and in `Files changed by the round, claimed by no card`; do
+not silently assign it to a nearby card. That gap is the signal for a sanctioned
+cross-file edit (`Ownership collision:`, `#### Cross-file work an agent could
+not apply`) or a scope omission.
+
+**A file in `approved_restoration_files` is not a `(round — no card claims
+this)` row.** Reprint it in the workstream's `Ownership collision:` record and
+in `## Deviations from plan` with the validated minimal build/import edit and
+the failure it restored. It stays visible precisely because it is outside the
+worker's ordinary ownership, not because a nearby card acquired it.
 
 ### Record-required evidence is byte-preserved final-report input
 

@@ -322,6 +322,30 @@ def changed_files(
     return sorted(paths)
 
 
+def _commits_since_base(
+    repository: RepositoryBinding, base_commit: str, commit: str
+) -> int:
+    """Count the protected range only after ``verify_base`` proved its ancestry."""
+
+    completed = _git(repository, "rev-list", "--count", f"{base_commit}..{commit}")
+    if completed.returncode != 0:
+        raise ContractError(
+            "repository.history: unavailable: could not count the protected commit range"
+        )
+    rendered = _decode(completed.stdout, "repository.history").strip()
+    try:
+        count = int(rendered)
+    except ValueError as error:
+        raise ContractError(
+            "repository.history: malformed: Git did not return a commit count"
+        ) from error
+    if count < 0:
+        raise ContractError(
+            "repository.history: malformed: Git returned a negative commit count"
+        )
+    return count
+
+
 def main(argv: list[str] | None = None) -> int:
     """Fail closed before merge without writing Git state, lineage, or a receipt."""
 
@@ -337,10 +361,15 @@ def main(argv: list[str] | None = None) -> int:
         commit = protected_commit(repository, args.protected_ref)
         base_commit = resolved_base_commit(repository, base_commit)
         verify_base(repository, base_commit, commit)
+        committed_files = changed_files(repository, base_commit, commit)
+        protected_range_commit_count = _commits_since_base(
+            repository, base_commit, commit
+        )
         result = validate_workstream_handoff(
             brief,
             load_json(args.handoff),
-            changed_files(repository, base_commit, commit),
+            committed_files,
+            protected_range_commit_count=protected_range_commit_count,
         )
         print(canonical_json({**result, "protected_commit": commit}))
         return 0

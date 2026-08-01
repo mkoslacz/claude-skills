@@ -219,7 +219,9 @@ def create_repository(
     git(repository, "init", "-q", "-b", "main")
     git(repository, "config", "user.email", "contract@example.test")
     git(repository, "config", "user.name", "Contract Test")
-    (repository / owned_path).write_text(f"base {content_marker}\n", encoding="utf-8")
+    owned_file = repository / owned_path
+    owned_file.parent.mkdir(parents=True, exist_ok=True)
+    owned_file.write_text(f"base {content_marker}\n", encoding="utf-8")
     git(repository, "add", owned_path)
     git(repository, "commit", "-qm", "base")
     base = git(repository, "rev-parse", "HEAD").stdout.strip()
@@ -542,6 +544,17 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
                 {"card_id": "IMPL-4", "ownership": ["removed.py"]},
                 {"card_id": "IMPL-5", "ownership": ["untouched.py"]},
             ],
+            owned_scope=[
+                "alpha.py",
+                "beta.py",
+                "removed.py",
+                "renamed-new.py",
+                "renamed-old.py",
+                "shared.py",
+                "unclaimed.py",
+                "untouched.py",
+            ],
+            approved_restoration_files=[],
         )
         self.assertEqual(CONTRACT.ATTEMPT_FILE_ATTRIBUTION_SCHEMA, matrix["schema"])
         self.assertEqual(
@@ -562,6 +575,7 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
             matrix["shared_files"],
         )
         self.assertEqual(["unclaimed.py"], matrix["unclaimed_files"])
+        self.assertEqual([], matrix["approved_restoration_files"])
         self.assertEqual(
             [".review-lineage/v4/events/evt.json"],
             matrix["excluded_graph_bookkeeping_files"],
@@ -725,6 +739,187 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
             )
         self.assertEqual(2, stale.returncode)
         self.assertIn("stale_base", stale.stdout)
+
+    def test_real_git_gate_refuses_a_serial_foreign_delta_before_ownership(
+        self,
+    ) -> None:
+        """A second worker cannot inherit a sibling's diff from the common base."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, _own_commit = create_repository(temporary_path)
+            git(repository, "checkout", "-q", "-B", "serial", base)
+            (repository / "foreign.py").write_text("sibling work\n", encoding="utf-8")
+            git(repository, "add", "foreign.py")
+            git(repository, "commit", "-qm", "sibling worker")
+            (repository / "owned.py").write_text("current worker\n", encoding="utf-8")
+            git(repository, "add", "owned.py")
+            git(repository, "commit", "-qm", "serial worker")
+            commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+            git(repository, "tag", f"impl-save/F-{commit}", commit)
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertEqual(
+            {
+                "status": "refused",
+                "reason": (
+                    "repository.diff: serial_base_contamination: protected commit "
+                    "spans 2 commits from the canonical worker-brief base and its "
+                    "base-to-result diff contains foreign.py outside canonical worker "
+                    "ownership; re-run the worker on an isolated ref from the exact "
+                    "canonical worker-brief base. Do not reclassify foreign paths as "
+                    "unclaimed_files."
+                ),
+            },
+            json.loads(completed.stdout),
+        )
+
+    def test_real_git_gate_accepts_an_isolated_sibling_ref(self) -> None:
+        """A sibling branch's foreign work is not part of this worker's range."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_repository(temporary_path)
+            git(repository, "checkout", "-qb", "foreign-sibling", base)
+            (repository / "foreign.py").write_text("sibling work\n", encoding="utf-8")
+            git(repository, "add", "foreign.py")
+            git(repository, "commit", "-qm", "sibling worker")
+            git(repository, "checkout", "-q", "main")
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
+
+    def test_real_git_gate_keeps_an_owned_unclaimed_file_visible(self) -> None:
+        """Unclaimed is legal only inside the workstream, never a foreign-diff escape."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, _first_commit = create_repository(
+                temporary_path,
+                owned_path="owned/card.py",
+            )
+            (repository / "owned" / "unclaimed.py").write_text(
+                "owned but no card\n", encoding="utf-8"
+            )
+            git(repository, "add", "owned/unclaimed.py")
+            git(repository, "commit", "-qm", "owned unclaimed work")
+            commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+            git(repository, "tag", f"impl-save/F-{commit}", commit)
+            request = worker_request(base_commit=base, ownership=["owned"])
+            cards = request["cards"]
+            assert isinstance(cards, list)
+            card = cards[0]
+            assert isinstance(card, dict)
+            card["ownership"] = ["owned/card.py"]
+            brief = CONTRACT.compile_worker_brief(request)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        attribution = json.loads(completed.stdout)["file_attribution"]
+        self.assertEqual(["owned/unclaimed.py"], attribution["unclaimed_files"])
+        self.assertEqual(
+            [{"card_id": "IMPL-7", "files": ["owned/card.py"]}],
+            attribution["card_rows"],
+        )
+
+    def test_real_git_gate_accepts_legal_multi_commit_owned_work(self) -> None:
+        """The topology guard permits a worker's own multi-commit range."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, _first_commit = create_repository(temporary_path)
+            (repository / "owned.py").write_text(
+                "second owned change\n", encoding="utf-8"
+            )
+            git(repository, "add", "owned.py")
+            git(repository, "commit", "-qm", "second owned change")
+            commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+            git(repository, "tag", f"impl-save/F-{commit}", commit)
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        self.assertEqual("accepted", json.loads(completed.stdout)["status"])
+
+    def test_real_git_gate_accepts_serial_valid_import_restoration(self) -> None:
+        """A documented import restoration remains visible but is not unclaimed."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, _first_commit = create_repository(temporary_path)
+            (repository / "bootstrap.py").write_text(
+                "restored import\n", encoding="utf-8"
+            )
+            git(repository, "add", "bootstrap.py")
+            git(repository, "commit", "-qm", "restore required import")
+            commit = git(repository, "rev-parse", "HEAD").stdout.strip()
+            git(repository, "tag", f"impl-save/F-{commit}", commit)
+            brief = worker_brief(base_commit=base)
+            candidate = handoff(brief)
+            candidate["ownership_result"] = {
+                "status": "build_import_restoration",
+                "collisions": [
+                    {
+                        "path": "bootstrap.py",
+                        "failure_kind": "import",
+                        "failure": "The owned change requires this import module.",
+                        "edit": "Restore the missing import module only.",
+                    }
+                ],
+            }
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, brief, candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+        attribution = json.loads(completed.stdout)["file_attribution"]
+        self.assertEqual([], attribution["unclaimed_files"])
+        self.assertEqual(["bootstrap.py"], attribution["approved_restoration_files"])
+        reconciliation = attribution["reconciliation"]
+        self.assertEqual(["owned.py"], reconciliation["claimed_files"])
+        self.assertEqual([], reconciliation["unclaimed_files"])
+        self.assertEqual(["bootstrap.py"], reconciliation["approved_restoration_files"])
 
     def test_worker_brief_cli_writes_the_canonical_digest_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
