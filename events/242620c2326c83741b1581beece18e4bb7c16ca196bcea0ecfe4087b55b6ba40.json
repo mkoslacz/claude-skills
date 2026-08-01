@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:242620c2326c83741b1581beece18e4bb7c16ca196bcea0ecfe4087b55b6ba40",
+  "event_id": "evt_ph_residual_ingress_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ph_residual_ingress_attempt_started_20260801"
+  ],
+  "parents": [
+    "evt_ph_residual_ingress_attempt_started_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_residual_ingress_20260801",
+    "case_ids": [
+      "case_69c773cd8bb6d6351d2fdbd5",
+      "case_dcd7761e7a74e007475096ad"
+    ],
+    "evidence": "Implemented IMPL-2 and IMPL-5 in source commits git:b2534996da40fbae8f5183127320e9deb8aba5ee and git:ff0e481e99aa86d745de8000e33e1f92e3697698. Targeted public ingress surface passed: tests.test_lineage_v4_cli_flags, tests.test_lineage_v4_findings_ingress, tests.test_lineage_v4_proposal_ingress and tests.test_lineage_v4_review_ingress (65 passed); ruff, mypy and git diff --check passed. Independent review caught a stale source-ref description, corrected and pinned by a regression test. The round-manifest's C ownership omitted lineage/cli.py despite IMPL-5's explicit guide scope; this serial attempt follows the immutable guide scope after A's integration. This is implementation evidence only, not verification.",
+    "evidence_digest": "sha256:be7eb890f88f1b89cac2b39db8b812ad619200f1d99377e14246f06b1ed25f90",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5512bae032713a3b762866d43e6631ca9c5e298a4f08f0b46fbd5d08454442a2",
+        "head": "git:ff0e481e99aa86d745de8000e33e1f92e3697698",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2bd37efa8e4a7bf07eb7ee50b6614a14df73346b"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T13:25:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
