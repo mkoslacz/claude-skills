@@ -1,0 +1,21 @@
+{
+  "events": [
+    {
+      "byte_digest": "sha256:09408fdb438651ffc35accc81503d15956da89e41946fefdf655f90fd4218f11",
+      "event_digest": "sha256:404f3e52df357cae37d26aab049aba1e94e96fd3c51741b84cfe29b4c9b0d98b",
+      "path": "events/404f3e52df357cae37d26aab049aba1e94e96fd3c51741b84cfe29b4c9b0d98b.json"
+    },
+    {
+      "byte_digest": "sha256:9a15f65310fcbb0c34b66f1e70a6a9301e5f7626d51370cf94099dfe4e29459c",
+      "event_digest": "sha256:4e4e670f93009586c0b1a3a2ca3a28ce5c25de54fb2a1c2dde4602ac403684e5",
+      "path": "events/4e4e670f93009586c0b1a3a2ca3a28ce5c25de54fb2a1c2dde4602ac403684e5.json"
+    },
+    {
+      "byte_digest": "sha256:a1fb92b2d48b303c0d3a1ebee3a0621b157ac0a1302b9063748c66acd00e40bf",
+      "event_digest": "sha256:9d4a41c51c8b62aaeddefbc57f9f5667909c8db7685656182b5491e8d9bbd44a",
+      "path": "events/9d4a41c51c8b62aaeddefbc57f9f5667909c8db7685656182b5491e8d9bbd44a.json"
+    }
+  ],
+  "schema": "review-lineage/v4-sidecar-transaction",
+  "transaction_digest": "sha256:aed8f7dd9fc0c18308bc2b9217372edb60e771b9be47d593593f544177b3d2b2"
+}

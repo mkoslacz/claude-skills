@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:4e4e670f93009586c0b1a3a2ca3a28ce5c25de54fb2a1c2dde4602ac403684e5",
+  "event_id": "evt_lineage_self_movement_impl_run_20260801",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_lineage_self_movement_recovery_integration_20260801"
+  ],
+  "parents": [
+    "evt_lineage_self_movement_recovery_integration_20260801"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_lineage_self_movement_plan_20260801"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9f1ea2ab6378057d0a87f32f3f007dd7f34e9136c64823163060d1bcebe29509",
+        "head": "git:02a40137c9c73899ae3b46cfffa8ddfa3eeedf5b",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:5910e4a93bf3df4d5330e68c016681386a2839d4"
+      }
+    ],
+    "run_id": "run_lineage_self_movement_impl_20260801",
+    "run_type": "implementation",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T12:16:44Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
