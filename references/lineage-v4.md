@@ -523,6 +523,9 @@ writer verifies the document bytes at the declared document revision before it
 publishes the artifact; it never substitutes the working tree, `HEAD`, or a
 later branch tip.
 
+Post-cutover artifact integrity resolves raw document bytes from
+`document_ref_set` and never from a mutable working-tree path or `HEAD`.
+
 Syntax is not enough either. At ingress the locator is *bound* to the ref set
 being admitted: its repository key must be the registered `repo_key` of a
 repository in that set, and its revision must equal the `head` of one of that

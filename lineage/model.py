@@ -36,7 +36,12 @@ except ImportError:  # pragma: no cover - exercised outside Windows.
 
 
 from .projection_handlers import ProjectionHandlers
-from .storage import SidecarError, git_common_dir, load_events as load_sidecar_events
+from .storage import (
+    SidecarError,
+    git_common_dir,
+    load_events as load_sidecar_events,
+    repository_plane,
+)
 from .storage import publish_events as publish_sidecar_events
 from .storage import sidecar_status
 
@@ -1401,12 +1406,16 @@ def _sidecar_is_active(root: Path | str) -> bool:
     authority failure, never a reason to fall back to mutable worktree files.
     """
 
-    root_path = Path(root)
-    marker = root_path / ".review-lineage" / "v4" / "cutover.json"
     # The legacy graph engine is intentionally usable in filesystem-only test
     # fixtures and detached import tools.  There cannot be a Git-ref sidecar
-    # there, so avoid even spawning Git before the first repository boundary.
-    if not marker.exists() and not (root_path / ".git").exists():
+    # there. Resolve the canonical storage plane instead of inferring it from
+    # a root-local `.git` marker, which is absent below a repository root and
+    # is a gitfile rather than a directory in a linked worktree.
+    try:
+        plane = repository_plane(root)
+    except SidecarError as exc:
+        raise LedgerError(str(exc)) from exc
+    if plane is None:
         return False
     try:
         status = sidecar_status(root)
