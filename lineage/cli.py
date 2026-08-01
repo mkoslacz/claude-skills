@@ -705,15 +705,16 @@ def derive_git_source_ref_set(
     try:
         ref_set = current_git_ref_set(root, repo_id=repo_id, component=component)
     except GitHeadError as exc:
+        status = exc.status
         emit(
             {
-                "status": "stale" if "DIRTY" in str(exc) else "unavailable",
+                "status": status,
                 "reasons": [str(exc)],
                 "warnings": [],
                 "appended": False,
             }
         )
-        return None, EXIT_BY_STATUS["stale" if "DIRTY" in str(exc) else "unavailable"]
+        return None, EXIT_BY_STATUS[status]
     return ref_set, None
 
 
@@ -749,6 +750,7 @@ def run_ingest_review(args: argparse.Namespace) -> int:
         project_key=request.get("project_key"),
         repo_id=request.get("repo_id"),
         repo_key=request.get("repo_key"),
+        component=request.get("component"),
         review_run_id=request.get("review_run_id"),
         artifact_id=request.get("artifact_id"),
         document_ref=request.get("document_ref"),
@@ -974,6 +976,7 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         project_key=request.get("project_key"),
         repo_id=request.get("repo_id"),
         repo_key=request.get("repo_key"),
+        component=request.get("component"),
         proposal_run_id=request.get("proposal_run_id"),
         artifact_id=request.get("artifact_id"),
         document_ref=request.get("document_ref"),
@@ -1959,7 +1962,10 @@ def main(argv: list[str] | None = None) -> int:
     except LedgerError as exc:
         emit({"status": "unavailable", "reasons": [str(exc)], "warnings": []})
         return EXIT_BY_STATUS["unavailable"]
-    except (GraphError, DigestError, GitHeadError, ValueError) as exc:
+    except GitHeadError as exc:
+        emit({"status": exc.status, "reasons": [str(exc)], "warnings": []})
+        return EXIT_BY_STATUS[exc.status]
+    except (GraphError, DigestError, ValueError) as exc:
         emit({"status": "invalid", "reasons": [str(exc)], "warnings": []})
         return EXIT_BY_STATUS["invalid"]
     except OSError as exc:

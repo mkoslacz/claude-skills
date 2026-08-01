@@ -7,12 +7,15 @@ import contextlib
 import hashlib
 import io
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from lineage import (
     GraphError,
@@ -47,6 +50,13 @@ from lineage.model import (
     utc_now,
     validate_document_ref,
     write_unchecked_event,
+)
+import lineage.cli as lineage_cli
+import lineage.git_head as git_head
+from lineage.git_head import (
+    GitHeadError,
+    current_git_ref_set,
+    require_ref_set_matches_git,
 )
 
 from tests.lineage_test_support import LedgerHarness, digest, git_ref, ref_set
@@ -2960,6 +2970,263 @@ class UnadmittedFindingsCensusTests(unittest.TestCase):
         )
         self.assertEqual(1, payload["unadmitted_findings"]["rows_unadmitted"])
         self.assertEqual(1, payload["unadmitted_findings_rows"][0]["row_number"])
+
+
+class GitHeadResidualHardeningTests(unittest.TestCase):
+    """Residual pointer-hygiene guards for Git source identity."""
+
+    @staticmethod
+    def _git(root: Path, *args: str) -> str:
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=lineage-test",
+                "-c",
+                "user.email=lineage-test@example.invalid",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return completed.stdout.strip()
+
+    def _repository_pair(self) -> tuple[Path, Path]:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-git-residual-")
+        self.addCleanup(temporary.cleanup)
+        source = Path(temporary.name) / "source"
+        foreign = Path(temporary.name) / "foreign"
+        for root, text in ((source, "source\n"), (foreign, "foreign\n")):
+            root.mkdir()
+            self._git(root, "init", "-q")
+            (root / "docs").mkdir()
+            (root / "docs" / "report.md").write_text(text, encoding="utf-8")
+            self._git(root, "add", "-A")
+            self._git(root, "commit", "-qm", f"commit {root.name}")
+        return source, foreign
+
+    def test_every_git_head_raise_declares_a_closed_typed_status(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "lineage" / "git_head.py"
+        ).read_text(encoding="utf-8")
+        raises = [
+            node.exc
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Call)
+            and isinstance(node.exc.func, ast.Name)
+            and node.exc.func.id == "GitHeadError"
+        ]
+        self.assertTrue(raises, "the raise-site inventory must not be vacuous")
+        statuses = []
+        for call in raises:
+            values = [
+                keyword.value for keyword in call.keywords if keyword.arg == "status"
+            ]
+            self.assertEqual(1, len(values), ast.unparse(call))
+            self.assertIsInstance(values[0], ast.Constant, ast.unparse(call))
+            status = values[0].value
+            self.assertIn(status, {"stale", "unavailable", "invalid"})
+            statuses.append(status)
+        self.assertEqual(
+            {"stale", "unavailable", "invalid"},
+            set(statuses),
+            "the inventory must exercise every CLI status the Git boundary emits",
+        )
+
+    def test_cli_routes_typed_status_not_a_diagnostic_substring(self) -> None:
+        completed = subprocess.CompletedProcess(
+            ["git", "rev-parse", "HEAD"],
+            128,
+            stdout="",
+            stderr="fatal: foreign host said DIRTY although this is not a tree state\n",
+        )
+        with (
+            mock.patch.object(git_head.subprocess, "run", return_value=completed),
+            self.assertRaises(GitHeadError) as refusal,
+        ):
+            git_head._git("/private/source", "rev-parse", "HEAD")
+        self.assertEqual("unavailable", refusal.exception.status)
+        self.assertIn("DIRTY", str(refusal.exception))
+
+        cases = (
+            (
+                refusal.exception,
+                "unavailable",
+                lineage_cli.EXIT_BY_STATUS["unavailable"],
+            ),
+            (
+                GitHeadError("GIT_TREE_DIRTY:1:docs/report.md", status="stale"),
+                "stale",
+                lineage_cli.EXIT_BY_STATUS["stale"],
+            ),
+        )
+        for refusal, status, exit_code in cases:
+            with self.subTest(status=status):
+                captured = io.StringIO()
+                with (
+                    mock.patch.object(
+                        lineage_cli,
+                        "current_git_ref_set",
+                        side_effect=refusal,
+                    ),
+                    contextlib.redirect_stdout(captured),
+                ):
+                    ref_set, actual_exit_code = lineage_cli.derive_git_source_ref_set(
+                        "/private/source",
+                        {"repo_id": "repo-source", "component": "toolkit"},
+                    )
+                result = json.loads(captured.getvalue())
+                self.assertIsNone(ref_set)
+                self.assertEqual(exit_code, actual_exit_code)
+                self.assertEqual(status, result["status"])
+                self.assertEqual(str(refusal), result["reasons"][0])
+
+    def test_live_ingress_checks_one_exact_repository_component_pair(self) -> None:
+        source, _ = self._repository_pair()
+        repository_id = "repo-source"
+        component = "toolkit"
+        refs = current_git_ref_set(source, repo_id=repository_id, component=component)
+        head = refs[0]["head"]
+
+        require_ref_set_matches_git(
+            source, refs, repo_id=repository_id, component=component
+        )
+        for changed, reason in (
+            ({"repo_id": "repo-foreign"}, "SOURCE_REF_SET_REPOSITORY_MISMATCH"),
+            ({"component": "foreign-component"}, "SOURCE_REF_SET_COMPONENT_MISMATCH"),
+        ):
+            with self.subTest(reason=reason):
+                with self.assertRaises(GitHeadError) as refusal:
+                    require_ref_set_matches_git(
+                        source,
+                        [{**refs[0], **changed}],
+                        repo_id=repository_id,
+                        component=component,
+                    )
+                self.assertEqual(reason, str(refusal.exception))
+                self.assertEqual("invalid", refusal.exception.status)
+
+        def ingest(
+            ref_set: list[dict[str, Any]], claimed_component: str
+        ) -> dict[str, Any]:
+            return ingest_review(
+                source,
+                source_ref_set=ref_set,
+                artifact_file=source / "docs" / "report.md",
+                project_id="project-source",
+                project_key="example/source",
+                repo_id=repository_id,
+                repo_key="github.com/example/source",
+                component=claimed_component,
+                review_run_id=f"run-{claimed_component}",
+                artifact_id=f"artifact-{claimed_component}",
+                document_ref=(f"repo:github.com/example/source@{head}:docs/report.md"),
+                findings=[],
+                expected_graph_heads="GENESIS",
+            )
+
+        for changed, reason in (
+            ({"repo_id": "repo-foreign"}, "SOURCE_REF_SET_REPOSITORY_MISMATCH"),
+            ({"component": "foreign-component"}, "SOURCE_REF_SET_COMPONENT_MISMATCH"),
+        ):
+            with self.subTest(live_reason=reason):
+                refused = ingest([{**refs[0], **changed}], component)
+                self.assertEqual("invalid", refused["status"])
+                self.assertFalse(refused["appended"])
+                self.assertEqual([reason], refused["reasons"])
+
+        admitted = ingest(refs, component)
+        self.assertEqual("complete", admitted["status"], admitted)
+        self.assertTrue(admitted["appended"])
+
+    def test_complete_selector_filter_preserves_the_source_head(self) -> None:
+        selector_values = {
+            "GIT_DIR": "/private/foreign/.git",
+            "GIT_WORK_TREE": "/private/foreign",
+            "GIT_INDEX_FILE": "/private/foreign/index",
+            "GIT_COMMON_DIR": "/private/foreign/.git",
+            "GIT_NAMESPACE": "foreign",
+            "GIT_OBJECT_DIRECTORY": "/private/foreign/objects",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/private/foreign/alternate",
+            "GIT_CEILING_DIRECTORIES": "/private/foreign",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+            "GIT_CONFIG_COUNT": "38",
+            "GIT_CONFIG_KEY_37": "core.worktree",
+            "GIT_CONFIG_VALUE_37": "/private/foreign",
+            "GIT_CONFIG_PARAMETERS": "'core.worktree=/private/foreign'",
+            "GIT_CONFIG_GLOBAL": "/private/foreign/config",
+            "GIT_CONFIG_SYSTEM": "/private/foreign/system-config",
+        }
+        retained = {
+            "HOME": "/private/home-for-git",
+            "PATH": "/private/git-bin",
+            "LC_ALL": "C",
+            "LINEAGE_GIT_TEST_CONTEXT": "kept",
+        }
+        with mock.patch.dict(os.environ, {**selector_values, **retained}, clear=True):
+            isolated = git_head._isolated_git_environment()
+        for key in selector_values:
+            self.assertNotIn(key, isolated)
+        for key, value in retained.items():
+            self.assertEqual(value, isolated[key])
+
+        source, foreign = self._repository_pair()
+        expected_head = self._git(source, "rev-parse", "HEAD")
+        foreign_git_directory = str(foreign / ".git")
+        foreign_objects = str(foreign / ".git" / "objects")
+        vectors = (
+            ("GIT_DIR", {"GIT_DIR": foreign_git_directory}),
+            ("GIT_WORK_TREE", {"GIT_WORK_TREE": str(foreign)}),
+            ("GIT_INDEX_FILE", {"GIT_INDEX_FILE": str(foreign / ".git" / "index")}),
+            ("GIT_COMMON_DIR", {"GIT_COMMON_DIR": foreign_git_directory}),
+            ("GIT_NAMESPACE", {"GIT_NAMESPACE": "foreign"}),
+            ("GIT_OBJECT_DIRECTORY", {"GIT_OBJECT_DIRECTORY": foreign_objects}),
+            (
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                {"GIT_ALTERNATE_OBJECT_DIRECTORIES": foreign_objects},
+            ),
+            (
+                "GIT_CEILING_DIRECTORIES",
+                {"GIT_CEILING_DIRECTORIES": str(source.parent)},
+            ),
+            (
+                "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+                {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "1"},
+            ),
+            (
+                "GIT_CONFIG_COUNT + sparse key/value",
+                {
+                    "GIT_CONFIG_COUNT": "38",
+                    "GIT_CONFIG_KEY_37": "core.worktree",
+                    "GIT_CONFIG_VALUE_37": str(foreign),
+                },
+            ),
+            (
+                "GIT_CONFIG_PARAMETERS",
+                {"GIT_CONFIG_PARAMETERS": f"'core.worktree={foreign}'"},
+            ),
+            (
+                "GIT_CONFIG_GLOBAL",
+                {"GIT_CONFIG_GLOBAL": str(foreign / ".git" / "config")},
+            ),
+            (
+                "GIT_CONFIG_SYSTEM",
+                {"GIT_CONFIG_SYSTEM": str(foreign / ".git" / "config")},
+            ),
+        )
+        for label, injection in vectors:
+            with (
+                self.subTest(vector=label),
+                mock.patch.dict(os.environ, injection, clear=False),
+            ):
+                resolved = current_git_ref_set(
+                    source, repo_id="repo-source", component="toolkit"
+                )
+                self.assertEqual(f"git:{expected_head}", resolved[0]["head"])
 
 
 class FindingsTableParserTests(unittest.TestCase):

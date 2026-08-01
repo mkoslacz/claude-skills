@@ -234,6 +234,7 @@ def _validate_source_identity(
     source_ref_set: Any,
     *,
     repo_id: str,
+    component: str | None,
     verify_source_head: bool,
 ) -> list[dict[str, Any]]:
     """Validate the stated source ref set and bind it to this checkout.
@@ -247,11 +248,11 @@ def _validate_source_identity(
     """
 
     ref_set = validate_ref_set(source_ref_set, "source_ref_set")
-    if any(ref["repo_id"] != repo_id for ref in ref_set):
-        raise GraphError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
     if verify_source_head:
         try:
-            require_ref_set_matches_git(root, ref_set, repo_id=repo_id)
+            require_ref_set_matches_git(
+                root, ref_set, repo_id=repo_id, component=component
+            )
         except GitHeadError as exc:
             raise GraphError(str(exc)) from exc
     return ref_set
@@ -708,6 +709,7 @@ def _admit_review_ingress(
     project_key: str,
     repo_id: str,
     repo_key: str,
+    component: str | None,
     review_run_id: str,
     artifact_id: str,
     document_ref: str,
@@ -786,7 +788,11 @@ def _admit_review_ingress(
         }
     try:
         ref_set = _validate_source_identity(
-            root, source_ref_set, repo_id=repo_id, verify_source_head=verify_source_head
+            root,
+            source_ref_set,
+            repo_id=repo_id,
+            component=component,
+            verify_source_head=verify_source_head,
         )
         artifact_digest = file_digest(artifact_file)
     except DigestError as exc:
@@ -977,6 +983,7 @@ def ingest_review(
     document_ref: str,
     findings: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
+    component: str | None = None,
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
     artifact_type: str = "review",
@@ -1016,6 +1023,7 @@ def ingest_review(
         project_key=project_key,
         repo_id=repo_id,
         repo_key=repo_key,
+        component=component,
         review_run_id=review_run_id,
         artifact_id=artifact_id,
         document_ref=document_ref,
@@ -1173,6 +1181,7 @@ def ingest_proposal(
     document_ref: str,
     items: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
+    component: str | None = None,
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
     recorded_at: str | None = None,
@@ -1216,6 +1225,7 @@ def ingest_proposal(
         project_key=project_key,
         repo_id=repo_id,
         repo_key=repo_key,
+        component=component,
         review_run_id=proposal_run_id,
         artifact_id=artifact_id,
         document_ref=document_ref,
