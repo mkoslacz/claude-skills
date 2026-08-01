@@ -202,6 +202,15 @@ All required env variables with comments and placeholder values.
 #### 4c. .gitignore
 Tailored to the stack — complete from the start.
 
+For every graph-hosting project, add this exact entry before its first ingress:
+
+```text
+.review-lineage/pending/
+```
+
+It applies the [shared graph-hosting staging
+rule](references/lineage-v4.md#consumer-staging).
+
 ### Phase 5: CLAUDE.md
 
 Generate CLAUDE.md using the template from `references/claude-md-template.md` (relative to this skill), filled with the project you just scaffolded.

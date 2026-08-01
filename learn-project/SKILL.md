@@ -156,6 +156,16 @@ Create if they don't exist:
 - `docs/audits/` — for review reports
 - `docs/impl-guides/` — for implementation guides
 
+When setting the project up to host the review-lineage graph, preserve existing
+`.gitignore` entries and add this exact entry before its first ingress:
+
+```text
+.review-lineage/pending/
+```
+
+It applies the [shared graph-hosting staging
+rule](references/lineage-v4.md#consumer-staging).
+
 ### Phase 4: .claude/settings.json
 
 Ensure `.claude/settings.json` exists and contains a baseline allowlist of non-destructive commands.

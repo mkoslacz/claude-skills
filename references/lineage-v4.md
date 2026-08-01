@@ -105,8 +105,14 @@ initializes a graph by hand, and no command does it standalone. An interruption
 that leaves the journal behind makes every operation fail closed
 ([`lineage-v4-recovery.md`](lineage-v4-recovery.md)).
 
+### Consumer staging
+
 `.review-lineage/pending/` is caller-written staging, never ledger state; `gc`
 deletes what is left there.
+
+A graph-hosting repository **must ignore `.review-lineage/pending/` in
+`.gitignore`** before an ingress request is staged; caller-written staging must
+not make the checkout dirty before admission.
 
 ### Reading the graph
 
