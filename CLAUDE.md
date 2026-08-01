@@ -239,14 +239,19 @@ check keeps the full-graph `project-cases --root .` and the rules in
 `TITLE_TRUNCATED` is inconclusive, and `ambiguous` or `unavailable` blocks the
 update rather than authorizing a fallback to prose.
 
-Last re-derived 2026-08-01, after the pointer-hygiene round closed:
-**41 cases — 24 `open`, 17 `verified_resolved`**, head `evt_d93743f06091a2e531bfc0d7`.
-The 15 pointer-hygiene cases are closed by
-[the verification report](docs/impl-guides/pointer-hygiene-verify-art_pointer_hygiene_verify_20260801.md);
-its 14 findings are the newest open cases (5 ⚠️: `merge-reviews` step 5 names a
-command the lean CLI lacks; `source_available` now mandatory but undocumented;
-`invocation_key` under the `latest` filter; stderr feeding a substring router;
-one silent-default route surviving). Of the 9 pre-round cases,
+Last re-derived 2026-08-01, after both verification rounds closed:
+**57 cases — 26 `open`, 31 `verified_resolved`**, head `evt_3b0101dc17dfd03dfef34545`.
+The residual round's 14 cases closed `passed`
+([report](docs/impl-guides/residual-verify-art_pointer_hygiene_residual_verify_20260801.md));
+the Git-sidecar round's verification recorded **`failed`** and
+`case_46af27ef65ad6c5af15469be` stays open
+([report](docs/impl-guides/self-movement-verify-art_lineage_self_movement_verify_20260801.md)):
+the storage core is sound, but the graph is machine-local (zero
+`refs/review-lineage/*` on the remote, no push transport — a fresh clone is
+hard-blocked), a subdirectory root silently opens a second legacy ledger, 8 of
+15 artifacts are mis-bound at commits their documents do not exist at, and
+reads cost ~20× the linter's documented assumption. Its 13 findings plus the
+residual round's 3 are the newest open cases. Of the 9 pre-cutover cases,
 `case_4a632e27cc17ad3637f7a549`'s defect is fixed via related resolved
 `case_f95d73e3656579193d1c752e` but stays open until a verification covers it.
 Low-impact items: [docs/tech-debt.md](docs/tech-debt.md). An engineering
