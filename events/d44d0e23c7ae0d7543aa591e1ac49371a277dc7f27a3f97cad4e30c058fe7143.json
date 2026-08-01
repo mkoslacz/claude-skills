@@ -1,0 +1,65 @@
+{
+  "event_digest": "sha256:d44d0e23c7ae0d7543aa591e1ac49371a277dc7f27a3f97cad4e30c058fe7143",
+  "event_id": "evt_lineage_self_movement_integration_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_lineage_self_movement_progress_20260801"
+  ],
+  "parents": [
+    "evt_lineage_self_movement_progress_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_lineage_self_movement_20260801"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_lineage_self_movement_20260801",
+        "progress_evidence_digest": "sha256:a37f3178dec725f71436355e3dc6571b27f3e837435e0ae806c2c5d3509a4baf",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:46448b2715737c11fa576b1e6016f619ba77ffbab0875a29aa1ebf7b266f2f0d",
+            "head": "git:114ff18ae989ad4a01023b6cbb656b4ae244f0eb",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:cc81e15afb3c631956c4ec1494845d5091240020"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_46af27ef65ad6c5af15469be"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:57aafba323bdb36d8ecd02e21b4f43e2920bde251866dbc53364ff501e04f637",
+        "head": "git:4228be6be83e499e2eb7ef705e48d8430ab08a8a",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:7c8de7823551bff1b68ec0b9cb9757575c0ccb98"
+      }
+    ],
+    "operation": "merge",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:46448b2715737c11fa576b1e6016f619ba77ffbab0875a29aa1ebf7b266f2f0d",
+        "head": "git:114ff18ae989ad4a01023b6cbb656b4ae244f0eb",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:cc81e15afb3c631956c4ec1494845d5091240020"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T12:02:46Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
