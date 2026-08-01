@@ -1,0 +1,45 @@
+{
+  "event_digest": "sha256:4036439941a6f25be6b722b4b3fa2847008a103a1bbfc9050a1fa340f375a204",
+  "event_id": "evt_attempt_sidecar_transport_authority_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_artifact_binding_corrections_20260801"
+  ],
+  "parents": [
+    "evt_artifact_binding_corrections_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_sidecar_transport_authority_20260801",
+    "case_ids": [
+      "case_56c0f436bccea8738f86844f",
+      "case_47524970fd9fc79224200658",
+      "case_498acc7540a436dcfe7484fd",
+      "case_f0a60e3b381c01af80c726c5"
+    ],
+    "evidence": "Round 1 result at the integrated cherry-pick and regression-fix source revision: create-only sidecar transport, canonical Git-common-directory discovery, and primary-owner/bounded-handoff controls are implemented; focused owner and linked-worktree controls passed, and the merged A/C regression gate passed: 270 tests in 164.712s. Ruff format check and Ruff check also passed.",
+    "evidence_digest": "sha256:81aedf5452b155e328d3ce2a671c6d19af634aea55a45e9361239b50dc5aef9e",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:7009ba5d1380dd4dafa4998c590f12da6c57deb9b108c52525f12155180d5b0c",
+        "head": "git:8c8d522d06337de77870315ee1e0803f760f67e1",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:462ddff36e96dd5ba372fc8feb92712caaac5bb4"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T19:47:25Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
