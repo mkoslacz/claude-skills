@@ -80,9 +80,7 @@ class ConsumerStagingContractTests(unittest.TestCase):
         for relative_path in STAGING_RECIPES:
             with self.subTest(file=relative_path):
                 raw = read(relative_path)
-                paragraph = paragraph_containing(
-                    raw, "Before writing anything"
-                )
+                paragraph = paragraph_containing(raw, "Before writing anything")
                 self.assertIn(
                     normalized(STAGING_CITATION),
                     normalized(paragraph),
@@ -94,7 +92,9 @@ class ConsumerStagingContractTests(unittest.TestCase):
                     f"{relative_path}: the staging step must cite the rule exactly once",
                 )
 
-    def test_bootstrap_skills_emit_the_exact_gitignore_entry_in_its_section(self) -> None:
+    def test_bootstrap_skills_emit_the_exact_gitignore_entry_in_its_section(
+        self,
+    ) -> None:
         for relative_path, heading in BOOTSTRAP_GITIGNORE_SECTIONS.items():
             with self.subTest(file=relative_path):
                 body = section(read(relative_path), heading)
