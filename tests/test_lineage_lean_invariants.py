@@ -21,16 +21,24 @@ and projection facts, not resolver facts, so they outlive it.
 
 from __future__ import annotations
 
+import ast
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
+import lineage.git_head as git_head
 from lineage.cli import main
 from lineage.digests import file_digest
-from lineage.git_head import GitHeadError, current_git_ref_set
+from lineage.git_head import (
+    GitHeadError,
+    current_git_ref_set,
+    require_ref_set_matches_git,
+)
 from lineage.ingress import ingest_findings, ingest_review
 from lineage.linter import lint
 from lineage.model import (
@@ -258,6 +266,95 @@ class UnadmittedRowLintTests(unittest.TestCase):
         )
 
 
+class GitSubprocessHardeningTests(unittest.TestCase):
+    """Every source-identity read uses the one hardened Git seam."""
+
+    def test_git_child_has_no_inherited_repository_selection_or_stdio(self) -> None:
+        completed = subprocess.CompletedProcess(
+            ["git", "rev-parse", "HEAD"], 0, stdout="head\n", stderr=""
+        )
+        inherited = {
+            "GIT_DIR": "/private/foreign/.git",
+            "GIT_WORK_TREE": "/private/foreign",
+            "GIT_INDEX_FILE": "/private/foreign/index",
+            "GIT_COMMON_DIR": "/private/foreign/.git",
+        }
+        preserved = {
+            "HOME": "/private/home-for-git",
+            "PATH": "/private/git-bin",
+            "LINEAGE_GIT_TEST_CONTEXT": "kept",
+        }
+        with (
+            mock.patch.dict(os.environ, {**inherited, **preserved}, clear=True),
+            mock.patch.object(
+                git_head.subprocess, "run", return_value=completed
+            ) as run,
+        ):
+            self.assertEqual(
+                "head", git_head._git("/private/expected", "rev-parse", "HEAD")
+            )
+
+        command = run.call_args.args[0]
+        options = run.call_args.kwargs
+        self.assertEqual(
+            ["git", "-C", "/private/expected", "rev-parse", "HEAD"], command
+        )
+        self.assertIs(subprocess.DEVNULL, options["stdin"])
+        self.assertEqual(git_head._GIT_TIMEOUT_SECONDS, options["timeout"])
+        self.assertEqual("utf-8", options["encoding"])
+        self.assertEqual("replace", options["errors"])
+        for key in inherited:
+            self.assertNotIn(key, options["env"])
+        for key, value in preserved.items():
+            self.assertEqual(value, options["env"][key])
+
+    def test_git_failure_keeps_the_operation_but_redacts_host_paths(self) -> None:
+        completed = subprocess.CompletedProcess(
+            ["git", "rev-parse", "HEAD"],
+            128,
+            stdout="",
+            stderr=(
+                b"fatal: cannot change to '/private/var/foreign path': "
+                b"No such file \xff\nmore"
+            ),
+        )
+        for argument in ("HEAD", "HEAD^{tree}"):
+            with self.subTest(argument=argument):
+                with (
+                    mock.patch.object(
+                        git_head.subprocess, "run", return_value=completed
+                    ),
+                    self.assertRaises(GitHeadError) as refusal,
+                ):
+                    git_head._git("/private/expected", "rev-parse", argument)
+
+                reason = str(refusal.exception)
+                self.assertTrue(
+                    reason.startswith(f"GIT_HEAD_UNAVAILABLE:rev-parse:{argument}:")
+                )
+                self.assertIn("<path>", reason)
+                self.assertNotIn("/private/var/foreign path", reason)
+                self.assertIn("\ufffd", reason)
+
+    def test_git_timeout_has_its_own_reason(self) -> None:
+        with (
+            mock.patch.object(
+                git_head.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(["git", "rev-parse"], 10),
+            ),
+            self.assertRaises(GitHeadError) as refusal,
+        ):
+            git_head._git("/private/expected", "rev-parse", "HEAD")
+        self.assertEqual("GIT_TIMEOUT:rev-parse", str(refusal.exception))
+
+    def test_stderr_redaction_covers_windows_and_posix_host_paths(self) -> None:
+        reason = git_head._bounded_stderr(
+            "fatal: C:\\Users\\operator\\foreign and /private/foreign"
+        )
+        self.assertEqual("fatal: <path> and <path>", reason)
+
+
 @unittest.skipUnless(shutil.which("git"), "stale-head detection binds to git")
 class GitStaleHeadTests(unittest.TestCase):
     """Invariant 3: planning against moved code is refused, on commit SHA."""
@@ -324,6 +421,68 @@ class GitStaleHeadTests(unittest.TestCase):
             current_git_ref_set(self.root, repo_id=self.REPO_ID, component="web")
         self.assertIn("GIT_TREE_DIRTY", str(refusal.exception))
 
+    def test_the_direct_helper_refuses_a_foreign_repository_identity(self) -> None:
+        refs = current_git_ref_set(self.root, repo_id=self.REPO_ID, component="web")
+        require_ref_set_matches_git(self.root, refs, repo_id=self.REPO_ID)
+
+        foreign = [{**refs[0], "repo_id": "repo-foreign"}]
+        with self.assertRaises(GitHeadError) as refusal:
+            require_ref_set_matches_git(self.root, foreign, repo_id=self.REPO_ID)
+        self.assertEqual("SOURCE_REF_SET_REPOSITORY_MISMATCH", str(refusal.exception))
+
+    def test_a_foreign_git_dir_cannot_select_the_identity_read(self) -> None:
+        """The source checkout wins even when a parent exports ``GIT_DIR``."""
+
+        expected_head = self.git("rev-parse", "HEAD")
+        with tempfile.TemporaryDirectory(prefix="lineage-foreign-git-") as directory:
+            foreign = Path(directory)
+
+            def foreign_git(*arguments: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["git", "-C", str(foreign), *arguments],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+
+            foreign_git("init", "-q")
+            (foreign / "foreign.md").write_text("foreign\n", encoding="utf-8")
+            foreign_git(
+                "-c",
+                "user.name=lineage-test",
+                "-c",
+                "user.email=lineage-test@example.invalid",
+                "add",
+                "-A",
+            )
+            foreign_git(
+                "-c",
+                "user.name=lineage-test",
+                "-c",
+                "user.email=lineage-test@example.invalid",
+                "commit",
+                "-qm",
+                "foreign commit",
+            )
+            foreign_head = foreign_git("rev-parse", "HEAD").stdout.strip()
+            self.assertNotEqual(expected_head, foreign_head)
+
+            with mock.patch.dict(
+                os.environ, {"GIT_DIR": str(foreign / ".git")}, clear=False
+            ):
+                selected = subprocess.run(
+                    ["git", "-C", str(self.root), "rev-parse", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                self.assertEqual(foreign_head, selected)
+                ref_set = current_git_ref_set(
+                    self.root, repo_id=self.REPO_ID, component="web"
+                )
+
+        self.assertEqual(f"git:{expected_head}", ref_set[0]["head"])
+
     def test_a_stated_head_the_repo_moved_past_is_refused(self) -> None:
         stale_refs = current_git_ref_set(
             self.root, repo_id=self.REPO_ID, component="web"
@@ -379,6 +538,7 @@ class GitStaleHeadTests(unittest.TestCase):
                 f"git:{self.git('rev-parse', 'HEAD')}:docs/report.md"
             ),
             "findings": [],
+            "source_available": True,
             "expected_graph_heads": ["GENESIS"],
         }
         request_path = self.root / "request.json"
@@ -396,6 +556,63 @@ class GitStaleHeadTests(unittest.TestCase):
             ]
         )
         self.assertEqual(11, exit_code)  # stale
+
+
+class ProductionSourceHeadBypassGuardTests(unittest.TestCase):
+    """Only synthetic test callers may opt out of the Git source check."""
+
+    REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+
+    @staticmethod
+    def false_bypass_calls(source: str) -> list[tuple[str, int]]:
+        tree = ast.parse(source)
+        calls = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not any(
+                keyword.arg == "verify_source_head"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is False
+                for keyword in node.keywords
+            ):
+                continue
+            calls.append((ast.unparse(node.func), node.lineno))
+        return calls
+
+    def production_python_sources(self) -> list[Path]:
+        """Return every current implementation module, never the test suite."""
+
+        return sorted(
+            path
+            for path in self.REPOSITORY_ROOT.rglob("*.py")
+            if "tests" not in path.relative_to(self.REPOSITORY_ROOT).parts
+            and ".git" not in path.relative_to(self.REPOSITORY_ROOT).parts
+        )
+
+    def test_no_production_module_has_a_source_head_false_bypass(self) -> None:
+        sources = self.production_python_sources()
+        ingress = self.REPOSITORY_ROOT / "lineage" / "ingress.py"
+        self.assertIn(ingress, sources)
+        survivors = []
+        for path in sources:
+            source = path.read_text(encoding="utf-8")
+            for function, line in self.false_bypass_calls(source):
+                survivors.append(
+                    (
+                        str(path.relative_to(self.REPOSITORY_ROOT)),
+                        function,
+                        line,
+                    )
+                )
+        self.assertEqual([], survivors)
+
+    def test_the_bypass_classifier_is_not_vacuous(self) -> None:
+        mutated = (
+            "def production_escape():\n"
+            "    return ingest_review(root, verify_source_head=False)\n"
+        )
+        self.assertEqual([("ingest_review", 2)], self.false_bypass_calls(mutated))
 
 
 class StagingDirectoryDoesNotDirtyTheTreeTests(unittest.TestCase):
@@ -427,24 +644,9 @@ class StagingDirectoryDoesNotDirtyTheTreeTests(unittest.TestCase):
         )
 
     def test_a_staged_request_is_invisible_to_git_status(self) -> None:
-        staging = self.REPOSITORY_ROOT / self.STAGING
-        created = not staging.exists()
-        staging.mkdir(parents=True, exist_ok=True)
-        probe = staging / "invariant-probe.review-ingress.json"
-        probe.write_text("{}\n", encoding="utf-8")
-        try:
-            status = self.git("status", "--porcelain")
-            self.assertEqual(0, status.returncode, status.stderr)
-            offending = [
-                line
-                for line in status.stdout.splitlines()
-                if ".review-lineage/pending" in line
-            ]
-            self.assertEqual([], offending)
-        finally:
-            probe.unlink()
-            if created:
-                staging.rmdir()
+        probe = self.STAGING / "invariant-probe.review-ingress.json"
+        ignored = self.git("check-ignore", "-q", str(probe))
+        self.assertEqual(0, ignored.returncode, ignored.stderr)
 
     def test_the_rule_does_not_reach_the_event_log(self) -> None:
         tracked = self.git("check-ignore", "-q", ".review-lineage/v4/events/probe.json")
