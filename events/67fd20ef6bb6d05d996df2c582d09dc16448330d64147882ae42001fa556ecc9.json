@@ -1,0 +1,38 @@
+{
+  "event_digest": "sha256:67fd20ef6bb6d05d996df2c582d09dc16448330d64147882ae42001fa556ecc9",
+  "event_id": "evt_c0f26e815da94f6c9d38ee2a",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_3b0101dc17dfd03dfef34545"
+  ],
+  "parents": [
+    "evt_3b0101dc17dfd03dfef34545"
+  ],
+  "payload": {
+    "input_artifact_ids": [],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:70cc11c630b0f53a25ee59fc173cfdd31919ae96c4869da7a7f085dbf87d8636",
+        "head": "git:4c758a8022a9457cd7cccbea8ed05911277708f9",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:97a2c49517d38f34fd6e0adcad514d0630e5cac6"
+      }
+    ],
+    "run_id": "run_census_movement_20260801",
+    "run_type": "integration",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:04:07Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
