@@ -1,0 +1,61 @@
+{
+  "event_digest": "sha256:c6e2672ee8d968174d672e2362401a0debc120dc7f7342fda781046b12cda6c7",
+  "event_id": "evt_pointer_hygiene_residual_plan_artifact_20260801",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_residual_plan_run_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_residual_plan_run_20260801"
+  ],
+  "payload": {
+    "artifact_id": "art_pointer_hygiene_residual_plan_20260801",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_pointer_hygiene_verify_20260801"
+    ],
+    "case_ids": [
+      "case_e8f390421d7c5e05c1e54646",
+      "case_69c773cd8bb6d6351d2fdbd5",
+      "case_ee05551e943e0c1d95e12270",
+      "case_49b303d82ab115f867de2cef",
+      "case_dcd7761e7a74e007475096ad",
+      "case_ef4193019fec2961d832741a",
+      "case_96ddedb7d42498a68e4e1ce2",
+      "case_d0f939e8037fe7bf240b1a6a",
+      "case_6466eac23827538e56bdf9dd",
+      "case_b682a5627519ddbfea070492",
+      "case_9792b010749ff86e26ed3ca7",
+      "case_6a0ad2525160fab2550c0bdb",
+      "case_d5194825ca1446d3eea8d4b6",
+      "case_4b3f286b56b7e8bacf040b6a"
+    ],
+    "content_digest": "sha256:e528583f530d2d0498f1e0eb7242b238a95f8eca828243ef4e656bbec81a05dd",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:f18a518362c033784c27f9b64274773225ea0734:docs/impl-guides/pointer-hygiene-residual-art_pointer_hygiene_residual_plan_20260801.md",
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+        "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+      }
+    ],
+    "run_id": "run_pointer_hygiene_residual_plan_20260801",
+    "source_artifact_ids": [
+      "art_pointer_hygiene_verify_20260801"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T10:11:04Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

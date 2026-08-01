@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:9e1ab3839e380494b75bf172d0d0b47118132847fd7f79cfd1a212fc260dc6e5",
+  "event_id": "evt_pointer_hygiene_attempt_g_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_report_movement_run_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_report_movement_run_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_g_20260801",
+    "case_ids": [
+      "case_e12dcc08fe16ebc975933f78"
+    ],
+    "evidence": "Removed classified live lean-cutover residues across the active planner, CLI, docs, and tests; the 304 targeted tests, Ruff format/check and mypy passed, and reintroducing the deleted `resolve` command made the classifier fail. A post-merge scope-recovery commit restored two active markers, so the integration follow-up removed exactly those two sites; the same targeted suite passed. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:f0b2373823e38cf494a25b63d6e5d4d7cb00ee7f7a2a7041833265777f200668",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:a7053574654b34c78b3c4c6b54dd6878b2437fdd039a91ab374c31dd2574b9a3",
+        "head": "git:bc31a0573656845076c29c911a6dedb4b27ed71f",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:99a78626a4507718f79ef5459c51afc53989fd84"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T09:16:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

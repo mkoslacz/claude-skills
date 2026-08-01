@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:74eff1a568d904b2d3e82ca309cf0e4d6a08fe39924a14208400d50df5d24df0",
+  "event_id": "evt_lean_progress_a_20260731",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_lean_attempt_b_started_20260731"
+  ],
+  "parents": [
+    "evt_lean_attempt_b_started_20260731"
+  ],
+  "payload": {
+    "attempt_id": "attempt_lean_ingress_staging",
+    "case_ids": [
+      "case_9e12a41ba2267f5108723c20"
+    ],
+    "evidence": "IMPL-1: .review-lineage/pending/ added to .gitignore; with a request staged there `git status --porcelain` reports nothing about it and `git check-ignore -v` names .gitignore:13. Two tests added in tests/test_lineage_lean_invariants.py (StagingDirectoryDoesNotDirtyTheTreeTests), including the containment direction that the rule must not reach .review-lineage/v4/events/. Full suite 863 tests OK; ruff format, ruff check and mypy clean. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:d398f1d67e7aba8ca9f91ff204b77e521413207ad486dee4971dbf0ca2839004",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+        "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T14:18:38Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

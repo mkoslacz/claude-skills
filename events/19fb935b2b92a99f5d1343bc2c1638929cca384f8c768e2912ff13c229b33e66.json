@@ -1,0 +1,45 @@
+{
+  "event_digest": "sha256:19fb935b2b92a99f5d1343bc2c1638929cca384f8c768e2912ff13c229b33e66",
+  "event_id": "evt_pointer_hygiene_attempt_a_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_attempt_f_started_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_attempt_f_started_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_a_20260801",
+    "case_ids": [
+      "case_137b9eddc46d4ba43fcddf4a",
+      "case_b797543a18c1985a4105ee30",
+      "case_cba7978abf061174092d8709",
+      "case_f95d73e3656579193d1c752e"
+    ],
+    "evidence": "Implemented the generic append-based continued-flow route, removed dead integration-proof and snapshot-finalization contracts, and repaired three citations; 265 targeted contract tests passed, including three reintroduced-token mutation refusals.",
+    "evidence_digest": "sha256:52a079968a27903c50bcc6d452931f65d057f97cea0ced3e662157a3507a68ee",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+        "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T08:19:24Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

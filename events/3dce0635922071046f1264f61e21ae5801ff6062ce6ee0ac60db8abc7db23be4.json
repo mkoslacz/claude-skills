@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:3dce0635922071046f1264f61e21ae5801ff6062ce6ee0ac60db8abc7db23be4",
+  "event_id": "evt_pointer_hygiene_attempt_f_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_attempt_d_progressed_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_attempt_d_progressed_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_f_20260801",
+    "case_ids": [
+      "case_9d9fc78ade8e1e2db908bde2"
+    ],
+    "evidence": "Re-curated CLAUDE.md into pipeline notes; 25 CLAUDE.md and skill-budget tests passed and CLAUDE.md measures 37,482 bytes.",
+    "evidence_digest": "sha256:d300bf84b3c2dd83a0ff2f138b8aa55014c7d1ef129b0b89dd2ab1b68c2e62e7",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+        "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T08:19:24Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

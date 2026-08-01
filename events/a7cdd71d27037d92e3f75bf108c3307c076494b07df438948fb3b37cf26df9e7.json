@@ -1,0 +1,213 @@
+{
+  "event_digest": "sha256:a7cdd71d27037d92e3f75bf108c3307c076494b07df438948fb3b37cf26df9e7",
+  "event_id": "evt_2ec960ec6607b1537f51940c",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_lean_integration_20260731"
+  ],
+  "parents": [
+    "evt_lean_integration_20260731"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:70356f50d46df4c69655d3dc953c2842f1f8ea34a9264abc396d1a3af145cbaf",
+    "artifact_id": "art_lean_defect_repair_20260731",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_4a632e27cc17ad3637f7a549",
+          "fingerprint": "sha256:2503868b6d3666ee04ce6f89b4308d1b77a6fc8d16b515347beef1a879e32fed",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`start-impl/SKILL.md` names `start-impl/tools/attempt_dispatch.py` as the only continued-flow route that may open `attempt_started`, but the Step 2 lean cutover (commit b6d1903) deleted that file; only a stale `__pycache__/attempt_dispatch.cpython-312.pyc` remains. Following the kernel as written makes every continued `/start-impl` unrunnable. This round opened both attempts through the generic `append` writer instead, which the graph permits because `attempt_started` is an ordinary lifecycle event."
+        },
+        "case_id": "case_4a632e27cc17ad3637f7a549",
+        "fingerprint": "sha256:2503868b6d3666ee04ce6f89b4308d1b77a6fc8d16b515347beef1a879e32fed",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_defect_repair_20260731",
+          "case_id": "case_4a632e27cc17ad3637f7a549",
+          "observation_id": "obs_4f6eac539de642a02d459657",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_defect_repair_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_defect_repair_20260731:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_86d42222526980d99c61da59",
+          "fingerprint": "sha256:19fbe5074936e816d1deadc46cdb6f29c310fe80537cc0d60d08e204b503adc4",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A guide artifact must carry its **source artifact's** ref set, not the checkout's — `_guide_cases_and_source_artifact_ids` raises `GUIDE_SOURCE_REF_MISMATCH` otherwise — and `ARTIFACT_RUN_REF_MISMATCH` then forces the planning run to the same set. Neither `impl-guide/SKILL.md` nor the artifacts companion states this. This run appended a planning run at the checkout's head, had the registration refused, and left one immutable useless `run_recorded` event (`run_lean_root_plan_20260731`) on the graph, since an event cannot be amended."
+        },
+        "case_id": "case_86d42222526980d99c61da59",
+        "fingerprint": "sha256:19fbe5074936e816d1deadc46cdb6f29c310fe80537cc0d60d08e204b503adc4",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_defect_repair_20260731",
+          "case_id": "case_86d42222526980d99c61da59",
+          "observation_id": "obs_a614ec7ec3923518b93da51f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_defect_repair_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_defect_repair_20260731:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_953c354730b1ca4e5b72f504",
+          "fingerprint": "sha256:574b30da4703e2f1790586ec3a48b83043040af0d961a2c9de1f876a2aeb7113",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The implementation-report template requires an `**Integration proof:** {integration_proof_run_id} / {integration_proof_artifact_id} at {integration_proof_digest}` line, but `integration_proof` appears nowhere in `lineage/` — the lean cutover removed those fields from `_apply_integration`. The template asks every run to print a triple the graph no longer holds, so each run must either invent one or deviate."
+        },
+        "case_id": "case_953c354730b1ca4e5b72f504",
+        "fingerprint": "sha256:574b30da4703e2f1790586ec3a48b83043040af0d961a2c9de1f876a2aeb7113",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_defect_repair_20260731",
+          "case_id": "case_953c354730b1ca4e5b72f504",
+          "observation_id": "obs_2a001311ca8686c98fd6ab6e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_defect_repair_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_defect_repair_20260731:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_7d804baeeaec38b5f9682fb9",
+          "fingerprint": "sha256:1a9d638998af22c8e83001b5ea571eee04828bd6ee11170e1c6158c28900062e",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The section states that the ref sets in the Lineage block \"are content digests (`sha256:…`) from `create_snapshot`, not git revisions, so they cannot be passed to `git diff` directly\". On the lean root they *are* git revisions (`git:<sha>` / `git-tree:<sha>`) and `create_snapshot` no longer exists, so the instruction sends a reader around an obstacle that was removed."
+        },
+        "case_id": "case_7d804baeeaec38b5f9682fb9",
+        "fingerprint": "sha256:1a9d638998af22c8e83001b5ea571eee04828bd6ee11170e1c6158c28900062e",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_defect_repair_20260731",
+          "case_id": "case_7d804baeeaec38b5f9682fb9",
+          "observation_id": "obs_eb25ad8ce749bd8d5e27b95f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_defect_repair_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_defect_repair_20260731:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_46af27ef65ad6c5af15469be",
+          "fingerprint": "sha256:6f5efe97b8c0dd3845982c3c907794b05d7135d22af4f91b839939987ddceab1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Persisting a graph write moves the code head past the head that write recorded: the review ingest pinned `git:b135439…`, and committing the three event files it produced moved the checkout to `git:40c0aae…`, so `current_refs` sits behind the working tree immediately after a successful ingress with no work in between. Nothing states this, and it is the state every subsequent flow's stale-head check reads."
+        },
+        "case_id": "case_46af27ef65ad6c5af15469be",
+        "fingerprint": "sha256:6f5efe97b8c0dd3845982c3c907794b05d7135d22af4f91b839939987ddceab1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_defect_repair_20260731",
+          "case_id": "case_46af27ef65ad6c5af15469be",
+          "observation_id": "obs_d5583ea1ac5087f49e47bfdc",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_defect_repair_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_defect_repair_20260731:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_c35caf02ea754df3a6c6afda",
+          "fingerprint": "sha256:4b3c8ee7bc1f9f26aed83dad9fd21cca022e10fb29ba4a79e6bac89c29e4711c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "No contract states an ID format beyond the `run_*` / `art_*` / `attempt_*` / `case_*` prefixes, so every run invents its own scheme — this one chose `run_lean_root_plan_20260731`, `art_lean_defect_repair_20260731`, `attempt_lean_ingress_staging`. Two runs' IDs are therefore not comparable, and the graph's own IDs (`evt_34abea1f…`, `case_9e12a41b…`) are opaque hashes, so the invented ones are the only human-readable handles and they are inconsistent."
+        },
+        "case_id": "case_c35caf02ea754df3a6c6afda",
+        "fingerprint": "sha256:4b3c8ee7bc1f9f26aed83dad9fd21cca022e10fb29ba4a79e6bac89c29e4711c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lean_defect_repair_20260731",
+          "case_id": "case_c35caf02ea754df3a6c6afda",
+          "observation_id": "obs_9ee444aeb01127ab0a95cddf",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+              "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+            }
+          ],
+          "run_id": "run_lean_defect_repair_20260731",
+          "status": "open"
+        },
+        "producer_key": "art_lean_defect_repair_20260731:finding-6"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+        "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+      }
+    ],
+    "run_id": "run_lean_defect_repair_20260731"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-07-31T14:20:51Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

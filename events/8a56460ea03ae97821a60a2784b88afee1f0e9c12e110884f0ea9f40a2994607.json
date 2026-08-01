@@ -1,0 +1,110 @@
+{
+  "event_digest": "sha256:8a56460ea03ae97821a60a2784b88afee1f0e9c12e110884f0ea9f40a2994607",
+  "event_id": "evt_b27d7b528340403dbb0c3a7e",
+  "event_type": "verification_recorded",
+  "expected_graph_heads": [
+    "evt_74bfcda2a2ca4cfe9a73a646"
+  ],
+  "parents": [
+    "evt_74bfcda2a2ca4cfe9a73a646"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_ph_a_20260801",
+      "attempt_ph_b_20260801",
+      "attempt_ph_c_20260801",
+      "attempt_ph_d_20260801",
+      "attempt_ph_f_20260801",
+      "attempt_ph_g_20260801"
+    ],
+    "case_results": [
+      {
+        "case_id": "case_be740bddd1aa22d2e14da3c8",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_f95d73e3656579193d1c752e",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_b797543a18c1985a4105ee30",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_cba7978abf061174092d8709",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_25298e9efb9c28e85a35eb16",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_caf0732b0bc13ac42e0e19bf",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_2e04973f42108dffdd4b860a",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_bb986c5d619d3928de5ea443",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_c5b98abe72e3b93b7d39c7fc",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_0663704944d883cbec846b11",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_7ef59704fb1b79563d3b53c3",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_137b9eddc46d4ba43fcddf4a",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_9d9fc78ade8e1e2db908bde2",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_3341278b3799dc1663e891a7",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_e12dcc08fe16ebc975933f78",
+        "result": "resolved"
+      }
+    ],
+    "emitted_by": "impl-verify",
+    "guide_artifact_id": "art_pointer_hygiene_plan_20260801",
+    "outcome": "passed",
+    "verification_run_id": "run_pointer_hygiene_verify_20260801",
+    "verified_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+        "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+      }
+    ],
+    "verify_artifact_digest": "sha256:209efae78524ffd269d72dc6290bc55f4d55bd2279efb58edd41b840e5eb0267",
+    "verify_artifact_id": "art_pointer_hygiene_verify_20260801"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T09:43:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
