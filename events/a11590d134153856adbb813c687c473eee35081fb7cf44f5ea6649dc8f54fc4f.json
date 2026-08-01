@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:a11590d134153856adbb813c687c473eee35081fb7cf44f5ea6649dc8f54fc4f",
+  "event_id": "evt_ph_residual_evidence_recovery_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ph_residual_evidence_recovery_attempt_started_20260801"
+  ],
+  "parents": [
+    "evt_ph_residual_evidence_recovery_attempt_started_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_residual_evidence_recovery_20260801",
+    "case_ids": [
+      "case_6a0ad2525160fab2550c0bdb",
+      "case_96ddedb7d42498a68e4e1ce2"
+    ],
+    "evidence": "Recovery D for IMPL-7 and IMPL-12: protected commit git:5aec12d97624919adc744e068a0b55b4382b51a7 (tree git-tree:5498f0dce33897ba247e9a61592d67f036cc7df6; content sha256:a573eb5977c7cc1e66fe3348eb7f73373f59776d060e2b7067c831c9fdd6b75b), v3 worker brief sha256:f2a774dc03172e780f543a73d4d80d4d215ff8c33105e3caf4d5b2767d680e7f, and protected-ref workstream handoff accepted. The NUL-safe attribution reports 7 changed files, claimed=report=7, unclaimed=[], approved_restoration_files=[], reconciliation=complete. Targeted D contract suite: 272 passed; git diff --check, Ruff format/check, and mypy passed. This is implementation evidence only; no case is independently verified.",
+    "evidence_digest": "sha256:aec559858b74921fb8db0e14f9d6701500ce5d0ad23752ac1f69c47a4c4e9e0d",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:a573eb5977c7cc1e66fe3348eb7f73373f59776d060e2b7067c831c9fdd6b75b",
+        "head": "git:5aec12d97624919adc744e068a0b55b4382b51a7",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:5498f0dce33897ba247e9a61592d67f036cc7df6"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T14:40:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
