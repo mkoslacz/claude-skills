@@ -570,6 +570,7 @@ class ProposalIngressRefusalTests(unittest.TestCase):
                 f"repo:{self.repo_key}@{head}:docs/impl-guides/proposal.md"
             ),
             "items": [self.item()],
+            "source_available": True,
             "expected_graph_heads": ["GENESIS"],
         }
         body.update(overrides)
@@ -863,6 +864,7 @@ class ReviewIngressRefusalTests(unittest.TestCase):
                 f"repo:{self.repo_key}@{head}:docs/audits/code-review-report-v1.md"
             ),
             "findings": [self.finding()],
+            "source_available": True,
             "expected_graph_heads": ["GENESIS"],
         }
         body.update(overrides)
@@ -1736,6 +1738,7 @@ class MergedReviewIngressRefusalTests(unittest.TestCase):
                 if rows
                 else []
             ),
+            "source_available": True,
             "expected_graph_heads": list(graph_heads(root)),
         }
         return root, merged, refs

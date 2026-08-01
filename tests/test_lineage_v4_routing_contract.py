@@ -955,6 +955,7 @@ class AttemptlessMovementRouteTests(unittest.TestCase):
                         "title": "The error path is unhandled",
                     }
                 ],
+                "source_available": True,
                 "expected_graph_heads": ["GENESIS"],
             },
         )
