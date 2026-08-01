@@ -39,10 +39,13 @@ python3 references/lineage-v4.py sidecar-status --root .
 python3 references/lineage-v4.py lint --root .
 ```
 
-The producing checkout publishes sidecar transaction refs through the approved
-transport; no recovery reader copies legacy events or writes Git refs directly.
-A missing cutover marker, partial import, unreadable transaction, or ambiguous
-legacy/sidecar selection remains unavailable.
+The producing checkout uses `sidecar-push --root . --remote <declared-remote>`
+to create-only publish its validated transactions before a recovery reader
+fetches them. A same-name/different-object transaction ref is a collision, not
+a reason to force-update either side. No recovery reader copies legacy events
+or writes Git refs directly. A missing cutover marker, partial import,
+unreadable transaction, or ambiguous legacy/sidecar selection remains
+unavailable.
 
 ## Which stale state you are actually in
 
@@ -239,10 +242,13 @@ python3 references/lineage-v4.py lint --root .
 
 Only a `complete` storage status and lint authorize graph reads or writes. The
 source checkout that created transactions publishes them through the approved
-sidecar transport before handing off. A missing marker, partial transaction
-set, byte/digest mismatch, unreadable Git object, or ambiguous source is
-BLOCKED. Do not copy an event directory, reconstruct a transaction, mutate a
-ref, or use an ordinary branch fetch as a substitute.
+create-only sidecar transport before handing off. A linked worktree that is not
+the current bounded write owner must stop: if its own or the primary owner's
+head moved, the primary checkout explicitly reclaims or grants a new handoff;
+it never retries by moving a ref. A missing marker, partial transaction set,
+byte/digest mismatch, unreadable Git object, ownership refusal, or ambiguous
+source is BLOCKED. Do not copy an event directory, reconstruct a transaction,
+mutate a ref, or use an ordinary branch fetch as a substitute.
 
 ## A ledger this toolkit's code cannot read
 

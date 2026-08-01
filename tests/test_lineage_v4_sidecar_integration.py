@@ -29,13 +29,16 @@ from lineage.model import (
     prepare_pipeline_settlement,
     register_finalized_artifact,
 )
-from lineage.schema import StaleGraphHead
+from lineage.schema import LedgerError, StaleGraphHead
 from lineage.storage import (
     CUTOVER_MARKER,
     CUTOVER_MARKER_SCHEMA,
     fetch_namespace,
     git_common_dir,
+    grant_sidecar_write_handoff,
     migrate_legacy,
+    push_namespace,
+    reclaim_sidecar_write_handoff,
     sidecar_status,
     transaction_refs,
 )
@@ -260,13 +263,8 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         # A regular branch push and the immutable sidecar namespace are
         # intentionally independent transports.
         self.git("push", "-q", "origin", "main", root=legacy)
-        self.git(
-            "push",
-            "-q",
-            "origin",
-            f"{published.ref.ref}:{published.ref.ref}",
-            root=legacy,
-        )
+        pushed = push_namespace(legacy, "origin")
+        self.assertEqual((published.ref.ref,), tuple(item.ref for item in pushed))
 
         # Configure autocrlf before the first checkout, so this is a real
         # portability test rather than a post-checkout config assertion.
@@ -306,7 +304,7 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         self.assertEqual("", self.git("status", "--porcelain=v1", root=clone))
 
     def test_two_independent_writers_at_one_frontier_use_real_cas(self) -> None:
-        """A stale writer is refused; a sidecar never silently reconciles it."""
+        """Authorization precedes the existing CAS refusal for linked worktrees."""
 
         refs = self.init_sidecar(self.root)
         frontier = graph_heads(self.root)
@@ -321,6 +319,21 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         self.addCleanup(self._remove_worktree, second)
         self.addCleanup(self._remove_worktree, first)
 
+        with self.assertRaisesRegex(
+            LedgerError, "SIDECAR_WRITE_PRIMARY_OWNER_REQUIRED"
+        ):
+            append_lifecycle_event(
+                second,
+                self.run_event(
+                    event_id="evt-sidecar-unowned-writer",
+                    run_id="run-sidecar-unowned-writer",
+                    refs=refs,
+                ),
+                frontier,
+            )
+
+        handoff = grant_sidecar_write_handoff(self.root, first)
+        self.assertEqual(first.resolve(), handoff.writer_worktree)
         accepted = append_lifecycle_event(
             first,
             self.run_event(
@@ -330,6 +343,19 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
             ),
             frontier,
         )
+        with self.assertRaisesRegex(LedgerError, "SIDECAR_WRITE_HANDOFF_UNAUTHORIZED"):
+            append_lifecycle_event(
+                second,
+                self.run_event(
+                    event_id="evt-sidecar-not-owner",
+                    run_id="run-sidecar-not-owner",
+                    refs=refs,
+                ),
+                graph_heads(self.root),
+            )
+
+        self.assertTrue(reclaim_sidecar_write_handoff(self.root))
+        grant_sidecar_write_handoff(self.root, second)
         with self.assertRaisesRegex(StaleGraphHead, r"^STALE_GRAPH_HEAD:"):
             append_lifecycle_event(
                 second,
@@ -350,6 +376,55 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         self.assertEqual("", self.git("status", "--porcelain=v1", root=first))
         self.assertEqual("", self.git("status", "--porcelain=v1", root=second))
 
+    def test_bounded_handoff_refuses_displaced_linked_and_primary_heads(self) -> None:
+        """A head move is a recovery condition, never a delegated write."""
+
+        refs = self.init_sidecar(self.root)
+        frontier = graph_heads(self.root)
+        linked = Path(self._temporary.name) / "displaced-writer"
+        self.git(
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "sidecar-displaced-writer",
+            str(linked),
+            "HEAD",
+        )
+        self.addCleanup(self._remove_worktree, linked)
+
+        grant_sidecar_write_handoff(self.root, linked)
+        (linked / "linked-change.md").write_text("linked\n", encoding="utf-8")
+        self.git("add", "linked-change.md", root=linked)
+        self.git("commit", "-qm", "move linked writer", root=linked)
+        with self.assertRaisesRegex(LedgerError, "SIDECAR_WRITE_HANDOFF_DISPLACED"):
+            append_lifecycle_event(
+                linked,
+                self.run_event(
+                    event_id="evt-sidecar-displaced-linked",
+                    run_id="run-sidecar-displaced-linked",
+                    refs=refs,
+                ),
+                frontier,
+            )
+
+        self.assertTrue(reclaim_sidecar_write_handoff(self.root))
+        grant_sidecar_write_handoff(self.root, linked)
+        (self.root / "primary-change.md").write_text("primary\n", encoding="utf-8")
+        self.git("add", "primary-change.md")
+        self.git("commit", "-qm", "move primary owner")
+        with self.assertRaisesRegex(LedgerError, "SIDECAR_WRITE_HANDOFF_DISPLACED"):
+            append_lifecycle_event(
+                linked,
+                self.run_event(
+                    event_id="evt-sidecar-displaced-primary",
+                    run_id="run-sidecar-displaced-primary",
+                    refs=refs,
+                ),
+                frontier,
+            )
+        self.assertEqual(frontier, graph_heads(self.root))
+
     def test_linked_worktree_append_and_finalizer_share_clean_sidecar_frontier(
         self,
     ) -> None:
@@ -369,6 +444,7 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         )
         self.addCleanup(self._remove_worktree, linked)
         self.assertEqual(git_common_dir(self.root), git_common_dir(linked))
+        grant_sidecar_write_handoff(self.root, linked)
 
         appended = append_lifecycle_event(
             linked,
@@ -379,6 +455,7 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
             ),
             graph_heads(linked),
         )
+        self.assertTrue(reclaim_sidecar_write_handoff(self.root))
         final = b"# Linked finalization\n\nPublished through the common sidecar.\n"
         report = linked / "docs" / "linked-finalization.md"
         report.parent.mkdir(parents=True)
@@ -397,14 +474,13 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         self.git("commit", "-qm", "commit linked finalization", root=linked)
         document_refs = self.refs(linked)
 
-        result = finalize_pipeline_artifact(
-            linked,
-            run_event=self.run_event(
+        finalization = {
+            "run_event": self.run_event(
                 event_id="evt-sidecar-linked-finalizer-run",
                 run_id="run-sidecar-linked-finalizer",
                 refs=refs,
             ),
-            artifact_event={
+            "artifact_event": {
                 "event_id": "evt-sidecar-linked-finalizer-artifact",
                 "event_type": "artifact_registered",
                 "project": self.project(),
@@ -423,7 +499,7 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
                     "based_on": [],
                 },
             },
-            settlement_event={
+            "settlement_event": {
                 "event_id": "evt-sidecar-linked-finalizer-settlement",
                 "event_type": "integration_recorded",
                 "project": self.project(),
@@ -436,10 +512,16 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
                     "case_ids": [],
                 },
             },
-            expected_heads=[appended["event_id"]],
-            artifact_file=report,
-            invocation_id=invocation_id,
-        )
+            "expected_heads": [appended["event_id"]],
+            "artifact_file": report,
+            "invocation_id": invocation_id,
+        }
+        with self.assertRaisesRegex(
+            LedgerError, "SIDECAR_WRITE_PRIMARY_OWNER_REQUIRED"
+        ):
+            finalize_pipeline_artifact(linked, **finalization)
+        grant_sidecar_write_handoff(self.root, linked)
+        result = finalize_pipeline_artifact(linked, **finalization)
 
         settlement_id = result["events"][-1]["event_id"]
         self.assertEqual((settlement_id,), graph_heads(self.root))

@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .storage import SidecarError, require_sidecar_write_owner
+
 
 INTENT_SCHEMA = "review-lineage/v4-pipeline-settlement-intent"
 RECEIPT_SCHEMA = "review-lineage/v4-pipeline-settlement-receipt"
@@ -692,6 +694,10 @@ def settle_pipeline_invocation(
     different state is refused.
     """
 
+    try:
+        require_sidecar_write_owner(root)
+    except SidecarError as exc:
+        raise SettlementError(str(exc)) from exc
     normalized_invocation = _require_invocation_id(invocation_id)
     intent = _validate_intent(
         _read_immutable_json(

@@ -45,6 +45,7 @@ from .storage import (
     CUTOVER_MARKER_SCHEMA,
     fetch_namespace,
     migrate_legacy,
+    push_namespace,
     sidecar_status,
 )
 from .projection import project_cases, summarize_cases
@@ -381,6 +382,13 @@ def parser() -> argparse.ArgumentParser:
     sidecar_fetch.add_argument("--root", required=True)
     sidecar_fetch.add_argument("--remote", required=True)
 
+    sidecar_push = subparsers.add_parser(
+        "sidecar-push",
+        help="create-only publish refs/review-lineage/v4/transactions/* to one remote",
+    )
+    sidecar_push.add_argument("--root", required=True)
+    sidecar_push.add_argument("--remote", required=True)
+
     settlement_prepare = subparsers.add_parser(
         "prepare-pipeline-settlement",
         help="persist an owned-finalisation intent in Git common metadata",
@@ -578,6 +586,26 @@ def run_sidecar_fetch(args: argparse.Namespace) -> int:
     """Fetch only the explicit lineage namespace, never a moving branch."""
 
     transactions = fetch_namespace(args.root, args.remote)
+    emit(
+        {
+            "status": "complete",
+            "transactions": [
+                {
+                    "ref": transaction.ref,
+                    "transaction_digest": transaction.digest,
+                    "object_id": transaction.object_id,
+                }
+                for transaction in transactions
+            ],
+        }
+    )
+    return 0
+
+
+def run_sidecar_push(args: argparse.Namespace) -> int:
+    """Publish only validated immutable sidecar refs to one explicit remote."""
+
+    transactions = push_namespace(args.root, args.remote)
     emit(
         {
             "status": "complete",
@@ -1948,6 +1976,7 @@ SUBCOMMAND_HANDLERS = {
     "sidecar-status": run_sidecar_status,
     "sidecar-migrate": run_sidecar_migrate,
     "sidecar-fetch": run_sidecar_fetch,
+    "sidecar-push": run_sidecar_push,
     "prepare-pipeline-settlement": run_prepare_pipeline_settlement,
     "finalize-pipeline-artifact": run_finalize_pipeline_artifact,
     "finalize-pipeline-verification-batch": run_finalize_pipeline_verification_batch,

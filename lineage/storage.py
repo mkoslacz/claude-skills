@@ -54,6 +54,13 @@ CUTOVER_MARKER_SCHEMA = "review-lineage/v4-sidecar-cutover"
 
 LEGACY_EVENTS_DIRECTORY = Path(".review-lineage") / "v4" / "events"
 
+SIDECAR_WRITE_HANDOFF_SCHEMA = "review-lineage/v4-sidecar-write-handoff"
+"""Schema of one local, bounded delegation from the primary worktree."""
+
+_WRITE_HANDOFF_RELATIVE_PATH = (
+    Path("review-lineage") / "v4" / "sidecar-write-handoff.json"
+)
+
 _LEGACY_RECOVERY_JOURNALS = (
     Path(".review-lineage") / "v4" / ".initialization-recovery.json",
     Path(".review-lineage") / "v4" / ".verification-batch-recovery.json",
@@ -102,6 +109,31 @@ class SidecarStatus:
     transaction_refs: tuple[TransactionRef, ...]
     legacy_event_count: int
     cutover_marker_present: bool
+
+
+@dataclass(frozen=True)
+class RepositoryPlane:
+    """Canonical Git identity of a checkout sharing one sidecar plane.
+
+    ``worktree_root`` remains distinct from ``common_dir`` for linked
+    worktrees.  Callers that need tracked legacy material use the former;
+    sidecar refs and local operational metadata use the latter.
+    """
+
+    worktree_root: Path
+    common_dir: Path
+    git_dir: Path
+    is_primary: bool
+
+
+@dataclass(frozen=True)
+class SidecarWriteHandoff:
+    """A bounded primary-to-linked-worktree sidecar write delegation."""
+
+    primary_worktree: Path
+    writer_worktree: Path
+    primary_head: str
+    writer_head: str
 
 
 @dataclass(frozen=True)
@@ -179,27 +211,334 @@ def _line(value: bytes, *, error: str) -> str:
     return text
 
 
-def git_common_dir(root: Path | str) -> Path:
-    """Return Git's shared metadata directory for a checkout or worktree.
+def _resolved_git_path(root: Path | str, raw: str) -> Path:
+    """Resolve one Git-reported path against the exact ``git -C`` root."""
 
-    A linked worktree has its own administrative directory but shares refs and
-    object storage with its primary checkout.  Sidecar publication must use
-    that common repository, which ``rev-parse --git-common-dir`` supplies.
-    The function is deliberately informational: storage writes still happen
-    through Git plumbing rather than direct filesystem writes here.
-    """
-
-    raw = _line(
-        _git(root, "rev-parse", "--git-common-dir"),
-        error="SIDECAR_GIT_COMMON_DIR_UNAVAILABLE",
-    )
     path = Path(raw)
     if not path.is_absolute():
-        path = Path(root) / path
+        path = Path(root).resolve() / path
     try:
         return path.resolve(strict=True)
     except OSError as exc:
         raise SidecarError("SIDECAR_GIT_COMMON_DIR_UNAVAILABLE") from exc
+
+
+def repository_plane(root: Path | str) -> RepositoryPlane | None:
+    """Discover the one canonical storage plane for a checkout.
+
+    ``None`` is the deterministic answer for a non-Git directory.  It is
+    intentionally different from a malformed Git checkout, which raises a
+    stable sidecar error instead of being mistaken for a legacy ledger.  The
+    result makes callers independent of a ``root/.git`` directory/file probe:
+    it works from repository subdirectories and linked worktrees alike.
+    """
+
+    inside = _git_result(root, "rev-parse", "--is-inside-work-tree")
+    if inside.returncode != 0 or inside.stdout.strip() != b"true":
+        return None
+    try:
+        worktree_root = _resolved_git_path(
+            root,
+            _line(
+                _git(root, "rev-parse", "--show-toplevel"),
+                error="SIDECAR_GIT_COMMON_DIR_UNAVAILABLE",
+            ),
+        )
+        common_dir = _resolved_git_path(
+            root,
+            _line(
+                _git(root, "rev-parse", "--git-common-dir"),
+                error="SIDECAR_GIT_COMMON_DIR_UNAVAILABLE",
+            ),
+        )
+        git_dir = _resolved_git_path(
+            root,
+            _line(
+                _git(root, "rev-parse", "--git-dir"),
+                error="SIDECAR_GIT_COMMON_DIR_UNAVAILABLE",
+            ),
+        )
+    except SidecarError as exc:
+        raise SidecarError("SIDECAR_GIT_COMMON_DIR_UNAVAILABLE") from exc
+    return RepositoryPlane(
+        worktree_root=worktree_root,
+        common_dir=common_dir,
+        git_dir=git_dir,
+        is_primary=git_dir == common_dir,
+    )
+
+
+def _require_repository_plane(root: Path | str) -> RepositoryPlane:
+    plane = repository_plane(root)
+    if plane is None:
+        raise SidecarError("SIDECAR_GIT_COMMON_DIR_UNAVAILABLE")
+    return plane
+
+
+def _worktree_root(root: Path | str) -> Path:
+    return _require_repository_plane(root).worktree_root
+
+
+def git_common_dir(root: Path | str) -> Path:
+    """Return the canonical shared metadata directory for ``root``.
+
+    This compatibility helper is also the storage-owned repository-plane
+    resolver for callers that only need the common directory.
+    """
+
+    return _require_repository_plane(root).common_dir
+
+
+def _checkout_identity(plane: RepositoryPlane) -> dict[str, str]:
+    """Return the immutable checkpoint used to bound a write handoff."""
+
+    head = _line(
+        _git(plane.worktree_root, "rev-parse", "HEAD"),
+        error="SIDECAR_WRITE_HANDOFF_HEAD_UNAVAILABLE",
+    )
+    if re.fullmatch(r"[0-9a-f]{40,64}", head) is None:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_HEAD_UNAVAILABLE")
+    return {
+        "worktree_root": str(plane.worktree_root),
+        "git_dir": str(plane.git_dir),
+        "head": head,
+    }
+
+
+def _handoff_path(plane: RepositoryPlane) -> Path:
+    return plane.common_dir / _WRITE_HANDOFF_RELATIVE_PATH
+
+
+def _handoff_identity(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict) or set(value) != {
+        "worktree_root",
+        "git_dir",
+        "head",
+    }:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    worktree_root = value.get("worktree_root")
+    git_dir = value.get("git_dir")
+    head = value.get("head")
+    if (
+        not isinstance(worktree_root, str)
+        or not Path(worktree_root).is_absolute()
+        or not isinstance(git_dir, str)
+        or not Path(git_dir).is_absolute()
+        or not isinstance(head, str)
+        or re.fullmatch(r"[0-9a-f]{40,64}", head) is None
+    ):
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    return {
+        "worktree_root": worktree_root,
+        "git_dir": git_dir,
+        "head": head,
+    }
+
+
+def _handoff_from_value(value: Any) -> SidecarWriteHandoff:
+    if not isinstance(value, dict) or set(value) != {"schema", "primary", "writer"}:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    if value.get("schema") != SIDECAR_WRITE_HANDOFF_SCHEMA:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    primary = _handoff_identity(value.get("primary"))
+    writer = _handoff_identity(value.get("writer"))
+    if primary["worktree_root"] == writer["worktree_root"]:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    return SidecarWriteHandoff(
+        primary_worktree=Path(primary["worktree_root"]),
+        writer_worktree=Path(writer["worktree_root"]),
+        primary_head=primary["head"],
+        writer_head=writer["head"],
+    )
+
+
+def _handoff_value(
+    handoff: SidecarWriteHandoff, *, primary_git_dir: Path, writer_git_dir: Path
+) -> dict[str, Any]:
+    return {
+        "schema": SIDECAR_WRITE_HANDOFF_SCHEMA,
+        "primary": {
+            "worktree_root": str(handoff.primary_worktree),
+            "git_dir": str(primary_git_dir),
+            "head": handoff.primary_head,
+        },
+        "writer": {
+            "worktree_root": str(handoff.writer_worktree),
+            "git_dir": str(writer_git_dir),
+            "head": handoff.writer_head,
+        },
+    }
+
+
+def _read_write_handoff(
+    plane: RepositoryPlane,
+) -> tuple[SidecarWriteHandoff, dict[str, str], dict[str, str]] | None:
+    path = _handoff_path(plane)
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_UNREADABLE") from exc
+    handoff = _handoff_from_value(value)
+    if not isinstance(value, dict):  # Kept explicit for type narrowing above.
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_INVALID")
+    return (
+        handoff,
+        _handoff_identity(value["primary"]),
+        _handoff_identity(value["writer"]),
+    )
+
+
+def _fsync_parent(path: Path) -> None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except OSError as exc:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_UNWRITABLE") from exc
+    try:
+        os.fsync(descriptor)
+    except OSError as exc:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_UNWRITABLE") from exc
+    finally:
+        os.close(descriptor)
+
+
+def _write_handoff(
+    plane: RepositoryPlane, value: dict[str, Any]
+) -> tuple[SidecarWriteHandoff, dict[str, str], dict[str, str]]:
+    path = _handoff_path(plane)
+    encoded = (
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\n"
+    ).encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        existing = _read_write_handoff(plane)
+        if existing is None:
+            raise SidecarError("SIDECAR_WRITE_HANDOFF_UNREADABLE") from None
+        expected = _handoff_from_value(value)
+        if existing[0] != expected:
+            raise SidecarError("SIDECAR_WRITE_HANDOFF_CONFLICT") from None
+        return existing
+    except OSError as exc:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_UNWRITABLE") from exc
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _fsync_parent(path.parent)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    created = _handoff_from_value(value)
+    return (
+        created,
+        _handoff_identity(value["primary"]),
+        _handoff_identity(value["writer"]),
+    )
+
+
+def grant_sidecar_write_handoff(
+    primary_root: Path | str, writer_root: Path | str
+) -> SidecarWriteHandoff:
+    """Delegate sidecar publication to one linked worktree at fixed heads.
+
+    The primary checkout remains responsible for granting or explicitly
+    reclaiming the handoff.  A delegate may publish only while both checkout
+    identities still name the exact commits captured here.
+    """
+
+    primary = _require_repository_plane(primary_root)
+    writer = _require_repository_plane(writer_root)
+    if primary.common_dir != writer.common_dir:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_REPOSITORY_MISMATCH")
+    if not primary.is_primary:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_PRIMARY_REQUIRED")
+    if writer.is_primary:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_TARGET_PRIMARY")
+    primary_identity = _checkout_identity(primary)
+    writer_identity = _checkout_identity(writer)
+    candidate = SidecarWriteHandoff(
+        primary_worktree=Path(primary_identity["worktree_root"]),
+        writer_worktree=Path(writer_identity["worktree_root"]),
+        primary_head=primary_identity["head"],
+        writer_head=writer_identity["head"],
+    )
+    stored, _stored_primary, _stored_writer = _write_handoff(
+        primary,
+        _handoff_value(
+            candidate,
+            primary_git_dir=primary.git_dir,
+            writer_git_dir=writer.git_dir,
+        ),
+    )
+    return stored
+
+
+def reclaim_sidecar_write_handoff(primary_root: Path | str) -> bool:
+    """Explicitly restore the implicit primary owner after a handoff.
+
+    Reclaim intentionally verifies the primary checkout identity but not its
+    recorded head: a moved primary head is exactly the failure state that must
+    be recoverable by an explicit primary-owner action.
+    """
+
+    primary = _require_repository_plane(primary_root)
+    if not primary.is_primary:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_PRIMARY_REQUIRED")
+    stored = _read_write_handoff(primary)
+    if stored is None:
+        return False
+    _handoff, stored_primary, _stored_writer = stored
+    current = _checkout_identity(primary)
+    if (
+        current["worktree_root"] != stored_primary["worktree_root"]
+        or current["git_dir"] != stored_primary["git_dir"]
+    ):
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_PRIMARY_UNAVAILABLE")
+    try:
+        _handoff_path(primary).unlink()
+        _fsync_parent(_handoff_path(primary).parent)
+    except OSError as exc:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_UNWRITABLE") from exc
+    return True
+
+
+def require_sidecar_write_owner(root: Path | str) -> None:
+    """Refuse a linked writer unless the primary granted a live handoff."""
+
+    plane = _require_repository_plane(root)
+    stored = _read_write_handoff(plane)
+    if stored is None:
+        if plane.is_primary:
+            return
+        raise SidecarError("SIDECAR_WRITE_PRIMARY_OWNER_REQUIRED")
+    _handoff, stored_primary, stored_writer = stored
+    current = _checkout_identity(plane)
+    same_writer_checkout = (
+        current["worktree_root"] == stored_writer["worktree_root"]
+        and current["git_dir"] == stored_writer["git_dir"]
+    )
+    if not same_writer_checkout:
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_UNAUTHORIZED")
+    primary_plane = repository_plane(stored_primary["worktree_root"])
+    if (
+        primary_plane is None
+        or primary_plane.common_dir != plane.common_dir
+        or not primary_plane.is_primary
+    ):
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_PRIMARY_UNAVAILABLE")
+    current_primary = _checkout_identity(primary_plane)
+    if (
+        current_primary != stored_primary
+        or current != stored_writer
+    ):
+        raise SidecarError("SIDECAR_WRITE_HANDOFF_DISPLACED")
 
 
 def _object_null_id(root: Path | str) -> str:
@@ -263,7 +602,7 @@ def transaction_refs(root: Path | str) -> tuple[TransactionRef, ...]:
     in a worktree-local administrative directory for a new ledger.
     """
 
-    git_common_dir(root)
+    _require_repository_plane(root)
     output = _git(
         root,
         "for-each-ref",
@@ -434,11 +773,14 @@ def _write_transaction_commit(
 
 
 def _read_tree_file(root: Path | str, commit: str, path: str) -> bytes:
-    return _git(root, "show", f"{commit}:{path}")
+    # ``<rev>:<path>`` is interpreted relative to Git's current directory.
+    # Resolve the command through the checkout root so a caller in a nested
+    # directory reads the transaction tree, not a lookalike nested path.
+    return _git(_worktree_root(root), "show", f"{commit}:{path}")
 
 
 def _tree_paths(root: Path | str, commit: str) -> dict[str, tuple[str, str, str]]:
-    output = _git(root, "ls-tree", "-r", "-z", commit)
+    output = _git(_worktree_root(root), "ls-tree", "-r", "-z", commit)
     entries: dict[str, tuple[str, str, str]] = {}
     for raw_entry in output.split(b"\0"):
         if not raw_entry:
@@ -561,7 +903,7 @@ def _sidecar_records(root: Path | str) -> tuple[EventRecord, ...]:
 
 
 def _legacy_records(root: Path | str) -> tuple[EventRecord, ...]:
-    directory = Path(root) / LEGACY_EVENTS_DIRECTORY
+    directory = _worktree_root(root) / LEGACY_EVENTS_DIRECTORY
     if not directory.exists():
         return ()
     try:
@@ -588,7 +930,7 @@ def _legacy_records(root: Path | str) -> tuple[EventRecord, ...]:
 def _read_cutover_marker(root: Path | str) -> dict[str, Any] | None:
     """Read the tracked migration receipt without accepting a lookalike file."""
 
-    path = Path(root) / CUTOVER_MARKER
+    path = _worktree_root(root) / CUTOVER_MARKER
     if not path.exists():
         return None
     if not path.is_file():
@@ -777,8 +1119,9 @@ def _publish_records(
     *,
     allow_legacy: bool,
 ) -> PublishedTransaction:
+    require_sidecar_write_owner(root)
     existing_refs = transaction_refs(root)
-    marker_present = (Path(root) / CUTOVER_MARKER).is_file()
+    marker_present = (_worktree_root(root) / CUTOVER_MARKER).is_file()
     if marker_present and not existing_refs:
         raise SidecarError("SIDECAR_CUTOVER_MISSING")
     if not existing_refs and not allow_legacy and _legacy_records(root):
@@ -828,7 +1171,9 @@ def publish_events(
     already-cut-over repositories may publish directly.
     """
 
-    return _publish_records(root, _coerce_records(events), allow_legacy=False)
+    return _publish_records(
+        _worktree_root(root), _coerce_records(events), allow_legacy=False
+    )
 
 
 def migrate_legacy(root: Path | str) -> PublishedTransaction:
@@ -840,25 +1185,158 @@ def migrate_legacy(root: Path | str) -> PublishedTransaction:
     legacy bytes returns the same content-addressed transaction idempotently.
     """
 
-    if any((Path(root) / journal).exists() for journal in _LEGACY_RECOVERY_JOURNALS):
+    worktree_root = _worktree_root(root)
+    if any((worktree_root / journal).exists() for journal in _LEGACY_RECOVERY_JOURNALS):
         # A legacy journal is the only deterministic description of an
         # interrupted multi-event batch.  Importing the visible subset would
         # make that recovery unreachable once the sidecar becomes authority.
         raise SidecarError("SIDECAR_LEGACY_RECOVERY_REQUIRED")
-    records = _legacy_records(root)
+    records = _legacy_records(worktree_root)
     if not records:
         raise SidecarError("SIDECAR_LEGACY_UNAVAILABLE")
-    return _publish_records(root, records, allow_legacy=True)
+    return _publish_records(worktree_root, records, allow_legacy=True)
+
+
+def _require_remote(remote: str) -> str:
+    if (
+        not isinstance(remote, str)
+        or not remote
+        or remote.startswith("-")
+        or "\x00" in remote
+    ):
+        raise SidecarError("SIDECAR_REMOTE_INVALID")
+    return remote
+
+
+def _remote_transaction_refs(
+    root: Path | str, remote: str
+) -> tuple[TransactionRef, ...]:
+    """Read the remote immutable namespace without accepting a branch view."""
+
+    completed = _git_result(
+        root,
+        "ls-remote",
+        "--refs",
+        "--",
+        remote,
+        TRANSACTION_NAMESPACE + "*",
+    )
+    if completed.returncode != 0:
+        raise SidecarError("SIDECAR_REMOTE_UNAVAILABLE")
+    refs: dict[str, TransactionRef] = {}
+    try:
+        lines = completed.stdout.decode("ascii", errors="strict").splitlines()
+    except UnicodeDecodeError as exc:
+        raise SidecarError("SIDECAR_REMOTE_RESULT_INVALID") from exc
+    for line in lines:
+        try:
+            object_id, ref = line.split("\t", 1)
+        except ValueError as exc:
+            raise SidecarError("SIDECAR_REMOTE_RESULT_INVALID") from exc
+        transaction = _parse_ref(ref, object_id)
+        if transaction.ref in refs:
+            raise SidecarError("SIDECAR_REMOTE_RESULT_INVALID")
+        refs[transaction.ref] = transaction
+    return tuple(refs[ref] for ref in sorted(refs))
+
+
+def _validated_transaction_refs(root: Path | str) -> tuple[TransactionRef, ...]:
+    refs = transaction_refs(root)
+    for transaction in refs:
+        _records_from_transaction(root, transaction)
+    return refs
+
+
+def _require_no_transaction_collision(
+    local: Iterable[TransactionRef], remote: Iterable[TransactionRef]
+) -> None:
+    remote_by_ref = {transaction.ref: transaction for transaction in remote}
+    for transaction in local:
+        existing = remote_by_ref.get(transaction.ref)
+        if existing is not None and existing.object_id != transaction.object_id:
+            raise SidecarError("SIDECAR_TRANSACTION_COLLISION")
+
+
+def _remote_contains_local(
+    local: Iterable[TransactionRef], remote: Iterable[TransactionRef]
+) -> bool:
+    remote_by_ref = {transaction.ref: transaction for transaction in remote}
+    return all(
+        (existing := remote_by_ref.get(transaction.ref)) is not None
+        and existing.object_id == transaction.object_id
+        for transaction in local
+    )
+
+
+def push_namespace(root: Path | str, remote: str) -> tuple[TransactionRef, ...]:
+    """Create-only publish of every validated local transaction to ``remote``.
+
+    A same-name/same-object remote ref is an idempotent retry.  A same-name
+    ref naming another object is refused before any push, and a race is checked
+    again against the remote result.  No force refspec appears on this route.
+    """
+
+    root = _worktree_root(root)
+    require_sidecar_write_owner(root)
+    remote = _require_remote(remote)
+    local = _validated_transaction_refs(root)
+    remote_before = _remote_transaction_refs(root, remote)
+    _require_no_transaction_collision(local, remote_before)
+    missing = [
+        transaction
+        for transaction in local
+        if transaction.ref not in {item.ref for item in remote_before}
+    ]
+    if missing:
+        result = _git_result(
+            root,
+            "push",
+            "--porcelain",
+            "--atomic",
+            "--no-verify",
+            "--",
+            remote,
+            *[f"{transaction.ref}:{transaction.ref}" for transaction in missing],
+        )
+        remote_after = _remote_transaction_refs(root, remote)
+        _require_no_transaction_collision(local, remote_after)
+        if result.returncode != 0 and not _remote_contains_local(local, remote_after):
+            raise SidecarError("SIDECAR_REMOTE_PUBLISH_FAILED")
+    else:
+        remote_after = remote_before
+    if not _remote_contains_local(local, remote_after):
+        raise SidecarError("SIDECAR_REMOTE_PUBLISH_FAILED")
+    return local
 
 
 def fetch_namespace(root: Path | str, remote: str) -> tuple[TransactionRef, ...]:
-    """Explicitly fetch sidecar refs; ordinary clone/fetch does not carry them."""
+    """Create-only import of sidecar refs; ordinary fetches remain irrelevant."""
 
-    if not isinstance(remote, str) or not remote or remote.startswith("-"):
-        raise SidecarError("SIDECAR_REMOTE_INVALID")
-    refspec = "+" + TRANSACTION_NAMESPACE + "*:" + TRANSACTION_NAMESPACE + "*"
-    _git(root, "fetch", "--no-tags", "--", remote, refspec)
-    return transaction_refs(root)
+    root = _worktree_root(root)
+    require_sidecar_write_owner(root)
+    remote = _require_remote(remote)
+    remote_refs = _remote_transaction_refs(root, remote)
+    local_before = transaction_refs(root)
+    _require_no_transaction_collision(local_before, remote_refs)
+    _validated_transaction_refs(root)
+    if remote_refs:
+        # Immutable transaction refs must never be force-updated.  The same
+        # collision rule as push protects an existing name before Git sees the
+        # refspec, and the post-fetch comparison covers a concurrent update.
+        refspec = TRANSACTION_NAMESPACE + "*:" + TRANSACTION_NAMESPACE + "*"
+        result = _git_result(root, "fetch", "--no-tags", "--", remote, refspec)
+        local_after = transaction_refs(root)
+        _require_no_transaction_collision(local_after, remote_refs)
+        _validated_transaction_refs(root)
+        if result.returncode != 0 and not _remote_contains_local(
+            remote_refs, local_after
+        ):
+            raise SidecarError("SIDECAR_REMOTE_FETCH_FAILED")
+    else:
+        local_after = local_before
+    if not _remote_contains_local(remote_refs, local_after):
+        raise SidecarError("SIDECAR_REMOTE_FETCH_FAILED")
+    return local_after
 
 
 __all__ = [
@@ -867,7 +1345,10 @@ __all__ = [
     "EventRecord",
     "LEGACY_EVENTS_DIRECTORY",
     "PublishedTransaction",
+    "RepositoryPlane",
+    "SIDECAR_WRITE_HANDOFF_SCHEMA",
     "STORAGE_SCHEMA",
+    "SidecarWriteHandoff",
     "SidecarError",
     "SidecarStatus",
     "TRANSACTION_NAMESPACE",
@@ -875,6 +1356,11 @@ __all__ = [
     "event_bytes",
     "fetch_namespace",
     "git_common_dir",
+    "grant_sidecar_write_handoff",
+    "push_namespace",
+    "reclaim_sidecar_write_handoff",
+    "repository_plane",
+    "require_sidecar_write_owner",
     "load_event_records",
     "load_events",
     "migrate_legacy",

@@ -94,13 +94,26 @@ bytes with different digests, or a transaction that cannot be read is a
 fail-closed storage error — never an invitation to fall back to whichever local
 directory happens to exist.
 
-Sidecar transport is explicit too. A fresh clone or another checkout first
-fetches the `refs/review-lineage/v4/transactions/*` namespace through the
-storage interface, then imports and validates those immutable transactions
-before a resolver, linter, or writer uses the graph. Normal branch fetches,
-machine-local Git directories, absolute paths, and an unverified ref listing
-are not substitutes for that import. The storage interface owns its final CLI
-spelling; callers do not hand-compose paths or ref updates.
+Sidecar transport is explicit and bidirectional. A producing checkout uses
+the storage interface to create-only publish its validated
+`refs/review-lineage/v4/transactions/*` namespace to one declared remote; a
+fresh clone or another checkout then create-only fetches that namespace before
+a resolver, linter, or writer uses the graph. A same-name/same-object retry is
+idempotent. A same-name/different-object ref is a collision and leaves the
+existing local or remote ref untouched; neither route force-updates immutable
+transactions. Normal branch fetches, machine-local Git directories, absolute
+paths, and an unverified ref listing are not substitutes for that transport.
+The storage interface owns its final CLI spelling; callers do not hand-compose
+paths or ref updates.
+
+The storage plane is discovered through Git's canonical common directory, not
+by probing `root/.git`: repository subdirectories and linked worktrees see the
+same refs and metadata. The primary checkout is the implicit local write owner.
+A linked worktree may publish only after that primary checkout grants a bounded
+handoff pinned to both worktree identities and heads. If either head moves, or
+another linked checkout tries to write, the operation is refused; the primary
+must explicitly reclaim or issue a fresh handoff. This local ownership boundary
+does not travel through the remote and does not alter graph authority.
 
 **A code head is a plain git commit on a clean tree.** `lineage/git_head.py` is
 the single source of that identity: `head` is `git:<commit-sha>`, `tree` is
@@ -564,6 +577,7 @@ python3 references/lineage-v4.py recover              --root .
 python3 references/lineage-v4.py sidecar-status       --root .
 python3 references/lineage-v4.py sidecar-migrate      --root . --write-cutover-marker
 python3 references/lineage-v4.py sidecar-fetch        --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-push         --root . --remote <declared-remote>
 python3 references/lineage-v4.py append               --root . --event event.json --expect evt_exact_frontier
 python3 references/lineage-v4.py register-artifact    --root . --event artifact-event.json --artifact-file finalized.md --expect evt_exact_frontier
 python3 references/lineage-v4.py prepare-pipeline-settlement --root . --request settlement-intent.json
@@ -581,12 +595,12 @@ python3 references/lineage-v4.py lint                 --root .
 python3 references/lineage-v4.py gc                   --root .
 ```
 
-The storage and finalization surface is explicit. Cutover/fetch validates the
-marker and immutable event bytes; a document producer persists one bounded
-settlement intent before its source commit, then uses the matching atomic
-finalizer. A caller must not emulate any of them by copying event files, writing
-Git refs, generic appends, or relying on ordinary branch fetches. In particular,
-post-cutover verification closes only through
+The storage and finalization surface is explicit. Cutover/fetch/push validates
+the marker, immutable event bytes and immutable-ref collision boundary; a
+document producer persists one bounded settlement intent before its source
+commit, then uses the matching atomic finalizer. A caller must not emulate any
+of them by copying event files, writing Git refs, generic appends, or relying on
+ordinary branch fetches. In particular, post-cutover verification closes only through
 `finalize-pipeline-verification-batch`; `impl-verify-batch` remains the
 complete-legacy writer.
 
