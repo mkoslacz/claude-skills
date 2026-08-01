@@ -1,0 +1,75 @@
+{
+  "event_digest": "sha256:c8bed1921bc7381b6b212f5d998b2b2086f8ed7f7c231d9bea090192b5d9e0d7",
+  "event_id": "evt_lineage_self_movement_evidence_settlement_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_lineage_self_movement_evidence_artifact_20260801"
+  ],
+  "parents": [
+    "evt_lineage_self_movement_evidence_artifact_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "attempt_source_ref_sets": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:93f52ed1b6d6d06356ff677e4ae355ae3d041815bf95e6b6a0a5e12d62c460ba",
+        "head": "git:3cb53ad2ef0cb74b6ab2ed6973aaf2dff6aa1e7a",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:030987a500f68ac4d9876a8919a207a3039df530"
+      }
+    ],
+    "operation": "pipeline_settlement",
+    "pipeline_settlement": {
+      "document_bindings": [
+        {
+          "digest": "sha256:c603571d6c013d360c8723c362c35ff802dc3bfdad610d67013204d8daf7de2f",
+          "path": "docs/impl-guides/self-movement-art_lineage_self_movement_evidence_20260801.md"
+        }
+      ],
+      "expected_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:93f52ed1b6d6d06356ff677e4ae355ae3d041815bf95e6b6a0a5e12d62c460ba",
+          "head": "git:3cb53ad2ef0cb74b6ab2ed6973aaf2dff6aa1e7a",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:030987a500f68ac4d9876a8919a207a3039df530"
+        }
+      ],
+      "intent_digest": "sha256:6876c40df2a4fa2f69904c31264f0b17c6738490fc1530e74f68313e471183b2",
+      "invocation_id": "inv_lineage_self_movement_evidence_20260801",
+      "result_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:a63d24ff96234e99cf49a9f94f74bf3bcd0b7e31e6ceb1ecd20ba4fe9df1b5d7",
+          "head": "git:ebe539a2332324a79f1da5c9d8aa765f56ed5a16",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:c84d8214331e102a2959eb913e3f6ab0a19fe8df"
+        }
+      ]
+    },
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:a63d24ff96234e99cf49a9f94f74bf3bcd0b7e31e6ceb1ecd20ba4fe9df1b5d7",
+        "head": "git:ebe539a2332324a79f1da5c9d8aa765f56ed5a16",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:c84d8214331e102a2959eb913e3f6ab0a19fe8df"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T12:37:20Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
