@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:c36507f29e9363a3ac01156c8abc6c0f12c829166822855e0881da1489bb2516",
+  "event_id": "evt_ph_residual_terminal_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ph_residual_git_progressed_20260801"
+  ],
+  "parents": [
+    "evt_ph_residual_git_progressed_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_residual_terminal_20260801",
+    "case_ids": [
+      "case_ee05551e943e0c1d95e12270",
+      "case_6466eac23827538e56bdf9dd"
+    ],
+    "evidence": "Implemented IMPL-3 and IMPL-9 in source commit git:e22f17d908aafed37fbbfa339c50229040da69e4. Targeted terminal-continuation tests passed twice (49 each run); ruff and mypy passed. The continuation skill inventory now derives from read-only immediate */SKILL.md discovery and refuses absent names plus latest and HEAD selectors. The source commit is carried into the serial round integration; this is implementation evidence only, not verification.",
+    "evidence_digest": "sha256:17f6dbad77981e9a9f69e8826ce5507a64d9e848f6f96ec6a49456f9d1c474e4",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:f480db101238192e4155fa6cf9e9abb79cef00728fc90f5277f602898f138815",
+        "head": "git:e22f17d908aafed37fbbfa339c50229040da69e4",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:155cb98ded5ddceef6c3265093f895619b48aca3"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T13:13:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
