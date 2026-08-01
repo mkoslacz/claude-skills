@@ -68,10 +68,12 @@ boundary is pinned here and in the review recipe for the contract test:
 `expected_graph_heads`, or `source_available` is an unavailable request
 (`MISSING_REF:<key>`) that appends nothing; no entry point invents a frontier.
 
-The handler derives the checkout's git ref set itself and refuses a stated set
-that does not match it (`SOURCE_HEAD_STALE:<field>:<stated>:<actual>`), so a
-review of a dirty tree is refused rather than recorded. The receipt returns the
-final artifact/run/semantic ref set, document ref set, heads, created/related cases, mappings, and any
+The handler derives the checkout's Git ref set itself; there is no caller-stated
+source ref set to compare. A dirty or unavailable checkout is refused by that
+host derivation before a review can be recorded (`GIT_TREE_DIRTY:...` is
+`stale`; other typed Git-head failures keep their own declared status). The
+receipt returns the final artifact/run/semantic ref set, document ref set,
+heads, created/related cases, mappings, and any
 blocked ambiguity. `new`, `exact`, `related`, and `regression` are distinct
 matching outcomes; ambiguity never silently deduplicates. A report with no
 verifiable source identity remains useful to a human but is `SOURCE_UNAVAILABLE`,

@@ -786,6 +786,19 @@ class IngressDocumentationContractTests(unittest.TestCase):
                     set(documented_keys),
                 )
 
+    def test_review_recipe_keeps_source_identity_host_derived(self) -> None:
+        """The recipe must not revive a caller-supplied source-ref comparison."""
+
+        text = (self.ROOT / "references" / "lineage-v4-ingress.md").read_text(
+            encoding="utf-8"
+        )
+        normalized = text.lower()
+        self.assertIn("checkout derives\nthe semantic `source_ref_set`", normalized)
+        self.assertIn(
+            "there is no caller-stated\nsource ref set to compare", normalized
+        )
+        self.assertNotIn("SOURCE_HEAD_STALE:<field>:<stated>:<actual>", text)
+
 
 class FindingsIngressCliRouteTests(unittest.TestCase):
     """IMPL-5 — list admission and byte-derived admission are separate routes."""
