@@ -1,0 +1,75 @@
+{
+  "event_digest": "sha256:fc246bd9fc5299f82f96b8700065c21d90d99b9646605605d50f270e08da90ba",
+  "event_id": "evt_pointer_hygiene_contract_plan_settlement_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_contract_plan_artifact_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_contract_plan_artifact_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "attempt_source_ref_sets": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:16608183b6c6fcad50b6c47cf6949e60e7dda335176379fa853fa26f53e7dfdd",
+        "head": "git:f5ceff6f58ab0674e6ee4325b44ce63b5f482d61",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:93cc777a0e0a65772b7141c5914b0a72172b33f6"
+      }
+    ],
+    "operation": "pipeline_settlement",
+    "pipeline_settlement": {
+      "document_bindings": [
+        {
+          "digest": "sha256:6f94f2623c9eefdac1d4231dfa09b388056128c8c92b66f24180e3fb327cd5cd",
+          "path": "docs/impl-guides/pointer-contracts-art_pointer_hygiene_contract_plan_20260801.md"
+        }
+      ],
+      "expected_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:16608183b6c6fcad50b6c47cf6949e60e7dda335176379fa853fa26f53e7dfdd",
+          "head": "git:f5ceff6f58ab0674e6ee4325b44ce63b5f482d61",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:93cc777a0e0a65772b7141c5914b0a72172b33f6"
+        }
+      ],
+      "intent_digest": "sha256:1aa93286f75ed830e4262f61cc54b066a4c27e997813758a21932554fe5386d9",
+      "invocation_id": "inv_pointer_hygiene_contract_plan_20260801",
+      "result_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:509ff2efbbcb4a33c43398fd25b413d585e9fdfe86e6d099e7f6b94dfe2c0c3f",
+          "head": "git:34e131a4a947373ac81c9e637e66d5cadf81fb65",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:b83473431a58937911eebeed0a01b976be6eb267"
+        }
+      ]
+    },
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:509ff2efbbcb4a33c43398fd25b413d585e9fdfe86e6d099e7f6b94dfe2c0c3f",
+        "head": "git:34e131a4a947373ac81c9e637e66d5cadf81fb65",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:b83473431a58937911eebeed0a01b976be6eb267"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:41:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "event_digest": "sha256:222f1a00facbb79dbbf3837363d813eeb556bc46fb1c4e5c0edf3c131bec0254",
+  "event_id": "evt_pointer_hygiene_contract_plan_artifact_20260801",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_contract_plan_run_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_contract_plan_run_20260801"
+  ],
+  "payload": {
+    "artifact_id": "art_pointer_hygiene_contract_plan_20260801",
+    "artifact_type": "guide",
+    "based_on": [
+      "art_pointer_hygiene_residual_verify_20260801"
+    ],
+    "case_ids": [
+      "case_8dceb37a99a0ca0cbbf053c4",
+      "case_c339b5c65f7696d6f1105a7b",
+      "case_8717d74767f7bff7eba04967"
+    ],
+    "content_digest": "sha256:6f94f2623c9eefdac1d4231dfa09b388056128c8c92b66f24180e3fb327cd5cd",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:34e131a4a947373ac81c9e637e66d5cadf81fb65:docs/impl-guides/pointer-contracts-art_pointer_hygiene_contract_plan_20260801.md",
+    "document_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:509ff2efbbcb4a33c43398fd25b413d585e9fdfe86e6d099e7f6b94dfe2c0c3f",
+        "head": "git:34e131a4a947373ac81c9e637e66d5cadf81fb65",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:b83473431a58937911eebeed0a01b976be6eb267"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+        "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+      }
+    ],
+    "run_id": "run_pointer_hygiene_contract_plan_20260801",
+    "source_artifact_ids": [
+      "art_pointer_hygiene_residual_verify_20260801"
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:41:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
