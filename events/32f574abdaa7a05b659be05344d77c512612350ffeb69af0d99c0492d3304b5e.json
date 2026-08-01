@@ -1,0 +1,47 @@
+{
+  "event_digest": "sha256:32f574abdaa7a05b659be05344d77c512612350ffeb69af0d99c0492d3304b5e",
+  "event_id": "evt_7f549598e0694feaa2b5d4c5",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_c0f26e815da94f6c9d38ee2a"
+  ],
+  "parents": [
+    "evt_c0f26e815da94f6c9d38ee2a"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:910ffbbf53874e0761d1c13dd1a63e94b7696d3bf01cc49c75d6ea5a10113ff4",
+        "head": "git:4ca31da7616cd9e2bee06d99f52d4b3bf4539faf",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:4c831813f52de1b8260bb294b81ff0ebc39a9f4e"
+      }
+    ],
+    "operation": "manual_hotfix",
+    "reason": "CLAUDE.md Known Issues census re-derivation commit after both verification rounds",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:70cc11c630b0f53a25ee59fc173cfdd31919ae96c4869da7a7f085dbf87d8636",
+        "head": "git:4c758a8022a9457cd7cccbea8ed05911277708f9",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:97a2c49517d38f34fd6e0adcad514d0630e5cac6"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:04:16Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
