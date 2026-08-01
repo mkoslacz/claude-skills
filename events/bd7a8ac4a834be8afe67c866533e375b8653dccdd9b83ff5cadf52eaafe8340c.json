@@ -1,0 +1,52 @@
+{
+  "event_digest": "sha256:bd7a8ac4a834be8afe67c866533e375b8653dccdd9b83ff5cadf52eaafe8340c",
+  "event_id": "evt_7cb2d0ea07d34b2cb1a24e35",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_37a67ce820d64c8f99ac6760"
+  ],
+  "parents": [
+    "evt_37a67ce820d64c8f99ac6760"
+  ],
+  "payload": {
+    "artifact_id": "art_pointer_hygiene_residual_verify_20260801",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "art_pointer_hygiene_residual_rebound_20260801",
+      "art_pointer_hygiene_residual_impl_20260801"
+    ],
+    "content_digest": "sha256:522943d71a96bfa80111a7a014e1a6c2b59c9b0f295475c83502ee663020146d",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:e68e7c34e457bd9ebd50e607139f9aefea10dd55:docs/impl-guides/residual-verify-art_pointer_hygiene_residual_verify_20260801.md",
+    "document_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+        "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+        "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+      }
+    ],
+    "run_id": "run_pointer_hygiene_residual_verify_20260801"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:00:33Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
