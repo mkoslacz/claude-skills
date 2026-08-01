@@ -39,6 +39,7 @@ graph-hosting staging rule](lineage-v4.md#consumer-staging) to the repository's
 `.gitignore`; it prevents the staging file from causing `GIT_TREE_DIRTY`.
 
 ```text
+mkdir -p .review-lineage/pending
 python3 references/lineage-v4.py active-planning-set --root . \
   --request docs/audits/active-planning-set-{review_artifact_id}.json \
   > .review-lineage/pending/{coverage_id}.active-planning.revalidated.json
@@ -168,31 +169,20 @@ source.ref_set
 ```
 
 Within every partition retain every row's `source_observation_id` and place it
-in the guide card's source lineage. The ordinary resolver identifies source
-observations from the graph rather than accepting an override, so build one
-normal `flow: impl-guide` request for that partition only:
+in the guide card's source lineage. The re-derived `active-planning-set` result
+identifies those observations from the graph and validates their full source
+tuple before this mode starts; use only its returned source and case facts,
+never an override. For each partition carry the source artifact ID, content
+digest, run ID, ref set, source-observation IDs, selected case IDs, and current
+graph head into the normal source-bound planning sequence.
 
-```json
-{
-  "flow": "impl-guide",
-  "project_id": "...",
-  "project_key": "...",
-  "expected_graph_heads": ["evt_..."],
-  "source_artifact_id": "...",
-  "source_artifact_digest": "sha256:...",
-  "source_run_id": "run_...",
-  "source_ref_set": [],
-  "case_ids": ["case_..."]
-}
-```
-
-Run `resolve --root . --request <partition-preflight>` and `lint --root .` for
-**every** partition before registering the first guide. Record each complete
-resolver result, its exact case IDs, source tuple, graph head, and preflight
-receipt in `partitions[]`. A refusal such as
-`MISSING_REF:source_observation:{case_id}` proves the partition is unlawful;
-mark the coverage index `blocked` and append nothing. Never merge rows merely
-because they came from the same full or redo review companion.
+Run `lint --root .` for **every** partition before registering the first guide.
+Record its complete result, the exact case IDs and source tuple from the
+re-derived companion, the current graph head, and that companion's
+re-derivation receipt in `partitions[]`. A row whose source or case facts no
+longer match that receipt is unlawful: mark the coverage index `blocked` and
+append nothing. Never merge rows merely because they came from the same full or
+redo review companion.
 
 ### 5. Register each guide with honest partial-progress semantics
 
@@ -200,18 +190,27 @@ For each prevalidated partition, run the normal source-only planning sequence:
 read its original source artifact, use only its case IDs and source facts, write
 one immutable guide, then run its planning run → guide artifact → lint →
 postflight sequence from Step 7. Each generated guide therefore has one lawful
-source artifact/ref group and carries the ordinary resolver's exact
-`source_artifact_ids` as its `based_on` lineage.
+source artifact/ref group and carries that exact `source_artifact_ids` set as
+its `based_on` lineage.
 
-Immediately before every writer after the first partition, repeat that
-partition's ordinary resolver against the **current** graph head and run lint.
-If an expected-head/CAS append fails, stop immediately: set the index to
+Immediately before every writer after the first partition, run
+`python3 references/lineage-v4.py project-cases --root . --case-id {case_id}`
+once for each partition case and `python3 references/lineage-v4.py lint --root
+.`. Use the projection to confirm each case's current state and take its
+returned `graph_heads` as the next append's exact `--expect` frontier.
+The saved source tuple remains the one the original active-planning re-derivation
+validated: `project-cases` exposes an earliest observation, not necessarily the
+later source observation that the companion selected. The append's CAS is the
+authoritative revalidation of the current frontier. Do not re-derive the
+active-planning companion once an earlier partition has moved its graph head: it
+is intentionally stale at that point. If an expected-head/CAS append fails, stop
+immediately: set the index to
 `partial`, preserve every completed run/artifact/event receipt in
 `completed_receipts`, leave remaining rows pending, and state that no atomic
 aggregate registration exists. Do not retry with a stale request, skip a row,
 or claim that all partitions completed. A later invocation resumes from the
-same index by validating its completed receipts and resolving each remaining
-partition at the current frontier. It does **not** re-derive the original
+same index by validating its completed receipts and reading each remaining
+partition with `project-cases` at the current frontier. It does **not** re-derive the original
 companion after an earlier partition moved the graph head: that companion is
 correctly stale at the new head. If a change outside the recorded partial run
 means the index no longer accounts for the active census, stop the resumption

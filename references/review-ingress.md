@@ -29,7 +29,8 @@ immutable `review_ingested` graph event and its detached CLI receipt.
 ## 1. Confirm the source head
 
 Commit or stash everything first: the ingress derives the ref set from the
-checkout itself and refuses a dirty tree with `GIT_TREE_DIRTY:<n>`.
+checkout itself and refuses a dirty tree with
+`GIT_TREE_DIRTY:<n>:<first-five-relative-paths>`.
 
 ```text
 git status --porcelain   # must be empty before ingress

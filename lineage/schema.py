@@ -67,7 +67,7 @@ VERIFY_OUTCOMES = frozenset(
 # one: a reader already tells it apart from the other four by the
 # `source_kind` value itself (`ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE:proposal`
 # is never the string any other kind produces), and a bespoke warning code
-# would cost a second resolver/linter branch for a distinction the value
+# would cost a second reader/linter branch for a distinction the value
 # already carries.
 ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
     {
@@ -126,7 +126,7 @@ CASE_OPENING_ARTIFACT_TYPES = frozenset(
 #
 # It lives here, in the layer every reader imports, because the decision had
 # drifted into *three* places and the third was never widened.  The
-# (since-removed) resolver admitted a `proposal` and an `implementation_report`;
+# (since-removed) preflight admitted a `proposal` and an `implementation_report`;
 # `_apply_artifact` gated the same decision on its own inline literal that knew
 # neither.  A preflight therefore returned `complete` and the write that
 # followed returned `GUIDE_SOURCE_ARTIFACT_TYPE_MISMATCH` — so the
@@ -594,9 +594,9 @@ def heads_carried_into(
     only that round's attempts.
 
     This lives below the projection because both the writer
-    (:meth:`lineage.model.Graph._apply_verification`) and the read-only resolver
-    must decide it identically; two copies of this rule is how the contradiction
-    it repairs got in.
+    (:meth:`lineage.model.Graph._apply_verification`) and the read-only case
+    projection must decide it identically; two copies of this rule is how the
+    contradiction it repairs got in.
     """
 
     # Non-projection callers retain the public helper.  They receive a fresh
@@ -788,8 +788,8 @@ def ref_set_is_current_or_carried_forward(
 
     Both the ingress precheck and :meth:`lineage.model.Graph._apply_observation`
     must decide this identically — the same reason :func:`heads_carried_into` is
-    shared with the resolver, and the reason it is one function here rather than
-    two.
+    shared by the graph readers, and the reason it is one function here rather
+    than two.
     """
 
     if ref_set_matches_current(ref_set, current):

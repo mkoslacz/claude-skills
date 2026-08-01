@@ -225,5 +225,5 @@ cannot become `verified_resolved` until a verification event carries
 
 There is no command for this cutover. It is a deliberate, operator-confirmed
 move of a directory plus a written tombstone, and the fresh root then starts
-from `snapshot`-free ordinary ingress:
+from git-bound ordinary ingress:
 `ingest-review → impl-guide → start-impl → impl-verify`.

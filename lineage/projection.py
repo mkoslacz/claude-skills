@@ -1,11 +1,11 @@
 """Read-only per-case projection over the V4 event graph.
 
 The graph records every value this module returns; until now nothing read them
-back out.  ``lint`` answers with aggregate counts and ``resolve`` answers with
-``case_ids``, so a report needing *this* case's attempts, *this* case's first
-sighting, or the verdict its last ingress reached had no command to call and no
-honest way to fill the cell.  Copying the value forward from a previous report
-is the carry-forward this module exists to remove.
+back out. ``lint`` answers with aggregate counts and ``project-cases`` now
+answers with ``case_ids``, so a report needing *this* case's attempts, *this*
+case's first sighting, or the verdict its last ingress reached has a command to
+call and an honest way to fill the cell. Copying the value forward from a
+previous report is the carry-forward this module exists to remove.
 
 Nothing here appends, locks, or mutates.  ``load_graph`` is side-effect free, so
 running this against a live ledger cannot change it.

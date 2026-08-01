@@ -23,7 +23,7 @@ failed continuation — see `### Graphless root run` below.
 **An attempt is one coherent repair strategy — in practice one workstream.** Not
 one per run, and not one per card. A run opens as many attempts as the round has
 repair strategies, so everything in this preflight is **per attempt**: the IDs in
-step 1, the resolve in step 2, the `attempt_started` append in step 4, the
+step 1, the graph-state read in step 2, the `attempt_started` append in step 4, the
 progress append in step 5, and one entry each in the implementation report's
 Lineage block.
 
@@ -69,9 +69,9 @@ Neither of the other two units survives contact with the code:
    Collect these once **per attempt** (`#### The unit of an attempt`), not once
    per run: `case_ids` and `attempt_id` are that attempt's own. The
    selected cases may be a nonempty subset of the guide's immutable case scope;
-   capture the resolver's `guide_case_ids` and `outstanding_case_ids` rather than
-   silently treating the subset as the whole guide. The guide path is a locator;
-   IDs and refs are authority.
+   record the guide's declared case IDs and the scoped `project-cases` output
+   rather than silently treating the subset as the whole guide. The guide path
+   is a locator; IDs and refs are authority.
 2. There is no separate preflight command: every rule a preflight layer once
    enforced is enforced at apply time by the projection handlers, so a bad
    frontier, scope or guide is refused by the append itself. Read the graph's
@@ -143,7 +143,7 @@ planning.
 
 Nothing above is weakened. A run that claims a continuation and supplies
 partial IDs, a missing `attempt_id`, or any `ambiguous` / `stale` /
-`unavailable` / `invalid` resolver result is still **BLOCKED**; this mode is
+`unavailable` / `invalid` graph-check result is still **BLOCKED**; this mode is
 for a run that never claimed a continuation, never a downgrade out of a failed
 check. Where the repository has a graph but the named guide is graphless,
 routing still runs first: `## Routing preflight` sends a request no case
@@ -202,10 +202,11 @@ repository's real cases untouched — state which applies before starting.
    ```
 
    `${TMPDIR:-/tmp}` rather than a path in the repository, for the reason the gate
-   commands redirect their caches: the snapshot walks the tree without reading
-   `.gitignore`, so a log written inside it moves the recorded code head. Write
-   the path into the round's notes — an orchestrator who did not record it has the
-   capture and cannot find it.
+   commands redirect their caches: source admission requires `git status
+   --porcelain` to be clean. That status honors `.gitignore`, but an untracked
+   capture without a matching rule dirties the tree and blocks the next admission.
+   Write the path into the round's notes — an orchestrator who did not record it
+   has the capture and cannot find it.
 
    **The bound is on how long a capture is kept, not on how much of it is
    written.** Delete the round's captures once the implementation report is

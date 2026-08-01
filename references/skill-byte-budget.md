@@ -15,10 +15,9 @@ the same unit and checked the same way, with `wc -c`.
   `tools/skill_payload_budget.py` after all profiles are built. It is
   non-waivable: no transition-policy record may name `start-impl`.
 
-At the historical ref where this budget was written, 13 of the then-17 skills measured inside the
-first band, `ux-review` 39,854 and `legal-review` 46,337 inside the second, and
-`conversion-review` 82,473 — the only file the cap actually binds, which is the
-point: it is the one that was 166,391 before the split.
+At the live 2026-08-01 measurement, this toolkit has 18 discovered skills.
+`conversion-review` measures 68,285 bytes — the largest skill body and the one
+that was 166,391 before the split.
 
 ## Cross-cutting terminal marker
 
@@ -60,13 +59,13 @@ lines. The instructions and the work they describe come out of the same context.
    screenshot. That is the number this cap exists to stop.
 2. **The demonstrated floor plus measured maintenance growth.** With every
    per-area checklist moved to `references/`, the largest review procedure in the
-   toolkit measures **82,473 bytes** — `conversion-review`'s preparation, ingress
+   toolkit measures **68,285 bytes** — `conversion-review`'s preparation, ingress
    contract, protocols, prioritization rules, report template and the retained
    area index. A cap below that would forbid a procedure the toolkit actually
    uses. Above it sits the growth allowance: across 11 cross-cutting maintenance
    rounds measured in git history, a single `SKILL.md` moved by **127 to 1,030
-   bytes** (median 290). The 5,527 bytes between the floor and the cap therefore
-   cover roughly 19 such rounds at the median, or 5 at the largest observed.
+   bytes** (median 290). The 19,715 bytes between the floor and the cap therefore
+   cover roughly 68 such rounds at the median, or 19 at the largest observed.
 
 **The allowance is deliberate, not slack.** A cap set flush against the measured
 floor fires on the next cross-cutting edit and forces a curation pass every

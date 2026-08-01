@@ -27,6 +27,7 @@ Everything here shells out to the local ``git`` — no network, stdlib only.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -113,7 +114,10 @@ def _git(root: Path | str, *args: str) -> str:
             "GIT_HEAD_UNAVAILABLE:"
             f"{subcommand}:{_git_argument(args)}:{_bounded_stderr(completed.stderr)}"
         )
-    return completed.stdout.strip()
+    # Status porcelain uses its first two columns as state, so a leading space
+    # is data: `` M path`` must not become ``M path`` before its path field is
+    # parsed. Trailing newlines are framing for every other Git command.
+    return completed.stdout.rstrip("\r\n")
 
 
 def git_content_digest(head_sha: str, tree_sha: str) -> str:
@@ -122,22 +126,57 @@ def git_content_digest(head_sha: str, tree_sha: str) -> str:
     return sha256({"git_head": f"git:{head_sha}", "git_tree": f"git-tree:{tree_sha}"})
 
 
+def _dirty_tree_reason(status: str) -> str:
+    """Return one bounded, repository-relative dirty-tree reason.
+
+    ``git status --porcelain=v1 -z`` reports one status record per pending
+    change and paths relative to the repository root selected by ``git -C``.
+    Rename and copy records carry a second, source path after the destination.
+    Preserve both path fields, but no more than five total, and JSON-quote an
+    unusual name so a newline or delimiter cannot turn this portable reason
+    into a host-shaped log line.
+    """
+
+    records = [record for record in status.split("\0") if record]
+    pending_count = 0
+    paths: list[str] = []
+    index = 0
+    while index < len(records):
+        record = records[index]
+        pending_count += 1
+        paths.append(record[3:] if len(record) > 3 else "-")
+        if len(record) >= 2 and ("R" in record[:2] or "C" in record[:2]):
+            index += 1
+            if index < len(records):
+                paths.append(records[index])
+        index += 1
+
+    def render(path: str) -> str:
+        if re.fullmatch(r"[A-Za-z0-9._/-]+", path):
+            return path
+        return json.dumps(path, ensure_ascii=True)
+
+    return (
+        f"GIT_TREE_DIRTY:{pending_count}:{','.join(render(path) for path in paths[:5])}"
+    )
+
+
 def current_git_ref_set(
     root: Path | str, *, repo_id: str, component: str
 ) -> list[dict[str, Any]]:
     """Read the clean working tree's identity as a one-ref V4 ref set.
 
-    Refuses a dirty tree (``GIT_TREE_DIRTY:<n>`` with the count of pending
-    paths) and a root that is not a git checkout.  Untracked and modified
-    paths count equally: either one makes the tree differ from the commit the
-    ref would name.
+    Refuses a dirty tree (``GIT_TREE_DIRTY:<n>:<first-five-relative-paths>``)
+    and a root that is not a git checkout. Untracked and modified paths count
+    equally: either one makes the tree differ from the commit the ref would
+    name.
     """
 
     head_sha = _git(root, "rev-parse", "HEAD")
     tree_sha = _git(root, "rev-parse", "HEAD^{tree}")
-    status = _git(root, "status", "--porcelain")
+    status = _git(root, "status", "--porcelain=v1", "-z")
     if status:
-        raise GitHeadError(f"GIT_TREE_DIRTY:{len(status.splitlines())}")
+        raise GitHeadError(_dirty_tree_reason(status))
     return [
         {
             "repo_id": repo_id,
@@ -171,9 +210,9 @@ def require_ref_set_matches_git(
             raise GitHeadError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
     head_sha = _git(root, "rev-parse", "HEAD")
     tree_sha = _git(root, "rev-parse", "HEAD^{tree}")
-    status = _git(root, "status", "--porcelain")
+    status = _git(root, "status", "--porcelain=v1", "-z")
     if status:
-        raise GitHeadError(f"GIT_TREE_DIRTY:{len(status.splitlines())}")
+        raise GitHeadError(_dirty_tree_reason(status))
     expected = {
         "head": f"git:{head_sha}",
         "tree": f"git-tree:{tree_sha}",

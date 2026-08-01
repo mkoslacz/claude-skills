@@ -1650,6 +1650,28 @@ class AttemptUnitContractTests(ContractTextAssertions):
             "no longer names the contract that owns the digest inputs",
         )
 
+    def test_the_preflight_uses_live_graph_readers_not_the_deleted_command(
+        self,
+    ) -> None:
+        self.assert_states(
+            START_IMPL_ROUTING_PATH,
+            self.routing_text,
+            "step 1, the graph-state read in step 2, the `attempt_started` append in step 4",
+            "the attempt sequence still names the deleted graph reader",
+        )
+        self.assert_states(
+            START_IMPL_ROUTING_PATH,
+            self.routing_text,
+            "record the guide's declared case IDs and the scoped `project-cases` output",
+            "the selected case subset has no live graph reader",
+        )
+        self.assert_silent_on(
+            START_IMPL_ROUTING_PATH,
+            self.routing,
+            "`resolve --root",
+            "a deleted CLI command returned to the continued-flow preflight",
+        )
+
     def test_the_preflight_and_the_append_steps_refer_to_it(self) -> None:
         for step, path, source, fragment in (
             (
@@ -3179,8 +3201,8 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
             START_IMPL_PATH,
             self.text,
             "`.review-lineage/` in your worktree is absent or a stale copy. Do "
-            "not run `python3 references/lineage-v4.py lint` / `resolve` / "
-            "`append` / `snapshot` or any other graph command",
+            "not run `python3 references/lineage-v4.py lint` / `append` / "
+            "`register-artifact` or any other graph command",
             "the block no longer names the commands an agent must not run",
         )
         self.assert_states(
@@ -3204,8 +3226,8 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
     def test_no_agent_facing_instruction_runs_the_lineage_lint(self) -> None:
         for command in (
             "lineage-v4.py lint",
-            "lineage-v4.py resolve",
             "lineage-v4.py append",
+            "lineage-v4.py register-artifact",
         ):
             with self.subTest(command=command):
                 self.assert_silent_on(
@@ -4154,8 +4176,9 @@ class BaselineOutputCaptureContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.baseline(),
-            "the snapshot walks the tree without reading `.gitignore`, so a log "
-            "written inside it moves the recorded code head",
+            "source admission requires `git status --porcelain` to be clean. That "
+            "status honors `.gitignore`, but an untracked capture without a matching "
+            "rule dirties the tree and blocks the next admission.",
             "no longer says why the destination cannot be in the repository",
         )
 
