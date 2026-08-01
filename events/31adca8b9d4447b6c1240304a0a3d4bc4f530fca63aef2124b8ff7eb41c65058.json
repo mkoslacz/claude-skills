@@ -1,0 +1,86 @@
+{
+  "event_digest": "sha256:31adca8b9d4447b6c1240304a0a3d4bc4f530fca63aef2124b8ff7eb41c65058",
+  "event_id": "evt_sidecar_completion_round_1_integration_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_sidecar_completion_round_1_run_20260801"
+  ],
+  "parents": [
+    "evt_sidecar_completion_round_1_run_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_artifact_binding_truth_20260801",
+      "attempt_sidecar_transport_authority_20260801"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_artifact_binding_truth_20260801",
+        "progress_evidence_digest": "sha256:f8ee799c4c2d67cc8eec17f0052481b33da4f51723248266d05ca9691eba9081",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:7009ba5d1380dd4dafa4998c590f12da6c57deb9b108c52525f12155180d5b0c",
+            "head": "git:8c8d522d06337de77870315ee1e0803f760f67e1",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:462ddff36e96dd5ba372fc8feb92712caaac5bb4"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_sidecar_transport_authority_20260801",
+        "progress_evidence_digest": "sha256:81aedf5452b155e328d3ce2a671c6d19af634aea55a45e9361239b50dc5aef9e",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:7009ba5d1380dd4dafa4998c590f12da6c57deb9b108c52525f12155180d5b0c",
+            "head": "git:8c8d522d06337de77870315ee1e0803f760f67e1",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:462ddff36e96dd5ba372fc8feb92712caaac5bb4"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_0421ac18ab12a17de400b1da",
+      "case_47524970fd9fc79224200658",
+      "case_498acc7540a436dcfe7484fd",
+      "case_56c0f436bccea8738f86844f",
+      "case_839ed0d62efb2e9c42929a2c",
+      "case_bddf05f472afc4a415d56d70",
+      "case_f0a60e3b381c01af80c726c5"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:509ff2efbbcb4a33c43398fd25b413d585e9fdfe86e6d099e7f6b94dfe2c0c3f",
+        "head": "git:34e131a4a947373ac81c9e637e66d5cadf81fb65",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:b83473431a58937911eebeed0a01b976be6eb267"
+      }
+    ],
+    "operation": "cherry_pick",
+    "reason": "Integrated the accepted isolated A and C workstream commits and their bounded cross-file completion.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:7009ba5d1380dd4dafa4998c590f12da6c57deb9b108c52525f12155180d5b0c",
+        "head": "git:8c8d522d06337de77870315ee1e0803f760f67e1",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:462ddff36e96dd5ba372fc8feb92712caaac5bb4"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T19:50:58Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
