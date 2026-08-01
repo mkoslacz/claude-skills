@@ -2932,12 +2932,13 @@ def _initialize_ledger(
     # only durable description of an interrupted legacy bootstrap or
     # verification batch.  Sidecar genesis must not make that recovery route
     # disappear merely because ``sidecar_status`` otherwise reports ``empty``.
-    # The caller must recover or explicitly resolve the journal before it can
-    # choose a new authority plane.
-    if initialization_transaction_path(root).exists():
-        raise LedgerError("LEDGER_INITIALIZATION_RECOVERY_REQUIRED")
+    # A bootstrap journal has a deterministic replay path below, so route to
+    # it; a verification journal requires its report bytes and cannot be
+    # resumed implicitly by a new initialization.
     if verification_batch_transaction_path(root).exists():
         raise LedgerError("VERIFICATION_BATCH_RECOVERY_REQUIRED")
+    if storage_mode == "empty" and initialization_transaction_path(root).exists():
+        storage_mode = None
     if storage_mode in {"empty", "sidecar"}:
         with _sidecar_lock(root):
             try:

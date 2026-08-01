@@ -792,10 +792,7 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
             self.root, repo_id="repo-sidecar", component="toolkit"
         )
         for name, error in (
-            (
-                ".initialization-recovery.json",
-                "LEDGER_INITIALIZATION_RECOVERY_REQUIRED",
-            ),
+            (".initialization-recovery.json", "INITIALIZATION_JOURNAL_INVALID"),
             (
                 ".verification-batch-recovery.json",
                 "VERIFICATION_BATCH_RECOVERY_REQUIRED",
@@ -815,9 +812,7 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
                         initial_ref_set=refs,
                     )
                 self.assertEqual((), transaction_refs(self.root))
-                self.assertFalse(
-                    (self.root / ".review-lineage" / "v4" / "events").exists()
-                )
+                self.assertNotEqual("sidecar", sidecar_status(self.root).mode)
                 journal.unlink()
 
     def test_model_writers_use_the_sidecar_after_legacy_migration(self) -> None:
