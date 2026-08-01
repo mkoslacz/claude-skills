@@ -1,0 +1,48 @@
+{
+  "event_digest": "sha256:a2a40398fa6be00e5a3fa0b81f174738e82469d6a55399f47bb54d0355c18eea",
+  "event_id": "evt_pointer_hygiene_code_moved_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_code_moved_run_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_code_moved_run_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "attempt_source_ref_sets": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+        "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+      }
+    ],
+    "operation": "manual_hotfix",
+    "reason": "The immutable pointer-hygiene guide and its detached ingress were committed after the review ref; this movement records that clean checkout advance without attributing a repair.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:fc8248cc9424843bdfad3fe18f8e2e2263786d62f258fa800228ea4c94d09f90",
+        "head": "git:e07a0312a9a571d7422ea14efdc01756cea7c6ff",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:6d90766c9befc7af2a32a229070332021a36ced9"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T07:13:18Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

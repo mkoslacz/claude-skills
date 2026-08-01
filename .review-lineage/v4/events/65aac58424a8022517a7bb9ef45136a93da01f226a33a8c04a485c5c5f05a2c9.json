@@ -1,0 +1,135 @@
+{
+  "event_digest": "sha256:65aac58424a8022517a7bb9ef45136a93da01f226a33a8c04a485c5c5f05a2c9",
+  "event_id": "evt_pointer_hygiene_round1_integrated_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_round1_integration_run_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_round1_integration_run_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_ph_a_20260801",
+      "attempt_ph_b_20260801",
+      "attempt_ph_c_20260801",
+      "attempt_ph_d_20260801",
+      "attempt_ph_f_20260801"
+    ],
+    "attempt_source_ref_sets": [
+      {
+        "attempt_id": "attempt_ph_a_20260801",
+        "progress_evidence_digest": "sha256:52a079968a27903c50bcc6d452931f65d057f97cea0ced3e662157a3507a68ee",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+            "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_ph_b_20260801",
+        "progress_evidence_digest": "sha256:dc7d2905eb8dae45459a2f687b292195d66e3f2ec5416a8ac90c18763dc71c14",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+            "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_ph_c_20260801",
+        "progress_evidence_digest": "sha256:b16f2b65a01cf4368ded6bcba8ee34f737ff6f2675ad326d0372ebca15e67b60",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+            "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_ph_d_20260801",
+        "progress_evidence_digest": "sha256:70bdb95e1f1eb0180be490c10db1cf0cbccfd8bf682a9592b611721d34ed8f75",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+            "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+          }
+        ]
+      },
+      {
+        "attempt_id": "attempt_ph_f_20260801",
+        "progress_evidence_digest": "sha256:d300bf84b3c2dd83a0ff2f138b8aa55014c7d1ef129b0b89dd2ab1b68c2e62e7",
+        "result_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+            "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+          }
+        ]
+      }
+    ],
+    "case_ids": [
+      "case_0663704944d883cbec846b11",
+      "case_137b9eddc46d4ba43fcddf4a",
+      "case_25298e9efb9c28e85a35eb16",
+      "case_2e04973f42108dffdd4b860a",
+      "case_3341278b3799dc1663e891a7",
+      "case_7ef59704fb1b79563d3b53c3",
+      "case_9d9fc78ade8e1e2db908bde2",
+      "case_b797543a18c1985a4105ee30",
+      "case_bb986c5d619d3928de5ea443",
+      "case_be740bddd1aa22d2e14da3c8",
+      "case_c5b98abe72e3b93b7d39c7fc",
+      "case_caf0732b0bc13ac42e0e19bf",
+      "case_cba7978abf061174092d8709",
+      "case_f95d73e3656579193d1c752e"
+    ],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:fc8248cc9424843bdfad3fe18f8e2e2263786d62f258fa800228ea4c94d09f90",
+        "head": "git:e07a0312a9a571d7422ea14efdc01756cea7c6ff",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:6d90766c9befc7af2a32a229070332021a36ced9"
+      }
+    ],
+    "operation": "cherry_pick",
+    "reason": "Integrated accepted Round 1 workstreams A, B, C, D, and F plus four explicit ingress fixture declarations required by the hardened request boundary.",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:fb412833bfdac2724f618360315c125f02bb4aadfcea86bd79fec2bd53a1da3c",
+        "head": "git:a5588b053959957c06d11c1bbe326e1c0f139ccf",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:2c7625a9dfa3b2893723ff193286d640e5bc9363"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T08:21:10Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

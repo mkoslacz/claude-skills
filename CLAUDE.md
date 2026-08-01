@@ -239,14 +239,16 @@ check keeps the full-graph `project-cases --root .` and the rules in
 `TITLE_TRUNCATED` is inconclusive, and `ambiguous` or `unavailable` blocks the
 update rather than authorizing a fallback to prose.
 
-Last re-derived 2026-07-31, after the Step 5 cycle initialized the fresh root:
-**11 cases — 9 `open`, 2 `verified_resolved`**, head `evt_d3c5bbb4059754fd9bbb425e`.
-Two block a documented route — `case_4a632e27cc17ad3637f7a549` (`start-impl`
-names a tool Step 2 deleted) and `case_86d42222526980d99c61da59` (a guide must
-carry its *source's* ref set, stated nowhere); the rest are documentation
-outliving its machinery, plus two duplications Step 5 planned and did not
-implement. All nine, with evidence:
-[the Step 5 record](docs/impl-guides/lineage-diet-step5-measurements-20260731.md).
+Last re-derived 2026-08-01, after the pointer-hygiene round closed:
+**41 cases — 24 `open`, 17 `verified_resolved`**, head `evt_d93743f06091a2e531bfc0d7`.
+The 15 pointer-hygiene cases are closed by
+[the verification report](docs/impl-guides/pointer-hygiene-verify-art_pointer_hygiene_verify_20260801.md);
+its 14 findings are the newest open cases (5 ⚠️: `merge-reviews` step 5 names a
+command the lean CLI lacks; `source_available` now mandatory but undocumented;
+`invocation_key` under the `latest` filter; stderr feeding a substring router;
+one silent-default route surviving). Of the 9 pre-round cases,
+`case_4a632e27cc17ad3637f7a549`'s defect is fixed via related resolved
+`case_f95d73e3656579193d1c752e` but stays open until a verification covers it.
 Low-impact items: [docs/tech-debt.md](docs/tech-debt.md). An engineering
 verdict changes no outcome; only `verification_recorded` does.
 **No test asserts these outcomes** because every legitimate graph append changes
