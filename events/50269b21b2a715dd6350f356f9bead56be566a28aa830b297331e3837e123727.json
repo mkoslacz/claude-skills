@@ -1,0 +1,126 @@
+{
+  "event_digest": "sha256:50269b21b2a715dd6350f356f9bead56be566a28aa830b297331e3837e123727",
+  "event_id": "evt_e82d7d3a47d4f3b4b517ddab",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_2833789172d8483fa10dde0f"
+  ],
+  "parents": [
+    "evt_2833789172d8483fa10dde0f"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:522943d71a96bfa80111a7a014e1a6c2b59c9b0f295475c83502ee663020146d",
+    "artifact_id": "art_pointer_hygiene_residual_verify_20260801",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_8dceb37a99a0ca0cbbf053c4",
+          "fingerprint": "sha256:bcca64db0cee93216988ca726bd99fb1e8f1124b7b55ed4b543fc9b2a37adc5e",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The new `serial_base_contamination` check rejects exactly the set the pre-existing ownership loop already rejected — it is a diagnostic re-label plus ordering change, while `start-impl/SKILL.md:51-54`, `references/start-impl-dispatch.md:483-495` and the implementation report describe it as a new fail-closed control."
+        },
+        "case_id": "case_8dceb37a99a0ca0cbbf053c4",
+        "fingerprint": "sha256:bcca64db0cee93216988ca726bd99fb1e8f1124b7b55ed4b543fc9b2a37adc5e",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_residual_verify_20260801",
+          "case_id": "case_8dceb37a99a0ca0cbbf053c4",
+          "observation_id": "obs_02c021f64d1f4327e2bfe96d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+              "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_residual_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_residual_verify_20260801:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_c339b5c65f7696d6f1105a7b",
+          "fingerprint": "sha256:b7889e1c16ed9641540a30ed4d99f5b2f399e46b8c35392b123c48683f1176e3",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The `SOURCE_REF_SET_REPOSITORY_MISMATCH` refusal moved inside `if verify_source_head:`, so the documented library escape `verify_source_head=False` now also skips repository-identity checking — wider than the docstring's stated scope, and no test pins the narrowing."
+        },
+        "case_id": "case_c339b5c65f7696d6f1105a7b",
+        "fingerprint": "sha256:b7889e1c16ed9641540a30ed4d99f5b2f399e46b8c35392b123c48683f1176e3",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_residual_verify_20260801",
+          "case_id": "case_c339b5c65f7696d6f1105a7b",
+          "observation_id": "obs_49d4c05f21dc290ea2e4241f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+              "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_residual_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_residual_verify_20260801:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_8717d74767f7bff7eba04967",
+          "fingerprint": "sha256:e71ad37b536c339bcbb23022b35e604920bab3df4af36780883c7a3616413000",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The guide-marker → compiled `record_required` key mapping is a prose instruction to the orchestrator; nothing parses the guide, so a card whose marker is never declared compiles cleanly and the gate demands nothing — the same unenforced-seam shape one level up from the fixed one."
+        },
+        "case_id": "case_8717d74767f7bff7eba04967",
+        "fingerprint": "sha256:e71ad37b536c339bcbb23022b35e604920bab3df4af36780883c7a3616413000",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_hygiene_residual_verify_20260801",
+          "case_id": "case_8717d74767f7bff7eba04967",
+          "observation_id": "obs_afc7ef6ade20987296887680",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+              "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+            }
+          ],
+          "run_id": "run_pointer_hygiene_residual_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_hygiene_residual_verify_20260801:finding-3"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+        "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+      }
+    ],
+    "run_id": "run_pointer_hygiene_residual_verify_20260801"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:02:38Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
