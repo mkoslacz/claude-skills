@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line entrypoint for the shared V4 resolver and linter."""
+"""Command-line entrypoint for the V4 graph writers, readers, and linter."""
 
 from __future__ import annotations
 
@@ -64,9 +64,10 @@ class HostIOError(OSError):
 def host_io_reason(exc: OSError) -> str:
     """Name a host filesystem failure without leaking an absolute host path.
 
-    The package's reason codes are ``CODE:context`` (``GIT_TREE_DIRTY:<n>``,
+    The package's reason codes are ``CODE:context``
+    (``GIT_TREE_DIRTY:<n>:<first-five-relative-paths>``,
     ``ARTIFACT_UNREADABLE:<name>``), and the context here is which operation
-    failed on which name — never the full path, which is volatile host state
+    failed on which name — never the full host path, which is volatile state
     that no other host can act on.
     """
 

@@ -1259,8 +1259,8 @@ def _prepare_merge_sources(
     claim about bytes that existed at ingest time; a report edited afterwards
     would otherwise merge under its old digest and the merged artifact would
     carry rows sourced from bytes nobody checked.  The path is an invocation
-    input exactly as it is for ``register-artifact`` and ``verify-artifact``,
-    and is deliberately not persisted in the resulting receipt.
+    input exactly as it is for ``register-artifact``, and is deliberately not
+    persisted in the resulting receipt.
 
     A source file that is absent from this checkout is ``unavailable``, with no
     opt-out: an "unverified source" merge would be indistinguishable in the

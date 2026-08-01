@@ -25,10 +25,10 @@ from .digests import DigestError, file_digest
 
 # The artifact types whose document is scanned for a findings table.
 #
-# **Derived by subtraction, never listed.**  A second literal list of artifact
-# types is how `CASE_OPENING_ARTIFACT_TYPES` and its counterpart in the resolver
-# came to disagree, and how `_apply_artifact` came to gate on a third copy that
-# knew neither.  Subtracting means a type added to the case-opening set is
+# **Derived by subtraction, never listed.** A second literal list of artifact
+# types is how `CASE_OPENING_ARTIFACT_TYPES` and an earlier preflight copy came
+# to disagree, and how `_apply_artifact` came to gate on a third copy that knew
+# neither. Subtracting means a type added to the case-opening set is
 # scanned from that moment on: the failure mode of forgetting is a scan nobody
 # needed, not a document silently exempt from the check.
 #

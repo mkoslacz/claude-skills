@@ -620,6 +620,7 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
         )
 
     def test_companion_is_rederived_then_linted_at_one_frontier(self) -> None:
+        self.assertIn("mkdir -p .review-lineage/pending", self.section)
         self.assertIn("active-planning-set --root .", self.section)
         self.assertIn(
             "--request docs/audits/active-planning-set-{review_artifact_id}.json",
@@ -698,11 +699,13 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
             with self.subTest(field=field):
                 self.assertIn(field, self.section)
         self.assert_mode_states(
-            "The ordinary resolver identifies source observations from the graph rather than "
-            "accepting an override",
+            "The re-derived `active-planning-set` result identifies those observations from "
+            "the graph and validates their full source tuple before this mode starts",
             "would let a caller forge an observation binding",
         )
-        self.assertIn("MISSING_REF:source_observation:{case_id}", self.section)
+        self.assertIn("Run `lint --root .` for **every** partition", self.section)
+        self.assertNotIn("lineage-v4.py resolve", self.section)
+        self.assertNotIn("`resolve --root", self.section)
         self.assert_mode_states(
             "Never merge rows merely because they came from the same full or redo review companion.",
             "would permit a mixed-source mega-guide",
@@ -714,9 +717,25 @@ class ActiveBacklogPlannerModeTests(SkillTextAssertions):
             "does not validate all source groups before the first writer",
         )
         self.assert_mode_states(
-            "Immediately before every writer after the first partition, repeat that "
-            "partition's ordinary resolver against the **current** graph head",
+            "Immediately before every writer after the first partition, run `python3 "
+            "references/lineage-v4.py project-cases --root . --case-id {case_id}` once for "
+            "each partition case and `python3 references/lineage-v4.py lint --root .`.",
             "does not re-check later writers after the graph moves",
+        )
+        self.assert_mode_states(
+            "The saved source tuple remains the one the original active-planning re-derivation "
+            "validated: `project-cases` exposes an earliest observation, not necessarily the "
+            "later source observation that the companion selected.",
+            "would conflate the companion's selected source observation with an earliest one",
+        )
+        self.assert_mode_states(
+            "The append's CAS is the authoritative revalidation of the current frontier.",
+            "does not use the live append precondition after the graph moves",
+        )
+        self.assert_mode_states(
+            "Do not re-derive the active-planning companion once an earlier partition has moved "
+            "its graph head: it is intentionally stale at that point.",
+            "would incorrectly re-use a stale active-planning companion",
         )
         self.assert_mode_states(
             "If an expected-head/CAS append fails, stop immediately: set the index to "

@@ -1168,8 +1168,8 @@ def _build_graph(events: Iterable[dict[str, Any]]) -> Graph:
         graph = states[heads[0]]
     else:
         # There is intentionally no synthesized projection of concurrent
-        # semantic state. The event files remain visible, while resolver/lint
-        # report `ambiguous` until an explicit reconciliation is appended.
+        # semantic state. The event files remain visible, while read-only graph
+        # checks report `ambiguous` until an explicit reconciliation is appended.
         graph = states[heads[0]]
         graph.errors.append("PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION")
         graph.current_refs = {}
@@ -2365,7 +2365,7 @@ def init_ledger_with_receipt(
     ``repository_registered`` stayed on disk, and on an append-only ledger the
     recovery was manual.  Journaling all three together removes the gap; the
     journal is replayable, so an interruption *inside* the batch is completed by
-    ``recover-init`` rather than leaving a receipt without its genesis.
+    ``recover`` rather than leaving a receipt without its genesis.
 
     Returns the committed events in chain order, the receipt last.
     """

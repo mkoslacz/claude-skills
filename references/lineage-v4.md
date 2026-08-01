@@ -85,9 +85,11 @@ the single source of that identity: `head` is `git:<commit-sha>`, `tree` is
 `git-tree:<tree-sha>`, and `content_digest` is a sha256 over the canonical
 `{git_head, git_tree}` pair, so any host re-derives it from the commit alone.
 
-**A dirty tree is refused, not recorded** — `GIT_TREE_DIRTY:<n>` names how many
-paths are pending, and untracked counts the same as modified. An observation of
-uncommitted state names no revision anyone can return to, so the stale-head
+**A dirty tree is refused, not recorded** —
+`GIT_TREE_DIRTY:<n>:<first-five-relative-paths>` names how many paths are
+pending and the first five repository-relative porcelain paths; untracked
+counts the same as modified. An observation of uncommitted state names no
+revision anyone can return to, so the stale-head
 guarantee would be fiction. This is the write-time half of stale-head detection;
 `STALE_CODE_HEAD` raised against `current_refs` in the projection handlers is
 the graph-side half. A stated ref set that does not describe this checkout is

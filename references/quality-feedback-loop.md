@@ -156,7 +156,7 @@ Check `package.json` scripts, `Makefile`, `pyproject.toml`, `build.gradle`, `Car
 
 ## Keep Generated Caches Outside the Audited Tree
 
-If the project sits on this toolkit's review-lineage graph (`references/lineage-v4.md`), its snapshot mechanism deliberately does not honor `.gitignore` — so a lint cache, a type-checker cache, or a coverage data file left inside the working tree enters the recorded head even though git ignores it, and the recorded head then depends on whether someone happened to run a tool before the last snapshot. Redirect each tool's generated output outside the working tree — a cache-directory flag, an output-path environment variable, whatever that tool provides — rather than deleting the output afterwards; deletion only holds until the next run, and only works at all if nothing snapshots in between.
+If the project sits on this toolkit's review-lineage graph (`references/lineage-v4.md`), source admission requires `git status --porcelain` to be clean. Git honors `.gitignore`, but a lint cache, type-checker cache, or coverage data file with no matching ignore rule makes that admission refuse; redirect each tool's generated output outside the working tree — a cache-directory flag, an output-path environment variable, whatever that tool provides — rather than relying on cleanup or every repository maintaining a complete ignore list.
 
 This placement rule is universal to every project on the graph. The specific flag and path are not: they depend on the tool and the project, and belong in that project's own setup docs, not here.
 

@@ -64,7 +64,7 @@ For each round in the execution plan:
    ```
 
    The event input names the guide identity, selected case IDs, exact
-   hypothesis/root-cause-or-approach fields, and one resolver-approved clean
+   hypothesis/root-cause-or-approach fields, and one graph-approved clean
    head in all three ref-set fields. It carries the literal
    `evidence_digest_contract: attempt-progress/v1`; no worker input supplies,
    removes, or replaces that marker.
@@ -343,8 +343,8 @@ prompt wrapper:
 ```
 ## The lineage ledger is not yours
 `.review-lineage/` in your worktree is absent or a stale copy. Do not run
-`python3 references/lineage-v4.py lint` / `resolve` / `append` / `snapshot` or
-any other graph command, and do not treat a result from one as meaningful — a
+`python3 references/lineage-v4.py lint` / `append` / `register-artifact` or any
+other graph command, and do not treat a result from one as meaningful — a
 `complete` there says nothing about the ledger your work will be recorded in.
 The orchestrator owns every graph append and every graph check.
 Reading `lineage/*.py` as source is a different thing and is expected: it is how
@@ -352,9 +352,9 @@ you confirm what a command actually returns.
 ```
 
 The orchestrator's own checks are unchanged and stay where they are: the
-`resolve` and `lint` of `### Lineage preflight — mandatory for every continued
-flow`, and the `lint` in the artifact finalization order. All of them run in the
-main checkout, against the real ledger.
+current-frontier inspection and `lint` of `### Lineage preflight — mandatory for
+every continued flow`, and the `lint` in the artifact finalization order. All of
+them run in the main checkout, against the real ledger.
 
 **A DoD item that names one of the forbidden commands is marked, not routed
 around.** `/impl-guide` writes the marker — `**(orchestrator-only)**` or

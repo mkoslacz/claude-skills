@@ -9,7 +9,8 @@
     "contents": {
       "v4/": "the complete active ledger at cutover, byte-for-byte, including its .append.lock",
       "receipts/": "the 3 detached sidecar receipt copies (convenience copies, never authority)",
-      "snapshot-exclusions.json": "the recorded snapshot-exclusion convention of the manifest era"
+      "snapshot-exclusions.json": "the recorded snapshot-exclusion convention of the manifest era",
+      "lineage-v4-contract.md": "the pre-split V4 contract copied beside the archive during the later Step 3 split; historical reading only"
     },
     "event_files": 945,
     "lint_at_cutover": {
@@ -67,5 +68,12 @@
     "ref_binding": "git commit SHA + git tree SHA on a clean working tree (git:<sha>/git-tree:<sha> ref forms already admitted by the V4 schema)",
     "case_migration": "none by design — the one-time markdown backlog export above replaces event-by-event migration (explicitly rejected in the plan)"
   },
-  "reading_the_archive": "The archived ledger stays readable with the pre-cutover toolkit: check out tag v1.32.0 and point references/lineage-v4.py at a root whose .review-lineage/v4 is this archive's v4/. The lean toolkit does not read it."
+  "reading_the_archive": "The archived ledger stays readable with the pre-cutover toolkit: check out tag v1.32.0 and point references/lineage-v4.py at a root whose .review-lineage/v4 is this archive's v4/. The lean toolkit does not read it.",
+  "amendments": [
+    {
+      "date": "2026-08-01",
+      "scope": "tombstone receipt inventory only; .review-lineage-archive/20260731-v4/v4/ remains byte-for-byte sealed",
+      "reason": "Record the Step 3 contract copy that was added beside the archived ledger after the original cutover receipt."
+    }
+  ]
 }

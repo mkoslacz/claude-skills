@@ -4,7 +4,6 @@ __pycache__/
 
 # V4 graph locks are host-local coordination state, never history.
 .review-lineage/**/.append.lock
-.review-lineage/.legacy-bootstrap.lock
 
 # Caller-written ingress staging, never ledger state (references/lineage-v4.md).
 # The lean admission derives its ref set from the checkout and refuses a dirty

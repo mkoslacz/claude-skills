@@ -22,11 +22,14 @@ and projection facts, not resolver facts, so they outlive it.
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import tokenize
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -419,7 +422,45 @@ class GitStaleHeadTests(unittest.TestCase):
         (self.root / "docs" / "report.md").write_text("dirty", encoding="utf-8")
         with self.assertRaises(GitHeadError) as refusal:
             current_git_ref_set(self.root, repo_id=self.REPO_ID, component="web")
-        self.assertIn("GIT_TREE_DIRTY", str(refusal.exception))
+        self.assertEqual("GIT_TREE_DIRTY:1:docs/report.md", str(refusal.exception))
+
+    def test_dirty_tree_reason_is_bounded_and_reused_by_both_helpers(self) -> None:
+        for index in range(6):
+            (self.root / "docs" / f"dirty-{index}.md").write_text(
+                "clean", encoding="utf-8"
+            )
+        self.commit("add dirty-tree fixtures")
+        refs = current_git_ref_set(self.root, repo_id=self.REPO_ID, component="web")
+        for index in range(6):
+            (self.root / "docs" / f"dirty-{index}.md").write_text(
+                "changed", encoding="utf-8"
+            )
+
+        with self.assertRaises(GitHeadError) as current_refusal:
+            current_git_ref_set(self.root, repo_id=self.REPO_ID, component="web")
+        with self.assertRaises(GitHeadError) as stated_refusal:
+            require_ref_set_matches_git(self.root, refs, repo_id=self.REPO_ID)
+
+        expected = (
+            "GIT_TREE_DIRTY:6:docs/dirty-0.md,docs/dirty-1.md,docs/dirty-2.md,"
+            "docs/dirty-3.md,docs/dirty-4.md"
+        )
+        self.assertEqual(expected, str(current_refusal.exception))
+        self.assertEqual(expected, str(stated_refusal.exception))
+        self.assertNotIn(str(self.root), expected)
+
+    def test_dirty_tree_reason_parses_rename_and_quoted_porcelain_paths(self) -> None:
+        # ``--porcelain=v1 -z`` emits the rename destination followed by its
+        # source, without human-format quoting. The reason quotes only names
+        # that need it and keeps every reported path repository-relative.
+        status = (
+            "R  docs/renamed report.md\0docs/original report.md\0?? docs/quoted ü.md\0"
+        )
+        self.assertEqual(
+            'GIT_TREE_DIRTY:2:"docs/renamed report.md","docs/original report.md",'
+            '"docs/quoted \\u00fc.md"',
+            git_head._dirty_tree_reason(status),
+        )
 
     def test_the_direct_helper_refuses_a_foreign_repository_identity(self) -> None:
         refs = current_git_ref_set(self.root, repo_id=self.REPO_ID, component="web")
@@ -622,8 +663,9 @@ class StagingDirectoryDoesNotDirtyTheTreeTests(unittest.TestCase):
     ingress request under `.review-lineage/pending/` and then run
     `ingest-review`.  Since the lean cutover that command derives its ref set
     from the checkout and refuses a dirty tree, so an un-ignored staging file
-    makes the documented recipe refuse itself with `GIT_TREE_DIRTY:1` — measured
-    on this repository at commit b135439 before the ignore rule existed.
+    makes the documented recipe refuse itself with
+    `GIT_TREE_DIRTY:1:<pending-relative-path>` — measured on this repository at
+    commit b135439 before the ignore rule existed.
 
     The assertion is on the **property the ingress depends on**, not on the
     presence of a particular `.gitignore` line: staging must leave `git status`
@@ -729,6 +771,171 @@ class PlanningSourceContainmentTests(unittest.TestCase):
                     case_ids=[case_id],
                 )
                 self.assertEqual("complete", lint(h.root)["status"])
+
+
+class LeanCutoverResidueTests(unittest.TestCase):
+    """IMPL-15 — classify deleted machinery without banning ordinary language.
+
+    The lean cutover removed CLI spellings and writers, not `Path.resolve()` or
+    prose such as "resolve a conflict". This scans only live lineage
+    docstrings/comments and active references; it deliberately excludes tests,
+    history, and the byte-for-byte sealed archive.
+    """
+
+    REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+    DELETED_CUTOVER_PATTERNS = {
+        "attempt header module": re.compile(r"\battempt_header(?:\.py)?\b"),
+        "attempt dispatch tool": re.compile(r"\battempt_dispatch\.py\b"),
+        "attempt header writer": re.compile(r"\bappend_guide_bound_attempt\b"),
+        "integration event writer": re.compile(r"\bappend_integration_event\b"),
+        "integration proof payload": re.compile(r"\bintegration_proof_[A-Za-z0-9_]*\b"),
+        "integration receipt artifact": re.compile(r"\bintegration_receipt\b"),
+        "verification event writer": re.compile(r"\bappend_verification_event\b"),
+        "resolver module": re.compile(r"\b(?:lineage/)?resolver\.py\b"),
+        "snapshot module": re.compile(
+            r"(?:\b(?:lineage/)?snapshot\.py\b|`{0,2}snapshot`{0,2}\s+module\b)"
+        ),
+        "legacy bootstrap module": re.compile(r"\blegacy_bootstrap(?:\.py)?\b"),
+        "profile harness module": re.compile(r"\bprofile_harness(?:\.py)?\b"),
+        "profile instrumentation module": re.compile(
+            r"\bprofile_instrumentation(?:\.py)?\b"
+        ),
+        "lineage profile reference": re.compile(r"\blineage-profile\.(?:py|md)\b"),
+        "legacy bootstrap lock": re.compile(r"\.legacy-bootstrap\.lock\b"),
+        "verify-snapshot command": re.compile(r"\bverify-snapshot\b"),
+        "record-integration command": re.compile(r"\brecord-integration\b"),
+        "impl-verify-record command": re.compile(r"\bimpl-verify-record\b"),
+        "verify-artifact command": re.compile(r"\bverify-artifact\b"),
+        "init command": re.compile(
+            r"(?:lineage-v4\.py\s+init\b|`init`(?=\s*(?:/|,|or|and|$)))"
+        ),
+        "recover-init command": re.compile(r"\brecover-init\b"),
+        "recover-verification-batch command": re.compile(
+            r"\brecover-verification-batch\b"
+        ),
+        "legacy-bootstrap-preflight command": re.compile(
+            r"\blegacy-bootstrap-preflight\b"
+        ),
+        "bootstrap-legacy-ledger command": re.compile(r"\bbootstrap-legacy-ledger\b"),
+        "recover-legacy-bootstrap command": re.compile(r"\brecover-legacy-bootstrap\b"),
+        "verify-legacy-archive command": re.compile(r"\bverify-legacy-archive\b"),
+        "legacy-detached-verify-preflight command": re.compile(
+            r"\blegacy-detached-verify-preflight\b"
+        ),
+        "resolve command": re.compile(
+            r"(?:lineage-v4\.py\s+resolve\b|`resolve(?:`|\s+--root\b))"
+        ),
+        "snapshot command": re.compile(
+            r"(?:lineage-v4\.py\s+snapshot\b|`snapshot(?:`|\s+--root\b))"
+        ),
+    }
+    CODE_ONLY_PATTERNS = {
+        "removed resolver": re.compile(r"\bresolver\b"),
+    }
+    MUTATION_EXAMPLES = {
+        "attempt header module": "lineage/attempt_header.py",
+        "attempt dispatch tool": "attempt_dispatch.py",
+        "attempt header writer": "append_guide_bound_attempt",
+        "integration event writer": "append_integration_event",
+        "integration proof payload": "integration_proof_run_id",
+        "integration receipt artifact": "integration_receipt",
+        "verification event writer": "append_verification_event",
+        "resolver module": "resolver.py",
+        "snapshot module": "``snapshot`` module",
+        "legacy bootstrap module": "legacy_bootstrap.py",
+        "profile harness module": "profile_harness.py",
+        "profile instrumentation module": "profile_instrumentation.py",
+        "lineage profile reference": "lineage-profile.md",
+        "legacy bootstrap lock": ".legacy-bootstrap.lock",
+        "verify-snapshot command": "verify-snapshot",
+        "record-integration command": "record-integration",
+        "impl-verify-record command": "impl-verify-record",
+        "verify-artifact command": "verify-artifact",
+        "init command": "`init`",
+        "recover-init command": "recover-init",
+        "recover-verification-batch command": "recover-verification-batch",
+        "legacy-bootstrap-preflight command": "legacy-bootstrap-preflight",
+        "bootstrap-legacy-ledger command": "bootstrap-legacy-ledger",
+        "recover-legacy-bootstrap command": "recover-legacy-bootstrap",
+        "verify-legacy-archive command": "verify-legacy-archive",
+        "legacy-detached-verify-preflight command": "legacy-detached-verify-preflight",
+        "resolve command": "`resolve --root .`",
+        "snapshot command": "`snapshot --root .`",
+        "removed resolver": "resolver",
+    }
+
+    @staticmethod
+    def lineage_docstrings_and_comments(path: Path) -> str:
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        docstrings = [
+            value
+            for node in ast.walk(tree)
+            if isinstance(
+                node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            )
+            and (value := ast.get_docstring(node, clean=False)) is not None
+        ]
+        comments = [
+            token.string
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+            if token.type == tokenize.COMMENT
+        ]
+        return "\n".join([*docstrings, *comments])
+
+    @classmethod
+    def classify(cls, text: str, *, lineage_source: bool) -> list[str]:
+        patterns = dict(cls.DELETED_CUTOVER_PATTERNS)
+        if lineage_source:
+            patterns.update(cls.CODE_ONLY_PATTERNS)
+        return sorted(
+            name for name, pattern in patterns.items() if pattern.search(text)
+        )
+
+    def test_no_classified_deleted_symbol_survives_live_prose(self) -> None:
+        hits: dict[str, list[str]] = {}
+        for path in sorted((self.REPOSITORY_ROOT / "lineage").glob("*.py")):
+            found = self.classify(
+                self.lineage_docstrings_and_comments(path), lineage_source=True
+            )
+            if found:
+                hits[path.relative_to(self.REPOSITORY_ROOT).as_posix()] = found
+        for path in sorted((self.REPOSITORY_ROOT / "references").glob("*.md")):
+            found = self.classify(
+                path.read_text(encoding="utf-8"), lineage_source=False
+            )
+            if found:
+                hits[path.relative_to(self.REPOSITORY_ROOT).as_posix()] = found
+        ignore_path = self.REPOSITORY_ROOT / ".gitignore"
+        found = self.classify(
+            ignore_path.read_text(encoding="utf-8"), lineage_source=False
+        )
+        if found:
+            hits[ignore_path.name] = found
+        self.assertEqual({}, hits)
+
+    def test_every_classifier_is_non_vacuous_and_does_not_ban_path_resolve(
+        self,
+    ) -> None:
+        for marker, example in self.MUTATION_EXAMPLES.items():
+            with self.subTest(marker=marker):
+                self.assertIn(
+                    marker,
+                    self.classify(
+                        example,
+                        lineage_source=marker == "removed resolver",
+                    ),
+                )
+        self.assertEqual([], self.classify("Path.resolve()", lineage_source=True))
+
+    def test_cutover_tombstone_catalogues_the_later_contract_copy(self) -> None:
+        receipt_path = (
+            self.REPOSITORY_ROOT
+            / ".review-lineage-archive/20260731-v4/cutover-receipt.json"
+        )
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertIn("lineage-v4-contract.md", receipt["archived"]["contents"])
+        self.assertEqual("2026-08-01", receipt["amendments"][0]["date"])
 
 
 if __name__ == "__main__":
