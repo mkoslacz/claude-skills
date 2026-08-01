@@ -1,0 +1,75 @@
+{
+  "event_digest": "sha256:b54c3323eeaf0354b4edff8c9aaaa04e2c46e642dcd9b11fa99b9f6a22288450",
+  "event_id": "evt_pointer_hygiene_residual_impl_settlement_20260801",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_residual_impl_artifact_20260801"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_residual_impl_artifact_20260801"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "attempt_source_ref_sets": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:a573eb5977c7cc1e66fe3348eb7f73373f59776d060e2b7067c831c9fdd6b75b",
+        "head": "git:5aec12d97624919adc744e068a0b55b4382b51a7",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:5498f0dce33897ba247e9a61592d67f036cc7df6"
+      }
+    ],
+    "operation": "pipeline_settlement",
+    "pipeline_settlement": {
+      "document_bindings": [
+        {
+          "digest": "sha256:26773abc9c71fc0c9b18fd0597dddcc4f53d61de1e5e34b3772fd71a9c62c3fc",
+          "path": "docs/impl-guides/pointer-hygiene-residual-implementation-art_pointer_hygiene_residual_impl_20260801.md"
+        }
+      ],
+      "expected_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:a573eb5977c7cc1e66fe3348eb7f73373f59776d060e2b7067c831c9fdd6b75b",
+          "head": "git:5aec12d97624919adc744e068a0b55b4382b51a7",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:5498f0dce33897ba247e9a61592d67f036cc7df6"
+        }
+      ],
+      "intent_digest": "sha256:bd3c6932fde91cf89d8828c2959282ff0d522a237a3ad1d65dd317ad5b661884",
+      "invocation_id": "inv_pointer_hygiene_residual_impl_20260801",
+      "result_ref_set": [
+        {
+          "component": "toolkit",
+          "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+          "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+          "repo_id": "repo_claude_skills",
+          "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+        }
+      ]
+    },
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:c53cbe614f272a6eb06492c81d0f2109096635e7bc40a3cf05e4111f613f2638",
+        "head": "git:75a74f23562fb9d1d18d84708800c7101c6358d4",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:cf1440b2527741a4c706641628090abc00b06a77"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T14:53:22Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

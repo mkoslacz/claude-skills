@@ -1,0 +1,21 @@
+{
+  "events": [
+    {
+      "byte_digest": "sha256:290ea087bd4a73a8eb24e7d357fd06bef3d44df2415b41ed392ee88c68758cd2",
+      "event_digest": "sha256:2698a312bc8fb0e510a90fcad6378a59b9a193377ca231a858914fedaf18069e",
+      "path": "events/2698a312bc8fb0e510a90fcad6378a59b9a193377ca231a858914fedaf18069e.json"
+    },
+    {
+      "byte_digest": "sha256:bd6909adb243c16e5f56a1d56def4a7651f4bb58d4bfe6f263678e3db59b1d90",
+      "event_digest": "sha256:4baad794fd5548dfcfc2d98c815d8d2305c5cfeb5c545caca5e2a469abeebcab",
+      "path": "events/4baad794fd5548dfcfc2d98c815d8d2305c5cfeb5c545caca5e2a469abeebcab.json"
+    },
+    {
+      "byte_digest": "sha256:89a9dbab11d93d2bd3b0b3ced531052c461e4e7385fa37c87c00767eab4ac1bd",
+      "event_digest": "sha256:b54c3323eeaf0354b4edff8c9aaaa04e2c46e642dcd9b11fa99b9f6a22288450",
+      "path": "events/b54c3323eeaf0354b4edff8c9aaaa04e2c46e642dcd9b11fa99b9f6a22288450.json"
+    }
+  ],
+  "schema": "review-lineage/v4-sidecar-transaction",
+  "transaction_digest": "sha256:7c970707be0499eefbcb82964ea32b78ccd3eb669dcfa4b18ec7e0961e8126b3"
+}
