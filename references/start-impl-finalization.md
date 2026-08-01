@@ -25,92 +25,24 @@ Status symbols:
 
 ## AFTER ALL CARDS
 
-### The last snapshot follows the last in-scope write
+### The recorded Git ref follows the last in-scope write
 
-**The last snapshot a run takes must follow every write this run makes inside the
-audited tree.** A snapshot is a manifest of bytes on disk, so a write that lands
-after it leaves the recorded head describing a tree that no longer exists, and
-the next skill opens on `STALE_CODE_HEAD` — a stall this run causes and the next
-run pays for.
+**The clean-tree Git commit a run records must follow every in-scope write the
+run makes.** `lineage/git_head.py` derives `head` from `git rev-parse HEAD`,
+`tree` from `HEAD^{tree}`, and refuses a nonempty `git status --porcelain`; a
+later write leaves the recorded ref describing a tree that does not contain it.
 
-Which files are in scope is not a fixed list. The audited tree is everything
-`snapshot` walks: the repository minus `DEFAULT_EXCLUSIONS` in
-`lineage/snapshot.py`, minus the project's own recorded set in
-`.review-lineage/snapshot-exclusions.json`, unioned with the exclusions this run
-passes — three additive layers, and none of them can narrow another. To work out
-your own scope, read that union once and treat every path it does not exclude as
-in scope. **The exclusion set is a per-project convention, not a constant**, so a
-run in another repository derives a different list from the same rule.
+The lean root has no file-walking manifest or per-run exclusion union. Complete
+every write that belongs in the round's result, commit it, and derive
+`result_ref_set` only from that clean checkout. The artifact-specific lifecycle
+still follows `### Artifact finalization order` in
+`references/lineage-v4-artifacts.md`.
 
-Read the recorded set rather than passing paths yourself. It is where a project
-states, once and with a reason per entry, what its snapshots must never walk;
-`verify_snapshot` deliberately ignores it, so recording an entry changes new
-heads only and can never reach backwards into a ref set already on the graph.
-A path this run passes on the command line is additive on top and is the right
-instrument only for something genuinely particular to this invocation.
-
-**The rule is the derivation; everything below it is a worked example.** Two are
-written out because a run's own artifacts fall on either side of the union
-depending on the project, and the ordering that keeps the rule differs between
-the two. One question settles which example you are in: **is the directory this
-run writes its round artifacts to — the implementation report and the
-integration receipts — inside your union or outside it?**
-
-**Worked example, `docs/` excluded — this toolkit's own repository.** The union
-is `.git`, `.review-lineage`, `__pycache__`, `.pytest_cache`,
-`.claude/worktrees` and `.DS_Store` from the defaults, plus
-`.claude/settings.local.json`, `docs/audits`, `docs/impl-guides` and bare
-`node_modules` directories from the recorded set. The implementation report and
-the integration receipts therefore sit **outside** the audited tree, and exactly
-three of this section's writes sit
-**inside** it:
-
-- `CLAUDE.md` — `### Update CLAUDE.md (mandatory)` below. Where a project gives
-  `CLAUDE.md` an overflow target (here `docs/pipeline-notes.md`), that file is in
-  scope on the same terms whenever the mandatory update spills into it
-- `version.txt`, or whatever manifest holds the version — `### Version bump` below
-- `CHANGELOG.md` — same step
-
-**So the run's last round is ordered: merge → apply cross-file deferrals → final
-check → update CLAUDE.md → version bump and changelog → round commit → progress →
-integrate.** The three mandatory writes move ahead of the commit whose tree the
-integration pins, which is what makes the rule hold by construction instead of by
-care. Every earlier round has no in-scope write left after its commit and keeps
-the ordinary order of the merge protocol.
-
-**Worked example, `docs/` in scope — a project whose runs pass no exclusions of
-their own.** Now the implementation report and the integration receipts are
-themselves in-scope writes, and the order above stops holding: both are written
-after the round commit whose tree the integration pins, so the run's last
-in-scope write lands after its last snapshot and produces exactly the
-`STALE_CODE_HEAD` this section exists to prevent. **Order that run's last round:
-merge → apply cross-file deferrals → final check → update CLAUDE.md → version
-bump and changelog → write the integration receipt and the implementation report
-→ round commit → progress → integrate → register both on the ref set that commit
-produced.** The round artifacts move ahead of the snapshot, and each is
-registered on a ref set that already contains it.
-
-Two consequences of that variant, both derived rather than specific to any one
-project:
-
-- **Registering an artifact is never an in-scope write, in any project.** It
-  appends to `.review-lineage`, and `_normalise_exclusions` unions that into
-  every exclusion set with no route for a caller to drop it. So only the *files*
-  move; the registrations stay exactly where `### Artifact finalization order`
-  puts them, which is what lets the report still be registered after the
-  integration it describes.
-- **A document inside the audited tree cannot print the digest of the ref set
-  that contains it** — writing the digest changes the bytes the digest covers.
-  Its Lineage block names the `integration_recorded` event ID instead, and the
-  event's own payload carries the exact heads. That is the same rule as
-  `### Artifact document names`: the graph event is the authority and the
-  document holds a reference to it.
-
-The alternative — snapshot again after the writes and record the difference as
-out-of-pipeline movement — is worse for the same reason `### Out-of-pipeline code
-movement` exists at all: a movement record asserts that code moved outside the
-pipeline, and this code did not. It moved inside a run that simply wrote its
-files in the wrong order.
+**The last round is ordered: merge → apply cross-file deferrals → final check →
+update CLAUDE.md → version bump and changelog → complete every remaining
+in-scope write → round commit → derive the clean result ref → perform the
+artifact-finalization order.** A version change remains subject to the explicit
+user decision in `### Version bump (if versioning policy exists)`.
 
 ### Final check
 
@@ -207,15 +139,15 @@ The request carries `project_id`, `project_key`, the `artifact_id` and
 and `expected_graph_heads` — and **no `findings` key**. The rows come out of the
 registered bytes through the same parser `lint`'s unadmitted-findings detector
 uses, so nothing is transcribed and no fingerprint is composed by hand
-(`#### Reading the rows out of the registered document`,
-`references/lineage-v4.md`). A report with no findings returns
+(`### Reading the rows out of the registered document`,
+`references/lineage-v4-ingress.md`). A report with no findings returns
 `FINDINGS_DOCUMENT_HAS_NO_ROWS` and opens nothing; re-running returns
 `FINDINGS_ALREADY_ADMITTED` and appends nothing. A row that continues another
 producer's case is the one shape derivation cannot express — admit that one with
 an explicit `findings` list naming its `related_case_ids`. This opens cases and
 closes none: a case opened here has no attempt, and this skill may not verify.
 
-Collecting writes no file, so this step sits outside `### The last snapshot
+Collecting writes no file, so this step sits outside `### The recorded Git ref
 follows the last in-scope write` and does not move in the ordering that section
 fixes. It has one deadline and it is the finalization below.
 
@@ -288,11 +220,11 @@ verified or released.
   - **Integration:** {event_id}; operation {merge | cherry_pick | rebase | revert | rollback | override}
     **Heads:** {expected_head_set} → {result_ref_set}
     **Attempts bound:** {attempt_ids}; **cases:** {case_ids} — the exact union of those attempts' scopes
-    **Integration proof:** {integration_proof_run_id} / {integration_proof_artifact_id} at {integration_proof_digest}
+    **Progress evidence:** {attempt_source_ref_sets} — each entry binds one attempt's result ref set and progress evidence digest
   - [... one such entry per integration, or `none` with reason if this run appended none]
 - **Movement records:** one entry per attemptless `manual_hotfix` this run appended, or `none`:
   - **Movement:** {event_id}; **heads:** {expected_head_set} → {result_ref_set}; `attempt_ids` and `case_ids` both empty
-    **Reason:** {what moved the code}; **receipt:** {integration_proof_artifact_id} at {integration_proof_digest}
+    **Reason:** {what moved the code}; the event ID and result ref set above are the record.
   - [... one such entry per movement record]
 - **Evidence/release boundary:** unverified; {not merged / merged but not deployed / not deployed}; never infer live state.
 ```
@@ -313,13 +245,13 @@ recorded strategy from one that forgot to say. What the
 clause must contain, and why a route change never opens a second attempt, is
 step 9 of `**After merging all agents in a round:**`.
 
-**The integration list has one entry per event, and the proof triple lives
-inside it.** One integration binds several attempts, so the proof is not
-attempt-level — but a run appends one integration per round, so it is not
-run-level either, and a single `**Integration proof:**` line is where a
-multi-round run starts improvising. Measured on this toolkit's own run: eight
-attempts, three integrations and four code heads reported under one label, as
-`Round 1 — … Rounds 2–3 — …`.
+**The integration list has one entry per event and records the event ID plus its
+expected and result ref sets.** One integration binds several attempts, so that
+record is neither attempt-level nor run-level. The progress-evidence entries
+stay with the integration that consumes them, so a multi-round run does not
+improvise one global proof. Measured on this toolkit's own run: eight attempts,
+three integrations and four code heads reported under one label, as `Round 1 —
+… Rounds 2–3 — …`.
 
 **A movement record gets its own list, not a row in the integration one.** Both
 are `integration_recorded` events, but an attemptless `manual_hotfix` asserts no
@@ -332,23 +264,19 @@ that moved no code from a run that forgot to say.
 ### The Files changed column is derived from the diff, not from card scope
 
 **Compute the `## Results` table's Files changed column from a real `git diff`,
-never from what each card's own Scope section claims.** The ref sets in the
-Lineage block above are content digests (`sha256:…`) from `create_snapshot`,
-not git revisions, so they cannot be passed to `git diff` directly — use the
-git commits this run already produced instead: `{base}` is the commit this
-run's first round filled into `### The expected base in the compiler input`,
-and `{result}` is `git rev-parse HEAD` on the main checkout at the moment this
-report is written — the run's own last commit, whatever produced it (round
-merge, cross-file deferral, CLAUDE.md update, version bump). Then:
+never from what each card's own Scope section claims.** The `head` in each ref
+set is `git:<full SHA>`; the SHA after `git:` is a Git revision, so
+`{base_sha}` and `{result_sha}` can be passed directly to `git diff`. Derive
+them from the result-set heads after removing the `git:` prefix. Then:
 
 ```bash
-git diff {base}..{result} --name-only -- . ':!.review-lineage'
+git diff {base_sha}..{result_sha} --name-only -- . ':!.review-lineage'
 ```
 
 `.review-lineage/` is excluded explicitly — its churn is graph bookkeeping, not
-code, and would dominate a naive diff. A file this run wrote after its last
-snapshot (this report, the integration receipts) is still a file the diff
-finds; leave it in rather than special-casing it out.
+code, and would dominate a naive diff. A file in the committed
+`{base_sha}..{result_sha}` range is still a file the diff finds; leave it in
+rather than special-casing it out.
 
 Keep the per-card attribution — which IMPL claims which file is still useful —
 but reconcile the two lists: **a file the diff contains that no card's own

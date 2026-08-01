@@ -32,6 +32,16 @@ PHASES = (
 )
 
 
+def classify_attempt_dispatch_references(text: str) -> list[int]:
+    """Return line numbers for the deleted dispatch route in live prose."""
+
+    return [
+        line_number
+        for line_number, line in enumerate(text.splitlines(), start=1)
+        if "attempt_dispatch.py" in line
+    ]
+
+
 def load_contract() -> Any:
     """Load the hyphenated skill-local module as the checker does."""
 
@@ -1231,9 +1241,10 @@ class KernelAndBudgetContractTests(unittest.TestCase):
         content = DISPATCH.read_text(encoding="utf-8")
         for required in (
             "round_manifest.py --root .",
-            "attempt_dispatch.py --root .",
+            "lineage-v4.py append --root .",
+            "worker_brief.py",
             "quality_gate_receipt.py",
-            "exact canonical JSON stdout",
+            "canonical JSON stdout",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, content)
@@ -1245,6 +1256,27 @@ class KernelAndBudgetContractTests(unittest.TestCase):
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, content)
+
+    def test_attempt_dispatch_absence_guard_is_non_vacuous(self) -> None:
+        self.assertEqual(
+            [2],
+            classify_attempt_dispatch_references("current\nattempt_dispatch.py\n"),
+        )
+        hits = {
+            path.relative_to(
+                REPOSITORY_ROOT
+            ).as_posix(): classify_attempt_dispatch_references(
+                path.read_text(encoding="utf-8")
+            )
+            for path in sorted(
+                (
+                    *REPOSITORY_ROOT.glob("*/SKILL.md"),
+                    *REPOSITORY_ROOT.joinpath("references").glob("*.md"),
+                ),
+                key=lambda candidate: candidate.as_posix(),
+            )
+        }
+        self.assertEqual({}, {path: lines for path, lines in hits.items() if lines})
 
 
 if __name__ == "__main__":  # pragma: no cover

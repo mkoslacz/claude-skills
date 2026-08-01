@@ -31,7 +31,10 @@ Perform an in-depth review of this project. Analyze ALL source code — do not l
 4. **Determine the audit version** — check `docs/audits/code-review-report-v*.md`. Save as `v(N+1)`. If none exist, start from `v1`.
 5. **Establish lineage source identity before inspecting code** — obtain a real `project_id` / `project_key`, `repo_id` / `repo_key`, and a meaningful non-root `component`. Allocate new opaque `review_run_id` and `artifact_id` values for this run (for example `run_code_review_...` and `art_code_review_...`). Do not derive authority from an absolute path, branch, report version, `latest`, or an `artifact://` handle.
 6. **Capture the graph admission inputs** — take the frontier and the clean source head exactly as `references/review-ingress.md` (`## 1. Confirm the source head`) defines them.
-   If the check exposes `MISSING_REF:integration.integration_proof_run_id`, stop before making this review a root material. Do not repair the old ledger, reuse its guide/attempt, or call ingress. Complete the separately confirmed legacy archive → fresh-root cutover from `references/lineage-v4.md`, then rerun this review from scratch on a new verified snapshot.
+   If it reports `GIT_TREE_DIRTY`, `SOURCE_HEAD_STALE`,
+   `MISSING_REF:expected_graph_heads`, or another non-`complete` result, stop
+   and resolve the stated live condition through `references/review-ingress.md`;
+   do not promote a failed admission into root material.
 7. **Measure prompt payloads when skills are present** — if the project exposes any `*/SKILL.md`, run `python3 tools/skill_payload_budget.py --root . --format markdown` without suppressing its exit status. Preserve the complete output and its pass/fail status for areas 16, 18, 19, and 22. A non-zero result is evidence to report, not a reason to omit the audit or call the run green; a transition record documents ownership but never waives a hard-cap breach. Include the shared payload inventory and the active source-bound case `case_b3950697f0ba9e5ae9611c8f` where the checker names it. If the project has skills but no checker, record that missing gate as a finding rather than inventing a measurement.
 8. **Scan the entire codebase** — use `find`, `glob`, `grep` to build a complete picture.
 

@@ -54,9 +54,9 @@ descriptors.
 
 1. Compile the planned DAG with `round_manifest.py`; a `plan_vs_derived`
    deviation is not executable by this runner.
-2. Open legal graph attempts independently through `attempt_dispatch.py` where
-   the continued flow requires them. The local runner neither opens nor changes
-   attempts.
+2. Open legal graph attempts independently through the generic `append` route
+   in `references/start-impl-routing.md` where the continued flow requires them.
+   The local runner neither opens nor changes attempts.
 3. Build the external launch request with the exact manifest digest and the
    ready-layer bijection. Pass the command above.
 4. The runner validates repository identity, the compiled manifest, the launch

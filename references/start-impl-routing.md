@@ -90,36 +90,32 @@ Neither of the other two units survives contact with the code:
    surface it in one line with its source kind and recommend a full review: the
    root was admitted from material narrower than a review of the code, so debt
    nobody wrote into a findings table has no case on this graph.
-   If both read-only checks expose
-   `MISSING_REF:integration.integration_proof_run_id`, this is not a missing
-   continuation reference. Before reading the supplied guide, source report,
-   code, or tests, do not append/edit an event or reconstruct a proof. Run the
-   archive → fresh-root route in `references/lineage-v4-recovery.md`
-   against a current verified snapshot. Its recognized
-   `LEGACY_LEDGER_BOOTSTRAP_REQUIRED` result is intentionally still BLOCKED:
-   only a separately confirmed archive → fresh-root cutover may follow, and
-   this `/start-impl` invocation never continues the old guide or attempt.
-   An explicit old guide may later receive only `impl-verify`'s detached,
-   report-only historical assessment; that assessment never authorizes
-   `/start-impl`, an attempt, an integration, or any graph event.
-4. For `mode: create`: Append **one `attempt_started` per attempt** (`#### The
-   unit of an attempt`) through `start-impl/tools/attempt_dispatch.py`; the
-   adapter performs that append only after the header parsed from the guide's registered
-   raw bytes also compiles the worker brief. It stamps
-   `evidence_digest_contract: attempt-progress/v1` itself; a request may not
-   supply, remove, or replace that marker. For `mode: resume`, record the
-   appropriate resume/progress event instead. Repeat steps 1–3 for each
-   attempt before dispatching it: a round with three workstreams appends three
+4. For `mode: create`: append **one `attempt_started` per attempt** (`#### The
+   unit of an attempt`) through the generic writer:
+
+   ```text
+   python3 references/lineage-v4.py append --root . \
+     --event /absolute/path/to/attempt-started.json \
+     --expect evt_exact_frontier
+   ```
+
+   The event envelope names `event_type: "attempt_started"`, the project,
+   scope, and exact frontier. Its payload carries `attempt_id`,
+   `guide_artifact_id`, selected `case_ids`, `hypothesis_id`,
+   `hypothesis_digest`, exactly one of `root_cause_digest` or
+   `approach_digest`, `evidence_digest_contract: "attempt-progress/v1"`, and
+   equal `base_ref_set`, `head_ref_set`, and `expected_head_set`. `append`
+   validates that lifecycle relation against the graph; `worker_brief.py`
+   separately compiles the bounded worker payload and opens no event. For
+   `mode: resume`, record the appropriate resume/progress event instead. Repeat
+   steps 1–3 for each attempt before
+   dispatching it: a round with three workstreams appends three
    `attempt_started` events, each with its own hypothesis and kind-specific
    strategy statement. Each attempt binds one explicit hypothesis plus a root
-   cause or approach and one exact code head to one or more cases. Its
-   `base_ref_set`, `head_ref_set`, and `expected_head_set` must all be the
-   resolver-approved current head — which is why a round's attempts all open at
-   the same head, and only after the previous round's integration (`#### When
-   attempts come into existence`). A retry after a failed, flaky,
-   environmental, or inconclusive result needs a changed hypothesis or matching
-   strategy statement even when it narrows the case scope or starts from a newer
-   code head; a blind repeat is invalid.
+   cause or approach and one exact code head to one or more cases. A retry after
+   a failed, flaky, environmental, or inconclusive result needs a changed
+   hypothesis or matching strategy statement even when it narrows the case scope
+   or starts from a newer code head; a blind repeat is invalid.
 5. Every `attempt_progressed` event names one attempt, repeats that attempt's
    exact `case_ids` and includes `work_state`, registered `result_ref_set`,
    canonical `evidence_state`, and immutable `evidence_digest`. Only `unverified`

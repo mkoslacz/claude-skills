@@ -41,7 +41,7 @@ REQUIRED_REFERENCE_LITERALS = (
     '"state": "exited"',
     '"exit_code": 0',
     "all-start-before-wait",
-    "`attempt_dispatch.py`",
+    "generic `append` route",
     "process-only",
     "outside the repository",
     "does not prove graph mutation, verification, or user-facing delivery",

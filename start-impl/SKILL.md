@@ -102,14 +102,12 @@ Use the executable contracts rather than recreating their schemas:
   worktree's non-symlink `.git` directory under a sterile history/environment
   boundary. It is a structural gate only: existing ownership rules remain
   authority.
-- `start-impl/tools/attempt_dispatch.py` is the only continued-flow route that
-  opens `attempt_started`: it binds one registered guide's raw bytes and
-  canonical defect/capability header before deriving both the event and brief.
-  It stamps `evidence_digest_contract: attempt-progress/v1` into the event,
-  never accepts that marker from a request, and never adds it to the worker
-  brief. Every v1 progress append carries literal `evidence` and its exact
-  one-pass lineage digest; historical markerless events remain replay-only
-  legacy input.
+- `append` is the continued-flow route that opens `attempt_started`.
+  [`references/start-impl-routing.md`](references/start-impl-routing.md) step 4
+  owns its complete event-body shape; `worker_brief.py` separately compiles the
+  bounded worker payload and opens no graph event. Every v1 progress append
+  carries literal `evidence` and its exact one-pass lineage digest; historical
+  markerless events remain replay-only legacy input.
 - `references/quality-feedback-loop.md` owns tool-tier discovery and the
   ladder's command policy. `impl-verify/SKILL.md` reads the same receipt
   schema during verification.
