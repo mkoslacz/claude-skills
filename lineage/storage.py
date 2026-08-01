@@ -223,6 +223,27 @@ def _resolved_git_path(root: Path | str, raw: str) -> Path:
         raise SidecarError("SIDECAR_GIT_COMMON_DIR_UNAVAILABLE") from exc
 
 
+def _has_discoverable_git_marker(root: Path | str) -> bool:
+    """Cheaply reject filesystem-only roots before canonical Git discovery.
+
+    This is only a no-Git fast path.  It deliberately walks ancestors so a
+    nested repository path and a linked worktree's `.git` *file* reach the
+    canonical ``git rev-parse`` resolver below; a marker never itself selects a
+    sidecar plane.  Keeping this distinction in storage prevents callers from
+    recreating a root-local `.git` probe while preserving deterministic legacy
+    behavior for detached filesystem fixtures.
+    """
+
+    try:
+        candidate = Path(root).absolute()
+    except OSError:
+        return False
+    for directory in (candidate, *candidate.parents):
+        if (directory / ".git").exists():
+            return True
+    return False
+
+
 def repository_plane(root: Path | str) -> RepositoryPlane | None:
     """Discover the one canonical storage plane for a checkout.
 
@@ -233,6 +254,8 @@ def repository_plane(root: Path | str) -> RepositoryPlane | None:
     it works from repository subdirectories and linked worktrees alike.
     """
 
+    if not _has_discoverable_git_marker(root):
+        return None
     inside = _git_result(root, "rev-parse", "--is-inside-work-tree")
     if inside.returncode != 0 or inside.stdout.strip() != b"true":
         return None
@@ -534,10 +557,7 @@ def require_sidecar_write_owner(root: Path | str) -> None:
     ):
         raise SidecarError("SIDECAR_WRITE_HANDOFF_PRIMARY_UNAVAILABLE")
     current_primary = _checkout_identity(primary_plane)
-    if (
-        current_primary != stored_primary
-        or current != stored_writer
-    ):
+    if current_primary != stored_primary or current != stored_writer:
         raise SidecarError("SIDECAR_WRITE_HANDOFF_DISPLACED")
 
 

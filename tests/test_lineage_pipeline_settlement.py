@@ -21,6 +21,7 @@ from lineage.settlement import (
     settle_pipeline_invocation,
 )
 from lineage.schema import CARRY_FORWARD_OPERATIONS, heads_carried_into
+from lineage.storage import grant_sidecar_write_handoff
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required")
@@ -381,6 +382,7 @@ class PipelineSettlementTests(unittest.TestCase):
                     check=True,
                     capture_output=True,
                 )
+                grant_sidecar_write_handoff(self.root, linked)
                 settle_pipeline_invocation(
                     linked,
                     self.draft_event(refs),
