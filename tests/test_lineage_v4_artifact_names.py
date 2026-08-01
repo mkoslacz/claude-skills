@@ -25,6 +25,7 @@ from tests.start_impl_test_support import read_start_impl_bundle
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 CONTRACT_PATH = "references/lineage-v4-artifacts.md"
+PIPELINE_NOTES_PATH = "docs/pipeline-notes.md"
 NAMING_SECTION = "### Artifact document names"
 
 # The skills that write a pipeline artifact, plus the shared goal-loop reference
@@ -165,6 +166,29 @@ class NoSkillComposesFromASourceFilenameTests(unittest.TestCase):
                     f"{relative_path}: does not name the contract section that owns the rule",
                 )
 
+
+class PipelineSettlementArtifactContractTests(unittest.TestCase):
+    """The document finalizer's movement cannot be read as repair evidence."""
+
+    def test_contract_names_semantic_reachability_and_excludes_work_claims(self) -> None:
+        contract = read(CONTRACT_PATH)
+        region = section(contract, "### Which events the generic writer may emit")
+
+        self.assertIn("semantically reachable", region)
+        for fragment in (
+            "no attempt progress",
+            "case outcome",
+            "evidence",
+            "repair",
+            "release",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, region)
+
+    def test_pipeline_notes_preserve_the_single_rationale(self) -> None:
+        notes = read(PIPELINE_NOTES_PATH)
+        self.assertIn("`pipeline_settlement` carries source reachability", notes)
+        self.assertIn("no evidence, repair, verification, release", notes)
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

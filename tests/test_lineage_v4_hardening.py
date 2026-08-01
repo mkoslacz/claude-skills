@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -43,9 +44,12 @@ from lineage.model import (
     CASE_OPENING_ARTIFACT_TYPES,
     PROVENANCE_EVENT_WRITERS,
     RFC3339_PATTERN,
+    append_event,
     append_lifecycle_event,
     append_verification_batch,
     events_path,
+    graph_heads,
+    init_ledger,
     register_finalized_artifact,
     utc_now,
     validate_document_ref,
@@ -484,6 +488,9 @@ class LineageV4HardeningTests(unittest.TestCase):
                 # authoritative inside the graph, and projection cannot check
                 # that the artifact it names still carries that digest.
                 "findings_observed",
+                # A correction changes only a document locator, but it imports
+                # a new raw-byte claim that projection cannot verify itself.
+                "artifact_bindings_corrected",
             },
             set(PROVENANCE_EVENT_WRITERS),
         )
@@ -2392,6 +2399,195 @@ class RegisteredDocumentIntegrityTests(unittest.TestCase):
         )
         self.assertIn(f"ARTIFACT_BYTES_MUTATED:{artifact_id}", payload["warnings"])
         self.assertEqual(1, payload["document_integrity"]["mutated"])
+
+
+@unittest.skipUnless(shutil.which("git"), "Git is required")
+class BoundRevisionDocumentIntegrityTests(unittest.TestCase):
+    """Modern artifact checks read immutable Git blobs, never the worktree."""
+
+    repo_id = "repo-bound"
+    repo_key = "github.com/acme/bound"
+    component = "toolkit"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-bound-bytes-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "docs").mkdir()
+        self.document = self.root / "docs" / "report.md"
+        self.document.write_bytes(b"# Bound report\n")
+        # Keep this fixture on the legacy event-file storage plane.  The
+        # document reader is deliberately a real Git checkout, while the
+        # artifact writer below models old invalid registrations that predate
+        # the sidecar's strict finalization route.
+        init_ledger(
+            self.root,
+            project_id="project-bound",
+            project_key="acme/bound",
+            initiative_id="initiative-bound",
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            initial_ref_set=ref_set(self.repo_id, self.component, "bound-root"),
+        )
+        self.git("init", "-q")
+        self.git("add", "docs/report.md", ".review-lineage")
+        self.git("commit", "-qm", "bound source")
+        self.bound_refs = current_git_ref_set(
+            self.root, repo_id=self.repo_id, component=self.component
+        )
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.name=Lineage Tests",
+                "-c",
+                "user.email=lineage-tests@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def scope(self, refs: list[dict[str, str]]) -> list[dict[str, str]]:
+        return [
+            {"repo_id": ref["repo_id"], "component": ref["component"]}
+            for ref in refs
+        ]
+
+    def event(self, event_id: str, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event_id": event_id,
+            "event_type": event_type,
+            "project": {
+                "project_id": "project-bound",
+                "project_key": "acme/bound",
+                "initiative_id": "initiative-bound",
+            },
+            "scope": self.scope(self.bound_refs),
+            "payload": payload,
+        }
+
+    def register(
+        self,
+        prefix: str,
+        *,
+        locator_path: str,
+        artifact_file: Path,
+        document_ref_set: list[dict[str, str]] | None = None,
+    ) -> str:
+        target_refs = document_ref_set or self.bound_refs
+        run_id = f"run-{prefix}"
+        artifact_id = f"artifact-{prefix}"
+        append_event(
+            self.root,
+            self.event(
+                f"evt-run-{prefix}",
+                "run_recorded",
+                {
+                    "run_id": run_id,
+                    "run_type": "implementation",
+                    "ref_set": self.bound_refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+            ),
+            graph_heads(self.root),
+        )
+        register_finalized_artifact(
+            self.root,
+            self.event(
+                f"evt-artifact-{prefix}",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "implementation_report",
+                    "document_ref": (
+                        f"repo:{self.repo_key}@{target_refs[0]['head']}:{locator_path}"
+                    ),
+                    "content_digest": file_digest(artifact_file),
+                    "ref_set": self.bound_refs,
+                    "document_ref_set": target_refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+            ),
+            graph_heads(self.root),
+            artifact_file,
+        )
+        return artifact_id
+
+    def test_dirty_worktree_cannot_replace_the_bytes_at_the_bound_revision(self) -> None:
+        artifact_id = self.register(
+            "bound-worktree", locator_path="docs/report.md", artifact_file=self.document
+        )
+        self.document.write_bytes(b"# Edited only in the worktree\n")
+
+        result = lint(self.root)
+
+        self.assertEqual("complete", result["status"])
+        self.assertEqual([], self.document_warnings(result))
+        self.assertEqual(1, result["artifact_binding_integrity"]["verified_bytes"])
+        row = result["artifact_bindings"][0]
+        self.assertEqual(artifact_id, row["artifact_id"])
+        self.assertEqual("bound_revision", row["verification_mode"])
+        self.assertEqual("verified_bytes", row["integrity"])
+
+    @staticmethod
+    def document_warnings(result: dict[str, Any]) -> list[str]:
+        return [
+            warning
+            for warning in result["warnings"]
+            if warning.startswith("ARTIFACT_BYTES_MUTATED:")
+        ]
+
+    def test_bound_statuses_distinguish_missing_digest_mismatch_and_unavailable_repository(
+        self,
+    ) -> None:
+        missing_file = self.root / "scratch-missing.md"
+        missing_file.write_bytes(b"# Missing at the bound revision\n")
+        missing = self.register(
+            "bound-missing",
+            locator_path="docs/absent.md",
+            artifact_file=missing_file,
+        )
+        mismatched_file = self.root / "scratch-mismatch.md"
+        mismatched_file.write_bytes(b"# Different finalized bytes\n")
+        mismatched = self.register(
+            "bound-mismatch",
+            locator_path="docs/report.md",
+            artifact_file=mismatched_file,
+        )
+        unavailable_file = self.root / "scratch-unavailable.md"
+        unavailable_file.write_bytes(b"# Revision object is not local\n")
+        unavailable_refs = [
+            {**self.bound_refs[0], "head": git_ref("bound-revision-unavailable")}
+        ]
+        unavailable = self.register(
+            "bound-unavailable",
+            locator_path="docs/report.md",
+            artifact_file=unavailable_file,
+            document_ref_set=unavailable_refs,
+        )
+
+        result = lint(self.root)
+        by_id = {row["artifact_id"]: row for row in result["artifact_bindings"]}
+
+        self.assertEqual("missing_at_bound_revision", by_id[missing]["integrity"])
+        self.assertEqual("digest_mismatch", by_id[mismatched]["integrity"])
+        self.assertEqual("unavailable_repository", by_id[unavailable]["integrity"])
+        self.assertEqual(1, result["artifact_binding_integrity"]["missing_at_bound_revision"])
+        self.assertEqual(1, result["artifact_binding_integrity"]["digest_mismatch"])
+        self.assertEqual(1, result["artifact_binding_integrity"]["unavailable_repository"])
+        self.assertEqual(
+            [f"ARTIFACT_BYTES_MUTATED:{mismatched}"], self.document_warnings(result)
+        )
 
 
 class UnadmittedFindingsCensusTests(unittest.TestCase):

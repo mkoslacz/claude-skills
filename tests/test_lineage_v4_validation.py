@@ -8,6 +8,7 @@ import inspect
 import io
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -19,10 +20,15 @@ import lineage.model as model
 
 from lineage import (
     GraphError,
+    LedgerError,
     StaleGraphHead,
     ingest_proposal,
     ingest_review,
     load_graph,
+)
+from lineage.artifact_binding import (
+    ARTIFACT_BINDING_CORRECTION_EVENT,
+    append_artifact_binding_correction_batch,
 )
 from lineage.cli import (
     EXIT_BY_STATUS,
@@ -46,8 +52,17 @@ from lineage.cli import (
     unread_request_key_reasons,
 )
 from lineage.cli import main as cli_main
+from lineage.digests import file_digest
+from lineage.git_head import current_git_ref_set
 from lineage.linter import lint
-from lineage.model import CASE_OPENING_ARTIFACT_TYPES, append_event
+from lineage.model import (
+    CASE_OPENING_ARTIFACT_TYPES,
+    append_event,
+    graph_heads,
+    init_ledger,
+    register_finalized_artifact,
+)
+from lineage.projection import project_artifact_bindings
 
 from tests.lineage_test_support import LedgerHarness, digest, fixture, git_ref, ref_set
 from tests.start_impl_test_support import read_start_impl_bundle
@@ -2717,6 +2732,324 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
             region = self.slice_of(skill, anchor, end)
             self.assertIn("`related_case_ids`", region)
             self.assertIn("explicit `findings` list", region)
+
+@unittest.skipUnless(shutil.which("git"), "Git is required")
+class ArtifactBindingCorrectionTests(unittest.TestCase):
+    """Corrections preserve artifact identity while replacing only retrieval binding."""
+
+    repo_id = "repo-binding"
+    repo_key = "github.com/acme/binding"
+    component = "toolkit"
+    project = {
+        "project_id": "project-binding",
+        "project_key": "acme/binding",
+        "initiative_id": "initiative-binding",
+    }
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="lineage-binding-correction-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "README.md").write_text("base\n", encoding="utf-8")
+        # The correction relation repairs an old registration, so the fixture
+        # intentionally uses the pre-cutover event-file plane.
+        init_ledger(
+            self.root,
+            project_id=self.project["project_id"],
+            project_key=self.project["project_key"],
+            initiative_id=self.project["initiative_id"],
+            repo_id=self.repo_id,
+            repo_key=self.repo_key,
+            initial_ref_set=ref_set(self.repo_id, self.component, "binding-root"),
+        )
+        self.git("init", "-q")
+        self.git("add", "README.md", ".review-lineage")
+        self.git("commit", "-qm", "base without reports")
+        self.old_refs = current_git_ref_set(
+            self.root, repo_id=self.repo_id, component=self.component
+        )
+        docs = self.root / "docs"
+        docs.mkdir()
+        self.documents: dict[str, Path] = {}
+        for index in range(1, 9):
+            path = docs / f"receipt-{index}.md"
+            path.write_bytes(f"# Receipt {index}\n".encode("utf-8"))
+            self.documents[f"artifact-correction-{index}"] = path
+        (docs / "wrong.md").write_bytes(b"# Different document\n")
+        self.git("add", "docs")
+        self.git("commit", "-qm", "finalize eight reports")
+        self.new_refs = current_git_ref_set(
+            self.root, repo_id=self.repo_id, component=self.component
+        )
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.name=Lineage Tests",
+                "-c",
+                "user.email=lineage-tests@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    @staticmethod
+    def scope(refs: list[dict[str, str]]) -> list[dict[str, str]]:
+        return [
+            {"repo_id": ref["repo_id"], "component": ref["component"]}
+            for ref in refs
+        ]
+
+    def event(
+        self,
+        event_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        scope: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "event_id": event_id,
+            "event_type": event_type,
+            "project": self.project,
+            "scope": self.scope(self.new_refs) if scope is None else scope,
+            "payload": payload,
+        }
+
+    def register_invalid_artifact(self, index: int) -> dict[str, Any]:
+        artifact_id = f"artifact-correction-{index}"
+        run_id = f"run-correction-{index}"
+        document = self.documents[artifact_id]
+        relative_path = f"docs/{document.name}"
+        append_event(
+            self.root,
+            self.event(
+                f"evt-run-correction-{index}",
+                "run_recorded",
+                {
+                    "run_id": run_id,
+                    "run_type": "implementation",
+                    "ref_set": self.old_refs,
+                    "input_artifact_ids": [],
+                    "status": "completed",
+                },
+                scope=self.scope(self.old_refs),
+            ),
+            graph_heads(self.root),
+        )
+        content_digest = file_digest(document)
+        register_finalized_artifact(
+            self.root,
+            self.event(
+                f"evt-artifact-correction-{index}",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "implementation_report",
+                    "document_ref": (
+                        f"repo:{self.repo_key}@{self.old_refs[0]['head']}:{relative_path}"
+                    ),
+                    "content_digest": content_digest,
+                    "ref_set": self.old_refs,
+                    "document_ref_set": self.old_refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+                scope=self.scope(self.old_refs),
+            ),
+            graph_heads(self.root),
+            document,
+        )
+        return {
+            "artifact_id": artifact_id,
+            "run_id": run_id,
+            "path": relative_path,
+            "content_digest": content_digest,
+        }
+
+    def correction(self, artifact: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "artifact_id": artifact["artifact_id"],
+            "run_id": artifact["run_id"],
+            "ref_set": self.old_refs,
+            "content_digest": artifact["content_digest"],
+            "previous_document_ref": (
+                f"repo:{self.repo_key}@{self.old_refs[0]['head']}:{artifact['path']}"
+            ),
+            "previous_document_ref_set": self.old_refs,
+            "document_ref": (
+                f"repo:{self.repo_key}@{self.new_refs[0]['head']}:{artifact['path']}"
+            ),
+            "document_ref_set": self.new_refs,
+        }
+
+    def correction_event(
+        self,
+        corrections: list[dict[str, Any]],
+        *,
+        event_id: str = "evt-artifact-bindings-corrected",
+        scope: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        return self.event(
+            event_id,
+            ARTIFACT_BINDING_CORRECTION_EVENT,
+            {"corrections": corrections},
+            scope=scope,
+        )
+
+    def append_corrections(
+        self, corrections: list[dict[str, Any]], **kwargs: Any
+    ) -> dict[str, Any]:
+        return append_artifact_binding_correction_batch(
+            self.root,
+            self.correction_event(corrections, **kwargs),
+            graph_heads(self.root),
+        )
+
+    def test_eight_corrections_preserve_identity_and_expose_original_and_effective_bindings(
+        self,
+    ) -> None:
+        artifacts = [self.register_invalid_artifact(index) for index in range(1, 9)]
+        before = {
+            artifact["artifact_id"]: {
+                "run_id": artifact["run_id"],
+                "ref_set": self.old_refs,
+                "content_digest": artifact["content_digest"],
+            }
+            for artifact in artifacts
+        }
+
+        sealed = self.append_corrections(
+            [self.correction(artifact) for artifact in artifacts]
+        )
+        projected = project_artifact_bindings(self.root)
+        lint_result = lint(self.root)
+
+        self.assertEqual(ARTIFACT_BINDING_CORRECTION_EVENT, sealed["event_type"])
+        self.assertEqual("complete", projected["status"])
+        self.assertEqual("complete", lint_result["status"])
+        self.assertEqual(8, lint_result["artifact_binding_integrity"]["verified_bytes"])
+        self.assertEqual(8, len(projected["artifact_bindings"]))
+        for row in projected["artifact_bindings"]:
+            artifact_id = row["artifact_id"]
+            expected = before[artifact_id]
+            self.assertEqual(expected["run_id"], row["run_id"])
+            self.assertEqual(expected["ref_set"], row["ref_set"])
+            self.assertEqual(expected["content_digest"], row["content_digest"])
+            self.assertIn(self.old_refs[0]["head"], row["original_binding"]["document_ref"])
+            self.assertIn(self.new_refs[0]["head"], row["effective_binding"]["document_ref"])
+            self.assertEqual(
+                self.old_refs, row["original_binding"]["document_ref_set"]
+            )
+            self.assertEqual(
+                self.new_refs, row["effective_binding"]["document_ref_set"]
+            )
+            artifact = load_graph(self.root).artifacts[artifact_id]
+            self.assertEqual(expected["run_id"], artifact["run_id"])
+            self.assertEqual(expected["ref_set"], artifact["ref_set"])
+            self.assertEqual(expected["content_digest"], artifact["content_digest"])
+
+    def assert_refused(
+        self,
+        corrections: list[dict[str, Any]],
+        pattern: str,
+        *,
+        exception: type[Exception] = GraphError,
+        **kwargs: Any,
+    ) -> None:
+        before = graph_heads(self.root)
+        with self.assertRaisesRegex(exception, pattern):
+            self.append_corrections(corrections, **kwargs)
+        self.assertEqual(before, graph_heads(self.root))
+
+    def test_correction_batch_refuses_identity_staleness_scope_and_byte_proof_bypasses(
+        self,
+    ) -> None:
+        artifact = self.register_invalid_artifact(1)
+        correction = self.correction(artifact)
+
+        forged_run = dict(correction)
+        forged_run["run_id"] = "run-forged"
+        self.assert_refused(
+            [forged_run], r"^ARTIFACT_BINDING_CORRECTION_RUN_MISMATCH$"
+        )
+        forged_semantic_ref = dict(correction)
+        forged_semantic_ref["ref_set"] = self.new_refs
+        self.assert_refused(
+            [forged_semantic_ref],
+            r"^ARTIFACT_BINDING_CORRECTION_SEMANTIC_REF_MISMATCH$",
+        )
+        forged_digest = dict(correction)
+        forged_digest["content_digest"] = digest("forged artifact digest")
+        self.assert_refused(
+            [forged_digest], r"^ARTIFACT_BINDING_CORRECTION_DIGEST_IDENTITY_MISMATCH$"
+        )
+        stale_previous = dict(correction)
+        stale_previous["previous_document_ref"] = (
+            f"repo:{self.repo_key}@{self.old_refs[0]['head']}:docs/stale.md"
+        )
+        self.assert_refused(
+            [stale_previous],
+            r"^ARTIFACT_BINDING_CORRECTION_PREVIOUS_DOCUMENT_REF_MISMATCH$",
+        )
+        no_change = dict(correction)
+        no_change["document_ref"] = no_change["previous_document_ref"]
+        no_change["document_ref_set"] = no_change["previous_document_ref_set"]
+        self.assert_refused(
+            [no_change], r"^ARTIFACT_BINDING_CORRECTION_NO_CHANGE$"
+        )
+        wrong_ref_set = dict(correction)
+        wrong_ref_set["document_ref_set"] = self.old_refs
+        self.assert_refused(
+            [wrong_ref_set], r"^DOCUMENT_REF_REVISION_NOT_ADMITTED:"
+        )
+        duplicate = [dict(correction), dict(correction)]
+        self.assert_refused(
+            duplicate,
+            r"^DUPLICATE_ARTIFACT_BINDING_CORRECTION:artifact-correction-1$",
+        )
+        self.assert_refused(
+            [correction],
+            r"^ARTIFACT_BINDING_CORRECTION_SCOPE_MISMATCH$",
+            scope=[],
+        )
+        missing_bytes = dict(correction)
+        missing_bytes["document_ref"] = (
+            f"repo:{self.repo_key}@{self.new_refs[0]['head']}:docs/missing.md"
+        )
+        self.assert_refused(
+            [missing_bytes],
+            r"^ARTIFACT_BINDING_CORRECTION_DOCUMENT_MISSING_AT_BOUND_REVISION:"
+        )
+        mismatched_bytes = dict(correction)
+        mismatched_bytes["document_ref"] = (
+            f"repo:{self.repo_key}@{self.new_refs[0]['head']}:docs/wrong.md"
+        )
+        self.assert_refused(
+            [mismatched_bytes],
+            r"^ARTIFACT_BINDING_CORRECTION_DIGEST_MISMATCH:artifact-correction-1$",
+        )
+        unavailable_bytes = dict(correction)
+        unavailable_refs = [
+            {**self.new_refs[0], "head": git_ref("correction-unavailable")}
+        ]
+        unavailable_bytes["document_ref"] = (
+            f"repo:{self.repo_key}@{unavailable_refs[0]['head']}:docs/receipt-1.md"
+        )
+        unavailable_bytes["document_ref_set"] = unavailable_refs
+        self.assert_refused(
+            [unavailable_bytes],
+            r"^ARTIFACT_BINDING_CORRECTION_REPOSITORY_UNAVAILABLE:artifact-correction-1$",
+            exception=LedgerError,
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

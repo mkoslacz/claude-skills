@@ -18,7 +18,7 @@ finished document through an atomic ingress command, does not need this file.
 | `observation_recorded` | The occurrence (or non-occurrence) of one case in one artifact/run at an exact code revision. | One artifact/run may observe many cases; one case may appear in many artifacts/runs. |
 | `attempt_started` | One repair strategy, hypothesis plus root cause or approach, and exact code head for one or more cases. | One attempt may address many cases; never synthesize one attempt per card when the strategy is shared. |
 | `case_related` | `split`, `merged_into`, or `duplicate_of` relationship between cases. | Preserve the old case and reason; never delete or retitle it into its successor. |
-| `integration_recorded` / `reconciliation_recorded` | A change to code lineage or a deliberate merge of competing heads. | `merge`, `cherry_pick`, `rebase`, `manual_hotfix`, `revert`, `rollback`, and `override` are named events. `manual_hotfix` is an explicitly confirmed external movement only; a `pipeline_settlement` is a separate same-invocation document-finalization record, never repair evidence. |
+| `integration_recorded` / `reconciliation_recorded` | A change to code lineage or a deliberate merge of competing heads. | `merge`, `cherry_pick`, `rebase`, `manual_hotfix`, `pipeline_settlement`, `revert`, `rollback`, and `override` are named operations. `manual_hotfix` is an explicitly confirmed external movement only; `pipeline_settlement` carries semantic source reachability for its finalized document, never repair evidence. |
 | `repository_component_registered` | Adds an explicitly scoped component to an already registered monorepo. | It is an append-only component expansion with its own immutable initial ref; never rewrite the repository root. |
 
 There is intentionally no report-level `lineage_root_id`. A review may contain
@@ -119,6 +119,7 @@ name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
 | `findings_observed` | `ingest-findings` | the rows admitted are the rows the finalized document holds |
 | `review_merged` | `ingest-merged-review` | finalized merged bytes |
 | `verification_recorded` | `finalize-pipeline-verification-batch` after cutover; `impl-verify-batch` for complete legacy storage | the `impl-verify` producer, stamped rather than claimed |
+| `artifact_bindings_corrected` | `correct-artifact-binding` | the effective locator's raw bytes at its declared `document_ref_set` still match the artifact's immutable digest |
 
 Every other type is an ordinary lifecycle record: it asserts a relation between
 things the graph already holds, so projection decides it in full. `run_recorded`
@@ -145,10 +146,12 @@ alter local files.
 `pipeline_settlement` is owned by the document-finalization writer rather than
 by an ad-hoc generic append. It must publish the final document's run and
 artifact binding in the same sidecar invocation, after the document source
-commit exists. The record establishes no attempt progress, case outcome,
-verification, deployment, or external movement. A caller must not emulate it by
-writing a transaction ref or by appending a `manual_hotfix` for its own document
-commit.
+commit exists. It is a carry-forward operation only because that committed
+source revision remains semantically reachable from the producing ref. The
+record establishes no attempt progress, case outcome, evidence, repair,
+verification, deployment, release, or external movement. A caller must not
+emulate it by writing a transaction ref or by appending a `manual_hotfix` for
+its own document commit.
 
 ## Attempts, integration, and verification
 
@@ -329,6 +332,20 @@ They may point at the same commit, but are not interchangeable. The
 document-finalization writer verifies the raw bytes at `document_ref_set`; it
 must not register a file still present only in a worktree, retarget the locator
 to `HEAD`, or infer the document commit from the semantic ref set.
+
+### Correcting a historical artifact binding
+
+An invalid historical locator is not repaired by rewriting its
+`artifact_registered` event. The bounded
+`artifact_bindings_corrected` relation preserves the artifact ID, producing
+run, semantic `ref_set` and `content_digest`; it names the prior effective
+binding and a replacement `document_ref` / `document_ref_set`. Projection and
+lint retain both the original registration binding and the latest effective
+binding. The dedicated primary-checkout API,
+`lineage.artifact_binding.append_artifact_binding_correction_batch(root, event, expected_heads)`,
+reads the replacement raw Git blob and refuses the append unless its digest
+equals the artifact's existing `content_digest`. It never reads a mutable
+working-tree path as correction proof.
 
 ### Artifact document names
 

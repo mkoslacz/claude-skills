@@ -20,6 +20,7 @@ from lineage.settlement import (
     prepare_pipeline_settlement,
     settle_pipeline_invocation,
 )
+from lineage.schema import CARRY_FORWARD_OPERATIONS, heads_carried_into
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required")
@@ -144,6 +145,43 @@ class PipelineSettlementTests(unittest.TestCase):
             (common_dir / "review-lineage" / "v4" / "pipeline-settlement").is_dir()
         )
         self.assertFalse((self.root / "review-lineage").exists())
+
+    def test_settlement_carries_source_reachability_without_claiming_work_or_release(
+        self,
+    ) -> None:
+        source_refs = self.refs()
+        final = b"# Reachable final report\n"
+        self.prepare(source_refs, final)
+        self.commit_final_report(final)
+        result_refs = self.refs()
+        payload = self.draft_event(source_refs)["payload"]
+        payload["result_ref_set"] = result_refs
+
+        carried = heads_carried_into(
+            [
+                {
+                    "operation": "pipeline_settlement",
+                    "from": source_refs,
+                    "to": result_refs,
+                }
+            ],
+            result_refs,
+        )
+
+        self.assertIn("pipeline_settlement", CARRY_FORWARD_OPERATIONS)
+        self.assertIn(source_refs, carried)
+        self.assertEqual([], payload["attempt_ids"])
+        self.assertEqual([], payload["attempt_source_ref_sets"])
+        self.assertEqual([], payload["case_ids"])
+        for absent_claim in (
+            "evidence",
+            "repair",
+            "verification",
+            "release",
+            "deployment",
+        ):
+            with self.subTest(absent_claim=absent_claim):
+                self.assertNotIn(absent_claim, payload)
 
     def test_dirty_tree_refuses_even_after_the_finalisation_commit(self) -> None:
         refs = self.refs()

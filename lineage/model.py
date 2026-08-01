@@ -405,6 +405,10 @@ class Graph(ProjectionHandlers):
     repositories: dict[str, dict[str, Any]] = field(default_factory=dict)
     runs: dict[str, dict[str, Any]] = field(default_factory=dict)
     artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Artifact registrations are immutable.  A later correction may replace
+    # only the locator used to retrieve their already-finalized bytes, so the
+    # original and effective bindings live beside (never inside) the artifact.
+    artifact_bindings: dict[str, dict[str, Any]] = field(default_factory=dict)
     cases: dict[str, dict[str, Any]] = field(default_factory=dict)
     observations: dict[str, dict[str, Any]] = field(default_factory=dict)
     review_projections: dict[tuple[str, str], dict[str, Any]] = field(
@@ -515,6 +519,27 @@ class Graph(ProjectionHandlers):
             raise _error(f"MISSING_REF:artifact:{normalized}")
         return self.artifacts[normalized]
 
+    def _initialize_artifact_binding(
+        self, artifact_payload: dict[str, Any], *, label: str
+    ) -> None:
+        """Record an artifact's immutable original binding exactly once.
+
+        ``document_ref_set`` was introduced after historical events already
+        existed.  Keeping whether it was explicit lets the linter preserve the
+        former truthful worktree-only result for those legacy registrations,
+        while every post-cutover or corrected binding is read at its revision.
+        """
+
+        from .artifact_binding import initial_artifact_binding
+
+        artifact_id = require_id(artifact_payload.get("artifact_id"), label)
+        if artifact_id in self.artifact_bindings:
+            raise _error(f"DUPLICATE_ID:artifact_binding:{artifact_id}")
+        self.artifact_bindings[artifact_id] = initial_artifact_binding(
+            self._artifact(artifact_id),
+            document_ref_set_explicit="document_ref_set" in artifact_payload,
+        )
+
     def _run(self, run_id: Any) -> dict[str, Any]:
         normalized = require_id(run_id, "run_id")
         if normalized not in self.runs:
@@ -584,12 +609,25 @@ class Graph(ProjectionHandlers):
             self._apply_run(payload)
         elif event_type == "artifact_registered":
             self._apply_artifact(payload)
+            self._initialize_artifact_binding(payload, label="artifact.artifact_id")
         elif event_type == "review_ingested":
             self._apply_review_ingested(payload)
+            artifact_payload = payload.get("artifact")
+            if not isinstance(artifact_payload, dict):
+                raise _error("MISSING_REF:review_ingested.artifact")
+            self._initialize_artifact_binding(
+                artifact_payload, label="review_ingested.artifact.artifact_id"
+            )
         elif event_type == "findings_observed":
             self._apply_findings_observed(payload)
         elif event_type == "review_merged":
             self._apply_review_merged(payload)
+            artifact_payload = payload.get("artifact")
+            if not isinstance(artifact_payload, dict):
+                raise _error("MISSING_REF:review_merged.artifact")
+            self._initialize_artifact_binding(
+                artifact_payload, label="review_merged.artifact.artifact_id"
+            )
         elif event_type == "case_opened":
             self._apply_case_opened(payload)
         elif event_type == "case_related":
@@ -610,6 +648,10 @@ class Graph(ProjectionHandlers):
             self._apply_case_outcome(payload)
         elif event_type == "release_recorded":
             self._apply_release(payload)
+        elif event_type == "artifact_bindings_corrected":
+            from .artifact_binding import apply_artifact_binding_corrections
+
+            apply_artifact_binding_corrections(self, payload)
         else:
             raise _error(f"UNKNOWN_EVENT:{event_type}")
 
@@ -905,6 +947,7 @@ def _clone_projection(
         repositories=copy.deepcopy(source.repositories),
         runs=copy.deepcopy(source.runs),
         artifacts=copy.deepcopy(source.artifacts),
+        artifact_bindings=copy.deepcopy(source.artifact_bindings),
         cases=copy.deepcopy(source.cases),
         observations=copy.deepcopy(source.observations),
         review_projections=copy.deepcopy(source.review_projections),
@@ -944,6 +987,27 @@ def _merge_unique_records[RecordKey](
             target[record_id] = copy.deepcopy(record)
         elif existing != record:
             raise _error(f"PARALLEL_ENTITY_CONFLICT:{label}:{record_id}")
+
+
+def _merge_artifact_bindings(target: Graph, incoming: Graph) -> None:
+    """Join binding projections without selecting a concurrent correction.
+
+    A correction changes only retrieval metadata, but selecting one of two
+    incompatible branch-local corrections would still silently change what
+    bytes a later reader regards as effective.  Keep the first materialized
+    state solely to finish the reconciliation projection and mark the graph
+    ambiguous until an explicit, later correction names that binding.
+    """
+
+    for artifact_id, incoming_binding in incoming.artifact_bindings.items():
+        existing = target.artifact_bindings.get(artifact_id)
+        if existing is None:
+            target.artifact_bindings[artifact_id] = copy.deepcopy(incoming_binding)
+            continue
+        if existing != incoming_binding:
+            conflict = f"PARALLEL_ARTIFACT_BINDING_CONFLICT:{artifact_id}"
+            if conflict not in target.errors:
+                target.errors.append(conflict)
 
 
 def _merge_case_state(target: Graph, incoming: Graph) -> None:
@@ -1082,6 +1146,7 @@ def _merge_parent_projections(
         _merge_repositories(merged, parent)
         _merge_unique_records(merged.runs, parent.runs, "run")
         _merge_unique_records(merged.artifacts, parent.artifacts, "artifact")
+        _merge_artifact_bindings(merged, parent)
         _merge_unique_records(merged.observations, parent.observations, "observation")
         _merge_unique_records(
             merged.review_projections, parent.review_projections, "review_projection"
@@ -1633,21 +1698,24 @@ def append_event(
     divergent worktree branch.  ``tests/test_lineage_v4_hardening.py`` asserts
     that containment, so a third in-tree caller fails rather than appearing.
 
-    The two refusals kept here are the verification closure and
-    ``pipeline_settlement``.  Both advance authority from information the graph
-    cannot independently inspect: the former must enter through
-    :func:`append_verification_batch`, while the latter must enter through an
-    atomic document finalizer with a prepared Git intent.  Keeping the check at
-    this lowest production writer means an in-package caller cannot bypass it
-    by skipping :func:`append_lifecycle_event`.  This is a workflow authority
-    boundary, not a claim that an untrusted actor with arbitrary repository
-    write access cannot alter local source files.
+    The three refusals kept here are the verification closure,
+    ``pipeline_settlement`` and an artifact-binding correction.  Each advances
+    authority from information the graph cannot independently inspect: the
+    first must enter through :func:`append_verification_batch`, the second
+    through an atomic document finalizer with a prepared Git intent, and the
+    third through a raw-byte check at the replacement document revision.
+    Keeping the checks at this lowest production writer means an in-package
+    caller cannot bypass them by skipping :func:`append_lifecycle_event`.  This
+    is a workflow authority boundary, not a claim that an untrusted actor with
+    arbitrary repository write access cannot alter local source files.
     """
 
     if isinstance(event, dict) and event.get("event_type") == "verification_recorded":
         raise _error("VERIFICATION_EVENT_REQUIRES_IMPL_VERIFY_WRITER")
     if _is_pipeline_settlement_event(event):
         raise _error("PIPELINE_SETTLEMENT_REQUIRES_DEDICATED_WRITER")
+    if _is_artifact_binding_correction_event(event):
+        raise _error("ARTIFACT_BINDING_CORRECTION_REQUIRES_DEDICATED_WRITER")
     return _append_event(root, event, expected_heads)
 
 
@@ -1664,6 +1732,7 @@ PROVENANCE_EVENT_WRITERS: dict[str, str] = {
     "findings_observed": "ingest-findings",
     "review_merged": "ingest-merged-review",
     "verification_recorded": "impl-verify-batch",
+    "artifact_bindings_corrected": "correct-artifact-binding",
 }
 
 
@@ -1675,6 +1744,15 @@ def _is_pipeline_settlement_event(event: Any) -> bool:
         and event.get("event_type") == "integration_recorded"
         and isinstance(event.get("payload"), dict)
         and event["payload"].get("operation") == "pipeline_settlement"
+    )
+
+
+def _is_artifact_binding_correction_event(event: Any) -> bool:
+    """Whether an event claims a byte-verified binding correction relation."""
+
+    return (
+        isinstance(event, dict)
+        and event.get("event_type") == "artifact_bindings_corrected"
     )
 
 
@@ -1722,6 +1800,33 @@ def append_lifecycle_event(
             f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}"
         )
     return append_event(root, event, expected_heads)
+
+
+def append_artifact_binding_correction_batch(
+    root: Path | str,
+    event: dict[str, Any],
+    expected_heads: Iterable[str] | str | None,
+) -> dict[str, Any]:
+    """Append one bounded correction relation after proving replacement bytes.
+
+    This writer is the sole authority route for an
+    ``artifact_bindings_corrected`` event.  Projection can prove that the
+    correction preserves artifact identity and replaces the currently effective
+    locator; only this CAS-locked boundary can prove that the replacement
+    locator actually resolves to the artifact's immutable raw bytes.
+    """
+
+    if not _is_artifact_binding_correction_event(event):
+        raise _error("ARTIFACT_BINDING_CORRECTION_REQUIRES_CORRECTION_EVENT")
+
+    from .artifact_binding import verify_artifact_binding_corrections_at_revision
+
+    def authority_check(graph: Graph, sealed: dict[str, Any]) -> None:
+        verify_artifact_binding_corrections_at_revision(
+            root, graph, sealed.get("payload")
+        )
+
+    return _append_event(root, event, expected_heads, authority_check=authority_check)
 
 
 def _require_verification_batch_event(
@@ -3173,6 +3278,7 @@ __all__ = [
     "GraphError",
     "LedgerError",
     "StaleGraphHead",
+    "append_artifact_binding_correction_batch",
     "append_event",
     "append_lifecycle_event",
     "append_verification_batch",
