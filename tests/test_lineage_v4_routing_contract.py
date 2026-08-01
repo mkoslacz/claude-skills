@@ -197,7 +197,7 @@ START_IMPL_PIPELINE_CARVE_OUT = (
     "continuation: `STALE_CODE_HEAD` on a ref-set field, with exactly one graph "
     "head, requires proof that the code moved **outside** the pipeline and an "
     "explicit confirmation before `manual_hotfix` can record it via "
-    "`## Out-of-pipeline code movement` in `references/lineage-v4.md`."
+    "`### Out-of-pipeline code movement` in `references/lineage-v4.md`."
 )
 REVIEW_INGRESS_CARVE_OUT = (
     "`STALE_CODE_HEAD:source_ref_set` with exactly one graph head is the one "
@@ -534,7 +534,7 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
     def test_the_movement_route_is_one_named_section(self) -> None:
         # Raw and unique for the same reason as the routing heading: every
         # skill in `GRAPH_TOUCHING_SKILLS` cites
-        # `## Out-of-pipeline code movement` as a literal string.
+        # `### Out-of-pipeline code movement` as a literal string.
         self.assertIn("\n### Out-of-pipeline code movement\n", self.raw)
         self.assertEqual(1, self.raw.count("\n### Out-of-pipeline code movement\n"))
 
@@ -636,7 +636,7 @@ class SkillInvocationContractTests(ContractTextAssertions):
                 self.assert_states(
                     source,
                     text,
-                    "`## Out-of-pipeline code movement` in `references/lineage-v4.md`",
+                    "`### Out-of-pipeline code movement` in `references/lineage-v4.md`",
                     "names no movement section to route its carve-out to",
                 )
 

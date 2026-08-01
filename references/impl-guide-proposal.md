@@ -68,7 +68,8 @@ that changes what gets built.
    stated-frontier requirement.
    The same failure handling as any ingress applies —
    including `STALE_CODE_HEAD:source_ref_set` on one head, which routes to
-   `## Out-of-pipeline code movement` and then repeats the ingress unchanged.
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md` and then
+   repeats the ingress unchanged.
 
    **At `GENESIS` — when this ingest roots a brand-new graph — the request
    must also carry `bootstrap: {"source_kind": "proposal", "reason": <why>}`**

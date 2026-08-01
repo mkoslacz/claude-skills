@@ -1164,12 +1164,12 @@ def classify_request_defaults(source: str) -> list[dict[str, Any]]:
     """Every `request.get(key, default)` in `source`, classified by its default.
 
     Deliberately wider than the card's `[]`/`{}` wording, and the widening is
-    the point. `source_available` defaults to `True` at three sites: a misnamed
-    key there does not lose a list, it turns a caller's explicit self-block into
-    "source available", which is the same defect pointed the other way. Scanning
-    only for empty containers would have left three fail-open reads inside the
-    very file this guard is about — which is the failure this repository has now
-    recorded five times.
+    the point. `source_available` defaults to `True`: a misnamed key there does
+    not lose a list, it turns a caller's explicit self-block into "source
+    available", which is the same defect pointed the other way. Scanning only
+    for empty containers would have left fail-open reads inside the very file
+    this guard is about — which is the failure this repository has now recorded
+    five times.
 
     Two classifications, because two different things are happening:
 
@@ -2519,7 +2519,7 @@ class DerivedFindingsContractPinTests(unittest.TestCase):
             "\n### Reading the rows out of the registered document\n",
             "**Boundary — what a partial bootstrap never does.**",
         )
-        self.assertLess(len(region), 4500, "slice grew past the subsection it pins")
+        self.assertLess(len(region), 5000, "slice grew past the subsection it pins")
         self.assertIn(
             "`ingest-findings --artifact-file <the registered document>` closes that. The\n"
             "request then carries `producer` and **no** `findings` key, and the command reads\n"

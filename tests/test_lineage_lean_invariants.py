@@ -777,9 +777,10 @@ class LeanCutoverResidueTests(unittest.TestCase):
     """IMPL-15 — classify deleted machinery without banning ordinary language.
 
     The lean cutover removed CLI spellings and writers, not `Path.resolve()` or
-    prose such as "resolve a conflict". This scans only live lineage
-    docstrings/comments and active references; it deliberately excludes tests,
-    history, and the byte-for-byte sealed archive.
+    prose such as "resolve a conflict". This scans live lineage
+    docstrings/comments, active references, every discovered skill, CLAUDE.md,
+    and the ignore file; it deliberately excludes tests, history, and the
+    byte-for-byte sealed archive.
     """
 
     REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -806,6 +807,7 @@ class LeanCutoverResidueTests(unittest.TestCase):
         "record-integration command": re.compile(r"\brecord-integration\b"),
         "impl-verify-record command": re.compile(r"\bimpl-verify-record\b"),
         "verify-artifact command": re.compile(r"\bverify-artifact\b"),
+        "create snapshot helper": re.compile(r"\bcreate_snapshot\b"),
         "init command": re.compile(
             r"(?:lineage-v4\.py\s+init\b|`init`(?=\s*(?:/|,|or|and|$)))"
         ),
@@ -851,6 +853,7 @@ class LeanCutoverResidueTests(unittest.TestCase):
         "record-integration command": "record-integration",
         "impl-verify-record command": "impl-verify-record",
         "verify-artifact command": "verify-artifact",
+        "create snapshot helper": "create_snapshot",
         "init command": "`init`",
         "recover-init command": "recover-init",
         "recover-verification-batch command": "recover-verification-batch",
@@ -892,27 +895,137 @@ class LeanCutoverResidueTests(unittest.TestCase):
             name for name, pattern in patterns.items() if pattern.search(text)
         )
 
+    @classmethod
+    def live_prose_surfaces(
+        cls, root: Path | None = None
+    ) -> tuple[tuple[Path, str, bool], ...]:
+        """All shipped prose surfaces, never tests or sealed/history inputs."""
+
+        root = (root or cls.REPOSITORY_ROOT).resolve()
+        lineage = tuple(
+            (
+                path,
+                cls.lineage_docstrings_and_comments(path),
+                True,
+            )
+            for path in sorted((root / "lineage").glob("*.py"))
+        )
+        documents = tuple(
+            (path, path.read_text(encoding="utf-8"), False)
+            for path in (
+                *sorted((root / "references").glob("*.md")),
+                *sorted(root.glob("*/SKILL.md")),
+                root / "CLAUDE.md",
+                root / ".gitignore",
+            )
+        )
+        return (*lineage, *documents)
+
+    @classmethod
+    def executable_remnants(cls, root: Path) -> tuple[str, ...]:
+        """Find only runnable/cache remnants, not prose or sealed history."""
+
+        excluded_roots = {".git", ".review-lineage", ".review-lineage-archive"}
+        remnants: list[str] = []
+        for path in root.rglob("*attempt_dispatch*"):
+            relative = path.relative_to(root)
+            if relative.parts and relative.parts[0] in excluded_roots:
+                continue
+            if not path.is_file():
+                continue
+            if path.suffix in {".py", ".pyc", ".pyi"} or os.access(path, os.X_OK):
+                remnants.append(relative.as_posix())
+        return tuple(sorted(remnants))
+
     def test_no_classified_deleted_symbol_survives_live_prose(self) -> None:
         hits: dict[str, list[str]] = {}
-        for path in sorted((self.REPOSITORY_ROOT / "lineage").glob("*.py")):
-            found = self.classify(
-                self.lineage_docstrings_and_comments(path), lineage_source=True
-            )
+        for path, text, lineage_source in self.live_prose_surfaces():
+            found = self.classify(text, lineage_source=lineage_source)
             if found:
                 hits[path.relative_to(self.REPOSITORY_ROOT).as_posix()] = found
-        for path in sorted((self.REPOSITORY_ROOT / "references").glob("*.md")):
-            found = self.classify(
-                path.read_text(encoding="utf-8"), lineage_source=False
-            )
-            if found:
-                hits[path.relative_to(self.REPOSITORY_ROOT).as_posix()] = found
-        ignore_path = self.REPOSITORY_ROOT / ".gitignore"
-        found = self.classify(
-            ignore_path.read_text(encoding="utf-8"), lineage_source=False
-        )
-        if found:
-            hits[ignore_path.name] = found
         self.assertEqual({}, hits)
+
+    def test_every_live_surface_is_discovered_and_mutation_checked(self) -> None:
+        surfaces = self.live_prose_surfaces()
+        paths = {path for path, _, _ in surfaces}
+        discovered_skills = set(self.REPOSITORY_ROOT.glob("*/SKILL.md"))
+        scanned_skills = {path for path in paths if path.name == "SKILL.md"}
+        self.assertEqual(discovered_skills, scanned_skills)
+        self.assertIn(self.REPOSITORY_ROOT / "CLAUDE.md", paths)
+        self.assertIn(self.REPOSITORY_ROOT / ".gitignore", paths)
+        self.assertTrue(
+            any(path.parent.name == "references" for path in paths),
+            "reference inventory disappeared from the live-prose scan",
+        )
+        self.assertTrue(
+            any(path.parent.name == "lineage" for path in paths),
+            "lineage docstrings/comments disappeared from the live-prose scan",
+        )
+        for path, text, lineage_source in surfaces:
+            with self.subTest(surface=path.relative_to(self.REPOSITORY_ROOT)):
+                self.assertIn(
+                    "verify-artifact command",
+                    self.classify(
+                        text + "\nverify-artifact", lineage_source=lineage_source
+                    ),
+                )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "injected").mkdir()
+            (root / "references").mkdir()
+            (root / "lineage").mkdir()
+            (root / "injected" / "SKILL.md").write_text(
+                "The removed verify-artifact command is not a valid route.\n",
+                encoding="utf-8",
+            )
+            (root / "references" / "contract.md").write_text(
+                "# Current contract\n", encoding="utf-8"
+            )
+            (root / "lineage" / "surface.py").write_text(
+                '"""Current lineage prose."""\n', encoding="utf-8"
+            )
+            (root / "CLAUDE.md").write_text("Current instructions.\n", encoding="utf-8")
+            (root / ".gitignore").write_text(".cache/\n", encoding="utf-8")
+
+            temporary_surfaces = self.live_prose_surfaces(root)
+            temporary_paths = {
+                path.relative_to(root).as_posix() for path, _, _ in temporary_surfaces
+            }
+            self.assertEqual(
+                {
+                    "CLAUDE.md",
+                    ".gitignore",
+                    "injected/SKILL.md",
+                    "lineage/surface.py",
+                    "references/contract.md",
+                },
+                temporary_paths,
+            )
+            temporary_hits = {
+                path.relative_to(root).as_posix(): self.classify(
+                    text, lineage_source=lineage_source
+                )
+                for path, text, lineage_source in temporary_surfaces
+            }
+            self.assertEqual(
+                {"injected/SKILL.md": ["verify-artifact command"]},
+                {path: hits for path, hits in temporary_hits.items() if hits},
+            )
+
+    def test_no_attempt_dispatch_executable_or_cache_remnant_survives(self) -> None:
+        self.assertEqual((), self.executable_remnants(self.REPOSITORY_ROOT))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            remnant = (
+                root / "tools" / "__pycache__" / "attempt_dispatch.cpython-313.pyc"
+            )
+            remnant.parent.mkdir(parents=True)
+            remnant.write_bytes(b"not Python source, but executable cache")
+            self.assertEqual(
+                ("tools/__pycache__/attempt_dispatch.cpython-313.pyc",),
+                self.executable_remnants(root),
+            )
 
     def test_every_classifier_is_non_vacuous_and_does_not_ban_path_resolve(
         self,

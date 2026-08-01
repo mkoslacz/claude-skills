@@ -359,7 +359,7 @@ selection is BLOCKED and is reported without a wrap-up graph write.
    graph head, means the code moved outside the pipeline. That route proceeds
    only after read-only proof that the move was external and explicit operator
    confirmation for the attemptless `manual_hotfix` in
-   `## Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
    auto-carry an observed checkout head. A producer's own committed document
    revision belongs to its bounded `pipeline_settlement`, not to wrap-up's
    external route. Every other stale stays BLOCKED — report it and stop.

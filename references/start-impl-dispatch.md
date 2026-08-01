@@ -137,7 +137,7 @@ The same equality also closes a window: any writer advancing the head between an
 `attempt_started` and its round's integration strands every attempt open at that
 moment, and no value then satisfies both halves of the gate. Relaxing it is not
 the remedy — that would repeal the ordering rule above. Re-bind at the current
-head instead, following the numbered procedure under `### A concurrent head move
+head instead, following the numbered procedure under `## A concurrent head move
 strands every open attempt` in `references/lineage-v4-recovery.md`, and do not close out a
 stranded attempt before its replacement has integrated.
 

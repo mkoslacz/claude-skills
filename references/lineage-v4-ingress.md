@@ -148,7 +148,7 @@ and the warning that marker produces.
 | `implementation_report` | `start-impl` | its `## Findings` table | `start-impl` |
 | `delta_review` | `redo-code-review` | its delta findings table | that review's own producer |
 | `session_note` | `session-wrap-up` | nothing — it has no findings table | `session-wrap-up` |
-| `proposal` | `impl-guide` (`## OPERATOR PROPOSAL`) | its `items` list | `impl-guide-proposal` |
+| `proposal` | `impl-guide` (`## OPERATOR PROPOSAL — when the operator states the work instead of naming a report` in [`../impl-guide/SKILL.md`](../impl-guide/SKILL.md)) | its `items` list | `impl-guide-proposal` |
 
 One vocabulary difference is load-bearing and this is where it is missed: a
 proposal's list is carried under `items`, not `findings`, and may not be empty —
@@ -352,7 +352,7 @@ That is a fact about bytes outside the event log, which projection cannot see.
 Four consequences:
 
 - **The producing skill admits its own artifact's findings**, as the step after
-  `register-artifact` in `## Artifact finalization order`
+  `register-artifact` in `### Artifact finalization order`
   ([`lineage-v4-artifacts.md`](lineage-v4-artifacts.md)). `impl-verify` and
   `start-impl` carry it in their `Allowed append` column for exactly that
   artifact. This opens a case; it closes none, and it is not a verification.

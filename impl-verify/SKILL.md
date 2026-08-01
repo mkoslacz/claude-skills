@@ -125,7 +125,7 @@ One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a ref-set
 field, with exactly one graph head, means the code moved outside the pipeline.
 The route proceeds only where that movement is proven external and explicitly
 confirmed: record the attemptless `manual_hotfix` via
-`## Out-of-pipeline code movement` in `references/lineage-v4.md`. No resolver
+`### Out-of-pipeline code movement` in `references/lineage-v4.md`. No resolver
 may auto-carry an observed checkout head. A same-invocation document commit uses
 its own bounded `pipeline_settlement`, not this route. The external record
 supplies neither the missing attempt nor a closure; re-run preflight on its new

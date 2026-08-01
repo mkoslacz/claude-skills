@@ -405,7 +405,7 @@ entered: **no cases, no closure, not an input to planning.**
 | Skill | Its graphless destination |
 |---|---|
 | `impl-guide` | a graphless root plan; its flow preflight governs continuations only |
-| `start-impl` | a graphless root run (`start-impl/SKILL.md`, `### Graphless root run`) |
+| `start-impl` | a graphless root run (`### Graphless root run` in [`start-impl-routing.md`](start-impl-routing.md)) |
 | `impl-verify` | none — it stays BLOCKED (see below) |
 
 `impl-verify` deliberately has no graphless destination: it is the only closure
@@ -596,7 +596,7 @@ enforced before a write is enforced at apply time by the projection handlers —
 path always re-checked it. `lint` is the read-only check, and a non-zero status
 is never replaced by guessing a newer file or search hit. Which of these
 commands a given event type requires, and why, is
-`## Which events the generic writer may emit` in
+`### Which events the generic writer may emit` in
 [`lineage-v4-artifacts.md`](lineage-v4-artifacts.md).
 
 ## Independent state axes

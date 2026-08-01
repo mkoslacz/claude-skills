@@ -99,16 +99,17 @@ These are boundaries, not suggestions:
 
 `deferred` is also not closure. The only narrow route that may propose it for a
 foreign finding requires an explicit operator confirmation and is described in
-`### Step 7: Route foreign rows`; this skill never appends it itself.
+`### Step 7: Route foreign rows without pretending cross-repository authority`;
+this skill never appends it itself.
 
 ## PROCEDURE
 
 ### Step 1: Resolve roots and run per-root graph preflight
 
 Apply `## Routing preflight` in `references/lineage-v4.md` to every named root
-before this skill's own census preflight. This skill has no dedicated resolver
+before this skill's own census preflight. This skill has no dedicated routing
 flow and produces no graph artifact, so it does not borrow another flow's
-`resolve` request. On a root with no graph, record **NO GRAPH** and route the
+request shape. On a root with no graph, record **NO GRAPH** and route the
 operator to the scoped review the routing preflight names; do not initialize a
 graph from a sweep. On a graph with cases, continue to the per-root read-only
 `lint` below, followed by the CAS precondition the dedicated findings ingress
@@ -134,7 +135,7 @@ One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a ref-set
 field, with exactly one graph head, means the code moved outside the pipeline.
 The route proceeds only after proof that the move was external and explicit
 operator confirmation for the attemptless `manual_hotfix` in
-`## Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+`### Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
 auto-carry an observed checkout head. A producer's own document commit uses its
 bounded `pipeline_settlement`, not this route. Then repeat this root's routing
 and census preflight. Every other stale result is BLOCKED; never retarget an

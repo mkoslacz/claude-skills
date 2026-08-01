@@ -113,7 +113,7 @@ transaction, or ambiguous storage selection is BLOCKED.
    ref-set field, with exactly one graph head, means the code moved outside the
    pipeline. The route proceeds only after external proof and explicit operator
    confirmation before an attemptless `manual_hotfix` records it through
-   `## Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
    auto-carry an observed checkout head. A document producer's own commit uses
    its bounded `pipeline_settlement`, not this external route. Re-run preflight
    on the new frontier. Every other stale stays BLOCKED.
@@ -243,7 +243,11 @@ Use the output format below. The report must be compatible with what `/impl-guid
    `prepare-pipeline-settlement`, then use `finalize-pipeline-artifact` for the
    one atomic run/artifact/settlement publication. There is no standalone
    settlement command.
-5. Run `python3 references/lineage-v4.py lint --root .` and `verify-artifact` on the final merged bytes. A mismatch, stale frontier, unavailable source, or parallel graph head is blocked; do not retry by selecting another file.
+5. `ingest-merged-review --artifact-file` above is the live finalization step: it
+   binds the final document bytes and presentation projection in its atomic
+   receipt. Then run `python3 references/lineage-v4.py lint --root .`. A
+   mismatch, stale frontier, unavailable source, or parallel graph head is
+   blocked; do not retry by selecting another file.
 6. Display the report and receipt. It proves a local merge presentation only; it proves no implementation, verification, integration, deployment, or live outcome.
 
 ---

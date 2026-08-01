@@ -245,7 +245,7 @@ condition with a defined remedy rather than a stop: the code moved outside the
 pipeline since the last recorded head. The remedy proceeds only when read-only
 preflight proves the move was external. Obtain explicit operator confirmation,
 then record the attemptless external `manual_hotfix` via
-`## Out-of-pipeline code movement` in `references/lineage-v4.md`; never
+`### Out-of-pipeline code movement` in `references/lineage-v4.md`; never
 auto-carry an observed checkout head. A same-invocation document commit uses its
 owned `pipeline_settlement`, not this route. Then repeat ingress on the new
 frontier with the same finalized bytes.

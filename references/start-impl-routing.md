@@ -100,7 +100,7 @@ Neither of the other two units survives contact with the code:
    continuation: `STALE_CODE_HEAD` on a ref-set field, with exactly one graph
    head, requires proof that the code moved **outside** the pipeline and an
    explicit confirmation before `manual_hotfix` can record it via
-   `## Out-of-pipeline code movement` in `references/lineage-v4.md`. A reader
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md`. A reader
    must never auto-carry an `observed` checkout head. A same-invocation document
    commit uses its bounded `pipeline_settlement` during finalization, not this
    external route. Every other stale stays BLOCKED.
