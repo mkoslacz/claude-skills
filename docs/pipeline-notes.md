@@ -149,9 +149,38 @@ decides what to review next, not needed in every session.
 
 ## Gotchas — full list
 
-The most damaging gotchas stay in `CLAUDE.md`. The rest are the overflow —
-count them here rather than trusting a number, for the reason the section index
-already gives.
+`CLAUDE.md` carries only a short operational index. This section retains the
+full rationale and evidence, so count and curate gotchas here rather than
+duplicating their narrative in the auto-loaded session file.
+
+### Detailed gotchas curated out of the session index (2026-08-01)
+
+- **Exact-string contract tests can pass against a pointer instead of the
+  subject.** The affected contract suites read skill Markdown literally, so
+  prose remains executable surface. Scope the assertion between stable anchors,
+  assert a cross-reference is absent from that slice, and mutation-check the
+  actual subject. The helper names start_impl_report_template and
+  start_impl_lineage_block are the existing shape. The 22-case verification
+  also established the related rule: probe the artifact a DoD names, not a
+  nearby sentence; a green probe can mean wrong target rather than a vacuous
+  test.
+
+- **A list of observed sites is not a defect boundary.** Search the entire
+  candidate surface and guard its absence across that surface instead of only
+  asserting the local fix. When two sets should agree, test the required
+  containment direction rather than equality. SilentRequestDefaultInventoryTests
+  is the reference three-part pattern: classify every request.get default from
+  lineage/cli.py, assert no unguarded survivor, and prove the classifier is
+  nonempty. Derive related sets where possible; for example,
+  FINDINGS_TABLE_ARTIFACT_TYPES is CASE_OPENING_ARTIFACT_TYPES minus one member.
+
+- **A document split is a test-rehoming operation.** On 2026-07-31 the contract
+  diet moved references/lineage-v4.md from 130,267 bytes to a 40,103-byte entry
+  contract plus three on-demand companions; 95 assertions in eight test files
+  had to follow their rules and re-anchor, never widen. A heading-level change
+  breaks literal citations, and a pinned line's wrapping is part of that
+  contract. Search both inline/backticked and wrapped citations after every
+  split.
 
 - **Three context-flow mechanics, moved out of `CLAUDE.md` when its 40,000-byte cap became the binding constraint.** (a) *Review skills apply CLAUDE.md updates directly* — extended-code-review, redo-code-review, impl-verify, product-review, ux-review, conversion-review, legal-review and vault-review update `CLAUDE.md` immediately after generating their report (Known Issues, PI additions, pattern changes), and the report keeps a "Suggested CLAUDE.md Updates" section as the record of what was changed. (b) *"New Patterns This Guide Introduces"* — `impl-guide` previews architectural patterns before execution, so implementing agents know which foundations to build first. (c) *Known Issues lifecycle* — review skills feed observations into stable cases on the lineage graph; `start-impl` records work only; `impl-verify` is the only closure gate; `redo-code-review` can record regression but cannot call absence a fix. That last one is what stops stale tech debt and repeated fixes, and it is the reason `CLAUDE.md`'s Known Issues section is re-derived from `project-cases` rather than edited in place.
 
