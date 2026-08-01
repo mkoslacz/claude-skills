@@ -57,11 +57,8 @@ EXIT_BY_STATUS = {
 }
 
 
-def load_json(path: str) -> Any:
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"INVALID_JSON:{path}") from exc
+class HostIOError(OSError):
+    """A host I/O failure already reduced to a portable reason code."""
 
 
 def host_io_reason(exc: OSError) -> str:
@@ -73,12 +70,36 @@ def host_io_reason(exc: OSError) -> str:
     that no other host can act on.
     """
 
+    if isinstance(exc, HostIOError):
+        return str(exc)
     name = Path(exc.filename).name if isinstance(exc.filename, str) else "-"
     return f"HOST_IO_UNAVAILABLE:{type(exc).__name__}:{name}"
 
 
+def load_json(path: str) -> Any:
+    """Read one JSON request with distinct host, decode, and parse failures."""
+
+    name = Path(path).name or "-"
+    try:
+        contents = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HostIOError(host_io_reason(exc)) from exc
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"INVALID_UTF8:{name}") from exc
+    try:
+        return json.loads(contents)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"INVALID_JSON:{name}") from exc
+
+
 def emit(value: Any) -> None:
-    print(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2))
+    try:
+        print(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2))
+    except OSError:
+        # A consumer closing stdout is normal CLI backpressure.  There is no
+        # safe response to write after it closes, but the command can still
+        # return its declared status to the parent process.
+        return
 
 
 def add_expected_heads_argument(sub: argparse.ArgumentParser) -> None:
@@ -443,24 +464,22 @@ def run_ingest_review(args: argparse.Namespace) -> int:
     request = load_json(args.request)
     if not isinstance(request, dict):
         raise ValueError("INVALID_REVIEW_INGRESS_REQUEST")
-    # A frontier is something the caller states.  The preflight beside
-    # this entry point already demands it explicitly, so an omitted
-    # field is a missing assertion, never an implied empty graph.
-    if "expected_graph_heads" not in request:
-        emit(
-            {
-                "status": "unavailable",
-                "reasons": ["MISSING_REF:expected_graph_heads"],
-                "warnings": [],
-                "appended": False,
-            }
-        )
-        return EXIT_BY_STATUS["unavailable"]
-    # After the frontier check, exactly as `run_ingest_proposal` orders it: a
-    # caller who stated no frontier is answered about the frontier first.
+    # A frontier is stated, never inferred. It remains first because no other
+    # request interpretation is meaningful without its compare-and-swap claim.
+    refusal = refuse_missing_request_keys(request, "expected_graph_heads")
+    if refusal is not None:
+        return refusal
     unread_keys = review_request_key_reasons(request)
     if unread_keys:
         return emit_unread_request_key_refusal(unread_keys)
+    # Every remaining value with a local default is asserted before that
+    # default can invent one. Explicit empty findings remain a valid review
+    # result; only their absence is refused. The whitelist precedes this check
+    # so a list sent under the wrong name gets its actionable correction rather
+    # than a less specific missing-key answer.
+    refusal = refuse_missing_request_keys(request, "findings", "source_available")
+    if refusal is not None:
+        return refusal
     ref_set, refusal = derive_git_source_ref_set(args.root, request)
     if ref_set is None:
         assert refusal is not None
@@ -561,6 +580,23 @@ def emit_unread_request_key_refusal(reasons: list[str]) -> int:
     return EXIT_BY_STATUS["invalid"]
 
 
+def refuse_missing_request_keys(request: dict[str, Any], *keys: str) -> int | None:
+    """Refuse defaulted ingress fields that the caller never actually sent."""
+
+    missing = [key for key in keys if key not in request]
+    if not missing:
+        return None
+    emit(
+        {
+            "status": "unavailable",
+            "reasons": [f"MISSING_REF:{key}" for key in missing],
+            "warnings": [],
+            "appended": False,
+        }
+    )
+    return EXIT_BY_STATUS["unavailable"]
+
+
 # Every key `run_ingest_review` reads, and nothing else.
 #
 # The empty half of the proposal's rule deliberately does **not** come across.
@@ -656,18 +692,19 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         raise ValueError("INVALID_PROPOSAL_INGRESS_REQUEST")
     # Same rule as `ingest-review`: a frontier is stated, never inferred.
     if "expected_graph_heads" not in request and "expect" not in request:
-        emit(
-            {
-                "status": "unavailable",
-                "reasons": ["MISSING_REF:expected_graph_heads"],
-                "warnings": [],
-                "appended": False,
-            }
-        )
-        return EXIT_BY_STATUS["unavailable"]
+        refusal = refuse_missing_request_keys(request, "expected_graph_heads")
+        assert refusal is not None
+        return refusal
     unread_keys = proposal_request_key_reasons(request)
     if unread_keys:
         return emit_unread_request_key_refusal(unread_keys)
+    # `items: []` still reaches the proposal-specific no-items refusal. The
+    # fail-closed boundary distinguishes that explicit answer from a key the
+    # caller forgot to send. As on review ingress, a wrong-key list receives
+    # its actionable vocabulary before the missing-key check runs.
+    refusal = refuse_missing_request_keys(request, "items", "source_available")
+    if refusal is not None:
+        return refusal
     ref_set, refusal = derive_git_source_ref_set(args.root, request)
     if ref_set is None:
         assert refusal is not None
@@ -683,12 +720,10 @@ def run_ingest_proposal(args: argparse.Namespace) -> int:
         proposal_run_id=request.get("proposal_run_id"),
         artifact_id=request.get("artifact_id"),
         document_ref=request.get("document_ref"),
-        # The default is what *reaches* the refusal, not what hides it. An
-        # absent `items` and an explicit `items: []` are the same operator
-        # mistake — no item was named — and `ingest_proposal` answers both with
-        # `PROPOSAL_HAS_NO_ITEMS`. Every key that could have carried the list
-        # under another name was refused above, so this `[]` can no longer mean
-        # "the list went somewhere this handler does not look".
+        # The default keeps the downstream type stable after the boundary above
+        # established that `items` was actually sent. An explicit `items: []`
+        # remains the proposal-specific no-items mistake; an omitted key is a
+        # missing assertion and has already been refused.
         items=request.get("items", []),
         expected_graph_heads=request.get("expected_graph_heads", request.get("expect")),
         recorded_at=request.get("recorded_at"),
@@ -1115,6 +1150,15 @@ def run_ingest_merged_review(args: argparse.Namespace) -> int:
     unread_keys = merged_review_request_key_reasons(request)
     if unread_keys:
         return emit_unread_request_key_refusal(unread_keys)
+    # A merge of two reviews with no observations may intentionally send empty
+    # lists. It must still send those lists: silently inventing either one
+    # turns an absent assertion into a presentation-only merge. The whitelist
+    # runs first so a misspelled list key is reported by name.
+    refusal = refuse_missing_request_keys(
+        request, "source_artifacts", "presentation_rows", "source_available"
+    )
+    if refusal is not None:
+        return refusal
     result = ingest_merged_review(
         args.root,
         artifact_file=args.artifact_file,
@@ -1124,14 +1168,12 @@ def run_ingest_merged_review(args: argparse.Namespace) -> int:
         artifact_id=request.get("artifact_id"),
         document_ref=request.get("document_ref"),
         source_ref_set=request.get("source_ref_set"),
-        # Both defaults stay, and for two different reasons that the
-        # reproductions above settle.  An absent `source_artifacts` can never
-        # reach `complete`, so its `[]` was never the exploitable half.  An
-        # absent `presentation_rows` legitimately can, and must: a merge of
-        # sources that found nothing has nothing to project, and refusing it
-        # would break a path the coverage rule calls correct.  What the
-        # whitelist removes from both is the third reading — that the list
-        # arrived under a name this handler does not look at.
+        # Both defaults preserve the downstream type only after the boundary
+        # above establishes that the lists were sent. An explicit empty
+        # `source_artifacts` still fails as not-a-merge; an explicit empty
+        # `presentation_rows` remains valid when sources found nothing. The
+        # whitelist removes the third reading — a list sent under a name this
+        # handler does not read.
         source_artifacts=request.get("source_artifacts", []),
         presentation_rows=request.get("presentation_rows", []),
         expected_graph_heads=request.get("expected_graph_heads"),
@@ -1669,13 +1711,17 @@ def main(argv: list[str] | None = None) -> int:
         # directory escaped as a traceback with **nothing on stdout** and exit
         # `1` — a code outside `EXIT_BY_STATUS` entirely, which every skill
         # reading these results keys off.
-        emit(
-            {
-                "status": "unavailable",
-                "reasons": [host_io_reason(exc)],
-                "warnings": [],
-            }
-        )
+        # `emit` normally contains a broken pipe itself.  Keeping this local
+        # suppression makes the error boundary durable if a caller replaces the
+        # output seam (for example, a test harness or a future formatter).
+        with suppress(BrokenPipeError):
+            emit(
+                {
+                    "status": "unavailable",
+                    "reasons": [host_io_reason(exc)],
+                    "warnings": [],
+                }
+            )
         return EXIT_BY_STATUS["unavailable"]
 
 

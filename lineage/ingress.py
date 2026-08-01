@@ -251,7 +251,7 @@ def _validate_source_identity(
         raise GraphError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
     if verify_source_head:
         try:
-            require_ref_set_matches_git(root, ref_set)
+            require_ref_set_matches_git(root, ref_set, repo_id=repo_id)
         except GitHeadError as exc:
             raise GraphError(str(exc)) from exc
     return ref_set

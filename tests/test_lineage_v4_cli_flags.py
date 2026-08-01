@@ -13,17 +13,30 @@ them with different values is refused rather than silently resolved.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import inspect
 import io
 import json
-import re
+import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
-from lineage.cli import EXIT_BY_STATUS, host_io_reason
+from lineage.cli import (
+    EXIT_BY_STATUS,
+    SUBCOMMAND_HANDLERS,
+    HostIOError,
+    emit_unread_request_key_refusal,
+    host_io_reason,
+    load_json,
+    refuse_missing_request_keys,
+)
 from lineage.cli import main as cli_main
 from lineage.digests import file_digest
 from lineage.linter import lint
@@ -428,6 +441,283 @@ class LineageV4CliFlagsTests(unittest.TestCase):
             self.assertIn("--expected-heads", help_text)
 
 
+class JsonInputAndBrokenPipeTests(unittest.TestCase):
+    """IMPL-8 — request failures and closed stdout stay inside the CLI contract."""
+
+    REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+
+    def test_load_json_separates_host_read_decode_and_parse_failures(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="lineage-json-failures-") as directory:
+            root = Path(directory)
+            request = root / "request.json"
+            read_error = PermissionError(13, "Permission denied", str(request))
+            with (
+                mock.patch.object(Path, "read_text", side_effect=read_error),
+                self.assertRaises(HostIOError) as refusal,
+            ):
+                load_json(str(request))
+            self.assertEqual(
+                "HOST_IO_UNAVAILABLE:PermissionError:request.json",
+                host_io_reason(refusal.exception),
+            )
+
+            request.write_bytes(b"\xff")
+            with self.assertRaisesRegex(ValueError, "^INVALID_UTF8:request\\.json$"):
+                load_json(str(request))
+
+            request.write_text("{", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "^INVALID_JSON:request\\.json$"):
+                load_json(str(request))
+
+    def test_request_read_failure_returns_the_unavailable_status(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="lineage-json-hostio-") as directory:
+            root = Path(directory)
+            event = root / "event.json"
+            read_error = PermissionError(13, "Permission denied", str(event))
+            with mock.patch.object(Path, "read_text", side_effect=read_error):
+                exit_code, output = run_cli(
+                    "append",
+                    "--root",
+                    str(root),
+                    "--event",
+                    str(event),
+                    "--expect",
+                    "GENESIS",
+                )
+
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+        payload = json.loads(output)
+        self.assertEqual("unavailable", payload["status"])
+        self.assertEqual(
+            ["HOST_IO_UNAVAILABLE:PermissionError:event.json"], payload["reasons"]
+        )
+
+    def test_closed_stdout_keeps_the_actual_child_exit_code_declared(self) -> None:
+        """Use a readerless pipe, then inspect the child directly — no shell
+        pipeline can replace the producer's exit code with `head`'s success.
+        """
+
+        script = """
+import os
+import sys
+from lineage.cli import main
+
+reader, writer = os.pipe()
+os.close(reader)
+os.dup2(writer, sys.stdout.fileno())
+os.close(writer)
+exit_code = main(["lint", "--root", sys.argv[1]])
+sink = os.open(os.devnull, os.O_WRONLY)
+os.dup2(sink, sys.stdout.fileno())
+os.close(sink)
+raise SystemExit(exit_code)
+"""
+        with tempfile.TemporaryDirectory(prefix="lineage-broken-pipe-") as directory:
+            completed = subprocess.run(
+                [sys.executable, "-u", "-B", "-c", script, directory],
+                cwd=self.REPOSITORY_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], completed.returncode)
+        self.assertEqual("", completed.stderr)
+
+
+def request_default_sites(source: str) -> list[tuple[str, str, int]]:
+    """Inventory every two-argument `request.get` by handler and source line."""
+
+    tree = ast.parse(source)
+    sites = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        for call in ast.walk(function):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "get"
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "request"
+                and len(call.args) == 2
+                and isinstance(call.args[0], ast.Constant)
+                and isinstance(call.args[0].value, str)
+            ):
+                continue
+            sites.append((function.name, call.args[0].value, call.lineno))
+    return sorted(sites)
+
+
+def required_request_key_calls(source: str) -> list[tuple[str, str, int]]:
+    """Read every literal key guarded by the shared missing-key boundary."""
+
+    tree = ast.parse(source)
+    calls = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        for call in ast.walk(function):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "refuse_missing_request_keys"
+            ):
+                continue
+            calls.extend(
+                (function.name, key.value, call.lineno)
+                for key in call.args[1:]
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            )
+    return sorted(calls)
+
+
+class IngressRequestKeyCoverageTests(unittest.TestCase):
+    """IMPL-11 — every request default is either required or explicitly intentional."""
+
+    CLI_SOURCE = Path(__file__).resolve().parent.parent / "lineage" / "cli.py"
+    INTENTIONAL_DEFAULTS = {
+        # A registered document route derives findings from its bytes, so it
+        # deliberately arrives without `findings` in the JSON request.
+        ("run_ingest_findings", "findings"),
+        # This is a second spelling, not a caller value dropped by a default.
+        ("run_ingest_proposal", "expected_graph_heads"),
+    }
+
+    def setUp(self) -> None:
+        self.source = self.CLI_SOURCE.read_text(encoding="utf-8")
+        self.defaults = request_default_sites(self.source)
+        self.required = required_request_key_calls(self.source)
+
+    def test_the_inventory_covers_every_live_request_default(self) -> None:
+        live = {(function, key) for function, key, _ in self.defaults}
+        self.assertEqual(
+            {
+                ("run_ingest_review", "findings"),
+                ("run_ingest_review", "source_available"),
+                ("run_ingest_proposal", "items"),
+                ("run_ingest_proposal", "expected_graph_heads"),
+                ("run_ingest_proposal", "source_available"),
+                ("run_ingest_findings", "findings"),
+                ("run_ingest_merged_review", "source_artifacts"),
+                ("run_ingest_merged_review", "presentation_rows"),
+                ("run_ingest_merged_review", "source_available"),
+            },
+            live,
+        )
+
+        guarded = {(function, key) for function, key, _ in self.required}
+        for function, key, default_line in self.defaults:
+            subject = (function, key)
+            if subject in self.INTENTIONAL_DEFAULTS:
+                continue
+            with self.subTest(subject=subject):
+                self.assertIn(subject, guarded)
+                self.assertTrue(
+                    any(
+                        guarded_function == function
+                        and guarded_key == key
+                        and guard_line < default_line
+                        for guarded_function, guarded_key, guard_line in self.required
+                    ),
+                    f"{subject} is guarded only after its default is read",
+                )
+
+    def test_the_inventory_classifier_detects_a_new_default(self) -> None:
+        mutated = self.source + (
+            "\n\ndef run_ingest_escape(args):\n"
+            "    request = load_json(args.request)\n"
+            "    return request.get('rows', [])\n"
+        )
+        self.assertIn(
+            ("run_ingest_escape", "rows"),
+            {(function, key) for function, key, _ in request_default_sites(mutated)},
+        )
+
+    def test_missing_defaulted_ingress_keys_are_refused_before_any_write(self) -> None:
+        cases = (
+            (
+                "ingest-review",
+                {"expected_graph_heads": ["GENESIS"], "source_available": True},
+                "findings",
+            ),
+            (
+                "ingest-review",
+                {"expected_graph_heads": ["GENESIS"], "findings": []},
+                "source_available",
+            ),
+            (
+                "ingest-proposal",
+                {"expected_graph_heads": ["GENESIS"], "source_available": True},
+                "items",
+            ),
+            (
+                "ingest-proposal",
+                {"expected_graph_heads": ["GENESIS"], "items": []},
+                "source_available",
+            ),
+            (
+                "ingest-merged-review",
+                {"presentation_rows": [], "source_available": True},
+                "source_artifacts",
+            ),
+            (
+                "ingest-merged-review",
+                {"source_artifacts": [], "source_available": True},
+                "presentation_rows",
+            ),
+            (
+                "ingest-merged-review",
+                {"source_artifacts": [], "presentation_rows": []},
+                "source_available",
+            ),
+        )
+        with tempfile.TemporaryDirectory(prefix="lineage-request-keys-") as directory:
+            root = Path(directory)
+            artifact = root / "artifact.md"
+            artifact.write_text("# artifact\n", encoding="utf-8")
+            for number, (command, request, missing) in enumerate(cases):
+                with self.subTest(command=command, missing=missing):
+                    request_file = root / f"request-{number}.json"
+                    request_file.write_text(json.dumps(request), encoding="utf-8")
+                    exit_code, output = run_cli(
+                        command,
+                        "--root",
+                        str(root),
+                        "--request",
+                        str(request_file),
+                        "--artifact-file",
+                        str(artifact),
+                    )
+                    self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+                    payload = json.loads(output)
+                    self.assertEqual("unavailable", payload["status"])
+                    self.assertEqual([f"MISSING_REF:{missing}"], payload["reasons"])
+                    self.assertFalse(payload["appended"])
+
+    def test_explicit_empty_lists_remain_distinct_from_missing_fields(self) -> None:
+        for request, keys in (
+            (
+                {"findings": [], "source_available": True},
+                ("findings", "source_available"),
+            ),
+            ({"items": [], "source_available": True}, ("items", "source_available")),
+            (
+                {
+                    "source_artifacts": [],
+                    "presentation_rows": [],
+                    "source_available": True,
+                },
+                ("source_artifacts", "presentation_rows", "source_available"),
+            ),
+        ):
+            with self.subTest(request=request):
+                captured = io.StringIO()
+                with contextlib.redirect_stdout(captured):
+                    self.assertIsNone(refuse_missing_request_keys(request, *keys))
+                self.assertEqual("", captured.getvalue())
+
+
 class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
     """IMPL-2 — `case_2ac682b7662ff5255ffe70a0`.
 
@@ -442,6 +732,10 @@ class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
     undefined code, which is the defect itself.
     """
 
+    @unittest.skipIf(
+        getattr(os, "geteuid", lambda: -1)() == 0,
+        "root bypasses directory permission bits; the mocked test below is portable",
+    )
     def test_gc_on_an_unwritable_staging_directory_reports_unavailable(self) -> None:
         with tempfile.TemporaryDirectory(prefix="lineage-hostio-") as directory:
             root = Path(directory)
@@ -467,6 +761,34 @@ class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
         self.assertIn("request.json", reason)
         self.assertNotIn(str(root), reason)  # no absolute host path in a reason
 
+    def test_gc_permission_error_is_tested_without_host_permission_semantics(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="lineage-hostio-mocked-") as directory:
+            root = Path(directory)
+            staging = root / ".review-lineage" / "pending"
+            staging.mkdir(parents=True)
+            request = staging / "request.json"
+            request.write_text("{}", encoding="utf-8")
+            original_unlink = Path.unlink
+
+            def denied_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+                if path == request:
+                    raise PermissionError(13, "Permission denied", str(path))
+                original_unlink(path, *args, **kwargs)
+
+            with mock.patch.object(
+                Path, "unlink", autospec=True, side_effect=denied_unlink
+            ):
+                exit_code, output = run_cli("gc", "--root", str(root))
+
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+        payload = json.loads(output)
+        self.assertEqual("unavailable", payload["status"])
+        self.assertEqual(
+            ["HOST_IO_UNAVAILABLE:PermissionError:request.json"], payload["reasons"]
+        )
+
     def test_the_reason_names_the_operation_without_a_host_path(self) -> None:
         error = PermissionError(13, "Permission denied", "/private/var/x/y.json")
         self.assertEqual(
@@ -476,27 +798,136 @@ class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
             "HOST_IO_UNAVAILABLE:OSError:-", host_io_reason(OSError("no filename"))
         )
 
-    def test_every_handled_family_maps_into_the_declared_exit_codes(self) -> None:
-        """The containment direction: no handler may return an undeclared code.
+    @staticmethod
+    def _return_nodes(source: str) -> list[ast.Return]:
+        return [
+            node
+            for node in ast.walk(ast.parse(textwrap.dedent(source)))
+            if isinstance(node, ast.Return)
+        ]
 
-        Asserted over the source of `main()` rather than by invoking every
-        subcommand, because the property is about the set of `return` statements
-        in that function — a new handler added tomorrow is covered by
-        construction, while an enumeration of today's subcommands is not.
+    @staticmethod
+    def _exit_status_lookup(value: ast.expr) -> tuple[bool, str | None]:
+        if not (
+            isinstance(value, ast.Subscript)
+            and isinstance(value.value, ast.Name)
+            and value.value.id == "EXIT_BY_STATUS"
+        ):
+            return False, None
+        if isinstance(value.slice, ast.Constant) and isinstance(value.slice.value, str):
+            return True, value.slice.value
+        return True, None
+
+    @staticmethod
+    def _is_main_handler_dispatch(value: ast.expr) -> bool:
+        """Recognize exactly the only non-status-return in ``main``."""
+
+        if not (
+            isinstance(value, ast.Call)
+            and len(value.args) == 1
+            and isinstance(value.args[0], ast.Name)
+            and value.args[0].id == "args"
+            and isinstance(value.func, ast.Call)
+            and isinstance(value.func.func, ast.Attribute)
+            and value.func.func.attr == "get"
+            and isinstance(value.func.func.value, ast.Name)
+            and value.func.func.value.id == "SUBCOMMAND_HANDLERS"
+        ):
+            return False
+        return (
+            len(value.func.args) == 2
+            and isinstance(value.func.args[0], ast.Attribute)
+            and isinstance(value.func.args[0].value, ast.Name)
+            and value.func.args[0].value.id == "args"
+            and value.func.args[0].attr == "command"
+            and isinstance(value.func.args[1], ast.Name)
+            and value.func.args[1].id == "run_lint"
+        )
+
+    @classmethod
+    def _invalid_return_sites(
+        cls, source: str, *, is_main: bool
+    ) -> list[tuple[int, str]]:
+        """Return any CLI return expression outside the declared mechanisms."""
+
+        invalid = []
+        for node in cls._return_nodes(source):
+            if node.value is None:
+                invalid.append((node.lineno, "None"))
+                continue
+            is_lookup, status = cls._exit_status_lookup(node.value)
+            if is_lookup:
+                if status is not None and status not in EXIT_BY_STATUS:
+                    invalid.append((node.lineno, ast.unparse(node.value)))
+                continue
+            if type(node.value) is ast.Constant and type(node.value.value) is int:
+                if node.value.value not in EXIT_BY_STATUS.values():
+                    invalid.append((node.lineno, ast.unparse(node.value)))
+                continue
+            if isinstance(node.value, ast.Name) and node.value.id == "refusal":
+                continue
+            if (
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "emit_unread_request_key_refusal"
+            ):
+                continue
+            if is_main and cls._is_main_handler_dispatch(node.value):
+                continue
+            invalid.append((node.lineno, ast.unparse(node.value)))
+        return invalid
+
+    def test_every_cli_handler_returns_only_declared_exit_codes(self) -> None:
+        """Every real return delegates or selects a value from the status map.
+
+        New subcommands enter ``SUBCOMMAND_HANDLERS``; iterating its values
+        grows the assertion with the CLI. The AST checks actual return nodes,
+        including dynamic ``EXIT_BY_STATUS[result[\"status\"]]`` lookups, rather
+        than merely looking for the few literal status names in source text.
         """
 
-        source = inspect.getsource(cli_main)
-        returned = set(re.findall(r'EXIT_BY_STATUS\["([a-z]+)"\]', source))
-        self.assertTrue(returned, "no EXIT_BY_STATUS return found — matcher broken")
-        self.assertTrue(
-            returned <= set(EXIT_BY_STATUS),
-            f"main() returns undeclared statuses: {returned - set(EXIT_BY_STATUS)}",
-        )
-        bare_returns = re.findall(
-            r"^\s+return (?!SUBCOMMAND_HANDLERS)(\d+)", source, re.M
+        functions = {"main": cli_main, **SUBCOMMAND_HANDLERS}
+        status_lookups = []
+        for name, function in functions.items():
+            with self.subTest(handler=name):
+                source = inspect.getsource(function)
+                return_nodes = self._return_nodes(source)
+                self.assertTrue(return_nodes, f"{name} has no return to inspect")
+                self.assertEqual(
+                    [],
+                    self._invalid_return_sites(source, is_main=name == "main"),
+                )
+                status_lookups.extend(
+                    node
+                    for node in return_nodes
+                    if node.value is not None
+                    and self._exit_status_lookup(node.value)[0]
+                )
+
+        self.assertTrue(status_lookups, "no EXIT_BY_STATUS return was inspected")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                EXIT_BY_STATUS["unavailable"],
+                refuse_missing_request_keys({}, "required"),
+            )
+            self.assertEqual(
+                EXIT_BY_STATUS["invalid"],
+                emit_unread_request_key_refusal(["INVALID_REQUEST"]),
+            )
+
+    def test_the_exit_return_classifier_is_not_vacuous(self) -> None:
+        self.assertEqual(
+            [(2, "99")],
+            self._invalid_return_sites(
+                "def escaped():\n    return 99\n", is_main=False
+            ),
         )
         self.assertEqual(
-            [], bare_returns, f"main() returns raw exit codes: {bare_returns}"
+            [(2, "EXIT_BY_STATUS['escaped']")],
+            self._invalid_return_sites(
+                "def escaped():\n    return EXIT_BY_STATUS['escaped']\n",
+                is_main=False,
+            ),
         )
 
     def test_oserror_is_caught_after_the_named_families(self) -> None:

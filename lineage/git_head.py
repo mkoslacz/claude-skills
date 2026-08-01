@@ -27,6 +27,8 @@ Everything here shells out to the local ``git`` — no network, stdlib only.
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -38,18 +40,79 @@ class GitHeadError(ValueError):
     """The working tree cannot supply a clean, pinned git head."""
 
 
+# These are local metadata reads; ten seconds tolerates a briefly contended
+# filesystem while still bounding a wedged Git process or credential prompt.
+_GIT_TIMEOUT_SECONDS = 10
+_QUOTED_HOST_PATH = re.compile(r"(?<=['\"])(?:(?:[A-Za-z]:)?[\\/])[^'\"]+")
+_HOST_PATH = re.compile(r"(?<![A-Za-z0-9_])(?:(?:[A-Za-z]:)?[\\/])[^\s'\":]+")
+_REPOSITORY_SELECTING_GIT_ENVIRONMENT_KEYS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+)
+
+
+def _isolated_git_environment() -> dict[str, str]:
+    """Keep the caller environment except Git's repository selectors.
+
+    ``git -C`` does not win over inherited ``GIT_DIR`` / ``GIT_WORK_TREE`` /
+    ``GIT_INDEX_FILE`` / ``GIT_COMMON_DIR``.  Passing those through would let
+    a hook or wrapper bind an admission to another repository.  Everything
+    else, including ``HOME`` and ``PATH``, remains intact: Git and its local
+    helpers retain the normal host environment while the repository identity
+    stays attached to the explicit ``-C`` root.
+    """
+
+    environment = dict(os.environ)
+    for key in _REPOSITORY_SELECTING_GIT_ENVIRONMENT_KEYS:
+        environment.pop(key, None)
+    return environment
+
+
+def _git_subcommand(args: tuple[str, ...]) -> str:
+    return args[0] if args else "-"
+
+
+def _git_argument(args: tuple[str, ...]) -> str:
+    return args[1] if len(args) > 1 else "-"
+
+
+def _bounded_stderr(stderr: str | bytes | None) -> str:
+    """Keep one actionable Git diagnostic without exposing host paths."""
+
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    if not isinstance(stderr, str):
+        return "-"
+    line = next((item.strip() for item in stderr.splitlines() if item.strip()), "-")
+    line = _QUOTED_HOST_PATH.sub("<path>", line)
+    return _HOST_PATH.sub("<path>", line)[:160]
+
+
 def _git(root: Path | str, *args: str) -> str:
+    subcommand = _git_subcommand(args)
     try:
         completed = subprocess.run(
             ["git", "-C", str(root), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=_GIT_TIMEOUT_SECONDS,
+            env=_isolated_git_environment(),
             check=False,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise GitHeadError(f"GIT_TIMEOUT:{subcommand}") from exc
     except OSError as exc:
         raise GitHeadError("GIT_UNAVAILABLE") from exc
     if completed.returncode != 0:
-        raise GitHeadError(f"GIT_HEAD_UNAVAILABLE:{args[0]}")
+        raise GitHeadError(
+            "GIT_HEAD_UNAVAILABLE:"
+            f"{subcommand}:{_git_argument(args)}:{_bounded_stderr(completed.stderr)}"
+        )
     return completed.stdout.strip()
 
 
@@ -86,7 +149,9 @@ def current_git_ref_set(
     ]
 
 
-def require_ref_set_matches_git(root: Path | str, ref_set: Any) -> None:
+def require_ref_set_matches_git(
+    root: Path | str, ref_set: Any, *, repo_id: str
+) -> None:
     """Refuse a stated source ref set that does not describe this checkout.
 
     The check a dedicated writer runs immediately before admission: the graph
@@ -99,6 +164,11 @@ def require_ref_set_matches_git(root: Path | str, ref_set: Any) -> None:
 
     if not isinstance(ref_set, list) or not ref_set:
         raise GitHeadError("GIT_REF_SET_REQUIRED")
+    for ref in ref_set:
+        if not isinstance(ref, dict):
+            raise GitHeadError("GIT_REF_SET_REQUIRED")
+        if ref.get("repo_id") != repo_id:
+            raise GitHeadError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
     head_sha = _git(root, "rev-parse", "HEAD")
     tree_sha = _git(root, "rev-parse", "HEAD^{tree}")
     status = _git(root, "status", "--porcelain")
@@ -110,8 +180,6 @@ def require_ref_set_matches_git(root: Path | str, ref_set: Any) -> None:
         "content_digest": git_content_digest(head_sha, tree_sha),
     }
     for ref in ref_set:
-        if not isinstance(ref, dict):
-            raise GitHeadError("GIT_REF_SET_REQUIRED")
         for field, value in expected.items():
             if ref.get(field) != value:
                 raise GitHeadError(
