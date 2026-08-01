@@ -158,6 +158,23 @@ review_run_id  artifact_id  document_ref  findings
 expected_graph_heads  source_available  bootstrap  recorded_at
 ```
 
+The ordinary request must state `project_id`, `project_key`, `repo_id`,
+`repo_key`, `component`, `review_run_id`, `artifact_id`, `document_ref`,
+`expected_graph_heads`, `findings`, and `source_available`. State
+`source_available` even when it is `true`: omission is not permission to infer
+that the source is available. `bootstrap` is additionally required only when a
+new `GENESIS` root is claimed; `recorded_at` is the optional clock-skew escape
+hatch. The handler's required-presence boundary is pinned below for the
+documentation contract test; its members are the fields whose absence the CLI
+refuses before it can select a default.
+
+<!-- lineage-cli-required-keys: ingest-review = expected_graph_heads findings source_available -->
+
+`findings: []` is an explicit clean-review result and remains valid. Omitting
+`findings`, `expected_graph_heads`, or `source_available` is instead an
+unavailable request (`MISSING_REF:<key>`) that appends nothing. The frontier is
+never inferred.
+
 `component` and `repo_id` are what let the handler read the checkout's identity;
 the semantic commit itself comes from the host, never from the request, so there
 is no caller-controlled `source_ref_set` key here. `document_ref` is the

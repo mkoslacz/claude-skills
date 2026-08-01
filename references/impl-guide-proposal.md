@@ -48,13 +48,24 @@ that changes what gets built.
    python3 references/lineage-v4.py lint --root .
    ```
 
-   The request carries `project_id`, `project_key`, `repo_id`, `repo_key`,
-   `proposal_run_id`, `artifact_id`, a portable `document_ref`, an `items` array
-   of `{producer_key, fingerprint, title}` objects — **the key is `items`, not
-   `findings`** — and the exact `expected_graph_heads`. A request naming the list
-   `findings` is refused with `PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items`,
-   any other unread key with `UNKNOWN_PROPOSAL_REQUEST_KEY:{key}`, and an empty
-   list with `PROPOSAL_HAS_NO_ITEMS`. All three append nothing.
+   The request must state `project_id`, `project_key`, `repo_id`, `repo_key`,
+   `component`, `proposal_run_id`, `artifact_id`, a portable `document_ref`, an
+   `items` array of `{producer_key, fingerprint, title}` objects — **the key is
+   `items`, not `findings`** — the exact `expected_graph_heads`, and
+   `source_available` (including `source_available: true`). `recorded_at` is
+   optional. The handler's required-presence boundary is pinned here for the
+   documentation contract test:
+
+   <!-- lineage-cli-required-keys: ingest-proposal = expected_graph_heads items source_available -->
+
+   `items: []` is an explicit but invalid operator proposal and reaches
+   `PROPOSAL_HAS_NO_ITEMS`; omitting `items`, `expected_graph_heads`, or
+   `source_available` is instead `MISSING_REF:<key>` and appends nothing. A
+   request naming the list `findings` is refused with
+   `PROPOSAL_ITEMS_UNDER_WRONG_KEY:findings:items`, and any other unread key
+   with `UNKNOWN_PROPOSAL_REQUEST_KEY:{key}`. The `expect` alias may stand in
+   for the canonical `expected_graph_heads` spelling, but does not relax the
+   stated-frontier requirement.
    The same failure handling as any ingress applies —
    including `STALE_CODE_HEAD:source_ref_set` on one head, which routes to
    `## Out-of-pipeline code movement` and then repeats the ingress unchanged.

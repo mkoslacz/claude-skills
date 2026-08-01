@@ -1274,9 +1274,17 @@ def run_ingest_findings(args: argparse.Namespace) -> int:
     # over observations whose cases already exist.  `references/lineage-v4.md`
     # `#### Reading the rows out of the registered document` carries the same
     # decision in the contract.
-    findings = request.get("findings", [])
     derived_warnings: list[str] = []
     if args.artifact_file is None:
+        # This is the explicit-list route.  Its default only normalizes a list
+        # the caller actually supplied; treating an omitted key as `[]` made a
+        # missing admission claim indistinguishable from an idempotent empty
+        # one.  The artifact-file route below deliberately has no such
+        # requirement because it derives its list from registered bytes.
+        refusal = refuse_missing_request_keys(request, "findings")
+        if refusal is not None:
+            return refusal
+        findings = request.get("findings", [])
         if "producer" in request:
             return emit_unread_request_key_refusal(
                 ["FINDINGS_PRODUCER_REQUIRES_ARTIFACT_FILE:producer"]

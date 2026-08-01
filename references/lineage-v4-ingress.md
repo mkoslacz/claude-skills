@@ -50,13 +50,23 @@ python3 references/lineage-v4.py ingest-review --root . --request review-ingress
 ```
 
 The request carries the project/repository identity, the `component`, immutable
-run/artifact IDs, a portable `document_ref`, the expected graph frontier, the
-semantic `source_ref_set`, and stable local producer keys plus normalized
-fingerprints. Post-cutover receipt handling separately binds the final bytes at
-`document_ref_set`; it must not collapse that document revision into the
-semantic source ref set. That frontier has no default at any entry point — a
-caller who states nothing receives `MISSING_REF:expected_graph_heads` and
-nothing is written.
+run/artifact IDs, a portable `document_ref`, the expected graph frontier, and
+stable local producer keys plus normalized fingerprints. The checkout derives
+the semantic `source_ref_set`; a caller does not supply one. A normal request
+must state `project_id`, `project_key`, `repo_id`, `repo_key`, `component`,
+`review_run_id`, `artifact_id`, `document_ref`, `expected_graph_heads`,
+`findings`, and `source_available` — including `source_available: true` when
+the source is available. `bootstrap` is additionally required only for a
+`GENESIS` root and `recorded_at` remains optional. Post-cutover receipt handling
+separately binds the final bytes at `document_ref_set`; it must not collapse that
+document revision into the semantic source ref set. The required-presence
+boundary is pinned here and in the review recipe for the contract test:
+
+<!-- lineage-cli-required-keys: ingest-review = expected_graph_heads findings source_available -->
+
+`findings: []` is a valid explicit clean-review result. Omitting `findings`,
+`expected_graph_heads`, or `source_available` is an unavailable request
+(`MISSING_REF:<key>`) that appends nothing; no entry point invents a frontier.
 
 The handler derives the checkout's git ref set itself and refuses a stated set
 that does not match it (`SOURCE_HEAD_STALE:<field>:<stated>:<actual>`), so a
@@ -314,6 +324,23 @@ row by construction rather than by two implementations agreeing. Stating both
 `findings` and `--artifact-file` is refused: two answers to one question, and
 picking either silently is how a transcription drifts from its document.
 
+The two request forms are deliberately disjoint:
+
+- Without `--artifact-file`, state `project_id`, `project_key`, `artifact_id`,
+  `artifact_digest`, `run_id`, `expected_graph_heads`, and `findings`.
+  `findings: []` is an explicit idempotent admission answer; omitting the key is
+  `MISSING_REF:findings`, not that answer.
+- With `--artifact-file`, state the same identity and frontier fields plus
+  `producer`, and omit `findings`. The command derives rows from the final
+  registered bytes; a simultaneous list is
+  `FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings`.
+
+`recorded_at` is optional in either form. The explicit-list required-presence
+boundary is pinned for the same documentation contract test as the other
+ingresses:
+
+<!-- lineage-cli-required-keys: ingest-findings = findings -->
+
 **This is what earns `findings_observed` its place among the dedicated
 writers.** The file's digest is compared to the `artifact_digest` the request
 states, so a request naming the right revision while the rows come out of an
@@ -459,6 +486,17 @@ every source observation exactly once into one or more presentation rows:
 python3 references/lineage-v4.py ingest-merged-review --root . \
   --request merge-request.json --artifact-file docs/audits/merged-review.md
 ```
+
+The merge request must state `project_id`, `project_key`, `merge_run_id`,
+`artifact_id`, `document_ref`, `source_ref_set`, `source_artifacts`,
+`presentation_rows`, `expected_graph_heads`, and `source_available` — including
+`source_available: true` when applicable. `recorded_at` is optional. Both lists
+must be present: explicit `source_artifacts: []` is refused because a merge needs
+at least two sources, while explicit `presentation_rows: []` is valid only when
+those sources have no observations to present. Omitting either list or
+`source_available` is `MISSING_REF:<key>` and appends nothing.
+
+<!-- lineage-cli-required-keys: ingest-merged-review = presentation_rows source_artifacts source_available -->
 
 The source list is canonicalized but never selected by filename, date, version,
 branch, search result, or `latest`. All source receipts must have the same
