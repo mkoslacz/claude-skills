@@ -1,0 +1,299 @@
+{
+  "event_digest": "sha256:5db3d8e51fb0205e4fb412e71b9e64ac662efa997b72daa59fbb6e89d87bcca8",
+  "event_id": "evt_artifact_binding_corrections_20260801",
+  "event_type": "artifact_bindings_corrected",
+  "expected_graph_heads": [
+    "evt_attempt_artifact_binding_truth_20260801_started"
+  ],
+  "parents": [
+    "evt_attempt_artifact_binding_truth_20260801_started"
+  ],
+  "payload": {
+    "corrections": [
+      {
+        "artifact_id": "art_lean_defect_repair_20260731",
+        "content_digest": "sha256:70356f50d46df4c69655d3dc953c2842f1f8ea34a9264abc396d1a3af145cbaf",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:f25b68eb126685f75c88b445c4e43b9bdf8b3b2b:docs/impl-guides/lean-defect-repair-art_lean_defect_repair_20260731.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:0dff25f551c059fa7fbca329e581c31dd0e58e1de5dd4d0f721e16c1e764d4e6",
+            "head": "git:f25b68eb126685f75c88b445c4e43b9bdf8b3b2b",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:7a23433d733ce20db9b4a038cfe7fbf57712d862"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:44833baddeced425d4853ba3cd9d455807dc6020:docs/impl-guides/lean-defect-repair-art_lean_defect_repair_20260731.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+            "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+            "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+          }
+        ],
+        "run_id": "run_lean_defect_repair_20260731"
+      },
+      {
+        "artifact_id": "art_lean_repair_verify_20260731",
+        "content_digest": "sha256:4313ca5bbef3989cac79d713fa4cca9404cd82f68f59ba59ae64e536e2cbe80a",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:6cfb68f58fabf0dd0317409ed159f88a997f47d0:docs/impl-guides/lean-repair-verify-art_lean_repair_verify_20260731.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:f3cc9e39c29406e31fdec3b35c17ca8a4547cd7c9864ab62796f95906ab4731f",
+            "head": "git:6cfb68f58fabf0dd0317409ed159f88a997f47d0",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:bf241c55f8df949fe3bc0ad7bbd7d2da5a5d0b12"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:44833baddeced425d4853ba3cd9d455807dc6020:docs/impl-guides/lean-repair-verify-art_lean_repair_verify_20260731.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+            "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+            "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+          }
+        ],
+        "run_id": "run_lean_repair_verify_20260731"
+      },
+      {
+        "artifact_id": "art_lean_root_defects_20260731",
+        "content_digest": "sha256:64ef96af79bd70b2a1779501388c799acc0d152ac675fd9682da7ffe2a1bd36a",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:7906254a8e90bc5264440f929b58550d8c2dc6af:docs/impl-guides/lean-root-defects-art_lean_root_defects_20260731.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:45196882a8c81df0af72cfb1d2eabc515e1018be41974cd3f99e0e6cfc65a539",
+            "head": "git:7906254a8e90bc5264440f929b58550d8c2dc6af",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:f29ffbad7c215230f7095d1a0a4d373b96f84a3d"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:b135439435504a1935a71edcb1bb5c7fac4d5065:docs/impl-guides/lean-root-defects-art_lean_root_defects_20260731.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+            "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fe83035dc19cad136452435f6adb8045cc886e463d15c0dc8783535e35e06f3d",
+            "head": "git:b135439435504a1935a71edcb1bb5c7fac4d5065",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:f818d5adb2d0230ba1c6a9c86657689da814f8cd"
+          }
+        ],
+        "run_id": "run_lean_root_plan_r2_20260731"
+      },
+      {
+        "artifact_id": "art_lineage_self_movement_plan_20260801",
+        "content_digest": "sha256:b191b5e4d209869e2c9388ae1d86c17491cbd6c89591074a2ea9fe368aab97ea",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:114ff18ae989ad4a01023b6cbb656b4ae244f0eb:docs/impl-guides/lineage-self-movement-art_lineage_self_movement_plan_20260801.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:46448b2715737c11fa576b1e6016f619ba77ffbab0875a29aa1ebf7b266f2f0d",
+            "head": "git:114ff18ae989ad4a01023b6cbb656b4ae244f0eb",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:cc81e15afb3c631956c4ec1494845d5091240020"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:44833baddeced425d4853ba3cd9d455807dc6020:docs/impl-guides/lineage-self-movement-art_lineage_self_movement_plan_20260801.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+            "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:58a6eb1cc1b4a10137bd49662047182a5ff91fc3c98c3f817396e380613d7d85",
+            "head": "git:44833baddeced425d4853ba3cd9d455807dc6020",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:2ad1f13ca7c3314d19a92541ce2ba7e1bda8edb4"
+          }
+        ],
+        "run_id": "run_lineage_self_movement_plan_20260801"
+      },
+      {
+        "artifact_id": "art_pointer_hygiene_impl_20260801",
+        "content_digest": "sha256:ad4fb1f6e9195d36d6db96bacd42217be392e2b95735c3a480480f7a411259a7",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:f18a518362c033784c27f9b64274773225ea0734:docs/impl-guides/pointer-hygiene-art_pointer_hygiene_impl_20260801.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+            "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:bc31a0573656845076c29c911a6dedb4b27ed71f:docs/impl-guides/pointer-hygiene-art_pointer_hygiene_impl_20260801.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:a7053574654b34c78b3c4c6b54dd6878b2437fdd039a91ab374c31dd2574b9a3",
+            "head": "git:bc31a0573656845076c29c911a6dedb4b27ed71f",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:99a78626a4507718f79ef5459c51afc53989fd84"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:a7053574654b34c78b3c4c6b54dd6878b2437fdd039a91ab374c31dd2574b9a3",
+            "head": "git:bc31a0573656845076c29c911a6dedb4b27ed71f",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:99a78626a4507718f79ef5459c51afc53989fd84"
+          }
+        ],
+        "run_id": "run_pointer_hygiene_impl_20260801"
+      },
+      {
+        "artifact_id": "art_pointer_hygiene_plan_20260801",
+        "content_digest": "sha256:1497d6950ff7b8df2e12b05992c116b1f5c4bd0a425c3b021eebe143a27d6029",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:e07a0312a9a571d7422ea14efdc01756cea7c6ff:docs/impl-guides/pointer-hygiene-repair-art_pointer_hygiene_plan_20260801.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:fc8248cc9424843bdfad3fe18f8e2e2263786d62f258fa800228ea4c94d09f90",
+            "head": "git:e07a0312a9a571d7422ea14efdc01756cea7c6ff",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:6d90766c9befc7af2a32a229070332021a36ced9"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:6130083a0173754c30f28f4dc961b495a6f02f93:docs/impl-guides/pointer-hygiene-repair-art_pointer_hygiene_plan_20260801.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+            "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3da67d5c4427e34e9b76db23d4e5ae47c825bd7edd13ef1dded3323678efe4cd",
+            "head": "git:6130083a0173754c30f28f4dc961b495a6f02f93",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:78a18d8090461e588968b777720bc5f3c3f671f6"
+          }
+        ],
+        "run_id": "run_pointer_hygiene_plan_20260801"
+      },
+      {
+        "artifact_id": "art_pointer_hygiene_residual_plan_20260801",
+        "content_digest": "sha256:e528583f530d2d0498f1e0eb7242b238a95f8eca828243ef4e656bbec81a05dd",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:114ff18ae989ad4a01023b6cbb656b4ae244f0eb:docs/impl-guides/pointer-hygiene-residual-art_pointer_hygiene_residual_plan_20260801.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:46448b2715737c11fa576b1e6016f619ba77ffbab0875a29aa1ebf7b266f2f0d",
+            "head": "git:114ff18ae989ad4a01023b6cbb656b4ae244f0eb",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:cc81e15afb3c631956c4ec1494845d5091240020"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:f18a518362c033784c27f9b64274773225ea0734:docs/impl-guides/pointer-hygiene-residual-art_pointer_hygiene_residual_plan_20260801.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+            "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+            "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+          }
+        ],
+        "run_id": "run_pointer_hygiene_residual_plan_20260801"
+      },
+      {
+        "artifact_id": "art_pointer_hygiene_verify_20260801",
+        "content_digest": "sha256:209efae78524ffd269d72dc6290bc55f4d55bd2279efb58edd41b840e5eb0267",
+        "document_ref": "repo:github.com/mkoslacz/claude-skills@git:4228be6be83e499e2eb7ef705e48d8430ab08a8a:docs/impl-guides/pointer-hygiene-verify-art_pointer_hygiene_verify_20260801.md",
+        "document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:57aafba323bdb36d8ecd02e21b4f43e2920bde251866dbc53364ff501e04f637",
+            "head": "git:4228be6be83e499e2eb7ef705e48d8430ab08a8a",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:7c8de7823551bff1b68ec0b9cb9757575c0ccb98"
+          }
+        ],
+        "previous_document_ref": "repo:github.com/mkoslacz/claude-skills@git:f18a518362c033784c27f9b64274773225ea0734:docs/impl-guides/pointer-hygiene-verify-art_pointer_hygiene_verify_20260801.md",
+        "previous_document_ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+            "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+          }
+        ],
+        "ref_set": [
+          {
+            "component": "toolkit",
+            "content_digest": "sha256:3a8fbe4035b52fcad7830bdfc6844a482f11b79ee15ff86afc0dc60d7b444e8b",
+            "head": "git:f18a518362c033784c27f9b64274773225ea0734",
+            "repo_id": "repo_claude_skills",
+            "tree": "git-tree:53cacf8b174633ce697ef43cdffbb2775088c35f"
+          }
+        ],
+        "run_id": "run_pointer_hygiene_verify_20260801"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T19:31:09Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
