@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -57,6 +58,18 @@ def normalise(text: str) -> str:
     return " ".join(text.replace("\\\n", " ").split())
 
 
+def terminal_reference_contract_version(text: str) -> int:
+    """Read the one documented contract literal from Accepted facts."""
+
+    accepted_facts = text.partition("## Accepted facts\n")[2].partition(
+        "## Route matrix\n"
+    )[0]
+    match = re.search(r"(?m)^contract: (\d+)$", accepted_facts)
+    if match is None:
+        raise AssertionError("terminal reference omits Accepted facts contract")
+    return int(match.group(1))
+
+
 def assert_local_adapter_reference_contract(text: str) -> None:
     """Reject stale mode spelling and any receipt-evidence promotion."""
 
@@ -92,6 +105,37 @@ class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
             "/private/tmp/claude-skills-terminal-continuation-pycache"
         )
         return environment
+
+    def assert_terminal_reference_contract_version(self, text: str) -> None:
+        self.assertEqual(
+            ROUTER.CONTRACT_VERSION,
+            terminal_reference_contract_version(text),
+        )
+
+    def test_accepted_facts_contract_is_pinned_to_router_version(self) -> None:
+        text = TERMINAL_REFERENCE.read_text(encoding="utf-8")
+        self.assert_terminal_reference_contract_version(text)
+
+        mutated = text.replace(
+            f"contract: {ROUTER.CONTRACT_VERSION}",
+            f"contract: {ROUTER.CONTRACT_VERSION - 1}",
+            1,
+        )
+        with self.assertRaises(AssertionError):
+            self.assert_terminal_reference_contract_version(mutated)
+
+    def test_every_discovered_skill_name_is_a_literal_invocation_identity(self) -> None:
+        skills = sorted(path.parent.name for path in REPOSITORY_ROOT.glob("*/SKILL.md"))
+        self.assertTrue(skills)
+        for index, skill in enumerate(skills):
+            with self.subTest(skill=skill):
+                invocation = {
+                    **facts()["invocation"],
+                    "skill": skill,
+                    "invocation_key": f"terminal-adoption-skill-{index}",
+                }
+                validated = ROUTER._validate_invocation(invocation)
+                self.assertEqual(skill, validated["skill"])
 
     def configure_local_vault(self, root: Path) -> tuple[Path, Path]:
         vault = (root / "vault").resolve()

@@ -241,8 +241,12 @@ def _require_enum(value: object, allowed: frozenset[str], where: str) -> str:
     return value
 
 
-def _require_identifier(value: object, where: str) -> str:
-    text = _require_string(value, where)
+def _require_identifier(
+    value: object, where: str, *, allow_dynamic_reference: bool = False
+) -> str:
+    text = _require_string(
+        value, where, allow_dynamic_reference=allow_dynamic_reference
+    )
     if not _IDENTIFIER.fullmatch(text):
         raise TerminalContinuationError("INVALID_IDENTIFIER", where)
     return text
@@ -672,7 +676,12 @@ def _validate_invocation(value: object) -> dict[str, str]:
     }
     if not invocation_required.issubset(invocation_raw):
         raise TerminalContinuationError("INCOMPLETE_INVOCATION", "invocation")
-    skill = _require_identifier(invocation_raw["skill"], "invocation.skill")
+    # A discovered skill name is a literal invocation identity, not a selector.
+    # In particular, latest-changes-review must not be mistaken for the
+    # forbidden dynamic latest reference token used by evidence fields.
+    skill = _require_identifier(
+        invocation_raw["skill"], "invocation.skill", allow_dynamic_reference=True
+    )
     mode = _require_enum(invocation_raw["mode"], _MODES, "invocation.mode")
     invocation_key = _require_identifier(
         invocation_raw["invocation_key"], "invocation.invocation_key"

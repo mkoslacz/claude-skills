@@ -54,7 +54,7 @@ following keys. `refresh_proof` is required only for stale/recovery states and
 forbidden otherwise.
 
 ```text
-contract: 1
+contract: 2
 invocation: skill, mode, invocation_key, interaction, occurred_at, goal_condition?
 terminal: outcome, state, blocker?
 context: project, repository, vault_context?
