@@ -1,0 +1,416 @@
+{
+  "event_digest": "sha256:05c3b260fa7635d43c15e0b82159bbcf8a40feb1dbbdaff734aedf77074865cb",
+  "event_id": "evt_3b0101dc17dfd03dfef34545",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_e82d7d3a47d4f3b4b517ddab"
+  ],
+  "parents": [
+    "evt_e82d7d3a47d4f3b4b517ddab"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:78f95fec10579adc3b763d5c765cefcf3a96da7fe82ad2aa9640701cba53ee74",
+    "artifact_id": "art_lineage_self_movement_verify_20260801",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_56c0f436bccea8738f86844f",
+          "fingerprint": "sha256:82c2c38a7142689ea07c366019916d823c612450feb6c774ee721b499a6eb03a",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The sidecar has a fetch half and no push half: zero `refs/review-lineage/*` on the remote, no push command, no configured refspec, docs name an undefined \"approved sidecar transport\" — the authoritative graph exists only in one machine's `.git`, and a fresh clone receives the tracked cutover marker plus legacy files with no refs, reporting `cutover-broken` with a recovery route that fetches nothing."
+        },
+        "case_id": "case_56c0f436bccea8738f86844f",
+        "fingerprint": "sha256:82c2c38a7142689ea07c366019916d823c612450feb6c774ee721b499a6eb03a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_56c0f436bccea8738f86844f",
+          "observation_id": "obs_e19361cd6f94ee781d94a461",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_291b88e4d7a0786e89142e32",
+          "fingerprint": "sha256:2d814f925bf6ee4dda873716ef084eac514fadb10622ee6b0bf403dee1b6a791",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The recovery attempt's actual repair path is untested: the test writes `{}` as the bootstrap journal, proving only that it is parsed rather than short-circuited; no test replays a valid bootstrap journal on a Git root."
+        },
+        "case_id": "case_291b88e4d7a0786e89142e32",
+        "fingerprint": "sha256:2d814f925bf6ee4dda873716ef084eac514fadb10622ee6b0bf403dee1b6a791",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_291b88e4d7a0786e89142e32",
+          "observation_id": "obs_ef3c7c249bd113b62e89169f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_2b0f4f0af329f6dc7f71714e",
+          "fingerprint": "sha256:d5e2ce6c77aaa033e44067dbc98f86282d6e4b5635a6bc06347ccd935e7e3de1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Test depth does not match blast radius: 6 new CLI subcommands have zero behavioural tests, the marker writer that performed the irreversible live cutover is untested and re-implemented byte-for-byte in the test helper, 37 of 43 `SIDECAR_*` codes are unasserted, and the new modules carry no mutation probes."
+        },
+        "case_id": "case_2b0f4f0af329f6dc7f71714e",
+        "fingerprint": "sha256:d5e2ce6c77aaa033e44067dbc98f86282d6e4b5635a6bc06347ccd935e7e3de1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_2b0f4f0af329f6dc7f71714e",
+          "observation_id": "obs_c535fceebff9e98c4fd274bd",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-11"
+      },
+      {
+        "case": {
+          "case_id": "case_0421ac18ab12a17de400b1da",
+          "fingerprint": "sha256:30e229b6878ad3d16a6d139fe4258b9ad01784f799c642ec7fdcc643a45d9350",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`pipeline_settlement` joined `CARRY_FORWARD_OPERATIONS` with no rationale comment in the one constant whose convention justifies every member, is absent from the named-operations list itself (mentioned only in an adjacent sentence), no test pins the carry, and `docs/pipeline-notes.md` gained no sidecar entry."
+        },
+        "case_id": "case_0421ac18ab12a17de400b1da",
+        "fingerprint": "sha256:30e229b6878ad3d16a6d139fe4258b9ad01784f799c642ec7fdcc643a45d9350",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_0421ac18ab12a17de400b1da",
+          "observation_id": "obs_a76fe867853d4232aaf416e0",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-12"
+      },
+      {
+        "case": {
+          "case_id": "case_7a4bdc324dbeca8fd6595150",
+          "fingerprint": "sha256:9df84f48cc4d278489fa63015132047f0e3d2249bc97d40a5a395d495719f036",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Both `(record-required)` DoD items are ticked on fenced blocks that transcribe conclusions rather than capture output — the exact shape the same-day residual round mechanized against, and the independent audit accepted both; the round ran outside the start-impl gate that now enforces it."
+        },
+        "case_id": "case_7a4bdc324dbeca8fd6595150",
+        "fingerprint": "sha256:9df84f48cc4d278489fa63015132047f0e3d2249bc97d40a5a395d495719f036",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_7a4bdc324dbeca8fd6595150",
+          "observation_id": "obs_0974168515f5755d88ef2494",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-13"
+      },
+      {
+        "case": {
+          "case_id": "case_47524970fd9fc79224200658",
+          "fingerprint": "sha256:9bdbe06900283f73b072df6a24e8dabca98578e7bd14f55fe294bfa913224ee4",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`_sidecar_is_active` probes `root/.git` by filesystem existence instead of git discovery, so a `--root` at a subdirectory of the same repository reports `GENESIS` and a writer there silently opens a second legacy ledger in the worktree — reproduced live (`sidecar_status` says `sidecar`, `graph_heads` says `GENESIS`) — recreating the eliminated defect class one oracle away from the code that forbids it."
+        },
+        "case_id": "case_47524970fd9fc79224200658",
+        "fingerprint": "sha256:9bdbe06900283f73b072df6a24e8dabca98578e7bd14f55fe294bfa913224ee4",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_47524970fd9fc79224200658",
+          "observation_id": "obs_8bd4dbe2cd306589903e1b7c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_bddf05f472afc4a415d56d70",
+          "fingerprint": "sha256:54c028fe6397dd1b699e9b3097bc6168a397a81305890f9c9911b28126ec3b60",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The contract states post-cutover `document_ref` is resolved against the bound `document_ref_set`; the linter hashes the working-tree path and ignores the locator revision entirely — a live documentation-integrity violation asserting a check that does not exist."
+        },
+        "case_id": "case_bddf05f472afc4a415d56d70",
+        "fingerprint": "sha256:54c028fe6397dd1b699e9b3097bc6168a397a81305890f9c9911b28126ec3b60",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_bddf05f472afc4a415d56d70",
+          "observation_id": "obs_409b9d39cca84b68ee16ca69",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_839ed0d62efb2e9c42929a2c",
+          "fingerprint": "sha256:1aa2bb39d1aa5aaab4660db9ec15831714c641d984609e1c60edf171604cf44f",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "8 of 15 registered artifacts name a `document_ref` revision where the document does not exist (every pre-`114ff18` registration, including this pipeline's own guide and verification artifacts); `lint` reports all 15 `verified` because of finding 3, so the mis-bindings are invisible to every reader."
+        },
+        "case_id": "case_839ed0d62efb2e9c42929a2c",
+        "fingerprint": "sha256:1aa2bb39d1aa5aaab4660db9ec15831714c641d984609e1c60edf171604cf44f",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_839ed0d62efb2e9c42929a2c",
+          "observation_id": "obs_61ee5c20c925eeae18fe2814",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_85cc7d9761269d97735397e3",
+          "fingerprint": "sha256:beb69243c10d5c3e58f55fb781c2091a22e84154bc035c48b48ee6e92049f49a",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Reads spawn ~4 git subprocesses per event with the 71-file legacy re-verification running twice per read: 3.74 s / 434 processes at 111 events, unbounded growth (~35 s at 1000), while the linter's no-opt-out policy docstring still derives its argument from the pre-cutover 173 ms measurement."
+        },
+        "case_id": "case_85cc7d9761269d97735397e3",
+        "fingerprint": "sha256:beb69243c10d5c3e58f55fb781c2091a22e84154bc035c48b48ee6e92049f49a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_85cc7d9761269d97735397e3",
+          "observation_id": "obs_ba47ac95fe54966a99804d43",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_498acc7540a436dcfe7484fd",
+          "fingerprint": "sha256:c3c68a6f356e7226e9fc69c7eb2e4a912f90be4ff0f3e2d72a3f425813d17db5",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Linked worktrees share the sidecar ref namespace, so worker worktrees can now read and write the orchestrator's real ledger; the prose that forbids it justifies the rule with a factually wrong claim (\"without holding the orchestrator's transaction set\"), and a worktree settlement advances `current_refs` past the main checkout's HEAD — the stale-head class displaced, asserted as correct by the round's own test."
+        },
+        "case_id": "case_498acc7540a436dcfe7484fd",
+        "fingerprint": "sha256:c3c68a6f356e7226e9fc69c7eb2e4a912f90be4ff0f3e2d72a3f425813d17db5",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_498acc7540a436dcfe7484fd",
+          "observation_id": "obs_e003efe292b9f4f16239e700",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_6f1e5124c22560aa5f711445",
+          "fingerprint": "sha256:f9089ad1e20c33cf8f31dfc30574a45fdfb3fdea16acdbf8277144d9975f1ec9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The cutover seal freezes the 71 legacy files byte-forever and any stray `.json` in the sealed directory bricks every read — and `SIDECAR_CUTOVER_LEGACY_MISMATCH`, the central seal invariant, has zero tests."
+        },
+        "case_id": "case_6f1e5124c22560aa5f711445",
+        "fingerprint": "sha256:f9089ad1e20c33cf8f31dfc30574a45fdfb3fdea16acdbf8277144d9975f1ec9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_6f1e5124c22560aa5f711445",
+          "observation_id": "obs_69adb6e083f29424fe331e2e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_0243bfd996152029c716e848",
+          "fingerprint": "sha256:7684874de3470d581d940928d5435195683586edaf9b144dc2334375719c6e1c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`gc` neither lists nor prunes sidecar transaction refs and no command can delete one, so a bad or orphaned transaction poisons every read permanently with no toolkit-supported remedy; settlement intents/receipts under `.git/review-lineage/v4/pipeline-settlement/` accumulate unboundedly."
+        },
+        "case_id": "case_0243bfd996152029c716e848",
+        "fingerprint": "sha256:7684874de3470d581d940928d5435195683586edaf9b144dc2334375719c6e1c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_0243bfd996152029c716e848",
+          "observation_id": "obs_1500086d0ed8e418e3d2b99b",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-8"
+      },
+      {
+        "case": {
+          "case_id": "case_f0a60e3b381c01af80c726c5",
+          "fingerprint": "sha256:5d1ead3a28e045a6f24317c9c0956a2c9f080655e12ec4b13ea436bea66ad4ef",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The fetch refspec is forced (`+…*:…*`) on a content-addressed immutable namespace, letting a remote clobber a good local ref; corruption is detected on read but the local binding is already destroyed."
+        },
+        "case_id": "case_f0a60e3b381c01af80c726c5",
+        "fingerprint": "sha256:5d1ead3a28e045a6f24317c9c0956a2c9f080655e12ec4b13ea436bea66ad4ef",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_lineage_self_movement_verify_20260801",
+          "case_id": "case_f0a60e3b381c01af80c726c5",
+          "observation_id": "obs_9aa93791adb552e450ad8b1b",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+              "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+            }
+          ],
+          "run_id": "run_lineage_self_movement_verify_20260801",
+          "status": "open"
+        },
+        "producer_key": "art_lineage_self_movement_verify_20260801:finding-9"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:b85ac31269d77618870f0f1532857588105b46a54cde9ea7fdd248016a650b4c",
+        "head": "git:e68e7c34e457bd9ebd50e607139f9aefea10dd55",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:9993a4338a5241748a61aa4a35ca79fe5464268c"
+      }
+    ],
+    "run_id": "run_lineage_self_movement_verify_20260801"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:02:56Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
