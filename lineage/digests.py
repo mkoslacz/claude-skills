@@ -1,10 +1,10 @@
 """Single-file raw-byte digests for finalized artifacts.
 
-This is what survives of the manifest-era tree-digest code: one definition of
-what an artifact's digest *is*. The repo-wide manifest walker died in the lean
-cutover (2026-07-31) — tree identity is a plain git commit SHA on a clean tree
-now (:mod:`lineage.git_head`), and only finalized document bytes are digested
-here.
+This is what survives of the manifest-era ``snapshot`` module: one definition
+of what an artifact's digest *is*.  The repo-wide manifest walker died in the
+lean cutover (2026-07-31) — tree identity is a plain git commit SHA on a clean
+tree now (:mod:`lineage.git_head`), and only finalized document bytes are
+digested here.
 """
 
 from __future__ import annotations
