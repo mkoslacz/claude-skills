@@ -1,0 +1,47 @@
+{
+  "event_digest": "sha256:c0d24e9ec677e6b1e941db8f5fe62a82135949bb9857fb63ef6ffe5b628cb4bd",
+  "event_id": "evt_fe4c29dfba5b4dd4a95cf5d2",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_c5c722c0a81a48258219d458"
+  ],
+  "parents": [
+    "evt_c5c722c0a81a48258219d458"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:70cc11c630b0f53a25ee59fc173cfdd31919ae96c4869da7a7f085dbf87d8636",
+        "head": "git:4c758a8022a9457cd7cccbea8ed05911277708f9",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:97a2c49517d38f34fd6e0adcad514d0630e5cac6"
+      }
+    ],
+    "operation": "manual_hotfix",
+    "reason": "CLAUDE.md headroom trim commit",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9e416c39bd82be27424e386dd1b9ec64ddd6a05c0b6f12298f19156eea8042a0",
+        "head": "git:9d0b00a3432cffb22a9ae52bd968cba170901648",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:0d60cdb8b5b38cf67e240465ffe248ab864ecf7e"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T16:05:21Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
