@@ -1,0 +1,44 @@
+{
+  "event_digest": "sha256:e8850746657a49165b2a4fd11eb0bc4831a4ff2d63acd7d4d8ada0f79b84233f",
+  "event_id": "evt_ph_residual_git_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ph_residual_evidence_attempt_started_20260801"
+  ],
+  "parents": [
+    "evt_ph_residual_evidence_attempt_started_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_residual_git_20260801",
+    "case_ids": [
+      "case_49b303d82ab115f867de2cef",
+      "case_d0f939e8037fe7bf240b1a6a",
+      "case_9792b010749ff86e26ed3ca7"
+    ],
+    "evidence": "Implemented IMPL-4, IMPL-8 and IMPL-11 in source commit git:f74708a1d92d2636f3354c9e4ac4dcdec048dd29. Targeted: tests.test_lineage_v4_hardening plus tests.test_lineage_v4_routing_contract (296 passed) and tests.test_lineage_lean_invariants plus tests.test_lineage_v4_validation (111 passed); ruff, mypy and git diff --check passed. The source commit is carried into the serial round integration; this is implementation evidence only, not verification.",
+    "evidence_digest": "sha256:7ed8a6b622c5bb5a571cfcc754f5b94e822911431f8a2ededa1350ac27d0ae2c",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:bdd125e9fccc2c6dfa60e7737d7bebf32d159ceb3b9436c191f1c2ec5d44d906",
+        "head": "git:f74708a1d92d2636f3354c9e4ac4dcdec048dd29",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:eb1f511eb1f3c6e753d03999f8d1f01fba26b66d"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T13:12:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
