@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:b0afe3108cf4fc758df3019276be0326710b8141891a722d2452793608c2b893",
+  "event_id": "evt_lineage_self_movement_recovery_progress_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_lineage_self_movement_recovery_attempt_20260801"
+  ],
+  "parents": [
+    "evt_lineage_self_movement_recovery_attempt_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_lineage_self_movement_recovery_20260801",
+    "case_ids": [
+      "case_46af27ef65ad6c5af15469be"
+    ],
+    "evidence": "Corrected the legacy-bootstrap recovery route exposed by the full suite; 923 tests, Ruff format/check, mypy, ShellCheck, Node 69 tests, and branch coverage 78.0% passed on source commit git:02a40137c9c73899ae3b46cfffa8ddfa3eeedf5b.",
+    "evidence_digest": "sha256:5c34a039937e0b1bd2303cb101be5c53952325fc5beb38e2a58bc94d216a48d2",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9f1ea2ab6378057d0a87f32f3f007dd7f34e9136c64823163060d1bcebe29509",
+        "head": "git:02a40137c9c73899ae3b46cfffa8ddfa3eeedf5b",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:5910e4a93bf3df4d5330e68c016681386a2839d4"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T12:11:05Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

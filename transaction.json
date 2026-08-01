@@ -1,0 +1,11 @@
+{
+  "events": [
+    {
+      "byte_digest": "sha256:7d3745a6a1acaf92a2a6f52ab5cba938142dc3c950902249db09272e7c60bf1d",
+      "event_digest": "sha256:b0afe3108cf4fc758df3019276be0326710b8141891a722d2452793608c2b893",
+      "path": "events/b0afe3108cf4fc758df3019276be0326710b8141891a722d2452793608c2b893.json"
+    }
+  ],
+  "schema": "review-lineage/v4-sidecar-transaction",
+  "transaction_digest": "sha256:361fc3c35cadc28ca66b3d51e9250f54cb5aeae1f96483296044a54f39674244"
+}
