@@ -36,6 +36,11 @@ that changes what gets built.
    the checkout and refuses a dirty tree, so commit or stash first, then
    finalize the document's bytes:
 
+   Before writing anything under `.review-lineage/pending/`, apply the [shared
+   graph-hosting staging rule](lineage-v4.md#consumer-staging) to the
+   repository's `.gitignore`; it prevents the staging file from causing
+   `GIT_TREE_DIRTY`.
+
    ```text
    python3 references/lineage-v4.py ingest-proposal --root . \
      --request .review-lineage/pending/<artifact_id>.proposal-ingress.json \

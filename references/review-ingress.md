@@ -106,7 +106,10 @@ findings = [
 ]
 ```
 
-Write the request JSON under `.review-lineage/pending/`. The handler reads
+Write the request JSON under `.review-lineage/pending/`. Before writing anything
+under `.review-lineage/pending/`, apply the [shared graph-hosting staging
+rule](lineage-v4.md#consumer-staging) to the repository's `.gitignore`; it
+prevents the staging file from causing `GIT_TREE_DIRTY`. The handler reads
 **exactly** these keys and refuses any other with
 `UNKNOWN_REVIEW_REQUEST_KEY` — a stray key is not ignored, and a value under a
 sibling command's spelling is `REVIEW_VALUE_UNDER_WRONG_KEY`:

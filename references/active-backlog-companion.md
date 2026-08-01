@@ -28,6 +28,11 @@ closed vocabulary is exactly `extended-code-review` and `redo-code-review`.
    attempt and ref facts from the command result — never by copying them forward
    from a prior report.
 
+   Before writing anything under `.review-lineage/pending/`, apply the [shared
+   graph-hosting staging rule](lineage-v4.md#consumer-staging) to the
+   repository's `.gitignore`; it prevents the staging file from causing
+   `GIT_TREE_DIRTY`.
+
 3. Run the read-only validator into a pending result file:
 
    ```text
