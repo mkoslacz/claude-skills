@@ -23,11 +23,11 @@ fabricating one. It rejects
 guide/source-report/unrelated-phase fields and card text that exceeds the
 minimal-brief budget.
 
-For a continued graph flow, call `attempt_dispatch.py`, not this compiler
-directly: it obtains the guide identity, `attempt`, and `workstream_id` from
-the selected guide bytes and event template before an attempt can be recorded.
-This tool remains the pure format compiler used by that adapter and by graphless
-execution.
+For a continued graph flow, routing first appends `attempt_started` from the
+registered guide header, then calls this compiler with that same immutable guide
+identity, `attempt`, and `workstream_id`. This tool remains a pure format
+compiler: it never writes lineage, selects an attempt, or fills missing
+continued-flow facts. Graphless execution uses it with no attempt header.
 
 Every input JSON file is capped at 64 KiB and the emitted canonical brief at
 32 KiB. The compiler limits cards, attempts, ownership, evidence, commands, and

@@ -27,7 +27,10 @@ Analyze this project from a PRODUCT perspective — not a technical one. Answer:
 4. **Determine report version** — check `docs/audits/product-review-report-v*.md`, save as `v(N+1)`.
 5. **Establish lineage source identity before inspecting code** — obtain a real `project_id` / `project_key`, `repo_id` / `repo_key`, and a meaningful non-root `component`. Allocate new opaque `review_run_id` and `artifact_id` values for this run (for example `run_product_review_...` and `art_product_review_...`). Do not derive authority from an absolute path, branch, report version, `latest`, or an `artifact://` handle.
 6. **Capture the graph admission inputs** — take the frontier and the clean source head exactly as `references/review-ingress.md` (`## 1. Confirm the source head`) defines them.
-   If the check exposes `MISSING_REF:integration.integration_proof_run_id`, stop before making this review a root material. Do not repair the old ledger, reuse its guide/attempt, or call ingress. Complete the separately confirmed legacy archive → fresh-root cutover from `references/lineage-v4.md`, then rerun this review from scratch on a new verified snapshot.
+   If it reports `GIT_TREE_DIRTY`, `SOURCE_HEAD_STALE`,
+   `MISSING_REF:expected_graph_heads`, or another non-`complete` result, stop
+   and resolve the stated live condition through `references/review-ingress.md`;
+   do not promote a failed admission into root material.
 7. **Scan all code** — build a complete picture: what features exist, what endpoints, what commands, what screens/views. Do not guess — read the code.
 8. **Identify the user** — who is the target user, how they use the project, what their typical workflow looks like.
 

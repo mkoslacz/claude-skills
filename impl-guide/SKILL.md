@@ -499,7 +499,8 @@ an item here by itself. The two markers say who runs what:
   item.
 
 An item of this class left unmarked still reaches an agent `/start-impl` has
-forbidden to run it (`### The ledger in the agent briefing` there), so it gets
+forbidden to run it (`### The ledger rule in the compiler input` in
+`references/start-impl-dispatch.md`), so it gets
 invented around or quietly dropped: v5's IMPL-2 and IMPL-5 each required
 `lineage-v4.py lint --root .`, and both agents built an in-process equivalent and
 deferred the real check, which worked only because the orchestrator had been told

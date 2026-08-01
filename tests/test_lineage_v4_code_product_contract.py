@@ -108,6 +108,21 @@ class CodeAndProductReviewContractTests(unittest.TestCase):
         )
         self.assertNotIn("RESOLVED → remove", text)
 
+    def test_review_preparation_names_only_live_admission_failures(self) -> None:
+        for relative_path in (
+            "extended-code-review/SKILL.md",
+            "product-review/SKILL.md",
+        ):
+            with self.subTest(path=relative_path):
+                text = self.read_skill(relative_path)
+                preparation = text.split("\n## PREPARATION\n", 1)[1].split(
+                    "\n---\n", 1
+                )[0]
+                self.assertIn("GIT_TREE_DIRTY", preparation)
+                self.assertIn("SOURCE_HEAD_STALE", preparation)
+                self.assertNotIn("integration_proof_run_id", preparation)
+                self.assertNotIn("LEGACY_LEDGER_BOOTSTRAP_REQUIRED", preparation)
+
 
 class ArtifactFinalizationOrderContractTests(unittest.TestCase):
     """One executable artifact finalization order, stated once and quoted."""

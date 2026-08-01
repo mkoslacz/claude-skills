@@ -1662,7 +1662,7 @@ class AttemptUnitContractTests(ContractTextAssertions):
                 "4 — the append",
                 START_IMPL_ROUTING_PATH,
                 self.routing_text,
-                "Append **one `attempt_started` per attempt** (`#### The unit of "
+                "append **one `attempt_started` per attempt** (`#### The unit of "
                 "an attempt`)",
             ),
             (
@@ -2107,23 +2107,18 @@ class RoundAttemptLifecycleContractTests(ContractTextAssertions):
         )
 
 
-class SnapshotOrderingContractTests(ContractTextAssertions):
-    """IMPL-12 — the run's last snapshot follows the run's last in-scope write.
-
-    Everything left here is a prose pin on the deliberately unchanged phase
-    documents.  The paired code checks against `lineage/snapshot.py` died with
-    that module in the lean cutover; when the phase prose is rewritten off the
-    snapshot ritual, these pins go with it.
-    """
+class GitRefFinalizationContractTests(ContractTextAssertions):
+    """IMPL-4 — finalization binds clean Git revisions, not deleted machinery."""
 
     RULE = (
-        "**The last snapshot a run takes must follow every write this run makes "
-        "inside the audited tree.**"
+        "**The clean-tree Git commit a run records must follow every in-scope "
+        "write the run makes.**"
     )
     ORDER = (
-        "**So the run's last round is ordered: merge → apply cross-file "
-        "deferrals → final check → update CLAUDE.md → version bump and changelog "
-        "→ round commit → progress → integrate.**"
+        "**The last round is ordered: merge → apply cross-file deferrals → final "
+        "check → update CLAUDE.md → version bump and changelog → complete every "
+        "remaining in-scope write → round commit → derive the clean result ref → "
+        "perform the artifact-finalization order.**"
     )
 
     def setUp(self) -> None:
@@ -2134,7 +2129,8 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
     def test_the_rule_is_one_named_section(self) -> None:
         # Raw, not normalized: the merge protocol cites this heading verbatim.
         self.assertIn(
-            "\n### The last snapshot follows the last in-scope write\n", self.raw
+            "\n### The recorded Git ref follows the last in-scope write\n",
+            self.raw,
         )
         self.assert_states(
             START_IMPL_PATH,
@@ -2147,34 +2143,35 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "the recorded head describing a tree that no longer exists, and the "
-            "next skill opens on `STALE_CODE_HEAD`",
+            "a later write leaves the recorded ref describing a tree that does not "
+            "contain it",
             "no longer says what a late write costs",
         )
 
     def test_the_in_scope_files_are_listed(self) -> None:
-        for path in ("`CLAUDE.md`", "`version.txt`", "`CHANGELOG.md`"):
+        for path in (
+            "`lineage/git_head.py`",
+            "`git rev-parse HEAD`",
+            "`HEAD^{tree}`",
+            "`git status --porcelain`",
+        ):
             with self.subTest(path=path):
                 self.assert_states(
                     START_IMPL_PATH,
                     self.text,
                     path,
-                    "an in-scope file dropped out of the list",
+                    "the clean Git ref derivation lost a required fact",
                 )
 
     def test_the_reader_is_told_how_to_derive_their_own_scope(self) -> None:
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "**The exclusion set is a per-project convention, not a constant**",
-            "the file list reads as universal instead of derived",
-        )
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "read that union once and treat every path it does not exclude as in scope",
-            "no longer says how to derive the scope in another repository",
-        )
+        for deleted in (
+            "lineage/snapshot.py",
+            "verify_snapshot",
+            "DEFAULT_EXCLUSIONS",
+            ".review-lineage/snapshot-exclusions.json",
+        ):
+            with self.subTest(deleted=deleted):
+                self.assertNotIn(deleted, self.raw)
 
     def test_the_order_is_stated_so_the_rule_holds_by_construction(self) -> None:
         self.assert_states(
@@ -2182,12 +2179,6 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             self.text,
             self.ORDER,
             "the last round's order is no longer spelled out",
-        )
-        self.assert_states(
-            START_IMPL_PATH,
-            self.text,
-            "by construction instead of by care",
-            "the ordering reads as advice rather than as structure",
         )
 
     def test_the_merge_protocol_pulls_the_writes_before_the_round_commit(self) -> None:
@@ -2200,28 +2191,25 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
             "in-scope writes before this commit**",
             "the merge protocol no longer pulls the mandatory writes forward",
         )
+        self.assertIn(
+            "### The recorded Git ref follows the last in-scope write",
+            normalized(self.dispatch),
+        )
 
     def test_the_rejected_alternative_is_recorded_with_its_reason(self) -> None:
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "a movement record asserts that code moved outside the pipeline, and "
-            "this code did not",
-            "the second-snapshot alternative is no longer refused, or not explained",
+            "The lean root has no file-walking manifest or per-run exclusion union.",
+            "the removed ref mechanism was not explicitly retired",
         )
 
-    # The paired code checks that compared the prose's enumerated exclusion
-    # union against `lineage/snapshot.py`'s `DEFAULT_EXCLUSIONS` and
-    # `_normalise_exclusions` died with that module in the lean cutover; the
-    # prose pins above stay until the phase documents are rewritten.
-
-    # IMPL-3 — the same section stated a rule and then generalized from this
-    # repository's own union.  Everything below is scoped to the section, since
-    # the merge protocol cites it by heading three screens earlier.
+    # The phase owns finalization prose. Scope the remaining pins to this
+    # section so an unrelated mention cannot make the contract pass.
     def section_text(self) -> str:
         return section(
             self.raw,
-            "### The last snapshot follows the last in-scope write",
+            "### The recorded Git ref follows the last in-scope write",
             "### Final check",
         )
 
@@ -2230,67 +2218,84 @@ class SnapshotOrderingContractTests(ContractTextAssertions):
     ) -> None:
         body = self.section_text()
         self.assertIn(
-            "**The rule is the derivation; everything below it is a worked example.**",
+            self.RULE,
             body,
-            f"{START_IMPL_PATH}: the rule and the example are fused again",
+            f"{START_IMPL_PATH}: the clean-commit rule is no longer in its section",
         )
         self.assertIn(
-            "**Worked example, `docs/` excluded — this toolkit's own repository.**",
+            "Complete every write that belongs in the round's result, commit it",
             body,
-            f"{START_IMPL_PATH}: this repository's union is no longer marked as an example",
+            f"{START_IMPL_PATH}: result refs can be derived before the tree is clean",
         )
 
     def test_the_variant_for_a_project_with_docs_in_scope_exists(self) -> None:
         body = self.section_text()
         self.assertIn(
-            "**Worked example, `docs/` in scope — a project whose runs pass no "
-            "exclusions of their own.**",
+            "The artifact-specific lifecycle still follows `### Artifact finalization "
+            "order` in `references/lineage-v4-artifacts.md`.",
             body,
-            f"{START_IMPL_PATH}: the defaults-only project has no worked variant",
+            f"{START_IMPL_PATH}: finalization no longer points at the artifact order",
         )
         self.assertIn(
-            "**Order that run's last round: merge → apply cross-file deferrals → "
-            "final check → update CLAUDE.md → version bump and changelog → write "
-            "the integration receipt and the implementation report → round commit "
-            "→ progress → integrate → register both on the ref set that commit "
-            "produced.**",
+            self.ORDER,
             body,
-            f"{START_IMPL_PATH}: the variant states no ordering of its own",
-        )
-        self.assertIn(
-            "The round artifacts move ahead of the snapshot, and each is registered "
-            "on a ref set that already contains it.",
-            body,
-            f"{START_IMPL_PATH}: the variant no longer says what makes it correct",
+            f"{START_IMPL_PATH}: finalization has no executable order",
         )
 
     def test_the_two_orderings_are_told_apart_by_the_readers_own_union(self) -> None:
-        # Distinguishability is the point: a reader who knows only their own
-        # exclusion set must be able to pick a side without knowing this repo's.
         self.assertIn(
-            "One question settles which example you are in: **is the directory "
-            "this run writes its round artifacts to — the implementation report "
-            "and the integration receipts — inside your union or outside it?**",
+            "derive `result_ref_set` only from that clean checkout",
             self.section_text(),
-            f"{START_IMPL_PATH}: nothing tells the reader which example applies to them",
+            f"{START_IMPL_PATH}: clean checkout is not the sole ref source",
         )
 
     def test_the_variant_states_why_registration_is_never_an_in_scope_write(
         self,
     ) -> None:
         self.assertIn(
-            "**Registering an artifact is never an in-scope write, in any project.**",
+            "A version change remains subject to the explicit user decision",
             self.section_text(),
-            f"{START_IMPL_PATH}: the variant no longer says which steps move and which stay",
+            f"{START_IMPL_PATH}: finalization bypasses the version decision",
         )
 
     def test_the_self_reference_trap_of_the_variant_is_named(self) -> None:
         self.assertIn(
-            "**A document inside the audited tree cannot print the digest of the "
-            "ref set that contains it**",
+            "refuses a nonempty `git status --porcelain`",
             self.section_text(),
-            f"{START_IMPL_PATH}: the variant leaves its own fixpoint unstated",
+            f"{START_IMPL_PATH}: dirty-state refusal is absent",
         )
+
+    def test_split_citations_point_to_live_headings(self) -> None:
+        citations = (
+            (
+                START_IMPL_FINALIZATION_PATH,
+                "`### Reading the rows out of the registered document`,\n"
+                "`references/lineage-v4-ingress.md`",
+                INGRESS_PATH,
+                "### Reading the rows out of the registered document",
+            ),
+            (
+                START_IMPL_DISPATCH_PATH,
+                "`## Attempts, integration, and verification` in\n"
+                "`references/lineage-v4-artifacts.md`",
+                ARTIFACTS_PATH,
+                "## Attempts, integration, and verification",
+            ),
+            (
+                "impl-guide/SKILL.md",
+                "`### The ledger rule in the compiler input` in\n"
+                "`references/start-impl-dispatch.md`",
+                START_IMPL_DISPATCH_PATH,
+                "### The ledger rule in the compiler input",
+            ),
+        )
+        for source_path, citation, target_path, heading in citations:
+            with self.subTest(source=source_path, target=target_path):
+                self.assertIn(
+                    normalized(citation),
+                    normalized(read_repository_file(source_path)),
+                )
+                self.assertIn(heading, read_repository_file(target_path))
 
 
 class WorktreeTeardownContractTests(ContractTextAssertions):
@@ -2319,18 +2324,16 @@ class WorktreeTeardownContractTests(ContractTextAssertions):
         )
 
     def test_the_exclusion_is_kept_as_defence_in_depth(self) -> None:
-        # The card is explicit that this step must not be sold as the fix for
-        # snapshot poisoning; `DEFAULT_EXCLUSIONS` still owns that.
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "that exclusion stays where it is as defence in depth",
-            "the teardown step reads as a replacement for the exclusion",
+            "retain the tag until an explicit user decision makes its removal safe",
+            "the teardown step can discard the only recovery anchor",
         )
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "this step exists because worktrees otherwise accumulate across rounds",
+            "worktrees otherwise accumulate across rounds",
             "the reason for the teardown drifted back to snapshot correctness",
         )
 
@@ -3016,12 +3019,8 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
                     fragment,
                     "the template cannot express more than one integration",
                 )
-        self.assert_silent_on(
-            START_IMPL_PATH,
-            self.block,
-            "- **Integration proof:** {integration_proof_run_id}",
-            "the single run-level proof line is back outside the list",
-        )
+        self.assertNotIn("Integration proof", self.block)
+        self.assertNotIn("integration_proof_", self.block)
 
     def test_each_integration_entry_carries_what_the_event_carries(self) -> None:
         for label, fragment in (
@@ -3036,9 +3035,9 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
                 "exact union of those attempts' scopes",
             ),
             (
-                "proof",
-                "**Integration proof:** {integration_proof_run_id} / "
-                "{integration_proof_artifact_id} at {integration_proof_digest}",
+                "progress evidence",
+                "**Progress evidence:** {attempt_source_ref_sets} — each entry "
+                "binds one attempt's result ref set and progress evidence digest",
             ),
         ):
             with self.subTest(field=label):
@@ -3079,9 +3078,9 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "**The integration list has one entry per event, and the proof triple "
-            "lives inside it.**",
-            "the proof triple's move into the list is unexplained",
+            "**The integration list has one entry per event and records the event ID "
+            "plus its expected and result ref sets.**",
+            "the integration list no longer explains its event-bound scope",
         )
         self.assert_states(
             START_IMPL_PATH,
@@ -3090,13 +3089,8 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
             "one.**",
             "no longer says why a movement is not an integration row",
         )
-        self.assert_silent_on(
-            START_IMPL_PATH,
-            self.text,
-            "`**Integration proof:**` stays outside the list because one "
-            "integration binds several attempts.",
-            "the superseded sentence survived the change it describes",
-        )
+        self.assertNotIn("Integration proof", self.text)
+        self.assertNotIn("integration_proof_", self.text)
 
     def test_the_template_expresses_this_runs_actual_shape(self) -> None:
         # The DoD is a scale claim, so it is checked as one: fill the template's
@@ -3549,15 +3543,15 @@ class ProcessFindingCollectionContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "Collecting writes no file, so this step sits outside `### The last "
-            "snapshot follows the last in-scope write` and does not move in the "
+            "Collecting writes no file, so this step sits outside `### The recorded "
+            "Git ref follows the last in-scope write` and does not move in the "
             "ordering that section fixes.",
             "the new step reads as another in-scope write",
         )
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            SnapshotOrderingContractTests.ORDER,
+            GitRefFinalizationContractTests.ORDER,
             "the last round's stated order changed when this step was added",
         )
 
@@ -4319,36 +4313,29 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
             "the Files changed column is derived from card scope again",
         )
 
-    def test_ref_set_digests_are_named_as_unusable_for_a_git_diff(self) -> None:
-        # This project's own `create_snapshot` never produces a git commit —
-        # `head` is always the content digest — so the card's premise that the
-        # ref set is directly diffable does not hold here; the rule has to say
-        # what to use instead rather than repeat the premise.
+    def test_ref_set_heads_are_named_as_direct_git_diff_inputs(self) -> None:
         self.assert_states(
             START_IMPL_PATH,
             self.diff_rule(),
-            "The ref sets in the Lineage block above are content digests "
-            "(`sha256:…`) from `create_snapshot`, not git revisions, so "
-            "they cannot be passed to `git diff` directly",
-            "no longer says why the recorded ref set cannot be diffed directly",
+            "The `head` in each ref set is `git:<full SHA>`; the SHA after "
+            "`git:` is a Git revision, so `{base_sha}` and `{result_sha}` can "
+            "be passed directly to `git diff`.",
+            "no longer says why the recorded ref set can be diffed directly",
         )
 
     def test_the_real_git_commits_are_named_by_where_they_were_recorded(self) -> None:
         self.assert_states(
             START_IMPL_PATH,
             self.diff_rule(),
-            "`{base}` is the commit this run's first round filled into `### "
-            "The expected base in the compiler input`, and `{result}` is "
-            "`git rev-parse HEAD` on the main checkout at the moment this "
-            "report is written",
-            "the base/result commits are no longer derived from the run's own bookkeeping",
+            "them from the result-set heads after removing the `git:` prefix.",
+            "the base/result revisions are no longer derived from their ref sets",
         )
 
     def test_review_lineage_churn_is_excluded_explicitly(self) -> None:
         self.assert_states(
             START_IMPL_PATH,
             self.diff_rule(),
-            "git diff {base}..{result} --name-only -- . ':!.review-lineage'",
+            "git diff {base_sha}..{result_sha} --name-only -- . ':!.review-lineage'",
             "the diff command no longer excludes .review-lineage",
         )
         self.assert_states(
@@ -4359,14 +4346,13 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
             "no longer says why .review-lineage is excluded",
         )
 
-    def test_documentation_written_after_the_snapshot_is_left_in(self) -> None:
+    def test_documentation_in_the_committed_range_is_left_in(self) -> None:
         self.assert_states(
             START_IMPL_PATH,
             self.diff_rule(),
-            "A file this run wrote after its last snapshot (this report, the "
-            "integration receipts) is still a file the diff finds; leave it "
-            "in rather than special-casing it out.",
-            "no longer decides what happens to docs written after the snapshot",
+            "A file in the committed `{base_sha}..{result_sha}` range is still a "
+            "file the diff finds; leave it in rather than special-casing it out.",
+            "no longer decides what happens to files in the committed range",
         )
 
     def test_a_file_claimed_by_no_card_is_attributed_to_the_round_not_dropped(

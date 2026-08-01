@@ -52,37 +52,34 @@ For each round in the execution plan:
    routing preflight has already proved integrated. Launch only the compiled
    `ready_layer`; it is compiler-derived from supplied planning inputs, not an
    attempt, lineage integration, graph write, host dispatch, queue, or wait fact.
-2. **Open one attempt per workstream in the ready layer** — bind it by running steps
-   1–3 of `### Lineage preflight — mandatory for every continued flow`, then
-   use the one dispatch adapter before any agent launches:
+2. **Open one attempt per workstream in the ready layer** — bind it by running
+   steps 1–3 of `### Lineage preflight — mandatory for every continued flow`.
+   Derive one event input from the selected registered guide header and append it
+   before any agent launches:
 
    ```text
-   python3 start-impl/tools/attempt_dispatch.py --root . \
-     --guide-file /absolute/path/to/exact-guide.md \
-     --workstream {workstream_id} \
-     --request /private/tmp/attempt-dispatch-{workstream_id}.json
+   python3 references/lineage-v4.py append --root . \
+     --event /private/tmp/attempt-{workstream_id}.json \
+     --expect {expected_graph_heads}
    ```
 
-   Its request carries the resolver-approved guide content digest, selected case
-   IDs, expected graph heads, an event envelope without attempt fields, and a
-   worker-brief template without `attempt` or `workstream_id`. The adapter reads
-   the guide once, verifies those raw bytes, parses exactly one defect or
-   capability header, and derives both the event payload and worker brief from
-   that canonical header. The dedicated writer repeats the byte/header check
-   under the graph lock immediately before `attempt_started`; generic
-   `lineage-v4.py append` refuses that event type.
-3. Send the adapter's **exact canonical JSON stdout** as the worker's
-   implementation prompt. Refuse the run if the adapter
-   does not emit it or its `launch_permitted` value is false.
-   Do **not** append a
-   guide path, source report, full phase section, feedback archive, or another
-   prompt wrapper; those are orchestrator inputs, not worker payload.
-   For the repository-local process route, open attempts through this adapter
-   first, then follow [the local ready runner](start-impl-local-ready-runner.md)
-   with the already compiled manifest and one exact argv/worktree descriptor per
-   ready workstream. Its external receipt records local process facts only; it
-   neither writes lineage nor substitutes for verification or user-facing
-   delivery evidence.
+   The event input names the guide identity, selected case IDs, exact
+   hypothesis/root-cause-or-approach fields, and one resolver-approved clean
+   head in all three ref-set fields. It carries the literal
+   `evidence_digest_contract: attempt-progress/v1`; no worker input supplies,
+   removes, or replaces that marker.
+3. Compile the worker brief with `worker_brief.py` from that same immutable
+   guide header and the recorded attempt facts. Send the compiler's **exact
+   canonical JSON stdout** as the worker's implementation prompt. Refuse the
+   run if the compiler does not emit it or its `launch_permitted` value is
+   false. Do **not** append a guide path, source report, full phase
+   section, feedback archive, or another prompt wrapper; those are orchestrator
+   inputs, not worker payload. For the repository-local process route, open
+   attempts first through this lifecycle route, then follow [the local ready
+   runner](start-impl-local-ready-runner.md) with the already compiled manifest
+   and one exact argv/worktree descriptor per ready workstream. Its external
+   receipt records local process facts only; it neither writes lineage nor
+   substitutes for verification or user-facing delivery evidence.
 4. **Launch one agent per ready workstream** using the Agent tool with
    `isolation: "worktree"`. Set the `model` parameter from the card's `Model`
    field (`opus` or `sonnet`), using the highest card model if mixed. The tool
@@ -550,7 +547,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    **If this is the run's last round, do `## AFTER ALL CARDS`'s in-scope writes
    before this commit** — the final check, the mandatory CLAUDE.md update, and
    the version bump with its changelog entry — so the tree this commit records is
-   the tree the integration pins. `### The last snapshot follows the last
+   the tree the integration pins. `### The recorded Git ref follows the last
    in-scope write` says which files those are and how to derive the list in
    another repository.
 6. Retain every `impl-save/*` tag. It is a recovery anchor, even when its patch
@@ -560,11 +557,9 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    `git worktree remove --force {path}`, then `git worktree prune` once. Do this
    only here, after the picks landed and their tags are retained: removing a
    worktree deletes its branch too, so a worktree removed before its commit is
-   recovered leaves the tag as the only anchor. `.claude/worktrees` is in
-   `DEFAULT_EXCLUSIONS`, so a
-   surviving worktree no longer poisons the snapshot — this step exists because
-   worktrees otherwise accumulate across rounds, and that exclusion stays where it
-   is as defence in depth.
+   recovered leaves the tag as the only anchor. This step exists because
+   worktrees otherwise accumulate across rounds; retain the tag until an
+   explicit user decision makes its removal safe.
 8. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
 9. **Append one `attempt_progressed` per attempt**, before the integration and
    after the round commit its `result_ref_set` names. The integration reads each
@@ -588,7 +583,7 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    hypothesis digest is immutable and is what the blind-retry guard compares, so
    the evidence is the only place the correction can land, and without it the
    graph keeps describing the attempt by a strategy that execution disproved
-   (`## Case-scoped attempts, integration proof, and partial verification` in
+   (`## Attempts, integration, and verification` in
    `references/lineage-v4-artifacts.md`). Three things are fixed here rather than left to
    judgement. *Last* progress event, because that is the one the integration
    binds as `progress_evidence_digest` — an attempt appending only one has
