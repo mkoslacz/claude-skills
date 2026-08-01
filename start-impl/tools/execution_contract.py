@@ -22,6 +22,7 @@ QUALITY_RECEIPT_SCHEMA = "start-impl/quality-gate-receipt/v1"
 ROUND_MANIFEST_SCHEMA = "start-impl/round-manifest/v1"
 WORKER_BRIEF_SCHEMA = "start-impl/worker-brief/v1"
 WORKSTREAM_HANDOFF_SCHEMA = "start-impl/workstream-handoff/v1"
+ATTEMPT_FILE_ATTRIBUTION_SCHEMA = "start-impl/attempt-file-attribution/v1"
 LOCAL_READY_LAUNCH_REQUEST_SCHEMA = "start-impl/local-ready-launch-request/v1"
 LOCAL_READY_PROCESS_RECEIPT_SCHEMA = "start-impl/local-ready-process-receipt/v1"
 SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -33,6 +34,12 @@ REPOSITORY_ID_PATTERN = re.compile(r"[a-z][a-z0-9_-]{2,127}\Z")
 CARD_ID_PATTERN = re.compile(r"IMPL-[1-9][0-9]*\Z")
 WORKSTREAM_ID_PATTERN = re.compile(r"[A-Z][A-Z0-9_-]{0,31}\Z")
 EVIDENCE_KIND_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+RECORD_EVIDENCE_KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,95}\Z")
+RECORD_EVIDENCE_HEADER_PATTERN = re.compile(
+    r"<!-- start-impl-record-evidence: "
+    r"(?P<card_id>IMPL-[1-9][0-9]*)/(?P<key>[a-z][a-z0-9_]{0,95}) -->\Z"
+)
+RECORD_EVIDENCE_OPENING_FENCE_PATTERN = re.compile(r"(?P<fence>`{3,}|~{3,})[^\r\n]*\Z")
 MAX_JSON_INPUT_BYTES = 64 * 1024
 MAX_REF_SET_ENTRIES = 32
 MAX_REF_IDENTIFIER_BYTES = 256
@@ -83,6 +90,9 @@ MAX_HANDOFF_CROSS_FILE_ITEMS = 64
 MAX_HANDOFF_CROSS_FILE_TEXT_BYTES = 4_000
 MAX_HANDOFF_EVIDENCE_ITEMS = 32
 MAX_HANDOFF_EVIDENCE_OUTPUT_BYTES = 8_000
+MAX_RECORD_REQUIRED_ITEMS = 64
+MAX_RECORD_REQUIRED_KEY_BYTES = 96
+MAX_RECORD_EVIDENCE_FENCED_BYTES = 8_000
 MAX_LOCAL_READY_LAUNCHES = MAX_MANIFEST_WORKSTREAMS
 MAX_LOCAL_READY_ARGV_ITEMS = 64
 MAX_LOCAL_READY_ARGV_TOKEN_BYTES = 4_096
@@ -383,6 +393,95 @@ def _raw_git_paths(
     return paths
 
 
+def _raw_text(value: object, label: str, *, limit: int) -> str:
+    """Accept preserved report text without Unicode normalization or trimming."""
+
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ContractError(f"{label}: malformed: must be non-empty text")
+    try:
+        length = len(value.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ContractError(f"{label}: malformed: must be valid UTF-8") from error
+    if length > limit:
+        raise ContractError(f"{label}: malformed: exceeds {limit} UTF-8 bytes")
+    return value
+
+
+def _record_evidence_key(value: object, label: str) -> str:
+    key = _string(value, label, limit=MAX_RECORD_REQUIRED_KEY_BYTES)
+    if not RECORD_EVIDENCE_KEY_PATTERN.fullmatch(key):
+        raise ContractError(
+            f"{label}: malformed: must be a lower_snake_case report evidence key"
+        )
+    return key
+
+
+def _record_required_keys(value: object, label: str) -> list[str]:
+    """Read stable report-local keys for one card's record-required DoD items."""
+
+    keys = _strings(value, label, limit=MAX_RECORD_REQUIRED_KEY_BYTES)
+    if len(keys) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            f"{label}: malformed: exceeds {MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    for index, key in enumerate(keys):
+        _record_evidence_key(key, f"{label}[{index}]")
+    if keys != sorted(keys):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return keys
+
+
+def _parse_fenced_record_evidence(value: object, label: str) -> dict[str, str]:
+    """Validate one exact Markdown block without rewriting its captured output.
+
+    The stable HTML marker binds one report-local key to one card.  A caller that
+    needs to paste Markdown fences in the captured output must use a longer outer
+    fence (for example four backticks around an inner triple-backtick block).
+    """
+
+    fenced_output = _raw_text(value, label, limit=MAX_RECORD_EVIDENCE_FENCED_BYTES)
+    if "\r" in fenced_output:
+        raise ContractError(f"{label}: malformed: must use LF line endings")
+    lines = fenced_output.split("\n")
+    if len(lines) < 4:
+        raise ContractError(
+            f"{label}: missing_fenced_output: requires marker, opening fence, output, and closing fence"
+        )
+    header = RECORD_EVIDENCE_HEADER_PATTERN.fullmatch(lines[0])
+    if header is None:
+        raise ContractError(
+            f"{label}: malformed: first line must bind start-impl record evidence"
+        )
+    opening = RECORD_EVIDENCE_OPENING_FENCE_PATTERN.fullmatch(lines[1])
+    if opening is None:
+        raise ContractError(
+            f"{label}: missing_fenced_output: second line must be a Markdown fence"
+        )
+    fence = opening.group("fence")
+    fence_character = fence[0]
+    closing = re.compile(rf"{re.escape(fence_character)}{{{len(fence)},}}[ \t]*\Z")
+    if closing.fullmatch(lines[-1]) is None:
+        raise ContractError(
+            f"{label}: missing_fenced_output: final line must close the opening fence"
+        )
+    body = lines[2:-1]
+    if not any(line.strip() for line in body):
+        raise ContractError(
+            f"{label}: empty_record_evidence: fenced output must contain actual text"
+        )
+    if any(closing.fullmatch(line) is not None for line in body):
+        raise ContractError(
+            f"{label}: malformed: captured Markdown fence closes before the final line; use a longer outer fence"
+        )
+    return {
+        "card_id": header.group("card_id"),
+        "key": header.group("key"),
+        "fenced_output": fenced_output,
+    }
+
+
 def _path_is_within(path: str, scope: str) -> bool:
     return path == scope or path.startswith(f"{scope}/")
 
@@ -517,6 +616,50 @@ def _handoff_requirements(value: object, label: str) -> dict[str, object]:
     return requirements
 
 
+def _record_required_policy(
+    cards: Sequence[Mapping[str, object]],
+) -> list[dict[str, str]]:
+    """Derive the exact report evidence obligations from compiled card metadata."""
+
+    records: list[dict[str, str]] = []
+    keys: set[str] = set()
+    for card in cards:
+        card_id = card["id"]
+        required = card["record_required"]
+        assert isinstance(card_id, str)
+        assert isinstance(required, list)
+        for key in required:
+            assert isinstance(key, str)
+            if key in keys:
+                raise ContractError(
+                    "cards.record_required: malformed: report evidence keys must be "
+                    "globally unique across selected cards"
+                )
+            keys.add(key)
+            records.append({"card_id": card_id, "key": key})
+    if len(records) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            "cards.record_required: malformed: exceeds "
+            f"{MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    return sorted(records, key=lambda item: (item["card_id"], item["key"]))
+
+
+def _card_ownership_policy(
+    cards: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Retain card-level scopes for diff-derived final-report attribution."""
+
+    rows: list[dict[str, object]] = []
+    for card in cards:
+        card_id = card["id"]
+        ownership = card["ownership"]
+        assert isinstance(card_id, str)
+        assert isinstance(ownership, list)
+        rows.append({"card_id": card_id, "ownership": ownership})
+    return sorted(rows, key=lambda item: str(item["card_id"]))
+
+
 def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
     """Derive every handoff expectation from one canonical worker brief.
 
@@ -552,6 +695,7 @@ def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
     guide = _handoff_guide(raw["guide"], "worker brief.guide")
     cards = _cards(raw["cards"])
     card_ids = sorted(str(card["id"]) for card in cards)
+    attempt = _attempt(raw["attempt"])
     ownership = _handoff_paths(raw["ownership"], "worker brief.ownership", minimum=1)
     base_raw = _exact_keys(
         raw["exact_base"],
@@ -584,6 +728,7 @@ def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
             "required_evidence",
             "declared_exclusions",
         },
+        optional={"record_required"},
     )
     if handoff_raw["schema"] != WORKSTREAM_HANDOFF_SCHEMA:
         raise ContractError(
@@ -597,12 +742,26 @@ def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
         },
         "worker brief.handoff_contract",
     )
+    record_required = _record_required_policy(cards)
+    if "record_required" in handoff_raw:
+        declared_records = _record_required_entries(
+            handoff_raw["record_required"],
+            "worker brief.handoff_contract.record_required",
+        )
+        if declared_records != record_required:
+            raise ContractError(
+                "worker brief.handoff_contract.record_required: malformed: must exactly "
+                "match the selected cards' record-required evidence keys"
+            )
     return {
         "worker_brief_digest": sha256_digest(worker_brief),
         "guide": guide,
         "cards": card_ids,
+        "attempt_id": attempt["attempt_id"],
         "base": base,
         "owned_scope": ownership,
+        "card_ownership": _card_ownership_policy(cards),
+        "record_required": record_required,
         **requirements,
     }
 
@@ -768,6 +927,109 @@ def _handoff_required_evidence(value: object) -> list[dict[str, str]]:
     return result
 
 
+def _record_required_entries(value: object, label: str) -> list[dict[str, str]]:
+    """Validate the immutable card/key obligation list carried by one brief."""
+
+    if not isinstance(value, list):
+        raise ContractError(f"{label}: malformed: must be an array")
+    if len(value) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            f"{label}: malformed: exceeds {MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    result: list[dict[str, str]] = []
+    keys: set[str] = set()
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"{label}[{index}]",
+            required={"card_id", "key"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"{label}[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                f"{label}[{index}].card_id: malformed: must be an IMPL card id"
+            )
+        key = _record_evidence_key(raw["key"], f"{label}[{index}].key")
+        if key in keys:
+            raise ContractError(
+                f"{label}: duplicate_record_key: {key} must identify exactly one report record"
+            )
+        keys.add(key)
+        result.append({"card_id": card_id, "key": key})
+    identities = [(item["card_id"], item["key"]) for item in result]
+    if len(set(identities)) != len(identities):
+        raise ContractError(
+            f"{label}: duplicate_record_key: must not repeat card/key pairs"
+        )
+    if identities != sorted(identities):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return result
+
+
+def _handoff_record_evidence(value: object) -> list[dict[str, str]]:
+    """Read exact fenced report records while preserving their bytes unchanged."""
+
+    if not isinstance(value, list):
+        raise ContractError("handoff.record_evidence: malformed: must be an array")
+    if len(value) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            "handoff.record_evidence: malformed: exceeds "
+            f"{MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    result: list[dict[str, str]] = []
+    keys: set[str] = set()
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"handoff.record_evidence[{index}]",
+            required={"card_id", "key", "fenced_output"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"handoff.record_evidence[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                "handoff.record_evidence["
+                f"{index}].card_id: malformed: must be an IMPL card id"
+            )
+        key = _record_evidence_key(raw["key"], f"handoff.record_evidence[{index}].key")
+        parsed = _parse_fenced_record_evidence(
+            raw["fenced_output"], f"handoff.record_evidence[{index}].fenced_output"
+        )
+        if parsed["card_id"] != card_id or parsed["key"] != key:
+            raise ContractError(
+                "handoff.record_evidence["
+                f"{index}]: wrong_card_record_key: marker must match the record card_id and key"
+            )
+        if key in keys:
+            raise ContractError(
+                "handoff.record_evidence: duplicate_record_key: "
+                f"{key} must identify exactly one report record"
+            )
+        keys.add(key)
+        result.append(
+            {"card_id": card_id, "key": key, "fenced_output": parsed["fenced_output"]}
+        )
+    identities = [(item["card_id"], item["key"]) for item in result]
+    if len(set(identities)) != len(identities):
+        raise ContractError(
+            "handoff.record_evidence: duplicate_record_key: must not repeat card/key pairs"
+        )
+    if identities != sorted(identities):
+        raise ContractError(
+            "handoff.record_evidence: malformed: must be lexically sorted; retry without normalization"
+        )
+    return result
+
+
 def _workstream_handoff(value: object) -> dict[str, object]:
     raw = _exact_keys(
         value,
@@ -784,6 +1046,7 @@ def _workstream_handoff(value: object) -> dict[str, object]:
             "required_evidence",
             "declared_exclusions",
         },
+        optional={"record_evidence"},
     )
     schema = _string(raw["schema"], "handoff.schema")
     if schema != WORKSTREAM_HANDOFF_SCHEMA:
@@ -804,6 +1067,7 @@ def _workstream_handoff(value: object) -> dict[str, object]:
         ),
         "ownership_result": _handoff_ownership_result(raw["ownership_result"]),
         "required_evidence": _handoff_required_evidence(raw["required_evidence"]),
+        "record_evidence": _handoff_record_evidence(raw.get("record_evidence", [])),
         "declared_exclusions": _handoff_paths(
             raw["declared_exclusions"],
             "handoff.declared_exclusions",
@@ -948,6 +1212,34 @@ def validate_workstream_handoff(
             "handoff.required_evidence: out_of_scope: contains evidence not required by "
             "selected cards"
         )
+    expected_records = declared_policy["record_required"]
+    handoff_records = candidate["record_evidence"]
+    assert isinstance(expected_records, list)
+    assert isinstance(handoff_records, list)
+    actual_records = [(item["card_id"], item["key"]) for item in handoff_records]
+    for index, (card_id, _key) in enumerate(actual_records):
+        if card_id not in selected_cards:
+            raise ContractError(
+                f"handoff.record_evidence[{index}].card_id: unknown_card: {card_id} "
+                "is not selected for this handoff"
+            )
+    expected_record_pairs = [
+        (item["card_id"], item["key"]) for item in expected_records
+    ]
+    missing_records = [
+        pair for pair in expected_record_pairs if pair not in actual_records
+    ]
+    if missing_records:
+        card_id, key = missing_records[0]
+        raise ContractError(
+            "handoff.record_evidence: missing_record_evidence: "
+            f"{card_id}/{key} needs non-empty fenced output; retry after recording it"
+        )
+    if actual_records != expected_record_pairs:
+        raise ContractError(
+            "handoff.record_evidence: orphan_record_evidence: contains a record key "
+            "not required by the canonical worker brief"
+        )
     ownership_result = candidate["ownership_result"]
     assert isinstance(ownership_result, dict)
     collisions = ownership_result["collisions"]
@@ -986,6 +1278,15 @@ def validate_workstream_handoff(
             f"{index}]: ownership_collision: {path} is outside canonical worker-brief "
             "ownership; record only a minimal build/import restoration"
         )
+    attempt_id = declared_policy["attempt_id"]
+    card_ownership = declared_policy["card_ownership"]
+    assert isinstance(attempt_id, str)
+    assert isinstance(card_ownership, list)
+    attribution = derive_attempt_file_attribution(
+        attempt_id,
+        committed_files,
+        card_ownership,
+    )
     return {
         "schema": WORKSTREAM_HANDOFF_SCHEMA,
         "status": "accepted",
@@ -994,10 +1295,129 @@ def validate_workstream_handoff(
         "cards": selected_cards,
         "base_evidence": evidence,
         "changed_files": committed_files,
+        "record_evidence": handoff_records,
+        "file_attribution": attribution,
         "authority_boundary": (
             "canonical worker brief determines policy; BASE_OK and committed-file facts "
             "are externally checked, and this validator does not write lineage or merge"
         ),
+    }
+
+
+def _attribution_card_ownership(value: object) -> list[dict[str, object]]:
+    """Read the card scopes used only to reconcile an actual Git diff."""
+
+    if not isinstance(value, list) or not value:
+        raise ContractError(
+            "card_ownership: malformed: must be a non-empty array of selected cards"
+        )
+    if len(value) > MAX_WORKER_CARD_ITEMS:
+        raise ContractError(
+            f"card_ownership: malformed: exceeds {MAX_WORKER_CARD_ITEMS} item(s)"
+        )
+    rows: list[dict[str, object]] = []
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"card_ownership[{index}]",
+            required={"card_id", "ownership"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"card_ownership[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                f"card_ownership[{index}].card_id: malformed: must be an IMPL card id"
+            )
+        rows.append(
+            {
+                "card_id": card_id,
+                "ownership": _handoff_paths(
+                    raw["ownership"], f"card_ownership[{index}].ownership"
+                ),
+            }
+        )
+    card_ids = [str(item["card_id"]) for item in rows]
+    if len(set(card_ids)) != len(card_ids):
+        raise ContractError("card_ownership: malformed: must not repeat card ids")
+    if card_ids != sorted(card_ids):
+        raise ContractError(
+            "card_ownership: malformed: must be lexically sorted; retry without normalization"
+        )
+    return rows
+
+
+def derive_attempt_file_attribution(
+    attempt_id: object,
+    changed_files: object,
+    card_ownership: object,
+) -> dict[str, object]:
+    """Reconcile one committed attempt diff with its card-level ownership rows.
+
+    ``changed_files`` is intentionally a pre-derived, raw Git ``--name-only -z``
+    list.  ``workstream_handoff.py`` is the repository-bound reader that obtains
+    it from a protected commit; this pure function never accepts a claimed file
+    list from a report author as a substitute for that Git result.
+    """
+
+    identifier = _string(attempt_id, "attempt_id", limit=MAX_ATTEMPT_IDENTIFIER_BYTES)
+    files = _raw_git_paths(changed_files, "changed_files")
+    cards = _attribution_card_ownership(card_ownership)
+    report_files = [
+        path for path in files if not _path_is_within(path, ".review-lineage")
+    ]
+    bookkeeping_files = [
+        path for path in files if _path_is_within(path, ".review-lineage")
+    ]
+    ownership_rows: list[tuple[str, list[str]]] = []
+    for card in cards:
+        card_id = card["card_id"]
+        ownership = card["ownership"]
+        assert isinstance(card_id, str)
+        assert isinstance(ownership, list)
+        ownership_rows.append((card_id, ownership))
+
+    rows: list[dict[str, object]] = []
+    shared_files: list[dict[str, object]] = []
+    unclaimed_files: list[str] = []
+    for path in report_files:
+        owners = [
+            card_id
+            for card_id, ownership in ownership_rows
+            if any(_path_is_within(path, scope) for scope in ownership)
+        ]
+        if not owners:
+            unclaimed_files.append(path)
+        if len(owners) > 1:
+            shared_files.append({"path": path, "card_ids": owners})
+    for card_id, ownership in ownership_rows:
+        rows.append(
+            {
+                "card_id": card_id,
+                "files": [
+                    path
+                    for path in report_files
+                    if any(_path_is_within(path, scope) for scope in ownership)
+                ],
+            }
+        )
+    claimed_files = [path for path in report_files if path not in unclaimed_files]
+    return {
+        "schema": ATTEMPT_FILE_ATTRIBUTION_SCHEMA,
+        "attempt_id": identifier,
+        "changed_files": files,
+        "excluded_graph_bookkeeping_files": bookkeeping_files,
+        "card_rows": rows,
+        "shared_files": shared_files,
+        "unclaimed_files": unclaimed_files,
+        "reconciliation": {
+            "status": "complete",
+            "report_files": report_files,
+            "claimed_files": claimed_files,
+            "unclaimed_files": unclaimed_files,
+        },
     }
 
 
@@ -1970,6 +2390,7 @@ def _cards(value: object) -> list[dict[str, object]]:
             raw,
             f"cards[{index}]",
             required={"id", "title", "instructions"},
+            optional={"ownership", "record_required"},
         )
         identifier = _string(
             item["id"], f"cards[{index}].id", limit=MAX_MANIFEST_IDENTIFIER_BYTES
@@ -1986,10 +2407,26 @@ def _cards(value: object) -> list[dict[str, object]]:
             minimum=1,
             limit=2_000,
         )
+        ownership = _handoff_paths(
+            item.get("ownership", []),
+            f"cards[{index}].ownership",
+        )
+        record_required = _record_required_keys(
+            item.get("record_required", []),
+            f"cards[{index}].record_required",
+        )
         total_bytes += len(title.encode("utf-8")) + sum(
             len(item.encode("utf-8")) for item in instructions
         )
-        cards.append({"id": identifier, "title": title, "instructions": instructions})
+        cards.append(
+            {
+                "id": identifier,
+                "title": title,
+                "instructions": instructions,
+                "ownership": ownership,
+                "record_required": record_required,
+            }
+        )
     if total_bytes > MAX_CARD_TEXT_BYTES:
         raise ContractError(
             "cards exceed the minimal-brief byte budget; pass card requirements, not a guide"
@@ -2049,6 +2486,7 @@ def _output_contract(
     workstream_id: str,
     cards: Sequence[Mapping[str, object]],
     exact_base: Mapping[str, object],
+    record_required: Sequence[Mapping[str, str]],
 ) -> dict[str, object]:
     """Compile the immutable commit/report protocol plus bounded card additions."""
 
@@ -2104,6 +2542,11 @@ def _output_contract(
                 "Deviations: {list or none}",
                 "Blocked: {list or none}",
             ],
+            "record_required": [dict(item) for item in record_required],
+            "record_evidence_fence": (
+                "<!-- start-impl-record-evidence: IMPL-N/key --> followed by a "
+                "non-empty fenced Markdown block; preserve it unchanged in the final report"
+            ),
             "additional_required": additional,
         },
     }
@@ -2259,6 +2702,18 @@ def compile_worker_brief(request: object) -> dict[str, object]:
     workstream_id = _workstream_id(raw["workstream_id"])
     guide = _handoff_guide(raw["guide"], "guide")
     cards = _cards(raw["cards"])
+    for card in cards:
+        card_id = card["id"]
+        card_ownership = card["ownership"]
+        assert isinstance(card_id, str)
+        assert isinstance(card_ownership, list)
+        for path in card_ownership:
+            assert isinstance(path, str)
+            if not any(_path_is_within(path, scope) for scope in ownership):
+                raise ContractError(
+                    f"cards.{card_id}.ownership: out_of_scope: {path} must be within "
+                    "the workstream's exclusive ownership"
+                )
     exact_base = _exact_base(raw["exact_base"])
     handoff_requirements = _handoff_requirements(
         raw["handoff_requirements"], "handoff_requirements"
@@ -2270,11 +2725,13 @@ def compile_worker_brief(request: object) -> dict[str, object]:
         raise ContractError(
             "failed or reworked worker briefs require prior_attempt evidence"
         )
+    record_required = _record_required_policy(cards)
     output = _output_contract(
         raw["output_contract"],
         workstream_id=workstream_id,
         cards=cards,
         exact_base=exact_base,
+        record_required=record_required,
     )
     notes: list[str] = []
     launch_permitted = True
@@ -2332,6 +2789,7 @@ def compile_worker_brief(request: object) -> dict[str, object]:
         "handoff_contract": {
             "schema": WORKSTREAM_HANDOFF_SCHEMA,
             **handoff_requirements,
+            "record_required": record_required,
         },
         "safeguards": [
             "Verify the expected base before writing; refuse a stale or dirty base.",

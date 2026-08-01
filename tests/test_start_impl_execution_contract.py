@@ -1097,6 +1097,55 @@ class WorkerBriefContractTests(unittest.TestCase):
             ladder["orchestrator_only_rungs"],
         )
 
+    def test_compiler_binds_record_required_items_to_stable_report_keys(self) -> None:
+        """Guide compilation, not worker prose, owns every required record key."""
+
+        request = self.fixture_request()
+        cards = request["cards"]
+        assert isinstance(cards, list)
+        card = cards[0]
+        assert isinstance(card, dict)
+        card["record_required"] = ["negative_scan"]
+        card["ownership"] = ["tests/test_fixture.py"]
+
+        brief = CONTRACT.compile_worker_brief(request)
+        handoff = brief["handoff_contract"]
+        output = brief["output_contract"]
+        assert isinstance(handoff, dict)
+        assert isinstance(output, dict)
+        report = output["report"]
+        assert isinstance(report, dict)
+        expected = [{"card_id": "IMPL-1", "key": "negative_scan"}]
+        self.assertEqual(expected, handoff["record_required"])
+        self.assertEqual(expected, report["record_required"])
+        self.assertIn("start-impl-record-evidence", report["record_evidence_fence"])
+
+        duplicate = self.fixture_request()
+        duplicate_cards = duplicate["cards"]
+        assert isinstance(duplicate_cards, list)
+        duplicate_card = duplicate_cards[0]
+        assert isinstance(duplicate_card, dict)
+        duplicate_card["record_required"] = ["negative_scan"]
+        duplicate_cards.append(
+            {
+                "id": "IMPL-2",
+                "title": "second record-required item",
+                "instructions": ["exercise a separate card"],
+                "record_required": ["negative_scan"],
+            }
+        )
+        with self.assertRaisesRegex(CONTRACT.ContractError, "globally unique"):
+            CONTRACT.compile_worker_brief(duplicate)
+
+        out_of_scope = self.fixture_request()
+        out_of_scope_cards = out_of_scope["cards"]
+        assert isinstance(out_of_scope_cards, list)
+        out_of_scope_card = out_of_scope_cards[0]
+        assert isinstance(out_of_scope_card, dict)
+        out_of_scope_card["ownership"] = ["outside.py"]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "out_of_scope"):
+            CONTRACT.compile_worker_brief(out_of_scope)
+
     def test_standard_json_and_markdown_dispatches_keep_every_required_field(
         self,
     ) -> None:

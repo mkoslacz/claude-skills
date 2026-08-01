@@ -61,6 +61,7 @@ def worker_request(
     hypothesis = "The fixture validates a protected workstream handoff."
     approach = "Bind the protected commit to the canonical worker brief."
     hypothesis_digest = CONTRACT.sha256_digest({"hypothesis": hypothesis})
+    owned_paths = ownership or ["owned.py"]
     return {
         "schema_version": 1,
         "guide": {
@@ -82,9 +83,10 @@ def worker_request(
                 "id": "IMPL-7",
                 "title": "Validate bounded workstream handoffs before merge coordination",
                 "instructions": ["Validate the actual protected worker commit."],
+                "ownership": owned_paths,
             }
         ],
-        "ownership": ownership or ["owned.py"],
+        "ownership": owned_paths,
         "exact_base": {"git_commit": base_commit, "ref_set": ref_set()},
         "quality_plan": {
             "targeted_card_tests": ["python3 -m unittest tests.test_fixture"],
@@ -156,6 +158,41 @@ def handoff(brief: dict[str, object]) -> dict[str, object]:
             for kind in evidence_kinds
         ],
         "declared_exclusions": exclusions,
+    }
+
+
+def fenced_record(card_id: str, key: str, body: str, *, fence: str = "```") -> str:
+    """Return one byte-preserved record-required report block for a test handoff."""
+
+    return "\n".join(
+        [
+            f"<!-- start-impl-record-evidence: {card_id}/{key} -->",
+            f"{fence}text",
+            body,
+            fence,
+        ]
+    )
+
+
+def record_required_brief(*, base_commit: str = "e" * 40) -> dict[str, object]:
+    """Build a single-card brief with one guide-compiled record obligation."""
+
+    request = worker_request(base_commit=base_commit)
+    cards = request["cards"]
+    assert isinstance(cards, list)
+    card = cards[0]
+    assert isinstance(card, dict)
+    card["record_required"] = ["negative_scan"]
+    return CONTRACT.compile_worker_brief(request)
+
+
+def record_evidence(
+    card_id: str, key: str, body: str, *, fence: str = "```"
+) -> dict[str, str]:
+    return {
+        "card_id": card_id,
+        "key": key,
+        "fenced_output": fenced_record(card_id, key, body, fence=fence),
     }
 
 
@@ -352,6 +389,184 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
                 mutate(candidate)
                 self.assert_refused(brief, candidate, ["owned.py"], reason)
 
+    def test_record_required_evidence_is_fenced_exact_and_preserved(self) -> None:
+        """A negative result is evidence, but an unchecked-looking conclusion is not."""
+
+        brief = record_required_brief()
+        candidate = handoff(brief)
+        preserved = record_evidence(
+            "IMPL-7",
+            "negative_scan",
+            "Scanned tests/ for stale records; found none.\n```python\nassert True\n```",
+            fence="````",
+        )
+        candidate["record_evidence"] = [preserved]
+        accepted = CONTRACT.validate_workstream_handoff(brief, candidate, ["owned.py"])
+        self.assertEqual([preserved], accepted["record_evidence"])
+
+        cases: list[tuple[str, dict[str, object], str]] = []
+
+        missing = handoff(brief)
+        cases.append(("missing", missing, "missing_record_evidence"))
+
+        empty = handoff(brief)
+        empty["record_evidence"] = [record_evidence("IMPL-7", "negative_scan", "   ")]
+        cases.append(("empty", empty, "empty_record_evidence"))
+
+        duplicate = handoff(brief)
+        duplicate["record_evidence"] = [preserved, preserved]
+        cases.append(("duplicate", duplicate, "duplicate_record_key"))
+
+        orphan = handoff(brief)
+        orphan["record_evidence"] = [
+            preserved,
+            record_evidence("IMPL-7", "orphan_scan", "This key is not in the guide."),
+        ]
+        cases.append(("orphan", orphan, "orphan_record_evidence"))
+
+        wrong_card = handoff(brief)
+        wrong_card["record_evidence"] = [
+            {
+                "card_id": "IMPL-7",
+                "key": "negative_scan",
+                "fenced_output": fenced_record(
+                    "IMPL-8", "negative_scan", "Marker names another card."
+                ),
+            }
+        ]
+        cases.append(("wrong card", wrong_card, "wrong_card_record_key"))
+
+        for name, malformed, reason in cases:
+            with self.subTest(name=name):
+                self.assert_refused(brief, malformed, ["owned.py"], reason)
+
+    def test_record_evidence_mutations_fail_at_worker_and_merge_gates(self) -> None:
+        """Removing either record gate leaves a direct or protected-commit refusal red."""
+
+        direct_brief = record_required_brief()
+        bare_conclusion = handoff(direct_brief)
+        self.assert_refused(
+            direct_brief,
+            bare_conclusion,
+            ["owned.py"],
+            "missing_record_evidence",
+        )
+
+        tampered_brief = record_required_brief()
+        handoff_contract = tampered_brief["handoff_contract"]
+        assert isinstance(handoff_contract, dict)
+        handoff_contract["record_required"] = []
+        with self.assertRaisesRegex(CONTRACT.ContractError, "must exactly match"):
+            CONTRACT.derive_workstream_handoff_policy(tampered_brief)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            repository, base, commit = create_repository(temporary_path)
+            merge_brief = record_required_brief(base_commit=base)
+            merge_candidate = handoff(merge_brief)
+            brief_path, handoff_path = write_cli_inputs(
+                temporary_path, merge_brief, merge_candidate
+            )
+            completed = run_gate(
+                repository,
+                brief_path,
+                handoff_path,
+                f"refs/tags/impl-save/F-{commit}",
+            )
+        self.assertEqual(2, completed.returncode)
+        self.assertIn("missing_record_evidence", completed.stdout)
+
+    def test_file_attribution_uses_diff_rows_not_card_scope(self) -> None:
+        """Five cards cannot claim absent files; shared, deleted and renamed files stay visible."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "attribution"
+            repository.mkdir()
+            git(repository, "init", "-q", "-b", "main")
+            git(repository, "config", "user.email", "contract@example.test")
+            git(repository, "config", "user.name", "Contract Test")
+            for path in (
+                "alpha.py",
+                "beta.py",
+                "shared.py",
+                "renamed-old.py",
+                "removed.py",
+                "untouched.py",
+            ):
+                (repository / path).write_text("base\n", encoding="utf-8")
+            git(repository, "add", ".")
+            git(repository, "commit", "-qm", "base")
+            base = git(repository, "rev-parse", "HEAD").stdout.strip()
+
+            (repository / "alpha.py").write_text("changed\n", encoding="utf-8")
+            (repository / "beta.py").write_text("changed\n", encoding="utf-8")
+            (repository / "shared.py").write_text("changed\n", encoding="utf-8")
+            git(repository, "mv", "renamed-old.py", "renamed-new.py")
+            (repository / "removed.py").unlink()
+            (repository / "unclaimed.py").write_text("new\n", encoding="utf-8")
+            bookkeeping = repository / ".review-lineage" / "v4" / "events"
+            bookkeeping.mkdir(parents=True)
+            (bookkeeping / "evt.json").write_text("legacy\n", encoding="utf-8")
+            git(repository, "add", "-A")
+            git(repository, "commit", "-qm", "agent")
+            result = git(repository, "rev-parse", "HEAD").stdout.strip()
+            raw_diff = subprocess.run(
+                [
+                    "git",
+                    "diff",
+                    "--no-ext-diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    base,
+                    result,
+                ],
+                cwd=repository,
+                capture_output=True,
+                check=True,
+            ).stdout
+            changed = sorted(
+                entry.decode("utf-8") for entry in raw_diff[:-1].split(b"\x00") if entry
+            )
+
+        matrix = CONTRACT.derive_attempt_file_attribution(
+            "attempt_attribution_fixture",
+            changed,
+            [
+                {"card_id": "IMPL-1", "ownership": ["alpha.py", "shared.py"]},
+                {"card_id": "IMPL-2", "ownership": ["beta.py", "shared.py"]},
+                {
+                    "card_id": "IMPL-3",
+                    "ownership": ["renamed-new.py", "renamed-old.py"],
+                },
+                {"card_id": "IMPL-4", "ownership": ["removed.py"]},
+                {"card_id": "IMPL-5", "ownership": ["untouched.py"]},
+            ],
+        )
+        self.assertEqual(CONTRACT.ATTEMPT_FILE_ATTRIBUTION_SCHEMA, matrix["schema"])
+        self.assertEqual(
+            [
+                {"card_id": "IMPL-1", "files": ["alpha.py", "shared.py"]},
+                {"card_id": "IMPL-2", "files": ["beta.py", "shared.py"]},
+                {
+                    "card_id": "IMPL-3",
+                    "files": ["renamed-new.py", "renamed-old.py"],
+                },
+                {"card_id": "IMPL-4", "files": ["removed.py"]},
+                {"card_id": "IMPL-5", "files": []},
+            ],
+            matrix["card_rows"],
+        )
+        self.assertEqual(
+            [{"path": "shared.py", "card_ids": ["IMPL-1", "IMPL-2"]}],
+            matrix["shared_files"],
+        )
+        self.assertEqual(["unclaimed.py"], matrix["unclaimed_files"])
+        self.assertEqual(
+            [".review-lineage/v4/events/evt.json"],
+            matrix["excluded_graph_bookkeeping_files"],
+        )
+
     def test_cross_file_and_ownership_restoration_boundaries_are_strict(self) -> None:
         cross_file_scope = [
             {"path": "README.md", "required_sentence": "Document the handoff gate."}
@@ -449,6 +664,15 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
         self.assertEqual("accepted", accepted["status"])
         self.assertEqual(commit, accepted["protected_commit"])
         self.assertEqual(["owned.py"], accepted["changed_files"])
+        attribution = accepted["file_attribution"]
+        self.assertEqual(
+            CONTRACT.ATTEMPT_FILE_ATTRIBUTION_SCHEMA, attribution["schema"]
+        )
+        self.assertEqual(
+            [{"card_id": "IMPL-7", "files": ["owned.py"]}],
+            attribution["card_rows"],
+        )
+        self.assertEqual([], attribution["unclaimed_files"])
         self.assertEqual(2, raw_commit.returncode)
         self.assertIn("explicit refs/tags", raw_commit.stdout)
 

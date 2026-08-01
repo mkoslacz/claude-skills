@@ -271,29 +271,37 @@ that moved no code from a run that forgot to say.
 
 ### The Files changed column is derived from the diff, not from card scope
 
-**Compute the `## Results` table's Files changed column from a real `git diff`,
-never from what each card's own Scope section claims.** The `head` in each ref
-set is `git:<full SHA>`; the SHA after `git:` is a Git revision, so
-`{base_sha}` and `{result_sha}` can be passed directly to `git diff`. Derive
-them from the result-set heads after removing the `git:` prefix. Then:
+**Compute the `## Results` table's Files changed column from the accepted
+`workstream_handoff.py` `file_attribution` matrix, never from a card's prose
+Scope section.** The gate obtains its `changed_files` from the protected
+committed Git diff (`git diff --no-ext-diff --name-only -z --no-renames`), then
+reconciles that raw list against the card-level ownership which the compiler
+bound into the worker brief. A report author does not supply a second file list.
 
-```bash
-git diff {base_sha}..{result_sha} --name-only -- .
-```
+The matrix has one `card_rows` entry for every selected card, including an empty
+list when that card touched no committed file; `shared_files` names files
+matching more than one card; and `unclaimed_files` retains every changed path
+which matches no card. `excluded_graph_bookkeeping_files` may contain only
+`.review-lineage` paths. Renames are represented by their old and new paths
+because the Git derivation deliberately uses `--no-renames`; deletions remain
+paths in the same matrix. Reprint these values rather than collapsing them into
+a narrative claim.
 
-After cutover, sidecar transactions do not appear in this source-tree diff.
-The old `.review-lineage/v4/events/` directory is read-only legacy input, not
-run churn; `.review-lineage/pending/` remains caller staging and must not be
-committed. A file in the committed `{base_sha}..{result_sha}` range is still a
-file the diff finds; leave it in rather than special-casing it out.
+**A file in `unclaimed_files` still appears in the report.** Put it in the
+`(round — no card claims this)` row and in `Files changed by the round, claimed
+by no card`; do not silently assign it to a nearby card. That gap is the signal
+for a sanctioned cross-file edit (`Ownership collision:`, `#### Cross-file work
+an agent could not apply`) or a scope omission.
 
-Keep the per-card attribution — which IMPL claims which file is still useful —
-but reconcile the two lists: **a file the diff contains that no card's own
-Scope claims still appears in the table**, in the Files changed column of a
-row attributed `(round — no card claims this)` rather than silently dropped.
-That gap is exactly the signal this rule exists to surface: a sanctioned
-cross-file edit (`Ownership collision:`, `#### Cross-file work an agent could
-not apply`) reaches the diff without ever being on a card's own Scope list.
+### Record-required evidence is byte-preserved final-report input
+
+For every row in the accepted handoff's `record_evidence`, copy the exact
+`fenced_output` string into a `## Record-required evidence` section of the
+implementation artifact. The compiler-bound card/key pair is the final report's
+index; do not paraphrase, normalize whitespace, merge two records, or turn a
+negative scan into a conclusion. A report with a checked record-required DoD
+but without its corresponding accepted fenced block is incomplete and must not
+be finalized.
 
 Save the report body as:
 
@@ -326,6 +334,11 @@ Save the report body as:
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
 **Files changed by the round, claimed by no card:** {list of paths, or `none`}
+
+## Record-required evidence
+[Exact `fenced_output` blocks from accepted workstream handoffs, one per
+compiler-bound `IMPL-N/record_key`, byte-preserved; or `none` when the guide
+compiled no record-required items.]
 
 ## Architectural changes
 [Shared mechanisms introduced, patterns extracted, layers added/changed — with rationale]

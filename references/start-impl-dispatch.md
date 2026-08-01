@@ -78,7 +78,11 @@ For each round in the execution plan:
    guide header and the recorded attempt facts. Send the compiler's **exact
    canonical JSON stdout** as the worker's implementation prompt. Refuse the
    run if the compiler does not emit it or its `launch_permitted` value is
-   false. Do **not** append a guide path, source report, full phase
+   false. During compilation, put each guide `**(record-required)**` item in
+   that card's sorted `record_required` list with one globally unique
+   lower-snake-case key, and put the card's report-attribution scope in its
+   sorted `ownership` list. These are bounded claim inputs, not prose the
+   worker may invent. Do **not** append a guide path, source report, full phase
    section, feedback archive, or another prompt wrapper; those are orchestrator
    inputs, not worker payload. For the repository-local process route, open
    attempts first through this lifecycle route, then follow [the local ready
@@ -448,14 +452,27 @@ python3 start-impl/tools/workstream_handoff.py \
 ```
 
 The canonical brief is the only policy source: it binds the guide identity,
-selected cards, ownership, exact base, cross-file sentences, evidence kinds and
-exclusions. The worker never supplies a second policy or a changed-file list.
-The gate checks only an explicit full `impl-save` tag, verifies that its commit
-descends from the same brief base, and derives the NUL-safe file list with
-`git diff --no-ext-diff --name-only -z --no-renames`. It refuses malformed,
-stale, unknown-card, missing-evidence, out-of-scope, excluded or ordinary
-ownership-collision handoffs with exit code 2. A documented minimal
-build/import restoration remains the sole cross-file exception.
+selected cards, card-level attribution ownership, exact base, cross-file
+sentences, evidence kinds, record-required keys and exclusions. The worker never
+supplies a second policy or a changed-file list. For each compiled record key,
+the handoff must carry exactly one byte-preserved block in this form:
+
+````markdown
+<!-- start-impl-record-evidence: IMPL-N/record_key -->
+```text
+actual scan, measurement, reproduction, or negative result
+```
+````
+
+Use a longer outer fence when captured output contains a Markdown fence. The
+gate refuses an empty, duplicate, orphaned or wrong-card key, so a checked
+conclusion cannot substitute for output. The gate checks only an explicit full
+`impl-save` tag, verifies that its commit descends from the same brief base, and
+derives the NUL-safe file list with `git diff --no-ext-diff --name-only -z
+--no-renames`. It refuses malformed, stale, unknown-card, missing-evidence,
+missing-record-evidence, out-of-scope, excluded or ordinary ownership-collision
+handoffs with exit code 2. A documented minimal build/import restoration remains
+the sole cross-file exception.
 
 The gate is read-only: it does not merge, write a tag, write lineage or create a
 receipt. It accepts only the supplied primary worktree with a physical,
@@ -547,14 +564,12 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    state **this run has none of** — a graphless root has no ledger at all — is
    recorded `not applicable` with that reason, and counts as neither met nor
    unmet. Marking an item never makes it unsatisfiable; it moves who satisfies it.
-3. **Confirm every `**(record-required)**` DoD item closed with pasted output.**
-   Re-read each round's cards for this marker and check the owning workstream
-   report's per-card entry: a checked box with no pasted scan result,
-   measurement, reproduction, or explicit negative is not closed. Ask the
-   agent for the output, or re-run the check yourself against the merged tree,
-   before counting the item met — do not accept a bare conclusion. A negative
-   ("scanned X, found none") is output and satisfies this; a restated
-   conclusion with no scan shown does not.
+3. **Confirm every `**(record-required)**` DoD item through the accepted handoff
+   record matrix.** The accepted `workstream_handoff.py` output must contain
+   exactly one `record_evidence` block for every compiled card/key pair. Copy
+   those blocks byte-for-byte into the final artifact; do not replace them with
+   a checked-box conclusion. A negative ("scanned X, found none") is valid
+   output, while a missing or empty block is already a refused handoff.
 4. Run the one affected-surface gate selected by the quality ladder, save its
    complete log outside the repository, and create or exact-match-reuse the
    corresponding quality receipt. The full cross-runtime suite is finalization
