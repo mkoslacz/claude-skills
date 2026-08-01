@@ -30,6 +30,28 @@ ADAPTER_REFERENCE = (
 TERMINAL_REFERENCE = REPOSITORY_ROOT / "references" / "terminal-continuation.md"
 START_IMPL_KERNEL = REPOSITORY_ROOT / "start-impl" / "SKILL.md"
 TERMINAL_MARKER = "<!-- terminal-continuation:v2 -->"
+EXPECTED_SKILL_NAMES = frozenset(
+    {
+        "brain-memory",
+        "conversion-review",
+        "design-prototype",
+        "extended-code-review",
+        "impl-guide",
+        "impl-verify",
+        "kickstart",
+        "latest-changes-review",
+        "learn-project",
+        "legal-review",
+        "merge-reviews",
+        "open-threads",
+        "product-review",
+        "redo-code-review",
+        "session-wrap-up",
+        "start-impl",
+        "ux-review",
+        "vault-review",
+    }
+)
 
 EXACT_RENDER_CLI = (
     "python3 start-impl/tools/local_terminal_adapter.py render --root . --prepared "
@@ -124,18 +146,129 @@ class TerminalContinuationAdoptionEndToEndTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.assert_terminal_reference_contract_version(mutated)
 
-    def test_every_discovered_skill_name_is_a_literal_invocation_identity(self) -> None:
-        skills = sorted(path.parent.name for path in REPOSITORY_ROOT.glob("*/SKILL.md"))
-        self.assertTrue(skills)
-        for index, skill in enumerate(skills):
+    def test_every_discovered_skill_name_is_an_accepted_closed_identity(self) -> None:
+        skills = ROUTER.discover_skill_names(REPOSITORY_ROOT)
+        self.assertEqual(EXPECTED_SKILL_NAMES, skills)
+        for index, skill in enumerate(sorted(skills)):
             with self.subTest(skill=skill):
                 invocation = {
                     **facts()["invocation"],
                     "skill": skill,
-                    "invocation_key": f"terminal-adoption-skill-{index}",
+                    "invocation_key": (
+                        "latest-changes-review-20260801-adoption"
+                        if skill == "latest-changes-review"
+                        else f"terminal-adoption-skill-{index}"
+                    ),
                 }
                 validated = ROUTER._validate_invocation(invocation)
                 self.assertEqual(skill, validated["skill"])
+
+        for unknown in ("latest", "HEAD", "not-a-discovered-skill"):
+            with (
+                self.subTest(unknown=unknown),
+                self.assertRaisesRegex(
+                    ROUTER.TerminalContinuationError,
+                    r"^UNKNOWN_SKILL: invocation\.skill$",
+                ),
+            ):
+                ROUTER._validate_invocation({**facts()["invocation"], "skill": unknown})
+
+    def test_fixture_skill_discovery_rejects_empty_and_partial_sets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            empty = ROUTER.discover_skill_names(root)
+            self.assertEqual(frozenset(), empty)
+            with self.assertRaisesRegex(
+                ROUTER.TerminalContinuationError,
+                r"^SKILL_INVENTORY_EMPTY: invocation\.skill$",
+            ):
+                ROUTER._validate_invocation(
+                    facts()["invocation"], skill_inventory=empty
+                )
+
+            partial_dir = root / "impl-guide"
+            partial_dir.mkdir()
+            (partial_dir / "SKILL.md").write_text("# fixture\n", encoding="utf-8")
+            partial = ROUTER.discover_skill_names(root)
+            self.assertEqual(frozenset({"impl-guide"}), partial)
+            with self.assertRaises(AssertionError):
+                self.assertEqual(EXPECTED_SKILL_NAMES, partial)
+            with self.assertRaisesRegex(
+                ROUTER.TerminalContinuationError,
+                r"^UNKNOWN_SKILL: invocation\.skill$",
+            ):
+                ROUTER._validate_invocation(
+                    {
+                        **facts()["invocation"],
+                        "skill": "latest-changes-review",
+                    },
+                    skill_inventory=partial,
+                )
+
+    def test_fixture_skill_discovery_admits_new_and_symlinked_skills(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            future = root / "future-latest-skill"
+            future.mkdir()
+            (future / "SKILL.md").write_text("# fixture\n", encoding="utf-8")
+            (root / "ordinary-directory").mkdir()
+
+            target = root / "symlink-target"
+            target.mkdir()
+            (target / "SKILL.md").write_text("# fixture\n", encoding="utf-8")
+            linked = root / "linked-skill"
+            linked.symlink_to(target, target_is_directory=True)
+
+            discovered = ROUTER.discover_skill_names(root)
+            self.assertEqual(
+                frozenset({"future-latest-skill", "linked-skill", "symlink-target"}),
+                discovered,
+            )
+            with self.assertRaises(AssertionError):
+                self.assertEqual(EXPECTED_SKILL_NAMES, discovered)
+            validated = ROUTER._validate_invocation(
+                {
+                    **facts()["invocation"],
+                    "skill": "future-latest-skill",
+                    "invocation_key": "future-latest-skill-20260801-fixture",
+                },
+                skill_inventory=discovered,
+            )
+            self.assertEqual("future-latest-skill", validated["skill"])
+
+    def test_latest_changes_review_key_reaches_the_append_only_writer(self) -> None:
+        raw = facts()
+        raw["invocation"] = {
+            **raw["invocation"],
+            "skill": "latest-changes-review",
+            "invocation_key": "latest-changes-review-20260801-residual",
+        }
+        prepared = ROUTER.prepare_terminal_continuation(raw)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            vault, home = self.configure_local_vault(root)
+            request = root / "prepared.json"
+            request.write_text(json.dumps(prepared), encoding="utf-8")
+            completed = subprocess.run(
+                [str(WRITER), "--request", str(request)],
+                cwd=REPOSITORY_ROOT,
+                env=self.environment(home),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+            self.assertEqual(
+                0, completed.returncode, completed.stdout + completed.stderr
+            )
+            result = json.loads(completed.stdout)
+            self.assertIn("-latest-changes-review-", result["portable_reference"])
+            self.assertEqual(
+                prepared["handoff_digest"], result["handoff_digest"], result
+            )
+            self.assertEqual(
+                1, len(list((vault / "AI" / "Continuations").glob("*tc_*.md")))
+            )
 
     def configure_local_vault(self, root: Path) -> tuple[Path, Path]:
         vault = (root / "vault").resolve()

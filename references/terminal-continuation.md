@@ -36,11 +36,14 @@ deployment facts.
 
 ## Boundary
 
-`brain-memory/tools/terminal_continuation.py` is pure standard-library code.
-It reads no files, starts no process, contacts no network service, writes no
-vault or graph event, and never selects a source by a dynamic name. The separate
-local writer validates the complete returned prepared payload before it persists
-the canonical record.
+`brain-memory/tools/terminal_continuation.py` is deterministic standard-library
+code. It reads only the repository root's immediate `*/SKILL.md` inventory to
+validate a literal invocation skill against a closed set; it does not read
+reports, select a source by a dynamic name, start a process, contact a network
+service, write a vault, or change a graph event. If that inventory is empty,
+unreadable, or invalid, validation refuses the invocation rather than accepting
+an arbitrary skill name. The separate local writer validates the complete
+returned prepared payload before it persists the canonical record.
 
 One continuation is identified by the canonical terminal facts, including the
 stable invocation key, occurred-at timestamp, terminal boundary, and exact
