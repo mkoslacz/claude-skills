@@ -1,0 +1,46 @@
+{
+  "event_digest": "sha256:c5236b90099cf0ecb920ee2b54d07328444c676388041a46351633c4944b8f1b",
+  "event_id": "evt_ph_residual_prose_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ph_residual_prose_attempt_started_20260801"
+  ],
+  "parents": [
+    "evt_ph_residual_prose_attempt_started_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_residual_prose_20260801",
+    "case_ids": [
+      "case_e8f390421d7c5e05c1e54646",
+      "case_ef4193019fec2961d832741a",
+      "case_b682a5627519ddbfea070492",
+      "case_d5194825ca1446d3eea8d4b6",
+      "case_4b3f286b56b7e8bacf040b6a"
+    ],
+    "evidence": "Implemented IMPL-1, IMPL-6, IMPL-10, IMPL-13 and IMPL-14 in git:dea6cbb157ae8a75cd3a906a2502ea75f24fbe7b; independent E review cleared 46 focused tests plus 124 validation/artifact/start-impl-execution tests, Ruff format/check and mypy. The citation parser resolved 81 explicit citations across 66 documents; classified live-prose scan covered 84 surfaces with zero hits; executable remnant scan returned none. This is implementation evidence only, not verification. Deviations: guide’s merge wording was stale (live route is ingest-merged-review before lint); the historical four source_available claim is dynamic and was not restated.",
+    "evidence_digest": "sha256:555a6aacf7aefa038616eec35e838e9ef235e3faa1fecd65c8f4e65d47f7a9b6",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:97b6bee2c53d3afe8024775e3624464667b1231847d6bc59010fd5bbc6294272",
+        "head": "git:dea6cbb157ae8a75cd3a906a2502ea75f24fbe7b",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:8cb8ae42012614e0ed7476bb740071bd23fb00fe"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T14:05:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
