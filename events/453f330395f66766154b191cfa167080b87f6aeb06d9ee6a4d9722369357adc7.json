@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:453f330395f66766154b191cfa167080b87f6aeb06d9ee6a4d9722369357adc7",
+  "event_id": "evt_ph_residual_evidence_progressed_20260801",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_ph_residual_terminal_progressed_20260801"
+  ],
+  "parents": [
+    "evt_ph_residual_terminal_progressed_20260801"
+  ],
+  "payload": {
+    "attempt_id": "attempt_ph_residual_evidence_20260801",
+    "case_ids": [
+      "case_96ddedb7d42498a68e4e1ce2",
+      "case_6a0ad2525160fab2550c0bdb"
+    ],
+    "evidence": "Implemented IMPL-7 and IMPL-12 in source commit git:11051b88d97170484f9938a3cc672919b1ee4b77. Targeted execution, handoff, local-ready and local-ready-doc tests passed (56 total); ruff, format, mypy and git diff --check passed. IMPL-12 binds the non-empty attempt_file_attribution record; IMPL-7 has no guide record-required marker. The source commit is carried into the serial round integration; this is implementation evidence only, not verification.",
+    "evidence_digest": "sha256:4c775441464025f9458e5d98fa8c68ea9d50365c8aa3bded13f8f2e399572855",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:fc80f39104b567187cf62a7600a1e33d9e4e3a64077d754ae34e6d4dc64b20d9",
+        "head": "git:11051b88d97170484f9938a3cc672919b1ee4b77",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:57c02fe55bc6ec17f07efd255f4c664e982c0f2f"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-01T13:14:00Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
