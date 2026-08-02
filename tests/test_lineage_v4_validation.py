@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import lineage.cli as lineage_cli
+import lineage.ingress as ingress_module
 import lineage.model as model
 
 from lineage import (
@@ -1003,6 +1005,56 @@ class ReviewIngressRefusalTests(unittest.TestCase):
         self.assertEqual(0, len(graph.cases))
         self.assertEqual(0, len(graph.observations))
 
+    def test_cli_rejects_a_mismatched_derived_source_identity_before_append(
+        self,
+    ) -> None:
+        """The public CLI keeps the library's identity boundary as a backstop.
+
+        The real CLI derives this ref set itself.  Stubbing that derivation here
+        models a broken or compromised host boundary: the public handler must
+        still refuse the foreign repository/component before it can write.
+        """
+
+        cases = (
+            ("matching", {}, None),
+            (
+                "repository-mismatch",
+                {"repo_id": "repo-foreign"},
+                "SOURCE_REF_SET_REPOSITORY_MISMATCH",
+            ),
+            (
+                "component-mismatch",
+                {"component": "foreign-component"},
+                "SOURCE_REF_SET_COMPONENT_MISMATCH",
+            ),
+        )
+        for label, changed, expected_reason in cases:
+            with self.subTest(identity=label):
+                root, document, head = self.git_workspace()
+                refs = current_git_ref_set(
+                    root, repo_id=self.repo_id, component=self.component
+                )
+                request = self.request(head, findings=[])
+                derived = [{**refs[0], **changed}]
+
+                with patch.object(
+                    lineage_cli,
+                    "derive_git_source_ref_set",
+                    return_value=(derived, None),
+                ):
+                    exit_code, result = self.run_cli(root, document, request)
+
+                if expected_reason is None:
+                    self.assertEqual(0, exit_code, result)
+                    self.assertEqual("complete", result["status"], result)
+                    self.assertTrue(result["appended"])
+                else:
+                    self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+                    self.assertEqual("invalid", result["status"])
+                    self.assertFalse(result["appended"])
+                    self.assertEqual([expected_reason], result["reasons"])
+                    self.assert_nothing_was_written(root)
+
     def test_the_whitelist_covers_every_key_the_handler_actually_reads(self) -> None:
         """Derived from the handler's own source, not from a second hand list.
 
@@ -1132,6 +1184,101 @@ class ReviewIngressRefusalTests(unittest.TestCase):
                 misplaced_reason="UNUSED",
             ),
         )
+
+
+class SourceIdentityBoundaryTests(unittest.TestCase):
+    """IMPL-3 — stable identity never follows the optional live-head gate."""
+
+    @staticmethod
+    def identity_call_gate_states(source: str) -> list[bool]:
+        """Return whether each identity check is nested by the head gate."""
+
+        tree = ast.parse(source)
+        function = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_validate_source_identity"
+        )
+
+        class Visitor(ast.NodeVisitor):
+            def __init__(self) -> None:
+                self.head_gate_depth = 0
+                self.identity_call_states: list[bool] = []
+
+            def visit_If(self, node: ast.If) -> None:
+                is_head_gate = (
+                    isinstance(node.test, ast.Name)
+                    and node.test.id == "verify_source_head"
+                )
+                self.head_gate_depth += int(is_head_gate)
+                self.generic_visit(node)
+                self.head_gate_depth -= int(is_head_gate)
+
+            def visit_Call(self, node: ast.Call) -> None:
+                if (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id == "require_ref_set_identity"
+                ):
+                    self.identity_call_states.append(self.head_gate_depth > 0)
+                self.generic_visit(node)
+
+        visitor = Visitor()
+        visitor.visit(function)
+        return visitor.identity_call_states
+
+    @classmethod
+    def renest_identity_under_head_gate(cls, source: str) -> str:
+        """Mutate the live boundary into the historical bypass shape."""
+
+        tree = ast.parse(source)
+        function = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_validate_source_identity"
+        )
+        identity_try = next(
+            statement
+            for statement in function.body
+            if any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "require_ref_set_identity"
+                for node in ast.walk(statement)
+            )
+        )
+        assert isinstance(identity_try, ast.Try)
+        identity_statement = next(
+            statement
+            for statement in identity_try.body
+            if any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "require_ref_set_identity"
+                for node in ast.walk(statement)
+            )
+        )
+        head_gate = next(
+            statement
+            for statement in identity_try.body
+            if isinstance(statement, ast.If)
+            and isinstance(statement.test, ast.Name)
+            and statement.test.id == "verify_source_head"
+        )
+        identity_try.body.remove(identity_statement)
+        head_gate.body.insert(0, identity_statement)
+        return ast.unparse(ast.fix_missing_locations(tree))
+
+    def test_identity_validation_remains_outside_the_live_head_gate(self) -> None:
+        """A mutation that re-nests identity under the flag must be detected."""
+
+        source = inspect.getsource(ingress_module._validate_source_identity)
+        self.assertEqual([False], self.identity_call_gate_states(source))
+
+        mutated = self.renest_identity_under_head_gate(source)
+
+        self.assertEqual([True], self.identity_call_gate_states(mutated))
 
 
 CLI_PATH = "lineage/cli.py"

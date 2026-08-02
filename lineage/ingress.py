@@ -42,7 +42,11 @@ from .model import (
     validate_root_bootstrap,
 )
 from .digests import DigestError, file_digest
-from .git_head import GitHeadError, require_ref_set_matches_git
+from .git_head import (
+    GitHeadError,
+    _require_ref_set_matches_checkout,
+    require_ref_set_identity,
+)
 
 
 def review_case_fingerprint(producer: str, normalized_finding: Any) -> str:
@@ -237,24 +241,22 @@ def _validate_source_identity(
     component: str | None,
     verify_source_head: bool,
 ) -> list[dict[str, Any]]:
-    """Validate the stated source ref set and bind it to this checkout.
+    """Validate stable source identity and optionally its live checkout.
 
-    Shape first, then scope, then the one check only the host can run: with
-    ``verify_source_head`` the stated head must equal ``git rev-parse HEAD``
-    on a clean tree (:func:`lineage.git_head.require_ref_set_matches_git`).
-    That flag exists for graph-semantics tests that exercise admission with
-    synthetic refs; the CLI never sets it, so every operator admission is
+    Shape and repository/component identity are mandatory.  The
+    ``verify_source_head`` escape exists for graph-semantics tests that use
+    synthetic refs; it skips only live Git head/tree/content (and clean-tree)
+    comparison.  The CLI never sets it, so every operator admission remains
     git-verified.
     """
 
     ref_set = validate_ref_set(source_ref_set, "source_ref_set")
-    if verify_source_head:
-        try:
-            require_ref_set_matches_git(
-                root, ref_set, repo_id=repo_id, component=component
-            )
-        except GitHeadError as exc:
-            raise GraphError(str(exc)) from exc
+    try:
+        require_ref_set_identity(ref_set, repo_id=repo_id, component=component)
+        if verify_source_head:
+            _require_ref_set_matches_checkout(root, ref_set)
+    except GitHeadError as exc:
+        raise GraphError(str(exc)) from exc
     return ref_set
 
 

@@ -171,6 +171,81 @@ class ReviewIngressTests(unittest.TestCase):
         self.assertEqual("exact", rerun["case_mapping"][0]["match"])
         self.assertEqual(1, len(load_graph(root).cases))
 
+    def test_library_keeps_source_identity_when_head_verification_is_disabled(
+        self,
+    ) -> None:
+        """The library escape skips checkout currency, never source identity.
+
+        Synthetic callers use ``verify_source_head=False`` to avoid local Git
+        reads.  The same caller still has to name this repository/component;
+        otherwise it could append source evidence for a different checkout.
+        Empty findings remain a legal, explicit review result in both modes.
+        """
+
+        cases = (
+            ("matching", {}, None),
+            (
+                "repository-mismatch",
+                {"repo_id": "repo-foreign"},
+                "SOURCE_REF_SET_REPOSITORY_MISMATCH",
+            ),
+            (
+                "component-mismatch",
+                {"component": "foreign-component"},
+                "SOURCE_REF_SET_COMPONENT_MISMATCH",
+            ),
+        )
+        for verify_source_head in (False, True):
+            for label, changed, expected_reason in cases:
+                with self.subTest(
+                    verify_source_head=verify_source_head,
+                    identity=label,
+                ):
+                    temporary, root, artifacts = self.workspace()
+                    self.addCleanup(temporary.cleanup)
+                    report = artifacts / f"{label}-{verify_source_head}.md"
+                    report.write_text("# Review\n", encoding="utf-8")
+                    refs = self.refs()
+                    source_ref_set = [{**refs[0], **changed}]
+                    mode = "head-verified" if verify_source_head else "synthetic"
+
+                    with patch.object(
+                        ingress_module, "_require_ref_set_matches_checkout"
+                    ) as checkout_check:
+                        result = ingest_review(
+                            root,
+                            source_ref_set=source_ref_set,
+                            verify_source_head=verify_source_head,
+                            artifact_file=report,
+                            project_id=self.project_id,
+                            project_key=self.project_key,
+                            repo_id=self.repo_id,
+                            repo_key=self.repo_key,
+                            component=self.component,
+                            review_run_id=f"run-{label}-{mode}",
+                            artifact_id=f"artifact-{label}-{mode}",
+                            document_ref=(
+                                f"repo:{self.repo_key}@{refs[0]['head']}:"
+                                f"docs/audits/{label}.md"
+                            ),
+                            findings=[],
+                            expected_graph_heads="GENESIS",
+                        )
+
+                    if expected_reason is None:
+                        self.assertEqual("complete", result["status"], result)
+                        self.assertTrue(result["appended"])
+                        self.assertEqual([], result["case_mapping"])
+                        self.assertEqual(
+                            int(verify_source_head), checkout_check.call_count
+                        )
+                    else:
+                        self.assertEqual("invalid", result["status"])
+                        self.assertFalse(result["appended"])
+                        self.assertEqual([expected_reason], result["reasons"])
+                        self.assertEqual(0, checkout_check.call_count)
+                        self.assertEqual([], event_files(root))
+
     def test_ambiguous_fingerprint_and_source_unavailable_append_nothing(self) -> None:
         temporary, root, artifacts = self.workspace()
         self.addCleanup(temporary.cleanup)
