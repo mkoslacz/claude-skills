@@ -4,6 +4,12 @@ Worktree agents branch from the repository's **committed `HEAD`**. Two separate
 failures follow from that one fact, and both are settled here, before any agent
 launches.
 
+After the lineage storage cutover, a sidecar transaction append does not alter
+the source tree. That removes ledger-generated dirt, not the clean-base rule:
+uncommitted code, documents, or legacy files are still real source inputs and
+still block a worker base until handled explicitly. `.review-lineage/pending/`
+remains caller staging and must be ignored rather than committed as ledger data.
+
 **Uncommitted work on the paths a pick touches blocks the merge.**
 `git cherry-pick` does not merge into a dirty path — it refuses outright
 (`error: The following untracked working tree files would be overwritten by
@@ -49,7 +55,13 @@ For each round in the execution plan:
 
    The request names every guide workstream and its dependencies, an
    orchestrator-asserted base, and caller-asserted `completed_workstreams` that
-   routing preflight has already proved integrated. Launch only the compiled
+   routing preflight has already proved integrated. A request that names a
+   registered guide binds it (`guide` + `guide_digest`); omitting the `guide`
+   block entirely requires the explicit `legacy_v1: true` opt-out, or the
+   compiler refuses with `guide_binding_required` — an omitted guide must never
+   silently erase record obligations. Each record-evidence entry must carry its
+   own captured output: byte-identical output under two record keys is refused
+   as `duplicate_record_output`. Launch only the compiled
    `ready_layer`; it is compiler-derived from supplied planning inputs, not an
    attempt, lineage integration, graph write, host dispatch, queue, or wait fact.
 2. **Open one attempt per workstream in the ready layer** — bind it by running
@@ -72,14 +84,31 @@ For each round in the execution plan:
    guide header and the recorded attempt facts. Send the compiler's **exact
    canonical JSON stdout** as the worker's implementation prompt. Refuse the
    run if the compiler does not emit it or its `launch_permitted` value is
-   false. Do **not** append a guide path, source report, full phase
-   section, feedback archive, or another prompt wrapper; those are orchestrator
-   inputs, not worker payload. For the repository-local process route, open
+   false. The round-manifest compiler resolves the registered guide artifact's
+   effective document binding, reads only its immutable Git blob, checks its raw
+   digest, and emits only selected-card Definition-of-Done checkbox obligations.
+   It scans the immutable guide's other card markers solely to keep a collision
+   key unchanged when a later dispatch selects a subset. It derives an explicit
+   empty `record_required` set where no selected markers exist and reconciles
+   every declared card/ordinal/text-fingerprint/key mapping before dispatch. A
+   unique ordinal keeps the stable `guide_marker_dod_07` form; only a cross-card
+   ordinal collision adds deterministic card/fingerprint identity to the key.
+   Prose, fenced examples, and adjacent `orchestrator-only` or
+   `orchestrator-confirms` markers are not record evidence. Pass the compiled
+   manifest with `worker_brief.py --round-manifest`: that adapter re-resolves
+   the effective binding, rechecks the bytes and derives both the selected
+   cards' keys and `guide_record_required` itself. Without `--round-manifest`,
+   the public brief CLI refuses either manual marker field. The same derived
+   card/key pair then reaches handoff and the final report. These are bounded
+   claim inputs, not prose the worker may invent. Do **not** append a guide path, source report,
+   full phase section, feedback archive, or another prompt wrapper; those are
+   orchestrator inputs, not worker payload. For the repository-local process route, open
    attempts first through this lifecycle route, then follow [the local ready
    runner](start-impl-local-ready-runner.md) with the already compiled manifest
-   and one exact argv/worktree descriptor per ready workstream. Its external
-   receipt records local process facts only; it neither writes lineage nor
-   substitutes for verification or user-facing delivery evidence.
+   and one exact argv/worktree descriptor per ready workstream. The process
+   route re-resolves and rechecks any source-bound guide bytes before launch.
+   Its external receipt records local process facts only; it neither writes
+   lineage nor substitutes for verification or user-facing delivery evidence.
 4. **Launch one agent per ready workstream** using the Agent tool with
    `isolation: "worktree"`. Set the `model` parameter from the card's `Model`
    field (`opus` or `sonnet`), using the highest card model if mixed. The tool
@@ -127,7 +156,7 @@ The same equality also closes a window: any writer advancing the head between an
 `attempt_started` and its round's integration strands every attempt open at that
 moment, and no value then satisfies both halves of the gate. Relaxing it is not
 the remedy — that would repeal the ordering rule above. Re-bind at the current
-head instead, following the numbered procedure under `### A concurrent head move
+head instead, following the numbered procedure under `## A concurrent head move
 strands every open attempt` in `references/lineage-v4-recovery.md`, and do not close out a
 stranded attempt before its replacement has integrated.
 
@@ -201,12 +230,14 @@ and the next round's attempts cannot open until it lands. Blocking it on the
 slowest cross-file item stalls every workstream of the next round behind one
 sentence.
 
-**A movement record never substitutes for the work.** The attemptless
-`manual_hotfix` of `### Out-of-pipeline code movement` in
-`references/lineage-v4.md` moves the head and asserts nothing else — no
-hypothesis, no case scope, no DoD claim. Where such a record carried a repair,
-the honest ledger is that event **plus** a real attempt over the same cases
-afterwards.
+**An explicit external movement record never substitutes for the work.** The
+attemptless `manual_hotfix` of `### Out-of-pipeline code movement` in
+`references/lineage-v4.md` is allowed only after stale/recovery preflight proves
+the movement external and the operator confirms it. It moves the head and
+asserts nothing else — no hypothesis, no case scope, no DoD claim. It is never
+an `observed` auto-carry and never replaces the writer's own
+`pipeline_settlement`. Where such a record carried a repair, the honest ledger
+is that event **plus** a real attempt over the same cases afterwards.
 
 ### Known dead ends in compiler evidence
 
@@ -324,17 +355,41 @@ step 4 of "Before you start" and distil only the card-relevant, bounded facts
 into the compiler's `relevant_evidence`; never hand an agent a memory path,
 archive, or raw feedback text.
 
+### Run permissions, policy boundaries, and the round gate
+
+Three run-level rules the handoff states **before** dispatch, so consent is
+collected once rather than discovered mid-flight:
+
+- **Declared permissions.** The handoff names every host permission the round
+  will need — the ledger append lock, `update-ref` in the sidecar transaction
+  namespace, settlement metadata writes, and any operator-authorized action a
+  card marks `**(operator-authorized)**`. An action outside the declared set is
+  a stop, not an improvisation.
+- **A policy boundary is routable.** When the executing environment's policy
+  refuses a valid implementation slice despite operator consent, the round does
+  not obfuscate, substitute a preflight for execution, or burn the hypothesis:
+  it preserves the candidate unintegrated, names the refusal, and routes the
+  slice to another authorized environment on the same fresh base — the operator
+  supplies or approves the transferred capability explicitly.
+- **A code-arrival integration needs the full gate.** A round records
+  `integration_recorded` for arrived code only after the complete repository
+  gate — full test suite, format, lint, and type check — not a targeted subset;
+  a targeted gate is a worker-level signal, never integration evidence.
+
 ### The ledger rule in the compiler input
 
-The ledger does not follow an agent into a worktree either, and this one fails
-quietly rather than emptily. A worktree materializes the committed tree, so
-`.review-lineage/` is either absent from it or a copy of the ledger as it stood
-at the branch point — never the ledger this run is appending to. Measured on
-this toolkit's own run: two agents reported `lint` → `complete` against a
-five-event ledger while the main checkout held twenty-seven. Both answers were
-true about the file the agent read and worth nothing as evidence about the
-graph, which is the failure mode where a check reports success and has verified
-nothing.
+The worker worktree is not the orchestrator's ledger boundary, and this fails
+quietly rather than emptily. After cutover, canonical events live in the
+Git-ref sidecar, and a linked worktree shares that ref store — it holds the
+orchestrator's identical transaction set, so the barrier is the write-ownership
+gate and this rule, never the worktree's ignorance of the graph. Before
+cutover, `.review-lineage/v4/events/` is either absent from the worktree or a
+stale legacy copy. In neither case can a worker establish the graph that this
+run is appending to. Measured on this toolkit's own run: two agents reported
+`lint` → `complete` against a five-event ledger while the main checkout held
+twenty-seven. Both answers were true about the file the agent read and worth
+nothing as evidence about the graph, which is the failure mode where a check
+reports success and has verified nothing.
 
 Use the following rule as `ledger_prohibition.rule` in every compiled brief;
 the compiler rejects `may_write: true`. This is source policy, not an additional
@@ -342,11 +397,15 @@ prompt wrapper:
 
 ```
 ## The lineage ledger is not yours
-`.review-lineage/` in your worktree is absent or a stale copy. Do not run
-`python3 references/lineage-v4.py lint` / `append` / `register-artifact` or any
-other graph command, and do not treat a result from one as meaningful — a
-`complete` there says nothing about the ledger your work will be recorded in.
-The orchestrator owns every graph append and every graph check.
+The canonical ledger is the orchestrator's imported Git-ref sidecar; any
+`.review-lineage/v4/events/` directory is read-only legacy input and
+`.review-lineage/pending/` is caller staging. Do not run
+`python3 references/lineage-v4.py lint` / `append` / `register-artifact`, a
+storage cutover/fetch/import operation, or any other graph command. Do not
+inspect or write the sidecar refs directly, and do not treat a result from a
+worktree as meaningful — a `complete` there says nothing about the ledger your
+work will be recorded in. The orchestrator owns every graph append, storage
+operation, and graph check.
 Reading `lineage/*.py` as source is a different thing and is expected: it is how
 you confirm what a command actually returns.
 ```
@@ -354,7 +413,9 @@ you confirm what a command actually returns.
 The orchestrator's own checks are unchanged and stay where they are: the
 current-frontier inspection and `lint` of `### Lineage preflight — mandatory for
 every continued flow`, and the `lint` in the artifact finalization order. All of
-them run in the main checkout, against the real ledger.
+them run in the main checkout, against the explicitly imported sidecar and
+validated cutover marker — or, before cutover, the complete validated legacy
+source.
 
 **A DoD item that names one of the forbidden commands is marked, not routed
 around.** `/impl-guide` writes the marker — `**(orchestrator-only)**` or
@@ -432,20 +493,49 @@ python3 start-impl/tools/workstream_handoff.py \
 ```
 
 The canonical brief is the only policy source: it binds the guide identity,
-selected cards, ownership, exact base, cross-file sentences, evidence kinds and
-exclusions. The worker never supplies a second policy or a changed-file list.
-The gate checks only an explicit full `impl-save` tag, verifies that its commit
-descends from the same brief base, and derives the NUL-safe file list with
-`git diff --no-ext-diff --name-only -z --no-renames`. It refuses malformed,
-stale, unknown-card, missing-evidence, out-of-scope, excluded or ordinary
-ownership-collision handoffs with exit code 2. A documented minimal
-build/import restoration remains the sole cross-file exception.
+selected cards, card-level attribution ownership, exact base, cross-file
+sentences, evidence kinds, record-required keys and exclusions. The worker never
+supplies a second policy or a changed-file list. For each compiled record key,
+the handoff must carry exactly one byte-preserved block in this form:
+
+````markdown
+<!-- start-impl-record-evidence: IMPL-N/record_key -->
+```text
+actual scan, measurement, reproduction, or negative result
+```
+````
+
+Use a longer outer fence when captured output contains a Markdown fence. The
+gate refuses an empty, duplicate, orphaned or wrong-card key, so a checked
+conclusion cannot substitute for output. The gate checks only an explicit full
+`impl-save` tag, verifies that its commit descends from the same brief base, and
+derives the NUL-safe file list with `git diff --no-ext-diff --name-only -z
+--no-renames`. It refuses malformed, stale, unknown-card, missing-evidence,
+missing-record-evidence, out-of-scope, excluded or ordinary ownership-collision
+handoffs with exit code 2. A documented minimal build/import restoration remains
+the sole cross-file exception.
 
 The gate is read-only: it does not merge, write a tag, write lineage or create a
 receipt. It accepts only the supplied primary worktree with a physical,
 non-symlink `.git` directory and no `commondir`; its Git reads strip inherited
 `GIT_*` state, disable replacement objects and use a controlled `PATH`. A
 refusal means do not pick: repair the handoff or re-run the workstream.
+
+**Serial-base contamination is a named earlier diagnosis of the existing
+ownership refusal, not a new control.** Before the ordinary ownership rule, the
+gate counts the protected base-to-result range. If it spans more than one commit
+and its real Git diff contains a path outside the compiler-bound workstream
+ownership, the same foreign path the ordinary ownership check would reject is
+reported first as `serial_base_contamination` and tells the worker to rebuild on
+an isolated ref from the exact brief base. Do not reclassify that foreign path
+as `unclaimed_files`: an unclaimed row is lawful only for a changed path inside
+the workstream ownership but outside every selected card's attribution scope. A
+valid, already-documented minimal build/import restoration is the sole
+exception: the matrix lists its exact Git path in
+`approved_restoration_files`, not in `unclaimed_files`, and the final report
+keeps it visible as an ownership collision and deviation. A worker's own
+multi-commit range remains lawful when every changed path stays within its bound
+ownership.
 
 **Before each pick, verify the commit's base.** This is the orchestrator's half
 of the round-correctness condition stated in `### The expected base in the compiler
@@ -532,13 +622,13 @@ For agents with no recoverable changes (no tag, no hash, no branch, no worktree)
    recorded `not applicable` with that reason, and counts as neither met nor
    unmet. Marking an item never makes it unsatisfiable; it moves who satisfies it.
 3. **Confirm every `**(record-required)**` DoD item closed with pasted output.**
-   Re-read each round's cards for this marker and check the owning workstream
-   report's per-card entry: a checked box with no pasted scan result,
-   measurement, reproduction, or explicit negative is not closed. Ask the
-   agent for the output, or re-run the check yourself against the merged tree,
-   before counting the item met — do not accept a bare conclusion. A negative
-   ("scanned X, found none") is output and satisfies this; a restated
-   conclusion with no scan shown does not.
+   The accepted handoff record matrix must contain exactly one
+   `record_evidence` block for every compiled card/key pair. Copy those blocks
+   byte-for-byte into the final artifact; a checked box with no pasted scan
+   result, measurement, reproduction, or explicit negative is not closed. A
+   negative ("scanned X, found none") is output and satisfies this; a restated
+   conclusion with no scan shown does not. A missing or empty block is already
+   a refused handoff.
 4. Run the one affected-surface gate selected by the quality ladder, save its
    complete log outside the repository, and create or exact-match-reuse the
    corresponding quality receipt. The full cross-runtime suite is finalization

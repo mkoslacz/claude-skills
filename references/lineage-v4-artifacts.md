@@ -18,7 +18,7 @@ finished document through an atomic ingress command, does not need this file.
 | `observation_recorded` | The occurrence (or non-occurrence) of one case in one artifact/run at an exact code revision. | One artifact/run may observe many cases; one case may appear in many artifacts/runs. |
 | `attempt_started` | One repair strategy, hypothesis plus root cause or approach, and exact code head for one or more cases. | One attempt may address many cases; never synthesize one attempt per card when the strategy is shared. |
 | `case_related` | `split`, `merged_into`, or `duplicate_of` relationship between cases. | Preserve the old case and reason; never delete or retitle it into its successor. |
-| `integration_recorded` / `reconciliation_recorded` | A change to code lineage or a deliberate merge of competing heads. | `merge`, `cherry_pick`, `rebase`, `manual_hotfix`, `revert`, `rollback`, and `override` are named events. |
+| `integration_recorded` / `reconciliation_recorded` | A change to code lineage or a deliberate merge of competing heads. | `merge`, `cherry_pick`, `rebase`, `manual_hotfix`, `pipeline_settlement`, `revert`, `rollback`, and `override` are named operations. `manual_hotfix` is an explicitly confirmed external movement only; `pipeline_settlement` carries semantic source reachability for its finalized document, never repair evidence. |
 | `repository_component_registered` | Adds an explicitly scoped component to an already registered monorepo. | It is an append-only component expansion with its own immutable initial ref; never rewrite the repository root. |
 
 There is intentionally no report-level `lineage_root_id`. A review may contain
@@ -94,6 +94,12 @@ An event may inherit a future stamp from its parents but may never add to one.
 safe default; the two refusals and their repair are in
 [`lineage-v4-recovery.md`](lineage-v4-recovery.md).
 
+After storage cutover, this envelope is stored as immutable bytes inside a
+sidecar transaction, not as a working-tree event file. A transaction may carry
+the exact atomic batch a writer needs, but does not change any event's digest,
+parents, or meaning. The transaction ref and cutover marker are storage
+provenance, not graph events and not a place to hide lifecycle state.
+
 ### Which events the generic writer may emit
 
 `append` emits ordinary lifecycle records only. An event type is
@@ -112,7 +118,8 @@ name with `PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:<type>:<command>`.
 | `review_ingested` | `ingest-review` | the checkout's git head plus finalized review bytes |
 | `findings_observed` | `ingest-findings` | the rows admitted are the rows the finalized document holds |
 | `review_merged` | `ingest-merged-review` | finalized merged bytes |
-| `verification_recorded` | `impl-verify-batch` | the `impl-verify` producer, stamped rather than claimed |
+| `verification_recorded` | `finalize-pipeline-verification-batch` after cutover; `impl-verify-batch` for complete legacy storage | the `impl-verify` producer, stamped rather than claimed |
+| `artifact_bindings_corrected` | `correct-artifact-binding` | the effective locator's raw bytes at its declared `document_ref_set` still match the artifact's immutable digest |
 
 Every other type is an ordinary lifecycle record: it asserts a relation between
 things the graph already holds, so projection decides it in full. `run_recorded`
@@ -135,6 +142,16 @@ unguarded imports on the record.
 This is a workflow authority boundary at the surface skills and operators reach.
 It is not a claim that an actor with arbitrary repository write access cannot
 alter local files.
+
+`pipeline_settlement` is owned by the document-finalization writer rather than
+by an ad-hoc generic append. It must publish the final document's run and
+artifact binding in the same sidecar invocation, after the document source
+commit exists. It is a carry-forward operation only because that committed
+source revision remains semantically reachable from the producing ref. The
+record establishes no attempt progress, case outcome, evidence, repair,
+verification, deployment, release, or external movement. A caller must not
+emulate it by writing a transaction ref or by appending a `manual_hotfix` for
+its own document commit.
 
 ## Attempts, integration, and verification
 
@@ -253,6 +270,15 @@ the check does not run; that is the attemptless movement record
 `### Out-of-pipeline code movement` ([`lineage-v4.md`](lineage-v4.md))
 describes, and it leaves `case_ids` empty.
 
+`pipeline_settlement` is not an attemptless integration shortcut. It has a
+single job: make the committed source revision of a finalized graph document
+the recorded continuation point in the same invocation that publishes that
+document's run and artifact. It carries neither `attempt_ids` nor `case_ids`,
+does not assert a repair, and is invalid for a stale or externally advanced
+checkout. An external code movement uses the explicitly confirmed
+`manual_hotfix` route in [`lineage-v4.md`](lineage-v4.md) instead; neither
+record can resolve a case.
+
 **An attempt stays verifiable after a later round moves the head.** A
 round-level integration binds its attempts to the head *it* produced, and
 `/start-impl` integrates per round, naming only that round's attempts — so
@@ -294,6 +320,41 @@ closure together, so the caller has no order to get right around it.
 
 Two rules bind every document a flow produces: what it is called, and the order
 in which it is bound to the graph.
+
+Every post-cutover document also has two distinct immutable reference bindings:
+
+- `ref_set` is the semantic code state the producing run observed, planned,
+  implemented, or verified.
+- `document_ref_set` is the committed source revision containing the final bytes
+  named by `document_ref`.
+
+They may point at the same commit, but are not interchangeable. The
+document-finalization writer verifies the raw bytes at `document_ref_set`; it
+must not register a file still present only in a worktree, retarget the locator
+to `HEAD`, or infer the document commit from the semantic ref set.
+
+### Correcting a historical artifact binding
+
+An invalid historical locator is not repaired by rewriting its
+`artifact_registered` event. The bounded
+`artifact_bindings_corrected` relation preserves the artifact ID, producing
+run, semantic `ref_set` and `content_digest`; it names the prior effective
+binding and a replacement `document_ref` / `document_ref_set`. Projection and
+lint retain both the original registration binding and the latest effective
+binding. The dedicated primary-checkout API,
+`lineage.artifact_binding.append_artifact_binding_correction_batch(root, event, expected_heads)`,
+reads the replacement raw Git blob and refuses the append unless its digest
+equals the artifact's existing `content_digest`. It never reads a mutable
+working-tree path as correction proof.
+
+### Correcting an immutable claim
+
+A registered artifact's claim is corrected only by a **new** artifact that
+names the corrected artifact exactly — by artifact ID, and registered with
+`supersedes` pointing at it — never by editing the sealed document. A
+prose-only erratum is discoverable only forward: a reader resolving the
+superseded artifact finds nothing pointing at the correction unless the
+`supersedes` edge carries it.
 
 ### Artifact document names
 
@@ -338,24 +399,35 @@ A flow that produces a document — a guide, an implementation report, a
 verification report — appends several events, and their order is fixed:
 
 ```text
-lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
+lint complete → finalize the bytes → commit the document source revision → verify document_ref_set and bytes at that commit → publish the same-invocation sidecar run + artifact binding + pipeline_settlement → append dependent lifecycle events only where the flow requires them → lint
 ```
 
-`artifact_registered` carries a `run_id` that must already resolve, so the run
-event is appended first and the artifact is registered afterwards with
-`--expect` set to the frontier that run left. `register-artifact` digests the
-file on disk, so the document must be complete before that step: a summary,
-digest, frontier, or case ID written in afterwards breaks the binding it was
-supposed to create. `register-artifact` is itself the append of the
-`artifact_registered` event — do not append that event a second time. Anything
-that names the artifact, such as an integration, a closure, or an observation,
-comes after the registration and on the frontier it left.
+The source commit is not a cosmetic convenience. `artifact_registered` must bind
+the exact final bytes at a portable `document_ref`, while the flow's semantic
+`ref_set` may describe the code state from which those bytes were produced.
+Finalizing the text after the source commit, or registering it from a dirty
+worktree, would leave no revision another checkout can prove.
 
-Today those steps are `lint`, `append` for the run event,
-`register-artifact --artifact-file <finalized> --expect <frontier-after-run>`,
-`append` or `ingest-findings` for the dependent events, then `lint`.
-The sequence is the contract, not the command spelling: if a step later moves
-to a different writer, the order above still holds.
+The document-finalization writer therefore creates one immutable sidecar
+transaction containing the run, artifact registration, and
+`pipeline_settlement` for that source commit. The settlement accepts only the
+one direct, non-merge child of its prepared base, so an unrelated empty or
+allow-listed commit cannot be smuggled into the producer's source move. It
+prevents the writer's own committed document from becoming a false external
+stale movement; it is not `manual_hotfix`, not a second attempt, and not
+evidence of repair.
+Anything that names the artifact, such as an implementation integration or
+findings admission, follows the binding on the frontier it leaves. Verification
+uses its dedicated `finalize-pipeline-verification-batch`: post-cutover it puts
+the report run, artifact, observations, closure, and settlement in that one
+transaction. Atomic ingress and complete-legacy verification writers retain
+their own all-in-one semantics, but still bind final bytes to a committed
+`document_ref_set` after cutover.
+
+The sequence is the contract, not the command spelling. The storage and
+document-finalization interfaces own their flags and transaction mechanics; a
+flow must not reconstruct them with generic appends, local paths, or direct
+Git-ref writes.
 
 **The closing `lint` runs after the bytes are bound, so nothing it surfaces can
 enter the artifact that surfaced it.** `## Findings` is the only part of a

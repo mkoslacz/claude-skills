@@ -977,6 +977,23 @@ class TerminalContinuationRouterTests(unittest.TestCase):
             ):
                 ROUTER.prepare_terminal_continuation(raw)
 
+    def test_reference_selectors_keep_dynamic_branch_and_path_refusals(self) -> None:
+        selectors = (
+            ("latest", "DYNAMIC_REFERENCE"),
+            ("HEAD", "DYNAMIC_REFERENCE"),
+            ("branch:main", "INVALID_IDENTIFIER"),
+            ("/absolute/path", "NON_PORTABLE_REFERENCE"),
+        )
+        for selector, expected_code in selectors:
+            with (
+                self.subTest(selector=selector),
+                self.assertRaises(ROUTER.TerminalContinuationError) as raised,
+            ):
+                ROUTER._require_reference_identifier(
+                    selector, "evidence.source.selector"
+                )
+            self.assertEqual(expected_code, raised.exception.code)
+
     def test_rejects_malformed_refresh_proof_and_supports_git_ref_sets(self) -> None:
         malformed = with_refresh_proof(facts(), "parallel")
         malformed["refresh_proof"] = {
@@ -1002,12 +1019,24 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         }
         self.assertEqual("impl_guide", self.route(git)["primary"]["branch"])
 
-    def test_router_has_no_filesystem_or_process_side_effect(self) -> None:
+    def test_router_reads_only_skill_inventory_without_writing_or_starting_processes(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             directory = Path(temp_dir)
             before = {str(path) for path in directory.rglob("*")}
-            with mock.patch(
-                "builtins.open", side_effect=AssertionError("no file access")
+            with (
+                mock.patch(
+                    "builtins.open", side_effect=AssertionError("no file writes")
+                ),
+                mock.patch.object(
+                    ROUTER.os, "open", side_effect=AssertionError("no file writes")
+                ),
+                mock.patch.object(
+                    ROUTER.os,
+                    "mkdir",
+                    side_effect=AssertionError("no directory writes"),
+                ),
             ):
                 result = ROUTER.prepare_terminal_continuation(facts())
             after = {str(path) for path in directory.rglob("*")}
@@ -1015,7 +1044,8 @@ class TerminalContinuationRouterTests(unittest.TestCase):
         self.assertIn("handoff", result)
         source = MODULE_PATH.read_text(encoding="utf-8")
         self.assertNotIn("subprocess", source)
-        self.assertNotIn("pathlib", source)
+        self.assertNotIn("os.system", source)
+        self.assertIn("os.scandir", source)
 
     def test_validated_output_is_json_safe_for_a_separate_writer(self) -> None:
         prepared = ROUTER.prepare_terminal_continuation(facts())

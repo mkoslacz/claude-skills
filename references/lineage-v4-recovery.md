@@ -27,6 +27,26 @@ verification batch — and nothing else. Do not delete a journal, do not run a
 second recovery, and do not "unblock" the ledger by removing files. A journal
 that cannot be completed is a report, not a repair job.
 
+This is a legacy/journal recovery only. A post-cutover sidecar transaction is
+immutable and is either readable in full or unavailable; do not use `recover`
+to invent, rewrite, or complete a missing transaction. Resolve its storage
+state with `sidecar-status`, fetch/import the declared namespace in a clean
+clone, validate it, and lint before any graph operation:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The producing checkout uses `sidecar-push --root . --remote <declared-remote>`
+to create-only publish its validated transactions before a recovery reader
+fetches them. A same-name/different-object transaction ref is a collision, not
+a reason to force-update either side. No recovery reader copies legacy events
+or writes Git refs directly. A missing cutover marker, partial import,
+unreadable transaction, or ambiguous legacy/sidecar selection remains
+unavailable.
+
 ## Which stale state you are actually in
 
 `### Out-of-pipeline code movement` ([`lineage-v4.md`](lineage-v4.md)) is one of
@@ -35,7 +55,10 @@ Decide which one you are in before appending anything:
 
 - **Exactly one graph head, and the checkout's git ref set differs from
   `current_refs`** → out-of-pipeline movement. Record it with the procedure in
-  the operating contract.
+  the operating contract. First prove it is external and obtain explicit
+  operator confirmation; only then record the attemptless `manual_hotfix`.
+  Never auto-carry the observed checkout head. A producer's own document commit
+  uses its bounded `pipeline_settlement`, not this recovery route.
 - **The caller's stated ref set differs from `current_refs`, but the checkout
   equals `current_refs`** → nothing moved; the *request* is stale, typically
   because it was written before an earlier movement. Correct the request and
@@ -90,8 +113,10 @@ both**: the current head fails the attempt gate, and the attempt's head fails
 the current-ref gate. Every attempt open at that moment is stranded at
 `integration_state: candidate`, and its work being merged and correct does not
 change that — what is lost is the binding, not the code. Observed live: a
-concurrent session recorded a `manual_hotfix` mid-round and both of that round's
-attempts became `INTEGRATION_ATTEMPT_HEAD_MISMATCH` for good.
+concurrent session recorded an explicitly confirmed external `manual_hotfix`
+mid-round and both of that round's attempts became
+`INTEGRATION_ATTEMPT_HEAD_MISMATCH` for good. A producer's own document
+finalization is a `pipeline_settlement`, never a disguised `manual_hotfix`.
 
 **This is a stated cost, not an oversight.** Relaxing the attempt half to the
 carry-forward traversal was rejected, because that equality carries a second
@@ -109,10 +134,14 @@ procedure, not an improvisation:
 
 1. Do **not** rewrite, retro-date, or delete the stranded attempt. It stays on
    the ledger at `integration_state: candidate` as the record of what happened.
-2. Record the intervening move first if it is not recorded yet — the concurrent
-   writer's own `integration_recorded` under `### Out-of-pipeline code
-   movement` ([`lineage-v4.md`](lineage-v4.md)) — so `current_refs` names the
-   head that actually exists.
+2. Identify the intervening record before doing anything else. If it was an
+   unrecorded external move, prove that fact and obtain explicit confirmation
+   before appending its attemptless `manual_hotfix` under
+   `### Out-of-pipeline code movement` ([`lineage-v4.md`](lineage-v4.md)). If
+   it was the producer's own finalized document commit, it must already have a
+   bounded `pipeline_settlement`; do not re-label it external. In neither case
+   does a newer checkout create an `observed` carry edge. Continue only once
+   `current_refs` names the actual recorded head.
 3. Append a new `attempt_started` at that current head, for the same guide and
    the same case IDs, carrying the **same** `hypothesis_id`, hypothesis digest
    and root-cause digest as the stranded attempt. The work is unchanged, so
@@ -198,6 +227,147 @@ fix it by omitting the field or carrying your real offset
 are write-time only and cannot be retroactive — an event's digest covers its
 `recorded_at` — so the stamps already on a ledger are untouched.
 
+## The primary checkout is behind an authorized worktree settlement
+
+An authorized linked-worktree settlement advances `current_refs` to the
+worktree's document commit; the primary checkout's HEAD does not move. Nothing
+is corrupted: the commit exists in the shared repository, every graph read from
+any root of the plane already sees it, and `lint` stays `complete`.
+
+The one-step recovery is to bring the primary's branch up to that commit —
+`git merge --ff-only <settled-commit>` (or check it out) from the primary —
+before the primary's next producer invocation. A primary that instead commits
+new work from its stale tip simply records the next movement the ordinary way;
+nothing here strands an attempt or requires reconciliation, because the plane
+has one ref store and the settlement was granted, not competing.
+
+## A sidecar is missing from a clean clone
+
+Do not diagnose a post-cutover clone from the absence or presence of
+`.review-lineage/v4/events/`: it is read-only legacy material and is never an
+active-ledger fallback. Ask the repository owner for the declared sidecar
+remote, then run the bounded storage route:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+Only a `complete` storage status and lint authorize graph reads or writes. The
+source checkout that created transactions publishes them through the approved
+create-only sidecar transport before handing off. A linked worktree that is not
+the current bounded write owner must stop: if its own or the primary owner's
+head moved, the primary checkout explicitly reclaims or grants a new handoff;
+it never retries by moving a ref. A missing marker, partial transaction set,
+byte/digest mismatch, unreadable Git object, ownership refusal, or ambiguous
+source is BLOCKED. Do not copy an event directory, reconstruct a transaction,
+mutate a ref, or use an ordinary branch fetch as a substitute.
+
+## A sealed legacy directory no longer matches
+
+`sidecar-migrate --write-cutover-marker` freezes the complete legacy JSON
+inventory: every relative path and every exact byte sequence under
+`.review-lineage/v4/events/` is bound to the immutable imported transaction.
+The production marker writer is the only writer for that receipt. A later
+deletion, addition, byte edit, rename, or stray JSON file answers
+`SIDECAR_CUTOVER_LEGACY_MISMATCH` and blocks both reads and appends.
+
+This is an integrity boundary, not an interrupted-journal recovery. Do not
+delete the marker, reformat an event, import a second transaction, or append
+beside the mismatch. Restore the exact sealed files from the same committed
+source state (or use a clean clone), then fetch the declared immutable sidecar
+namespace and validate it with `sidecar-status` and `lint`. `recover` only
+finishes a durable pre-cutover journal; it never repairs or rewrites the
+byte-freeze proof.
+
+Reading a valid cutover walks immutable objects through one bounded
+`git cat-file --batch` child per graph load. The validated marker/import is
+cached only for the current process and the exact marker bytes, transaction
+objects, legacy paths, and legacy bytes. The measured fixture bound is one
+batch child for both 111 and 1,000 event replays; changing any proof input
+forces a fresh validation.
+
+## Sidecar lifecycle inventory and host-local cleanup
+
+`gc` is an inventory and bounded scratch-cleanup command, not a transaction
+history rewriter:
+
+```text
+python3 references/lineage-v4.py gc --root . --inventory-only
+python3 references/lineage-v4.py gc --root . --settlement-retention-seconds <seconds>
+```
+
+Its deterministic output lists each local immutable transaction ref and every
+settlement intent/receipt state. The default command may remove only
+caller-owned `.review-lineage/pending` staging; it never removes a transaction
+ref, legacy event byte, cutover marker, or remote object. The inventory marks
+a byte-for-byte redundant non-marker ref as `orphaned`; a reachable,
+unreadable, conflicting, or marker-bearing ref is never removable.
+
+The local summary has the fixed counters `total`, `reachable`, `orphaned`,
+`unreadable`, and `conflicting`. `gc --inventory-only --remote
+<declared-remote>` additionally reports `remote_only_transactions`. Those
+rows are observations, never local deletion targets: a removal preflight for
+one fails before mutation because no exact local ref/object pair exists.
+
+For an orphaned row, the only exposed route is a non-mutating preflight:
+
+```text
+python3 references/lineage-v4.py gc --root . \
+  --removal-preflight <ref> --expected-object <object-id> \
+  --confirm-removal <ref>@<object-id> --remote <declared-remote>
+```
+
+It proves the exact ref/object pair, unchanged graph projection, current write
+ownership, and the same object at the declared remote, then reports
+`mutation: not_performed`. There is deliberately no generic ref-prune or
+delete route in `gc`: the actual compare-and-delete is the separately
+authorized maintenance command below, which repeats this exact preflight
+immediately before it changes a ref.
+
+```text
+python3 references/lineage-v4.py sidecar-remove-transaction --root . \
+  --ref <ref> --expected-object <object-id> \
+  --confirm-removal <ref>@<object-id> --remote <declared-remote>
+```
+
+It deletes through Git's native compare-and-delete (`update-ref -d` with the
+expected object), so a ref that moved or vanished after the preflight is
+refused with `SIDECAR_GC_REMOVAL_RACE_LOST` rather than removed. One exact
+ref, one exact object, stated twice; never a namespace, wildcard, or reachable
+transaction, and the declared remote must still retain the exact object so the
+deleted bytes stay recoverable.
+
+`--settlement-retention-seconds` is report-only: it lists exact
+`cleanup_candidates` but never unlinks a metadata file by itself. A deletion
+requires every candidate to be named explicitly, in lexical order, and then
+repeated verbatim in the confirmation:
+
+```text
+python3 references/lineage-v4.py gc --root . \
+  --settlement-retention-seconds <seconds> \
+  --prune-settlement-target intent:<name>.json:sha256:<intent-digest> \
+  --prune-settlement-target receipt:<name>.json:sha256:<intent-digest> \
+  --confirm-settlement-prune 'intent:<name>.json:sha256:<intent-digest>,receipt:<name>.json:sha256:<intent-digest>'
+```
+
+The target flags must form a sorted, duplicate-free exact list; wildcards,
+directories and inferred selection are rejected. The command first proves a
+complete graph, the age threshold and the current file identity, and only the
+primary worktree (or a currently authorized handoff) may pass that preflight.
+Eligible records are published metadata, a retained receipt whose intent is
+already published, or a conclusively stale intent; prepared, pending,
+orphaned, mismatched, invalid and unproven metadata remain protected. Repeating
+the same exact confirmed request after its unlink is an idempotent no-op, not a
+broader re-scan.
+
+Intent and receipt writers serialize with this cleanup through a common-dir
+metadata lock. A prepared intent stays protected while any registered linked
+worktree remains at its pinned base or a valid direct finalization child. The
+cleanup rechecks both ownership and file identity immediately before unlinking
+each explicitly confirmed target.
+
 ## A ledger this toolkit's code cannot read
 
 A ledger written by an earlier generation of this contract can be structurally
@@ -223,7 +393,14 @@ only bridge, it is one case at a time inside an otherwise valid graph, and it
 cannot become `verified_resolved` until a verification event carries
 `legacy_reconciled: true`.
 
-There is no command for this cutover. It is a deliberate, operator-confirmed
-move of a directory plus a written tombstone, and the fresh root then starts
-from git-bound ordinary ingress:
+There is no command for this **archive → fresh-root** cutover. It is a
+deliberate, operator-confirmed move of a directory plus a written tombstone,
+and the fresh root then starts from git-bound ordinary ingress:
 `ingest-review → impl-guide → start-impl → impl-verify`.
+
+Do not confuse that archival recovery with a readable storage migration. A
+complete readable legacy event directory may be imported byte-for-byte once by
+the explicit `sidecar-migrate --write-cutover-marker` procedure, then published
+and fetched as the immutable Git-ref sidecar. The legacy files remain read-only.
+An unreadable, partial, or mismatched ledger is not eligible for that migration
+and follows the archive route above.

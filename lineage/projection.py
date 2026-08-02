@@ -42,6 +42,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .artifact_binding import artifact_binding_projection
 from .model import Graph, GraphError, LedgerError, load_graph, require_id
 from .schema import INACTIVE_OUTCOMES
 
@@ -320,6 +321,74 @@ def project_cases(
                 ingress_matches=ingress_matches,
             )
             for case_id in selected
+        ],
+    }
+
+
+def project_artifact_bindings(
+    root: Path | str, artifact_ids: list[str] | tuple[str, ...] | None = None
+) -> dict[str, Any]:
+    """Project immutable original and effective document bindings by artifact.
+
+    This is intentionally separate from the case projection: a locator
+    correction changes neither a case nor an attempt, and smuggling it into a
+    case row would imply repair evidence that the relation never carries.
+    """
+
+    try:
+        graph = load_graph(root)
+    except LedgerError as exc:
+        return {"status": "unavailable", "reasons": [str(exc)], "warnings": []}
+    except GraphError as exc:
+        return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
+
+    if artifact_ids is None:
+        selected = sorted(graph.artifacts)
+    else:
+        try:
+            normalized = [
+                require_id(value, "request.artifact_ids") for value in artifact_ids
+            ]
+        except GraphError as exc:
+            return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
+        if len(set(normalized)) != len(normalized):
+            return {
+                "status": "invalid",
+                "reasons": ["DUPLICATE_ARTIFACT_ID"],
+                "warnings": [],
+            }
+        missing = [value for value in normalized if value not in graph.artifacts]
+        if missing:
+            return {
+                "status": "unavailable",
+                "reasons": [
+                    f"MISSING_REF:artifact:{value}" for value in sorted(missing)
+                ],
+                "warnings": [],
+            }
+        selected = sorted(normalized)
+
+    if graph.errors:
+        return {
+            "status": "ambiguous",
+            "reasons": sorted(set(graph.errors)),
+            "warnings": [],
+            "graph_heads": list(graph.heads),
+        }
+    if len(graph.heads) != 1:
+        return {
+            "status": "ambiguous",
+            "reasons": ["PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION"],
+            "warnings": [],
+            "graph_heads": list(graph.heads),
+        }
+    return {
+        "status": "complete",
+        "reasons": [],
+        "warnings": [],
+        "graph_heads": list(graph.heads),
+        "artifact_bindings": [
+            artifact_binding_projection(graph, artifact_id) for artifact_id in selected
         ],
     }
 

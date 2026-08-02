@@ -19,6 +19,7 @@ import inspect
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ from lineage.cli import (
     refuse_missing_request_keys,
 )
 from lineage.cli import main as cli_main
+from lineage import register_finalized_artifact
 from lineage.digests import file_digest
 from lineage.linter import lint
 
@@ -572,14 +574,28 @@ def required_request_key_calls(source: str) -> list[tuple[str, str, int]]:
     return sorted(calls)
 
 
+DOCUMENTED_REQUIRED_KEY_BLOCK = re.compile(
+    r"(?m)^\s*<!-- lineage-cli-required-keys: (?P<command>[a-z-]+) = "
+    r"(?P<keys>[a-z_ ]+) -->$"
+)
+
+
+def documented_required_key_blocks(document: Path) -> list[tuple[str, frozenset[str]]]:
+    """Read the deliberately machine-checkable required-key blocks in recipes."""
+
+    return [
+        (match["command"], frozenset(match["keys"].split()))
+        for match in DOCUMENTED_REQUIRED_KEY_BLOCK.finditer(
+            document.read_text(encoding="utf-8")
+        )
+    ]
+
+
 class IngressRequestKeyCoverageTests(unittest.TestCase):
     """IMPL-11 — every request default is either required or explicitly intentional."""
 
     CLI_SOURCE = Path(__file__).resolve().parent.parent / "lineage" / "cli.py"
     INTENTIONAL_DEFAULTS = {
-        # A registered document route derives findings from its bytes, so it
-        # deliberately arrives without `findings` in the JSON request.
-        ("run_ingest_findings", "findings"),
         # This is a second spelling, not a caller value dropped by a default.
         ("run_ingest_proposal", "expected_graph_heads"),
     }
@@ -716,6 +732,241 @@ class IngressRequestKeyCoverageTests(unittest.TestCase):
                 with contextlib.redirect_stdout(captured):
                     self.assertIsNone(refuse_missing_request_keys(request, *keys))
                 self.assertEqual("", captured.getvalue())
+
+
+class IngressDocumentationContractTests(unittest.TestCase):
+    """IMPL-2 — recipes expose the live CLI required-key boundaries."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+    CLI_SOURCE = ROOT / "lineage" / "cli.py"
+    DOCUMENTS = (
+        ROOT / "references" / "review-ingress.md",
+        ROOT / "references" / "lineage-v4-ingress.md",
+        ROOT / "references" / "impl-guide-proposal.md",
+    )
+    HANDLER_BY_COMMAND = {
+        "ingest-review": "run_ingest_review",
+        "ingest-proposal": "run_ingest_proposal",
+        "ingest-findings": "run_ingest_findings",
+        "ingest-merged-review": "run_ingest_merged_review",
+    }
+
+    def test_recipe_required_keys_match_the_cli_guard_inventory(self) -> None:
+        """Parse every recipe block and compare it to the handler's live guard."""
+
+        source = self.CLI_SOURCE.read_text(encoding="utf-8")
+        guarded_by_handler: dict[str, set[str]] = {}
+        for handler, key, _ in required_request_key_calls(source):
+            guarded_by_handler.setdefault(handler, set()).add(key)
+
+        blocks = [
+            (document.relative_to(self.ROOT).as_posix(), command, keys)
+            for document in self.DOCUMENTS
+            for command, keys in documented_required_key_blocks(document)
+        ]
+        self.assertEqual(
+            {
+                ("references/review-ingress.md", "ingest-review"),
+                ("references/lineage-v4-ingress.md", "ingest-review"),
+                ("references/lineage-v4-ingress.md", "ingest-findings"),
+                ("references/lineage-v4-ingress.md", "ingest-merged-review"),
+                ("references/impl-guide-proposal.md", "ingest-proposal"),
+            },
+            {(document, command) for document, command, _ in blocks},
+        )
+        self.assertEqual(
+            len(blocks),
+            len({(document, command) for document, command, _ in blocks}),
+            "a duplicate recipe contract block would make prose ownership ambiguous",
+        )
+        for document, command, documented_keys in blocks:
+            with self.subTest(document=document, command=command):
+                self.assertEqual(
+                    guarded_by_handler[self.HANDLER_BY_COMMAND[command]],
+                    set(documented_keys),
+                )
+
+    def test_review_recipe_keeps_source_identity_host_derived(self) -> None:
+        """The recipe must not revive a caller-supplied source-ref comparison."""
+
+        text = (self.ROOT / "references" / "lineage-v4-ingress.md").read_text(
+            encoding="utf-8"
+        )
+        normalized = text.lower()
+        self.assertIn("checkout derives\nthe semantic `source_ref_set`", normalized)
+        self.assertIn(
+            "there is no caller-stated\nsource ref set to compare", normalized
+        )
+        self.assertNotIn("SOURCE_HEAD_STALE:<field>:<stated>:<actual>", text)
+
+
+class FindingsIngressCliRouteTests(unittest.TestCase):
+    """IMPL-5 — list admission and byte-derived admission are separate routes."""
+
+    def harness(self) -> LedgerHarness:
+        result = LedgerHarness()
+        self.addCleanup(result.close)
+        return result
+
+    def registered_findings_artifact(
+        self, h: LedgerHarness
+    ) -> tuple[str, str, str, Path]:
+        report = h.root / "derived-findings.md"
+        report.write_text(
+            "# Verification report\n\n## Findings\n\n"
+            "| # | Type | Severity | Location | Problem |\n"
+            "|---|------|----------|----------|---------|\n"
+            "| 1 | defect | medium | `lineage/cli.py` | derive this row from bytes |\n",
+            encoding="utf-8",
+        )
+        refs = h.base_refs
+        run_id = "run-cli-derived-findings"
+        artifact_id = "artifact-cli-derived-findings"
+        h.append(
+            "evt-run-cli-derived-findings",
+            "run_recorded",
+            {
+                "run_id": run_id,
+                "run_type": "verification",
+                "ref_set": refs,
+                "input_artifact_ids": [],
+                "status": "completed",
+            },
+            scope=h.scope(refs),
+        )
+        repository = h.graph.repositories[h.primary_repo_id]
+        register_finalized_artifact(
+            h.root,
+            h.raw_event(
+                "evt-artifact-cli-derived-findings",
+                "artifact_registered",
+                {
+                    "artifact_id": artifact_id,
+                    "artifact_type": "verification_report",
+                    "document_ref": (
+                        f"repo:{repository['repo_key']}@{refs[0]['head']}:"
+                        "docs/derived-findings.md"
+                    ),
+                    "content_digest": file_digest(report),
+                    "ref_set": refs,
+                    "run_id": run_id,
+                    "based_on": [],
+                },
+                scope=h.scope(refs),
+            ),
+            h.heads,
+            report,
+        )
+        return run_id, artifact_id, file_digest(report), report
+
+    @staticmethod
+    def request(
+        h: LedgerHarness, run_id: str, artifact_id: str, artifact_digest: str
+    ) -> dict[str, Any]:
+        return {
+            "project_id": h.project["project_id"],
+            "project_key": h.project["project_key"],
+            "artifact_id": artifact_id,
+            "artifact_digest": artifact_digest,
+            "run_id": run_id,
+            "expected_graph_heads": list(h.heads),
+        }
+
+    def test_omitted_findings_on_the_explicit_list_route_refuses_before_write(
+        self,
+    ) -> None:
+        h = self.harness()
+        run_id, artifact_id, artifact_digest, _ = self.registered_findings_artifact(h)
+        request = self.request(h, run_id, artifact_id, artifact_digest)
+        request_file = h.root / "missing-findings.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        heads_before = h.heads
+
+        exit_code, output = run_cli(
+            "ingest-findings", "--root", str(h.root), "--request", str(request_file)
+        )
+
+        self.assertEqual(EXIT_BY_STATUS["unavailable"], exit_code)
+        self.assertEqual(
+            {
+                "status": "unavailable",
+                "reasons": ["MISSING_REF:findings"],
+                "warnings": [],
+                "appended": False,
+            },
+            json.loads(output),
+        )
+        self.assertEqual(heads_before, h.heads)
+
+    def test_explicit_empty_findings_keeps_idempotent_semantics(self) -> None:
+        h = self.harness()
+        run_id, artifact_id, artifact_digest, _ = self.registered_findings_artifact(h)
+        request = self.request(h, run_id, artifact_id, artifact_digest)
+        request["findings"] = []
+        request_file = h.root / "empty-findings.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        heads_before = h.heads
+
+        exit_code, output = run_cli(
+            "ingest-findings", "--root", str(h.root), "--request", str(request_file)
+        )
+
+        self.assertEqual(0, exit_code)
+        payload = json.loads(output)
+        self.assertEqual("complete", payload["status"])
+        self.assertFalse(payload["appended"])
+        self.assertEqual(["FINDINGS_ALREADY_ADMITTED"], payload["warnings"])
+        self.assertEqual(heads_before, h.heads)
+
+    def test_artifact_file_route_derives_rows_and_rejects_a_simultaneous_list(
+        self,
+    ) -> None:
+        h = self.harness()
+        run_id, artifact_id, artifact_digest, report = (
+            self.registered_findings_artifact(h)
+        )
+        request = self.request(h, run_id, artifact_id, artifact_digest)
+        request["producer"] = "impl-verify"
+        request_file = h.root / "derived-findings.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+
+        exit_code, output = run_cli(
+            "ingest-findings",
+            "--root",
+            str(h.root),
+            "--request",
+            str(request_file),
+            "--artifact-file",
+            str(report),
+        )
+
+        self.assertEqual(0, exit_code)
+        payload = json.loads(output)
+        self.assertEqual("complete", payload["status"])
+        self.assertTrue(payload["appended"])
+        self.assertEqual(1, len(payload["case_mapping"]))
+
+        conflicting = self.request(h, run_id, artifact_id, artifact_digest)
+        conflicting["producer"] = "impl-verify"
+        conflicting["findings"] = []
+        conflict_file = h.root / "conflicting-findings.json"
+        conflict_file.write_text(json.dumps(conflicting), encoding="utf-8")
+        heads_before = h.heads
+        exit_code, output = run_cli(
+            "ingest-findings",
+            "--root",
+            str(h.root),
+            "--request",
+            str(conflict_file),
+            "--artifact-file",
+            str(report),
+        )
+        self.assertEqual(EXIT_BY_STATUS["invalid"], exit_code)
+        self.assertEqual(
+            ["FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings"],
+            json.loads(output)["reasons"],
+        )
+        self.assertEqual(heads_before, h.heads)
 
 
 class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
@@ -930,15 +1181,16 @@ class HostIoStaysInsideTheStatusContractTests(unittest.TestCase):
             ),
         )
 
-    def test_oserror_is_caught_after_the_named_families(self) -> None:
-        """Ordering guard: a named family must never fall into the host-io clause."""
+    def test_git_head_status_is_caught_before_the_host_io_clause(self) -> None:
+        """Git-head failures retain their typed status before host-I/O fallback."""
 
         source = inspect.getsource(cli_main)
         self.assertLess(
-            source.index("except (GraphError, DigestError, GitHeadError, ValueError)"),
+            source.index("except GitHeadError"),
             source.index("except OSError"),
-            "OSError must be the last clause so no named family is shadowed",
+            "GitHeadError must not be flattened into host-I/O unavailable",
         )
+        self.assertIn("EXIT_BY_STATUS[exc.status]", source)
 
 
 if __name__ == "__main__":  # pragma: no cover

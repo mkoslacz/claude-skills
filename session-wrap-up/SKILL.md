@@ -198,7 +198,8 @@ write only a compact pointer containing:
 
 - `project_id` / `project_key`, graph frontier event ID and digest;
 - exact artifact/run/case/attempt IDs relevant to the delivery;
-- immutable repo/component ref set plus the strongest verification evidence;
+- immutable semantic repo/component ref set, distinct `document_ref_set` where
+  a document was finalized, plus the strongest verification evidence;
 - the distinct work, integration, evidence, release, and case-outcome boundary.
 
 Never copy event JSON, a graph projection, report body, `artifact://docs/...`
@@ -336,12 +337,32 @@ Read `references/lineage-v4.md` and run its **routing preflight**
 (`## Routing preflight`). This skill **admits and records; it never plans,
 implements, closes a case, or opens an attempt.**
 
-1. **A graph exists.** This session almost certainly committed something, so the
-   graph's head is behind the tree. One stale result has a route instead of a
-   stop: `STALE_CODE_HEAD` on a ref-set field, with exactly one graph head,
-   means the code moved outside the pipeline. Record it via
-   `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then
-   re-run the preflight. Every other stale stays BLOCKED — report it and stop.
+Resolve storage before the routing result. On a post-cutover graph, canonical
+events live in the Git-ref sidecar; the legacy event directory is read-only.
+For a clean clone or another checkout, fetch/import the declared transaction
+namespace, validate marker and bytes, then lint:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The source invocation publishes its immutable transaction refs through the
+approved sidecar transport. Never copy event files or write Git refs directly.
+Missing marker, partial import, unreadable transaction, or ambiguous storage
+selection is BLOCKED and is reported without a wrap-up graph write.
+
+1. **A graph exists.** This session may have committed something, but wrap-up
+   must not assume it was external movement. One stale result has a route
+   instead of a stop: `STALE_CODE_HEAD` on a ref-set field, with exactly one
+   graph head, means the code moved outside the pipeline. That route proceeds
+   only after read-only proof that the move was external and explicit operator
+   confirmation for the attemptless `manual_hotfix` in
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md`. Never
+   auto-carry an observed checkout head. A producer's own committed document
+   revision belongs to its bounded `pipeline_settlement`, not to wrap-up's
+   external route. Every other stale stays BLOCKED — report it and stop.
    Wrap-up time is the worst possible time to repair a ledger.
    If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
    surface it in one line with its source kind and recommend a full review: the
@@ -358,8 +379,9 @@ implements, closes a case, or opens an attempt.**
    State it in one line, with the recommendation to run a full review and what
    the partial source could not have seen.
 
-Skip the phase where there is no `.review-lineage/v4/` **and** nothing worth
-admitting — and say so in one line rather than silently.
+Skip the phase where `sidecar-status` establishes no graph (or, before cutover,
+no complete legacy source) **and** nothing is worth admitting — and say so in
+one line rather than silently.
 
 ## Edge Cases
 

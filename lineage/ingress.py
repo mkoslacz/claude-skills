@@ -42,7 +42,11 @@ from .model import (
     validate_root_bootstrap,
 )
 from .digests import DigestError, file_digest
-from .git_head import GitHeadError, require_ref_set_matches_git
+from .git_head import (
+    GitHeadError,
+    _require_ref_set_matches_checkout,
+    require_ref_set_identity,
+)
 
 
 def review_case_fingerprint(producer: str, normalized_finding: Any) -> str:
@@ -234,26 +238,25 @@ def _validate_source_identity(
     source_ref_set: Any,
     *,
     repo_id: str,
+    component: str | None,
     verify_source_head: bool,
 ) -> list[dict[str, Any]]:
-    """Validate the stated source ref set and bind it to this checkout.
+    """Validate stable source identity and optionally its live checkout.
 
-    Shape first, then scope, then the one check only the host can run: with
-    ``verify_source_head`` the stated head must equal ``git rev-parse HEAD``
-    on a clean tree (:func:`lineage.git_head.require_ref_set_matches_git`).
-    That flag exists for graph-semantics tests that exercise admission with
-    synthetic refs; the CLI never sets it, so every operator admission is
+    Shape and repository/component identity are mandatory.  The
+    ``verify_source_head`` escape exists for graph-semantics tests that use
+    synthetic refs; it skips only live Git head/tree/content (and clean-tree)
+    comparison.  The CLI never sets it, so every operator admission remains
     git-verified.
     """
 
     ref_set = validate_ref_set(source_ref_set, "source_ref_set")
-    if any(ref["repo_id"] != repo_id for ref in ref_set):
-        raise GraphError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
-    if verify_source_head:
-        try:
-            require_ref_set_matches_git(root, ref_set, repo_id=repo_id)
-        except GitHeadError as exc:
-            raise GraphError(str(exc)) from exc
+    try:
+        require_ref_set_identity(ref_set, repo_id=repo_id, component=component)
+        if verify_source_head:
+            _require_ref_set_matches_checkout(root, ref_set)
+    except GitHeadError as exc:
+        raise GraphError(str(exc)) from exc
     return ref_set
 
 
@@ -265,15 +268,14 @@ def root_review_preflight(
 ) -> dict[str, Any]:
     """Read-only admission gate for a root review before it creates a ledger.
 
-    ``source_ref_set_verified`` says the caller did not merely *state* its ref
-    set — it compared the stated head to the actual clean git checkout, so the
-    ref set is known to describe what is on disk right now.  Only
-    :func:`ingest_review` can honestly claim that, and it is the difference
-    between the two states that share ``STALE_CODE_HEAD``: a head the graph has
-    not recorded yet (carry it) and a request written against an older head
-    (fix the request).  A caller supplying a hand-written ``source_ref_set``
-    stays on the strict check, because there the mismatch really might mean the
-    request is wrong.
+    ``source_ref_set_verified`` says the caller compared its stated ref set to
+    the actual clean checkout.  That proves where the checkout is, but it does
+    not prove *who* made a differing commit.  A graph ingress must therefore
+    never turn that observation into an implicit head movement: only the
+    dedicated pipeline-settlement writer can advance ``current_refs`` without
+    the explicit out-of-pipeline recovery route.  This keeps a hand edit,
+    unrelated commit, concurrent work, and a pipeline-owned finalization on
+    their distinct authority boundaries.
     """
 
     if not isinstance(request, dict):
@@ -367,20 +369,12 @@ def root_review_preflight(
             "warnings": [],
             "graph_heads": list(graph.heads),
         }
-    admission_warnings: list[str] = []
     if not ref_sets_equal(ref_set, list(graph.current_refs.values())):
-        if not source_ref_set_verified:
-            return {
-                "status": "stale",
-                "reasons": ["STALE_CODE_HEAD:source_ref_set"],
-                "warnings": [],
-            }
-        # The tree moved outside the pipeline and this ingress verified where it
-        # moved to.  It proceeds and carries the head in its own event; the
-        # operator is still told, because a head that moved without an
-        # integration is a fact about the repository, not an implementation
-        # detail of this call.
-        admission_warnings.append("CODE_HEAD_CARRIED_BY_OBSERVATION")
+        return {
+            "status": "stale",
+            "reasons": ["STALE_CODE_HEAD:source_ref_set"],
+            "warnings": [],
+        }
     if run_id in graph.runs or artifact_id in graph.artifacts:
         return {
             "status": "ambiguous",
@@ -390,7 +384,7 @@ def root_review_preflight(
     return {
         "status": "complete",
         "reasons": [],
-        "warnings": admission_warnings,
+        "warnings": [],
         "action": "ingest_review",
         "project_id": project_id,
         "project_key": project_key,
@@ -717,6 +711,7 @@ def _admit_review_ingress(
     project_key: str,
     repo_id: str,
     repo_key: str,
+    component: str | None,
     review_run_id: str,
     artifact_id: str,
     document_ref: str,
@@ -795,7 +790,11 @@ def _admit_review_ingress(
         }
     try:
         ref_set = _validate_source_identity(
-            root, source_ref_set, repo_id=repo_id, verify_source_head=verify_source_head
+            root,
+            source_ref_set,
+            repo_id=repo_id,
+            component=component,
+            verify_source_head=verify_source_head,
         )
         artifact_digest = file_digest(artifact_file)
     except DigestError as exc:
@@ -839,8 +838,6 @@ def _admit_review_ingress(
     return {
         "status": "complete",
         "reasons": [],
-        # A carried head is surfaced, never swallowed: suppressing it would hide
-        # that this repository's code arrived without an integration.
         "warnings": list(preflight.get("warnings", [])),
         "ref_set": ref_set,
         "artifact_digest": artifact_digest,
@@ -955,6 +952,12 @@ def _review_ingested_event(
                 "document_ref": document_ref,
                 "content_digest": artifact_digest,
                 "ref_set": ref_set,
+                # Review/proposal ingress finalizes its document at the same
+                # source revision it semantically observes.  The explicit
+                # field keeps new sidecar receipts unambiguous while legacy
+                # replay still receives its historical fallback in the
+                # projection handler.
+                "document_ref_set": ref_set,
                 "run_id": review_run_id,
                 "based_on": [],
             },
@@ -982,6 +985,7 @@ def ingest_review(
     document_ref: str,
     findings: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
+    component: str | None = None,
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
     artifact_type: str = "review",
@@ -1021,6 +1025,7 @@ def ingest_review(
         project_key=project_key,
         repo_id=repo_id,
         repo_key=repo_key,
+        component=component,
         review_run_id=review_run_id,
         artifact_id=artifact_id,
         document_ref=document_ref,
@@ -1047,9 +1052,6 @@ def ingest_review(
             repo_key=repo_key,
             ref_set=ref_set,
         )
-        observed_movement = _observed_head_movement(
-            prepared_graph, ref_set, bootstrapping=bootstrapping
-        )
         operations, mapping = _prepare_case_operations(
             prepared_graph,
             artifact_id=artifact_id,
@@ -1069,7 +1071,7 @@ def ingest_review(
             artifact_digest=artifact_digest,
             ref_set=ref_set,
             operations=operations,
-            observed_movement=observed_movement,
+            observed_movement=None,
             bootstrap_provenance=admission["bootstrap_provenance"],
         )
         if recorded_at is not None:
@@ -1181,6 +1183,7 @@ def ingest_proposal(
     document_ref: str,
     items: Iterable[dict[str, Any]],
     expected_graph_heads: Iterable[str] | str | None,
+    component: str | None = None,
     source_available: bool = True,
     bootstrap: dict[str, Any] | None = None,
     recorded_at: str | None = None,
@@ -1224,6 +1227,7 @@ def ingest_proposal(
         project_key=project_key,
         repo_id=repo_id,
         repo_key=repo_key,
+        component=component,
         review_run_id=proposal_run_id,
         artifact_id=artifact_id,
         document_ref=document_ref,

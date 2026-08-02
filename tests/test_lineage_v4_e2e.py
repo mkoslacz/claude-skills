@@ -22,16 +22,23 @@ from typing import Any
 from lineage.cli import main
 from lineage.digests import file_digest
 from lineage.git_head import current_git_ref_set
-from lineage.ingress import ingest_review, review_case_fingerprint
+from lineage.ingress import (
+    ingest_review,
+    review_case_fingerprint,
+    root_review_preflight,
+)
 from lineage.linter import lint
 from lineage.model import (
     append_lifecycle_event,
-    append_verification_batch,
+    finalize_pipeline_artifact,
+    finalize_pipeline_verification_batch,
+    graph_heads,
     load_graph,
-    register_finalized_artifact,
+    prepare_pipeline_settlement,
     sha256,
 )
 from lineage.projection import summarize_cases
+from lineage.storage import sidecar_status
 
 
 @unittest.skipUnless(shutil.which("git"), "the lean flow binds sources to git")
@@ -165,28 +172,42 @@ class LineageLeanEndToEndTests(unittest.TestCase):
         defect_case = admitted["case_mapping"][0]["case_id"]
         other_case = next(cid for cid in case_ids if cid != defect_case)
         heads = tuple(admitted["graph_heads"])
+        self.assertEqual("sidecar", sidecar_status(self.root).mode)
+        self.assertEqual("", self.git("status", "--porcelain=v1"))
+        self.assertFalse((self.root / ".review-lineage" / "v4" / "events").exists())
 
-        # ── 3. Plan: register a guide over both cases from real bytes. ──
+        # ── 3. A planning document commits and settles its own revision. ──
         guide = self.write(
             "docs/guide.md", "# Guide\n\nFix the operator; add the docstring.\n"
         )
-        planning_run = self.append(
-            "evt-run-plan",
-            "run_recorded",
-            {
-                "run_id": "run-plan",
-                "run_type": "planning",
-                "ref_set": review_refs,
-                "input_artifact_ids": ["art-review"],
-                "status": "completed",
-            },
-            review_refs,
-            heads,
-        )
-        heads = (planning_run["event_id"],)
-        guide_event = register_finalized_artifact(
+        prepare_pipeline_settlement(
             self.root,
-            {
+            invocation_id="e2e-guide-settlement",
+            expected_ref_set=review_refs,
+            allowed_paths=["docs/guide.md"],
+            document_bindings=[{"path": "docs/guide.md", "digest": file_digest(guide)}],
+        )
+        self.commit_all("committed planning guide")
+        guide_document_refs = self.refs()
+        guide_finalisation = finalize_pipeline_artifact(
+            self.root,
+            run_event={
+                "event_id": "evt-run-plan",
+                "event_type": "run_recorded",
+                "project": {
+                    "project_id": self.project_id,
+                    "project_key": self.project_key,
+                },
+                "scope": self.scope(review_refs),
+                "payload": {
+                    "run_id": "run-plan",
+                    "run_type": "planning",
+                    "ref_set": review_refs,
+                    "input_artifact_ids": ["art-review"],
+                    "status": "completed",
+                },
+            },
+            artifact_event={
                 "event_id": "evt-artifact-guide",
                 "event_type": "artifact_registered",
                 "project": {
@@ -198,20 +219,44 @@ class LineageLeanEndToEndTests(unittest.TestCase):
                     "artifact_id": "art-guide",
                     "artifact_type": "guide",
                     "document_ref": (
-                        f"repo:{self.repo_key}@{review_refs[0]['head']}:docs/guide.md"
+                        f"repo:{self.repo_key}@{guide_document_refs[0]['head']}:"
+                        "docs/guide.md"
                     ),
                     "content_digest": file_digest(guide),
                     "ref_set": review_refs,
+                    "document_ref_set": guide_document_refs,
                     "run_id": "run-plan",
                     "based_on": ["art-review"],
                     "source_artifact_ids": ["art-review"],
                     "case_ids": case_ids,
                 },
             },
-            heads,
-            guide,
+            settlement_event={
+                "event_id": "evt-settlement-guide",
+                "event_type": "integration_recorded",
+                "project": {
+                    "project_id": self.project_id,
+                    "project_key": self.project_key,
+                },
+                "scope": self.scope(review_refs),
+                "payload": {
+                    "operation": "pipeline_settlement",
+                    "expected_head_set": review_refs,
+                    "attempt_ids": [],
+                    "attempt_source_ref_sets": [],
+                    "case_ids": [],
+                },
+            },
+            expected_heads=heads,
+            artifact_file=guide,
+            invocation_id="e2e-guide-settlement",
         )
-        heads = (guide_event["event_id"],)
+        heads = (guide_finalisation["events"][-1]["event_id"],)
+        self.assertEqual("", self.git("status", "--porcelain=v1"))
+        self.assertEqual(
+            {ref["head"] for ref in guide_document_refs},
+            {ref["head"] for ref in load_graph(self.root).current_refs.values()},
+        )
 
         # ── 4. Attempt through the plain lifecycle writer (no header). ──
         attempt = self.append(
@@ -224,11 +269,11 @@ class LineageLeanEndToEndTests(unittest.TestCase):
                 "hypothesis_id": "hypothesis-operator",
                 "hypothesis_digest": sha256({"hypothesis": "wrong operator"}),
                 "root_cause_digest": sha256({"root_cause": "minus for plus"}),
-                "base_ref_set": review_refs,
-                "head_ref_set": review_refs,
-                "expected_head_set": review_refs,
+                "base_ref_set": guide_document_refs,
+                "head_ref_set": guide_document_refs,
+                "expected_head_set": guide_document_refs,
             },
-            review_refs,
+            guide_document_refs,
             heads,
         )
         heads = (attempt["event_id"],)
@@ -259,7 +304,7 @@ class LineageLeanEndToEndTests(unittest.TestCase):
             "integration_recorded",
             {
                 "operation": "merge",
-                "expected_head_set": review_refs,
+                "expected_head_set": guide_document_refs,
                 "result_ref_set": implemented_refs,
                 "attempt_ids": ["attempt-fix"],
                 "case_ids": case_ids,
@@ -283,8 +328,19 @@ class LineageLeanEndToEndTests(unittest.TestCase):
             {ref["head"] for ref in graph.current_refs.values()},
         )
 
-        # ── 6. impl-verify closes through the one journaled batch route. ──
+        # ── 6. impl-verify settles its own committed report with the batch. ──
         verification_report = self.write("docs/verify.md", "# Verification\n\nNone.\n")
+        prepare_pipeline_settlement(
+            self.root,
+            invocation_id="e2e-verify-settlement",
+            expected_ref_set=implemented_refs,
+            allowed_paths=["docs/verify.md"],
+            document_bindings=[
+                {"path": "docs/verify.md", "digest": file_digest(verification_report)}
+            ],
+        )
+        self.commit_all("committed verification report")
+        verification_document_refs = self.refs()
         common = {
             "project": {
                 "project_id": self.project_id,
@@ -292,7 +348,7 @@ class LineageLeanEndToEndTests(unittest.TestCase):
             },
             "scope": self.scope(implemented_refs),
         }
-        batch = append_verification_batch(
+        batch = finalize_pipeline_verification_batch(
             self.root,
             run_event={
                 "event_id": "evt-run-verify",
@@ -314,11 +370,12 @@ class LineageLeanEndToEndTests(unittest.TestCase):
                     "artifact_id": "art-verify",
                     "artifact_type": "verification_report",
                     "document_ref": (
-                        f"repo:{self.repo_key}@{implemented_refs[0]['head']}:"
+                        f"repo:{self.repo_key}@{verification_document_refs[0]['head']}:"
                         "docs/verify.md"
                     ),
                     "content_digest": file_digest(verification_report),
                     "ref_set": implemented_refs,
+                    "document_ref_set": verification_document_refs,
                     "run_id": "run-verify",
                     "based_on": [],
                 },
@@ -360,46 +417,87 @@ class LineageLeanEndToEndTests(unittest.TestCase):
                     ],
                 },
             },
+            settlement_event={
+                "event_id": "evt-settlement-verify",
+                "event_type": "integration_recorded",
+                **common,
+                "payload": {
+                    "operation": "pipeline_settlement",
+                    "expected_head_set": implemented_refs,
+                    "attempt_ids": [],
+                    "attempt_source_ref_sets": [],
+                    "case_ids": [],
+                },
+            },
             expected_heads=heads,
             artifact_file=verification_report,
+            invocation_id="e2e-verify-settlement",
         )
-        heads = (batch[-1]["event_id"],)
+        heads = (batch["events"][-1]["event_id"],)
         graph = load_graph(self.root)
         self.assertEqual("verified_resolved", graph.cases[defect_case]["outcome"])
         self.assertEqual("open", graph.cases[other_case]["outcome"])
         self.assertEqual("failed", graph.cases[other_case]["evidence_state"])
-
-        # ── 7. A delta review admits at the moved head, git-verified again. ──
-        delta = self.write(
-            "docs/review-delta.md",
-            "# Delta review\n\n## Findings\n\nNone.\n",
-        )
-        self.commit_all("ledger, verification, delta review")
-        delta_refs = self.refs()
-        delta_admitted = ingest_review(
-            self.root,
-            source_ref_set=delta_refs,
-            artifact_file=delta,
-            project_id=self.project_id,
-            project_key=self.project_key,
-            repo_id=self.repo_id,
-            repo_key=self.repo_key,
-            review_run_id="run-review-delta",
-            artifact_id="art-review-delta",
-            document_ref=(
-                f"repo:{self.repo_key}@{delta_refs[0]['head']}:docs/review-delta.md"
-            ),
-            findings=[],
-            expected_graph_heads=list(heads),
-        )
-        self.assertEqual("complete", delta_admitted["status"], delta_admitted)
-        # The delta head was ahead of the graph's refs: the admission carries
-        # it as an observed movement rather than refusing the fresh tree.
-        graph = load_graph(self.root)
         self.assertEqual(
-            {ref["head"] for ref in delta_refs},
+            {ref["head"] for ref in verification_document_refs},
             {ref["head"] for ref in graph.current_refs.values()},
         )
+        self.assertEqual("", self.git("status", "--porcelain=v1"))
+
+        # ── 7. The next flow starts at the same settled ref, without a
+        # movement record or refresh question. ──
+        next_flow = root_review_preflight(
+            self.root,
+            {
+                "project_id": self.project_id,
+                "project_key": self.project_key,
+                "repo_id": self.repo_id,
+                "repo_key": self.repo_key,
+                "review_run_id": "run-next-flow",
+                "artifact_id": "art-next-flow",
+                "document_ref": (
+                    f"repo:{self.repo_key}@{verification_document_refs[0]['head']}:"
+                    "docs/verify.md"
+                ),
+                "source_ref_set": verification_document_refs,
+                "expected_graph_heads": list(heads),
+            },
+            source_ref_set_verified=True,
+        )
+        self.assertEqual("complete", next_flow["status"], next_flow)
+        self.assertFalse(
+            any(
+                event["event_type"] == "integration_recorded"
+                and event["payload"].get("operation") == "manual_hotfix"
+                for event in graph.events.values()
+            )
+        )
+
+        # The adversarial control is still stale: an unrelated commit is not
+        # silently carried by a reader or an ingress.
+        self.write("src/unrelated.py", "VALUE = 1\n")
+        self.commit_all("external unrelated change")
+        external_refs = self.refs()
+        stale = root_review_preflight(
+            self.root,
+            {
+                "project_id": self.project_id,
+                "project_key": self.project_key,
+                "repo_id": self.repo_id,
+                "repo_key": self.repo_key,
+                "review_run_id": "run-external",
+                "artifact_id": "art-external",
+                "document_ref": (
+                    f"repo:{self.repo_key}@{external_refs[0]['head']}:docs/verify.md"
+                ),
+                "source_ref_set": external_refs,
+                "expected_graph_heads": list(heads),
+            },
+            source_ref_set_verified=True,
+        )
+        self.assertEqual("stale", stale["status"], stale)
+        self.assertEqual(["STALE_CODE_HEAD:source_ref_set"], stale["reasons"])
+        self.assertEqual(heads, graph_heads(self.root))
 
         # ── 8. The census and the linter agree about the whole story. ──
         census = summarize_cases(self.root)
@@ -418,17 +516,17 @@ class LineageLeanEndToEndTests(unittest.TestCase):
         self.assertEqual("complete", health["status"])
         self.assertEqual([], health["unadmitted_findings_rows"])
 
-        # ── 9. Byte tampering of a registered report is loudly visible. ──
+        # ── 9. A dirty worktree cannot alter bound registered bytes. ──
         report.write_text("# Review\n\nedited after registration\n", encoding="utf-8")
         tampered = lint(self.root)
-        self.assertIn(
-            "ARTIFACT_BYTES_MUTATED:art-review",
-            [
-                warning
-                for warning in tampered["warnings"]
-                if warning.startswith("ARTIFACT_BYTES_MUTATED")
-            ],
+        self.assertEqual([], tampered["warnings"])
+        tampered_binding = next(
+            binding
+            for binding in tampered["artifact_bindings"]
+            if binding["artifact_id"] == "art-review"
         )
+        self.assertEqual("bound_revision", tampered_binding["verification_mode"])
+        self.assertEqual("verified_bytes", tampered_binding["integrity"])
 
         # ── 10. gc clears leftover pending staging and nothing else. ──
         staging = self.root / ".review-lineage" / "pending" / "leftover.json"

@@ -45,7 +45,7 @@ review in one confirmation, then return to this delta.
    ref-set field, with exactly one graph head, means the code moved outside the
    pipeline — the ordinary state when anything was changed by hand or by a
    directly executed guide since the previous audit. Record it via
-   `## Out-of-pipeline code movement` in `references/lineage-v4.md`, then re-run
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md`, then re-run
    this preflight on the new frontier. Every other stale stays BLOCKED.
    If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
    surface it in one line with its source kind and recommend a full review: the

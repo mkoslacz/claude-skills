@@ -92,8 +92,20 @@ ROOT_BOOTSTRAP_SOURCE_KINDS = frozenset(
 # demonstrably present — the stated head was compared against the actual clean
 # checkout — which is a stronger warrant than `manual_hotfix`, whose only
 # evidence is an operator-typed reason string.
+#
+# `pipeline_settlement` is carry-forward for one narrower reason: the
+# producer's committed document revision is semantically reachable from the
+# ref it was written from.  It carries no attempt, case, evidence, repair or
+# release claim; those axes remain governed by their own event relations.
 CARRY_FORWARD_OPERATIONS = frozenset(
-    {"merge", "cherry_pick", "rebase", "manual_hotfix", "observed"}
+    {
+        "merge",
+        "cherry_pick",
+        "rebase",
+        "manual_hotfix",
+        "observed",
+        "pipeline_settlement",
+    }
 )
 
 # Artifact types whose findings table may open a case through `findings_observed`.

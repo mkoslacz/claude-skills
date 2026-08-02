@@ -203,6 +203,17 @@ class ProjectionHandlers:
         ref_set = validate_ref_set(payload.get("ref_set"), "artifact.ref_set")
         self._require_registered_ref_set(ref_set, "artifact.ref_set")
         self._require_scope_for_ref_set(ref_set, "artifact.ref_set")
+        # ``ref_set`` is the semantic source the run/artifact was produced
+        # against.  A document-producing invocation may commit its final bytes
+        # afterwards and settle the graph to that commit, so the locator must be
+        # allowed to bind to a separately declared immutable document revision.
+        # Old events predate the field; their locator remains bound to
+        # ``ref_set`` by definition.
+        document_ref_set = validate_ref_set(
+            payload.get("document_ref_set", ref_set), "artifact.document_ref_set"
+        )
+        self._require_registered_ref_set(document_ref_set, "artifact.document_ref_set")
+        self._require_scope_for_ref_set(document_ref_set, "artifact.document_ref_set")
         run_id = payload.get("run_id")
         run: dict[str, Any] | None = None
         expected_run_types = {
@@ -257,6 +268,7 @@ class ProjectionHandlers:
             "document_ref": document_ref,
             "content_digest": content_digest,
             "ref_set": ref_set,
+            "document_ref_set": document_ref_set,
             "based_on": tuple(targets),
             "run_id": run_id,
             "case_ids": guide_case_ids,
@@ -430,38 +442,14 @@ class ProjectionHandlers:
                     raise _error("GUIDE_CASE_MERGE_SOURCE_OBSERVATION_MISSING")
 
     def _apply_observed_movement(self, movement: Any, source_ref_set: Any) -> None:
-        """Carry the head onto a tree this ingress verified, in the same event.
+        """Replay the legacy observed-movement form without minting new ones.
 
-        This exists because `current_refs` moved only on integration, while
-        *everything* moves the working tree — a hand edit, a merge, and most
-        often the pipeline's own documentation writes.  So the graph fell behind
-        after nearly every session, and the next flow of any kind had to append a
-        three-event `manual_hotfix` movement record before it could do its job.
-        The treadmill was the visible cost.  The real one was worse: those
-        records assert nothing.  A movement's only evidence is a reason string
-        somebody typed, so a ledger accumulating them is accumulating unfalsifiable
-        prose, and the pressure to skip them is a pressure to lie by omission.
-
-        An ingress already holds strictly better evidence.  It compared the
-        stated head against the actual clean checkout, so it knows precisely
-        what is there.  Recording that is not a weaker claim than a movement
-        record — it is the same claim with a verification behind it.
-
-        Three conditions keep it narrow, and each rules out a state where
-        carrying the head would assert something unknown:
-
-        * **Exactly one head.** More than one is competing worktrees, which is
-          reconciliation and needs a human decision about which line wins.
-        * **`expected_head_set` equals `current_refs`.** The caller states the
-          head it believes it is standing on, so a request written before an
-          earlier move is refused instead of silently retargeted.
-        * **`result_ref_set` equals the ref set of the artifact being ingested.**
-          The new head can only ever be the tree this ingress actually verified;
-          there is no way to name some other revision.
-
-        It claims no repair, names no case, carries no attempt, and closes
-        nothing.  It records that code arrived — which is exactly, and only, what
-        a movement record ever recorded.
+        Older ledgers contain ``observed`` carries.  They remain immutable and
+        replayable, but current ingress never emits the field: a clean checkout
+        proves only its present state, not that the active invocation authored
+        every intervening change.  New pipeline-owned moves use the dedicated
+        settlement writer; every other move reaches the explicit stale/recovery
+        boundary instead.
         """
 
         if movement is None:
@@ -1240,6 +1228,7 @@ class ProjectionHandlers:
             "cherry_pick",
             "rebase",
             "manual_hotfix",
+            "pipeline_settlement",
             "revert",
             "rollback",
             "override",
@@ -1261,6 +1250,8 @@ class ProjectionHandlers:
             raise _error("INTEGRATION_SCOPE_MISMATCH")
         if not ref_set_matches_current(expected, self.current_refs):
             raise StaleGraphHead("STALE_CODE_HEAD:integration")
+        if operation == "pipeline_settlement":
+            self._validate_pipeline_settlement(payload, expected, result)
         # The manifest-era proof triplet (integration run + receipt artifact +
         # receipt digest) died in the lean cutover.  `result_ref_set` is a git
         # commit SHA on a clean tree now, which is itself the revision anyone
@@ -1368,6 +1359,7 @@ class ProjectionHandlers:
             "cherry_pick": "cherry-picked",
             "rebase": "rebased",
             "manual_hotfix": "manual-hotfix",
+            "pipeline_settlement": "settled",
             "revert": "reverted",
             "rollback": "rolled-back",
             "override": "overridden",
@@ -1392,6 +1384,57 @@ class ProjectionHandlers:
             self.cases[case_id]["integration_state"] = state
             if operation in {"revert", "rollback"}:
                 self.cases[case_id]["outcome"] = "reverted"
+
+    def _validate_pipeline_settlement(
+        self,
+        payload: dict[str, Any],
+        expected: list[dict[str, Any]],
+        result: list[dict[str, Any]],
+    ) -> None:
+        """Require the graph-visible half of the dedicated host proof.
+
+        The source checkout proof is intentionally outside the graph and is
+        performed by ``lineage.settlement`` immediately before append.  The
+        immutable event still carries enough to reject a hand-built lookalike
+        on replay: the exact base/result refs, a host-proof digest, and every
+        final document digest that the source commit was bound to.
+        """
+
+        proof = payload.get("pipeline_settlement")
+        if not isinstance(proof, dict) or set(proof) != {
+            "invocation_id",
+            "intent_digest",
+            "expected_ref_set",
+            "result_ref_set",
+            "document_bindings",
+        }:
+            raise _error("PIPELINE_SETTLEMENT_PROOF_REQUIRED")
+        require_string(proof.get("invocation_id"), "pipeline_settlement.invocation_id")
+        validate_digest(proof.get("intent_digest"), "pipeline_settlement.intent_digest")
+        proof_expected = validate_ref_set(
+            proof.get("expected_ref_set"), "pipeline_settlement.expected_ref_set"
+        )
+        proof_result = validate_ref_set(
+            proof.get("result_ref_set"), "pipeline_settlement.result_ref_set"
+        )
+        if not ref_sets_equal(proof_expected, expected):
+            raise _error("PIPELINE_SETTLEMENT_EXPECTED_REF_MISMATCH")
+        if not ref_sets_equal(proof_result, result):
+            raise _error("PIPELINE_SETTLEMENT_RESULT_REF_MISMATCH")
+        bindings = proof.get("document_bindings")
+        if not isinstance(bindings, list) or not bindings:
+            raise _error("PIPELINE_SETTLEMENT_DOCUMENT_BINDINGS_REQUIRED")
+        paths: set[str] = set()
+        for binding in bindings:
+            if not isinstance(binding, dict) or set(binding) != {"path", "digest"}:
+                raise _error("PIPELINE_SETTLEMENT_DOCUMENT_BINDING_INVALID")
+            path = require_string(binding.get("path"), "pipeline_settlement.path")
+            if path.startswith("/") or ".." in path.split("/") or "\\" in path:
+                raise _error("PIPELINE_SETTLEMENT_DOCUMENT_BINDING_INVALID")
+            if path in paths:
+                raise _error("PIPELINE_SETTLEMENT_DOCUMENT_BINDING_DUPLICATE")
+            paths.add(path)
+            validate_digest(binding.get("digest"), "pipeline_settlement.digest")
 
     def _apply_reconciliation(self, payload: dict[str, Any]) -> None:
         result = validate_ref_set(

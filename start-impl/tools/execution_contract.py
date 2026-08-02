@@ -22,6 +22,7 @@ QUALITY_RECEIPT_SCHEMA = "start-impl/quality-gate-receipt/v1"
 ROUND_MANIFEST_SCHEMA = "start-impl/round-manifest/v1"
 WORKER_BRIEF_SCHEMA = "start-impl/worker-brief/v1"
 WORKSTREAM_HANDOFF_SCHEMA = "start-impl/workstream-handoff/v1"
+ATTEMPT_FILE_ATTRIBUTION_SCHEMA = "start-impl/attempt-file-attribution/v2"
 LOCAL_READY_LAUNCH_REQUEST_SCHEMA = "start-impl/local-ready-launch-request/v1"
 LOCAL_READY_PROCESS_RECEIPT_SCHEMA = "start-impl/local-ready-process-receipt/v1"
 SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -33,6 +34,23 @@ REPOSITORY_ID_PATTERN = re.compile(r"[a-z][a-z0-9_-]{2,127}\Z")
 CARD_ID_PATTERN = re.compile(r"IMPL-[1-9][0-9]*\Z")
 WORKSTREAM_ID_PATTERN = re.compile(r"[A-Z][A-Z0-9_-]{0,31}\Z")
 EVIDENCE_KIND_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+RECORD_EVIDENCE_KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,95}\Z")
+RECORD_EVIDENCE_HEADER_PATTERN = re.compile(
+    r"<!-- start-impl-record-evidence: "
+    r"(?P<card_id>IMPL-[1-9][0-9]*)/(?P<key>[a-z][a-z0-9_]{0,95}) -->\Z"
+)
+RECORD_EVIDENCE_OPENING_FENCE_PATTERN = re.compile(r"(?P<fence>`{3,}|~{3,})[^\r\n]*\Z")
+GUIDE_SOURCE_REF_PATTERN = re.compile(
+    r"git:(?P<commit>[0-9a-f]{40}(?:[0-9a-f]{24})?):(?P<path>[^\x00:\r\n]+)\Z"
+)
+GUIDE_CARD_HEADING_PATTERN = re.compile(
+    r"^###\s+(?P<card_id>IMPL-[1-9][0-9]*)(?::|\s|$)"
+)
+GUIDE_DOD_HEADING_PATTERN = re.compile(r"^####\s+Definition of Done\s*\Z", re.I)
+GUIDE_HEADING_PATTERN = re.compile(r"^#{1,4}\s+\S")
+GUIDE_CHECKBOX_PATTERN = re.compile(r"^ {0,3}[-*+]\s+\[[ xX]\]\s+(?P<text>\S.*)\Z")
+GUIDE_FENCE_PATTERN = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})")
+RECORD_REQUIRED_MARKER = "**(record-required)**"
 MAX_JSON_INPUT_BYTES = 64 * 1024
 MAX_REF_SET_ENTRIES = 32
 MAX_REF_IDENTIFIER_BYTES = 256
@@ -83,6 +101,11 @@ MAX_HANDOFF_CROSS_FILE_ITEMS = 64
 MAX_HANDOFF_CROSS_FILE_TEXT_BYTES = 4_000
 MAX_HANDOFF_EVIDENCE_ITEMS = 32
 MAX_HANDOFF_EVIDENCE_OUTPUT_BYTES = 8_000
+MAX_RECORD_REQUIRED_ITEMS = 64
+MAX_RECORD_REQUIRED_KEY_BYTES = 96
+MAX_RECORD_EVIDENCE_FENCED_BYTES = 8_000
+MAX_GUIDE_BYTES = 512 * 1024
+MAX_GUIDE_RECORD_TEXT_BYTES = 4_000
 MAX_LOCAL_READY_LAUNCHES = MAX_MANIFEST_WORKSTREAMS
 MAX_LOCAL_READY_ARGV_ITEMS = 64
 MAX_LOCAL_READY_ARGV_TOKEN_BYTES = 4_096
@@ -383,6 +406,468 @@ def _raw_git_paths(
     return paths
 
 
+def _raw_text(value: object, label: str, *, limit: int) -> str:
+    """Accept preserved report text without Unicode normalization or trimming."""
+
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ContractError(f"{label}: malformed: must be non-empty text")
+    try:
+        length = len(value.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ContractError(f"{label}: malformed: must be valid UTF-8") from error
+    if length > limit:
+        raise ContractError(f"{label}: malformed: exceeds {limit} UTF-8 bytes")
+    return value
+
+
+def _record_evidence_key(value: object, label: str) -> str:
+    key = _string(value, label, limit=MAX_RECORD_REQUIRED_KEY_BYTES)
+    if not RECORD_EVIDENCE_KEY_PATTERN.fullmatch(key):
+        raise ContractError(
+            f"{label}: malformed: must be a lower_snake_case report evidence key"
+        )
+    return key
+
+
+def _record_required_keys(value: object, label: str) -> list[str]:
+    """Read stable report-local keys for one card's record-required DoD items."""
+
+    keys = _strings(value, label, limit=MAX_RECORD_REQUIRED_KEY_BYTES)
+    if len(keys) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            f"{label}: malformed: exceeds {MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    for index, key in enumerate(keys):
+        _record_evidence_key(key, f"{label}[{index}]")
+    if keys != sorted(keys):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return keys
+
+
+def _source_bound_guide(value: object, label: str) -> dict[str, str]:
+    """Validate one immutable guide binding without reading a working-tree path."""
+
+    raw = _exact_keys(
+        value,
+        label,
+        required={"artifact_id", "digest", "source_ref"},
+    )
+    source_ref = _string(raw["source_ref"], f"{label}.source_ref", limit=4_096)
+    match = GUIDE_SOURCE_REF_PATTERN.fullmatch(source_ref)
+    if match is None:
+        raise ContractError(
+            f"{label}.source_ref: malformed: must be git:<full-commit>:<relative-path>"
+        )
+    source_path = Path(match.group("path"))
+    if (
+        source_path.is_absolute()
+        or any(part in {"", ".", ".."} for part in source_path.parts)
+        or source_path.as_posix().startswith(".git/")
+    ):
+        raise ContractError(
+            f"{label}.source_ref: malformed: must name a safe repository-relative path"
+        )
+    return {
+        "artifact_id": _string(raw["artifact_id"], f"{label}.artifact_id", limit=256),
+        "digest": _digest(raw["digest"], f"{label}.digest"),
+        "source_ref": source_ref,
+    }
+
+
+def _canonical_guide_dod_text(lines: Sequence[str]) -> str:
+    """Preserve words while making a wrapped Markdown checkbox deterministic."""
+
+    return " ".join(part.strip() for part in lines if part.strip())
+
+
+def _record_marker_outside_inline_code(text: str) -> tuple[bool, str]:
+    """Find and remove only real Markdown markers, never a documented example."""
+
+    found = False
+    rendered: list[str] = []
+    index = 0
+    while index < len(text):
+        if text[index] != "`":
+            next_tick = text.find("`", index)
+            end = len(text) if next_tick == -1 else next_tick
+            segment = text[index:end]
+            if RECORD_REQUIRED_MARKER in segment:
+                found = True
+                segment = segment.replace(RECORD_REQUIRED_MARKER, "")
+            rendered.append(segment)
+            index = end
+            continue
+        end_tick = index
+        while end_tick < len(text) and text[end_tick] == "`":
+            end_tick += 1
+        fence = text[index:end_tick]
+        close = text.find(fence, end_tick)
+        if close == -1:
+            rendered.append(fence)
+            index = end_tick
+            continue
+        rendered.append(text[index : close + len(fence)])
+        index = close + len(fence)
+    return found, "".join(rendered)
+
+
+def _guide_lines_without_fences(text: str) -> list[str]:
+    """Return Markdown lines outside fenced examples and code blocks only."""
+
+    result: list[str] = []
+    active_fence: tuple[str, int] | None = None
+    for line in text.splitlines():
+        if active_fence is not None:
+            character, minimum = active_fence
+            if re.fullmatch(
+                rf" {{0,3}}{re.escape(character)}{{{minimum},}}[ \t]*", line
+            ):
+                active_fence = None
+            continue
+        opening = GUIDE_FENCE_PATTERN.match(line)
+        if opening is not None:
+            fence = opening.group("fence")
+            active_fence = (fence[0], len(fence))
+            continue
+        result.append(line)
+    return result
+
+
+def _guide_record_identity(item: Mapping[str, object]) -> tuple[str, int]:
+    """Read the already-validated card/checkbox identity of one derived row."""
+
+    card_id = item["card_id"]
+    ordinal = item["ordinal"]
+    assert isinstance(card_id, str)
+    assert isinstance(ordinal, int) and not isinstance(ordinal, bool)
+    return card_id, ordinal
+
+
+def parse_guide_record_required(
+    guide_bytes: bytes,
+    selected_cards: Sequence[str],
+) -> list[dict[str, object]]:
+    """Derive marked DoD obligations from immutable guide bytes only.
+
+    The parser intentionally has no filesystem or Git dependency.  A caller must
+    first resolve and digest-check an immutable blob, then pass only those bytes
+    here.  It accepts checkbox bullets beneath a card's ``Definition of Done``
+    heading, ignores normal prose and fenced examples, and derives a stable key
+    from the checkbox ordinal. It inspects every guide-card marker only to keep
+    collision keys stable when a later caller selects a subset of cards; it
+    emits obligations for selected cards alone.
+    """
+
+    if len(guide_bytes) > MAX_GUIDE_BYTES:
+        raise ContractError(
+            f"guide bytes exceed {MAX_GUIDE_BYTES} bytes before marker parsing"
+        )
+    try:
+        source = guide_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ContractError("guide bytes are not valid UTF-8 Markdown") from error
+    selected = list(selected_cards)
+    if not selected:
+        raise ContractError("guide selected cards must be non-empty")
+    if len(set(selected)) != len(selected):
+        raise ContractError("guide selected cards must not contain duplicates")
+    for index, card_id in enumerate(selected):
+        if not isinstance(card_id, str) or not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                f"guide selected cards[{index}] must be an IMPL card id"
+            )
+    selected_set = set(selected)
+    seen_cards: set[str] = set()
+    seen_selected: set[str] = set()
+    all_requirements: list[dict[str, object]] = []
+    current_card: str | None = None
+    in_dod = False
+    ordinal = 0
+    pending: list[str] | None = None
+
+    def finish_item() -> None:
+        nonlocal pending
+        if pending is None or current_card is None:
+            pending = None
+            return
+        text = _canonical_guide_dod_text(pending)
+        pending = None
+        marked, text = _record_marker_outside_inline_code(text)
+        if not marked:
+            return
+        text = _canonical_guide_dod_text([text])
+        if not text:
+            raise ContractError(
+                f"guide {current_card} DoD ordinal {ordinal}: record-required marker needs text"
+            )
+        if len(text.encode("utf-8")) > MAX_GUIDE_RECORD_TEXT_BYTES:
+            raise ContractError(
+                f"guide {current_card} DoD ordinal {ordinal}: text exceeds "
+                f"{MAX_GUIDE_RECORD_TEXT_BYTES} UTF-8 bytes"
+            )
+        all_requirements.append(
+            {
+                "card_id": current_card,
+                "ordinal": ordinal,
+                "text": text,
+                "text_fingerprint": f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}",
+            }
+        )
+
+    for line in _guide_lines_without_fences(source):
+        card_heading = GUIDE_CARD_HEADING_PATTERN.match(line)
+        if card_heading is not None:
+            finish_item()
+            current_card = card_heading.group("card_id")
+            if current_card in seen_cards:
+                raise ContractError(
+                    f"guide cards: duplicate card heading {current_card}"
+                )
+            seen_cards.add(current_card)
+            if current_card in selected_set:
+                seen_selected.add(current_card)
+            in_dod = False
+            ordinal = 0
+            continue
+        if current_card is None:
+            continue
+        if GUIDE_DOD_HEADING_PATTERN.fullmatch(line):
+            finish_item()
+            in_dod = True
+            ordinal = 0
+            continue
+        if GUIDE_HEADING_PATTERN.match(line):
+            finish_item()
+            in_dod = False
+            continue
+        if not in_dod:
+            continue
+        checkbox = GUIDE_CHECKBOX_PATTERN.fullmatch(line)
+        if checkbox is not None:
+            finish_item()
+            ordinal += 1
+            pending = [checkbox.group("text")]
+            continue
+        if pending is not None and (not line.strip() or line.startswith((" ", "\t"))):
+            pending.append(line)
+    finish_item()
+    missing_cards = sorted(selected_set - seen_selected)
+    if missing_cards:
+        raise ContractError(
+            "guide selected cards are absent from immutable guide bytes: "
+            + ", ".join(missing_cards)
+        )
+    by_ordinal: dict[int, list[dict[str, object]]] = {}
+    for requirement in all_requirements:
+        item_ordinal = requirement["ordinal"]
+        assert isinstance(item_ordinal, int)
+        by_ordinal.setdefault(item_ordinal, []).append(requirement)
+    for item_ordinal, group in by_ordinal.items():
+        if len(group) == 1:
+            group[0]["key"] = f"guide_marker_dod_{item_ordinal:02d}"
+            continue
+        for requirement in group:
+            record_card_id = requirement["card_id"]
+            fingerprint = requirement["text_fingerprint"]
+            assert isinstance(record_card_id, str)
+            assert isinstance(fingerprint, str)
+            card_token = record_card_id.casefold().replace("-", "_")
+            group_suffix = fingerprint.removeprefix("sha256:")[:12]
+            requirement["key"] = (
+                f"guide_marker_{card_token}_dod_{item_ordinal:02d}_{group_suffix}"
+            )
+    keys = [str(item["key"]) for item in all_requirements]
+    if len(set(keys)) != len(keys):
+        raise ContractError(
+            "guide record-required markers derive duplicate report keys"
+        )
+    selected_requirements = [
+        item for item in all_requirements if item["card_id"] in selected_set
+    ]
+    if len(selected_requirements) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            f"guide record-required markers exceed {MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    return sorted(selected_requirements, key=_guide_record_identity)
+
+
+def _guide_record_declarations(value: object, label: str) -> list[dict[str, object]]:
+    """Validate the operator's bounded declaration that must match parsed DoD bytes."""
+
+    if not isinstance(value, list):
+        raise ContractError(f"{label} must be an array")
+    if len(value) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(f"{label} exceeds {MAX_RECORD_REQUIRED_ITEMS} item(s)")
+    declarations: list[dict[str, object]] = []
+    identities: set[tuple[str, int]] = set()
+    keys: set[str] = set()
+    for index, raw in enumerate(value):
+        item = _exact_keys(
+            raw,
+            f"{label}[{index}]",
+            required={"card_id", "ordinal", "text", "text_fingerprint", "key"},
+        )
+        card_id = _string(item["card_id"], f"{label}[{index}].card_id", limit=32)
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(f"{label}[{index}].card_id must be an IMPL card id")
+        ordinal = item["ordinal"]
+        if (
+            not isinstance(ordinal, int)
+            or isinstance(ordinal, bool)
+            or ordinal < 1
+            or ordinal > 999
+        ):
+            raise ContractError(
+                f"{label}[{index}].ordinal must be an integer from 1 to 999"
+            )
+        text = _canonical_guide_dod_text(
+            [
+                _string(
+                    item["text"],
+                    f"{label}[{index}].text",
+                    limit=MAX_GUIDE_RECORD_TEXT_BYTES,
+                )
+            ]
+        )
+        text_fingerprint = _digest(
+            item["text_fingerprint"], f"{label}[{index}].text_fingerprint"
+        )
+        key = _record_evidence_key(item["key"], f"{label}[{index}].key")
+        identity = (card_id, ordinal)
+        if identity in identities or key in keys:
+            raise ContractError(
+                f"{label}: duplicate declaration for {card_id}/{ordinal} or key {key}"
+            )
+        identities.add(identity)
+        keys.add(key)
+        declarations.append(
+            {
+                "card_id": card_id,
+                "ordinal": ordinal,
+                "text": text,
+                "text_fingerprint": text_fingerprint,
+                "key": key,
+            }
+        )
+    return sorted(
+        declarations,
+        key=_guide_record_identity,
+    )
+
+
+def reconcile_guide_record_required(
+    derived: Sequence[Mapping[str, object]],
+    declarations: object,
+    *,
+    selected_cards: Sequence[str],
+) -> list[dict[str, object]]:
+    """Require a one-to-one declaration for every parsed guide marker."""
+
+    declared = _guide_record_declarations(declarations, "record_required")
+    selected = set(selected_cards)
+    parsed = [dict(item) for item in derived]
+    by_identity = {_guide_record_identity(item): item for item in parsed}
+    by_card = {
+        card_id: [item for item in parsed if item["card_id"] == card_id]
+        for card_id in selected
+    }
+    for declaration in declared:
+        card_id, ordinal = _guide_record_identity(declaration)
+        text = str(declaration["text"])
+        if card_id not in selected:
+            raise ContractError(
+                f"record_required: wrong-card declaration {card_id}/{ordinal} is not selected"
+            )
+        expected = by_identity.get((card_id, ordinal))
+        if expected is None:
+            if any(item["text"] == text for item in by_card.get(card_id, [])):
+                raise ContractError(
+                    f"record_required: wrong-ordinal declaration {card_id}/{ordinal}"
+                )
+            if any(item["text"] == text for item in parsed):
+                raise ContractError(
+                    f"record_required: wrong-card declaration {card_id}/{ordinal}"
+                )
+            raise ContractError(
+                f"record_required: orphan declaration {card_id}/{ordinal}"
+            )
+        if declaration["text"] != expected["text"]:
+            raise ContractError(
+                f"record_required: text-drift declaration {card_id}/{ordinal}"
+            )
+        if declaration["text_fingerprint"] != expected["text_fingerprint"]:
+            raise ContractError(
+                f"record_required: text-fingerprint-drift declaration {card_id}/{ordinal}"
+            )
+        if declaration["key"] != expected["key"]:
+            raise ContractError(
+                f"record_required: key-drift declaration {card_id}/{ordinal}"
+            )
+    declared_identities = {_guide_record_identity(item) for item in declared}
+    missing = [
+        item
+        for item in parsed
+        if _guide_record_identity(item) not in declared_identities
+    ]
+    if missing:
+        item = missing[0]
+        raise ContractError(
+            f"record_required: missing declaration {item['card_id']}/{item['ordinal']}"
+        )
+    return parsed
+
+
+def _parse_fenced_record_evidence(value: object, label: str) -> dict[str, str]:
+    """Validate one exact Markdown block without rewriting its captured output.
+
+    The stable HTML marker binds one report-local key to one card.  A caller that
+    needs to paste Markdown fences in the captured output must use a longer outer
+    fence (for example four backticks around an inner triple-backtick block).
+    """
+
+    fenced_output = _raw_text(value, label, limit=MAX_RECORD_EVIDENCE_FENCED_BYTES)
+    if "\r" in fenced_output:
+        raise ContractError(f"{label}: malformed: must use LF line endings")
+    lines = fenced_output.split("\n")
+    if len(lines) < 4:
+        raise ContractError(
+            f"{label}: missing_fenced_output: requires marker, opening fence, output, and closing fence"
+        )
+    header = RECORD_EVIDENCE_HEADER_PATTERN.fullmatch(lines[0])
+    if header is None:
+        raise ContractError(
+            f"{label}: malformed: first line must bind start-impl record evidence"
+        )
+    opening = RECORD_EVIDENCE_OPENING_FENCE_PATTERN.fullmatch(lines[1])
+    if opening is None:
+        raise ContractError(
+            f"{label}: missing_fenced_output: second line must be a Markdown fence"
+        )
+    fence = opening.group("fence")
+    fence_character = fence[0]
+    closing = re.compile(rf"{re.escape(fence_character)}{{{len(fence)},}}[ \t]*\Z")
+    if closing.fullmatch(lines[-1]) is None:
+        raise ContractError(
+            f"{label}: missing_fenced_output: final line must close the opening fence"
+        )
+    body = lines[2:-1]
+    if not any(line.strip() for line in body):
+        raise ContractError(
+            f"{label}: empty_record_evidence: fenced output must contain actual text"
+        )
+    if any(closing.fullmatch(line) is not None for line in body):
+        raise ContractError(
+            f"{label}: malformed: captured Markdown fence closes before the final line; use a longer outer fence"
+        )
+    return {
+        "card_id": header.group("card_id"),
+        "key": header.group("key"),
+        "fenced_output": fenced_output,
+    }
+
+
 def _path_is_within(path: str, scope: str) -> bool:
     return path == scope or path.startswith(f"{scope}/")
 
@@ -517,6 +1002,50 @@ def _handoff_requirements(value: object, label: str) -> dict[str, object]:
     return requirements
 
 
+def _record_required_policy(
+    cards: Sequence[Mapping[str, object]],
+) -> list[dict[str, str]]:
+    """Derive the exact report evidence obligations from compiled card metadata."""
+
+    records: list[dict[str, str]] = []
+    keys: set[str] = set()
+    for card in cards:
+        card_id = card["id"]
+        required = card["record_required"]
+        assert isinstance(card_id, str)
+        assert isinstance(required, list)
+        for key in required:
+            assert isinstance(key, str)
+            if key in keys:
+                raise ContractError(
+                    "cards.record_required: malformed: report evidence keys must be "
+                    "globally unique across selected cards"
+                )
+            keys.add(key)
+            records.append({"card_id": card_id, "key": key})
+    if len(records) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            "cards.record_required: malformed: exceeds "
+            f"{MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    return sorted(records, key=lambda item: (item["card_id"], item["key"]))
+
+
+def _card_ownership_policy(
+    cards: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Retain card-level scopes for diff-derived final-report attribution."""
+
+    rows: list[dict[str, object]] = []
+    for card in cards:
+        card_id = card["id"]
+        ownership = card["ownership"]
+        assert isinstance(card_id, str)
+        assert isinstance(ownership, list)
+        rows.append({"card_id": card_id, "ownership": ownership})
+    return sorted(rows, key=lambda item: str(item["card_id"]))
+
+
 def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
     """Derive every handoff expectation from one canonical worker brief.
 
@@ -552,6 +1081,7 @@ def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
     guide = _handoff_guide(raw["guide"], "worker brief.guide")
     cards = _cards(raw["cards"])
     card_ids = sorted(str(card["id"]) for card in cards)
+    attempt = _attempt(raw["attempt"])
     ownership = _handoff_paths(raw["ownership"], "worker brief.ownership", minimum=1)
     base_raw = _exact_keys(
         raw["exact_base"],
@@ -584,6 +1114,7 @@ def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
             "required_evidence",
             "declared_exclusions",
         },
+        optional={"record_required"},
     )
     if handoff_raw["schema"] != WORKSTREAM_HANDOFF_SCHEMA:
         raise ContractError(
@@ -597,12 +1128,26 @@ def derive_workstream_handoff_policy(worker_brief: object) -> dict[str, object]:
         },
         "worker brief.handoff_contract",
     )
+    record_required = _record_required_policy(cards)
+    if "record_required" in handoff_raw:
+        declared_records = _record_required_entries(
+            handoff_raw["record_required"],
+            "worker brief.handoff_contract.record_required",
+        )
+        if declared_records != record_required:
+            raise ContractError(
+                "worker brief.handoff_contract.record_required: malformed: must exactly "
+                "match the selected cards' record-required evidence keys"
+            )
     return {
         "worker_brief_digest": sha256_digest(worker_brief),
         "guide": guide,
         "cards": card_ids,
+        "attempt_id": attempt["attempt_id"],
         "base": base,
         "owned_scope": ownership,
+        "card_ownership": _card_ownership_policy(cards),
+        "record_required": record_required,
         **requirements,
     }
 
@@ -768,6 +1313,119 @@ def _handoff_required_evidence(value: object) -> list[dict[str, str]]:
     return result
 
 
+def _record_required_entries(value: object, label: str) -> list[dict[str, str]]:
+    """Validate the immutable card/key obligation list carried by one brief."""
+
+    if not isinstance(value, list):
+        raise ContractError(f"{label}: malformed: must be an array")
+    if len(value) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            f"{label}: malformed: exceeds {MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    result: list[dict[str, str]] = []
+    keys: set[str] = set()
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"{label}[{index}]",
+            required={"card_id", "key"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"{label}[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                f"{label}[{index}].card_id: malformed: must be an IMPL card id"
+            )
+        key = _record_evidence_key(raw["key"], f"{label}[{index}].key")
+        if key in keys:
+            raise ContractError(
+                f"{label}: duplicate_record_key: {key} must identify exactly one report record"
+            )
+        keys.add(key)
+        result.append({"card_id": card_id, "key": key})
+    identities = [(item["card_id"], item["key"]) for item in result]
+    if len(set(identities)) != len(identities):
+        raise ContractError(
+            f"{label}: duplicate_record_key: must not repeat card/key pairs"
+        )
+    if identities != sorted(identities):
+        raise ContractError(
+            f"{label}: malformed: must be lexically sorted; retry without normalization"
+        )
+    return result
+
+
+def _handoff_record_evidence(value: object) -> list[dict[str, str]]:
+    """Read exact fenced report records while preserving their bytes unchanged."""
+
+    if not isinstance(value, list):
+        raise ContractError("handoff.record_evidence: malformed: must be an array")
+    if len(value) > MAX_RECORD_REQUIRED_ITEMS:
+        raise ContractError(
+            "handoff.record_evidence: malformed: exceeds "
+            f"{MAX_RECORD_REQUIRED_ITEMS} item(s)"
+        )
+    result: list[dict[str, str]] = []
+    keys: set[str] = set()
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"handoff.record_evidence[{index}]",
+            required={"card_id", "key", "fenced_output"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"handoff.record_evidence[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                "handoff.record_evidence["
+                f"{index}].card_id: malformed: must be an IMPL card id"
+            )
+        key = _record_evidence_key(raw["key"], f"handoff.record_evidence[{index}].key")
+        parsed = _parse_fenced_record_evidence(
+            raw["fenced_output"], f"handoff.record_evidence[{index}].fenced_output"
+        )
+        if parsed["card_id"] != card_id or parsed["key"] != key:
+            raise ContractError(
+                "handoff.record_evidence["
+                f"{index}]: wrong_card_record_key: marker must match the record card_id and key"
+            )
+        body = "\n".join(parsed["fenced_output"].split("\n")[2:-1])
+        for prior in result:
+            prior_body = "\n".join(prior["fenced_output"].split("\n")[2:-1])
+            if prior["key"] != key and prior_body == body:
+                raise ContractError(
+                    "handoff.record_evidence["
+                    f"{index}]: duplicate_record_output: byte-identical captured "
+                    f"output under two record keys ({prior['key']}, {key}); each "
+                    "record-required item needs its own captured output"
+                )
+        if key in keys:
+            raise ContractError(
+                "handoff.record_evidence: duplicate_record_key: "
+                f"{key} must identify exactly one report record"
+            )
+        keys.add(key)
+        result.append(
+            {"card_id": card_id, "key": key, "fenced_output": parsed["fenced_output"]}
+        )
+    identities = [(item["card_id"], item["key"]) for item in result]
+    if len(set(identities)) != len(identities):
+        raise ContractError(
+            "handoff.record_evidence: duplicate_record_key: must not repeat card/key pairs"
+        )
+    if identities != sorted(identities):
+        raise ContractError(
+            "handoff.record_evidence: malformed: must be lexically sorted; retry without normalization"
+        )
+    return result
+
+
 def _workstream_handoff(value: object) -> dict[str, object]:
     raw = _exact_keys(
         value,
@@ -784,6 +1442,7 @@ def _workstream_handoff(value: object) -> dict[str, object]:
             "required_evidence",
             "declared_exclusions",
         },
+        optional={"record_evidence"},
     )
     schema = _string(raw["schema"], "handoff.schema")
     if schema != WORKSTREAM_HANDOFF_SCHEMA:
@@ -804,6 +1463,7 @@ def _workstream_handoff(value: object) -> dict[str, object]:
         ),
         "ownership_result": _handoff_ownership_result(raw["ownership_result"]),
         "required_evidence": _handoff_required_evidence(raw["required_evidence"]),
+        "record_evidence": _handoff_record_evidence(raw.get("record_evidence", [])),
         "declared_exclusions": _handoff_paths(
             raw["declared_exclusions"],
             "handoff.declared_exclusions",
@@ -813,7 +1473,11 @@ def _workstream_handoff(value: object) -> dict[str, object]:
 
 
 def validate_workstream_handoff(
-    worker_brief: object, handoff: object, changed_files: object
+    worker_brief: object,
+    handoff: object,
+    changed_files: object,
+    *,
+    protected_range_commit_count: int = 1,
 ) -> dict[str, object]:
     """Accept one exact worker handoff only before existing merge coordination.
 
@@ -822,6 +1486,14 @@ def validate_workstream_handoff(
     writes lineage nor changes Git state.
     """
 
+    if (
+        not isinstance(protected_range_commit_count, int)
+        or isinstance(protected_range_commit_count, bool)
+        or protected_range_commit_count < 1
+    ):
+        raise ContractError(
+            "protected_range_commit_count: malformed: must be a positive integer"
+        )
     _request_within_budget(
         {
             "worker_brief": worker_brief,
@@ -948,6 +1620,34 @@ def validate_workstream_handoff(
             "handoff.required_evidence: out_of_scope: contains evidence not required by "
             "selected cards"
         )
+    expected_records = declared_policy["record_required"]
+    handoff_records = candidate["record_evidence"]
+    assert isinstance(expected_records, list)
+    assert isinstance(handoff_records, list)
+    actual_records = [(item["card_id"], item["key"]) for item in handoff_records]
+    for index, (card_id, _key) in enumerate(actual_records):
+        if card_id not in selected_cards:
+            raise ContractError(
+                f"handoff.record_evidence[{index}].card_id: unknown_card: {card_id} "
+                "is not selected for this handoff"
+            )
+    expected_record_pairs = [
+        (item["card_id"], item["key"]) for item in expected_records
+    ]
+    missing_records = [
+        pair for pair in expected_record_pairs if pair not in actual_records
+    ]
+    if missing_records:
+        card_id, key = missing_records[0]
+        raise ContractError(
+            "handoff.record_evidence: missing_record_evidence: "
+            f"{card_id}/{key} needs non-empty fenced output; retry after recording it"
+        )
+    if actual_records != expected_record_pairs:
+        raise ContractError(
+            "handoff.record_evidence: orphan_record_evidence: contains a record key "
+            "not required by the canonical worker brief"
+        )
     ownership_result = candidate["ownership_result"]
     assert isinstance(ownership_result, dict)
     collisions = ownership_result["collisions"]
@@ -967,6 +1667,12 @@ def validate_workstream_handoff(
                 f"{path} is not in the committed file list"
             )
     cross_file_paths = {item["path"] for item in expected_cross_file_scope}
+    # The most specific refusal reports first: excluded_file and out_of_scope
+    # classify each path before the serial diagnosis, so a worker that wrote
+    # into an excluded or deferred path is told the real violation.  Only the
+    # residual foreign path gets the serial diagnosis, and only on a
+    # multi-commit protected range; a single-commit range keeps the ordinary
+    # ownership refusal.
     for index, path in enumerate(committed_files):
         if any(_path_is_within(path, exclusion) for exclusion in exclusions):
             raise ContractError(
@@ -981,11 +1687,31 @@ def validate_workstream_handoff(
                 "changed_files["
                 f"{index}]: out_of_scope: {path} is deferred cross-file work, not a worker edit"
             )
+        if protected_range_commit_count > 1:
+            raise ContractError(
+                "repository.diff: serial_base_contamination: protected commit spans "
+                f"{protected_range_commit_count} commits from the canonical "
+                "worker-brief base and its base-to-result diff contains "
+                f"{path} outside canonical worker ownership; re-run the worker on an "
+                "isolated ref from the exact canonical worker-brief base. Do not "
+                "reclassify foreign paths as unclaimed_files."
+            )
         raise ContractError(
             "changed_files["
             f"{index}]: ownership_collision: {path} is outside canonical worker-brief "
             "ownership; record only a minimal build/import restoration"
         )
+    attempt_id = declared_policy["attempt_id"]
+    card_ownership = declared_policy["card_ownership"]
+    assert isinstance(attempt_id, str)
+    assert isinstance(card_ownership, list)
+    attribution = derive_attempt_file_attribution(
+        attempt_id,
+        committed_files,
+        card_ownership,
+        owned_scope=expected_owned_scope,
+        approved_restoration_files=sorted(collision_paths),
+    )
     return {
         "schema": WORKSTREAM_HANDOFF_SCHEMA,
         "status": "accepted",
@@ -994,10 +1720,163 @@ def validate_workstream_handoff(
         "cards": selected_cards,
         "base_evidence": evidence,
         "changed_files": committed_files,
+        "record_evidence": handoff_records,
+        "file_attribution": attribution,
         "authority_boundary": (
             "canonical worker brief determines policy; BASE_OK and committed-file facts "
             "are externally checked, and this validator does not write lineage or merge"
         ),
+    }
+
+
+def _attribution_card_ownership(value: object) -> list[dict[str, object]]:
+    """Read the card scopes used only to reconcile an actual Git diff."""
+
+    if not isinstance(value, list) or not value:
+        raise ContractError(
+            "card_ownership: malformed: must be a non-empty array of selected cards"
+        )
+    if len(value) > MAX_WORKER_CARD_ITEMS:
+        raise ContractError(
+            f"card_ownership: malformed: exceeds {MAX_WORKER_CARD_ITEMS} item(s)"
+        )
+    rows: list[dict[str, object]] = []
+    for index, item in enumerate(value):
+        raw = _exact_keys(
+            item,
+            f"card_ownership[{index}]",
+            required={"card_id", "ownership"},
+        )
+        card_id = _string(
+            raw["card_id"],
+            f"card_ownership[{index}].card_id",
+            limit=MAX_MANIFEST_IDENTIFIER_BYTES,
+        )
+        if not CARD_ID_PATTERN.fullmatch(card_id):
+            raise ContractError(
+                f"card_ownership[{index}].card_id: malformed: must be an IMPL card id"
+            )
+        rows.append(
+            {
+                "card_id": card_id,
+                "ownership": _handoff_paths(
+                    raw["ownership"], f"card_ownership[{index}].ownership"
+                ),
+            }
+        )
+    card_ids = [str(item["card_id"]) for item in rows]
+    if len(set(card_ids)) != len(card_ids):
+        raise ContractError("card_ownership: malformed: must not repeat card ids")
+    if card_ids != sorted(card_ids):
+        raise ContractError(
+            "card_ownership: malformed: must be lexically sorted; retry without normalization"
+        )
+    return rows
+
+
+def derive_attempt_file_attribution(
+    attempt_id: object,
+    changed_files: object,
+    card_ownership: object,
+    *,
+    owned_scope: object,
+    approved_restoration_files: object,
+) -> dict[str, object]:
+    """Reconcile one committed attempt diff with its card-level ownership rows.
+
+    ``changed_files`` is intentionally a pre-derived, raw Git ``--name-only -z``
+    list.  ``workstream_handoff.py`` is the repository-bound reader that obtains
+    it from a protected commit; this pure function never accepts a claimed file
+    list from a report author as a substitute for that Git result.  The caller
+    also supplies the canonical workstream scope and only already-validated
+    build/import restoration paths, so the matrix cannot relabel a foreign
+    source edit as ``unclaimed_files``.
+    """
+
+    identifier = _string(attempt_id, "attempt_id", limit=MAX_ATTEMPT_IDENTIFIER_BYTES)
+    files = _raw_git_paths(changed_files, "changed_files")
+    cards = _attribution_card_ownership(card_ownership)
+    scope = _handoff_paths(owned_scope, "owned_scope", minimum=1)
+    restoration_files = _raw_git_paths(
+        approved_restoration_files,
+        "approved_restoration_files",
+    )
+    report_files = [
+        path for path in files if not _path_is_within(path, ".review-lineage")
+    ]
+    bookkeeping_files = [
+        path for path in files if _path_is_within(path, ".review-lineage")
+    ]
+    for path in restoration_files:
+        if path not in report_files:
+            raise ContractError(
+                "approved_restoration_files: ownership_collision: must name a "
+                "non-bookkeeping path in the committed file list"
+            )
+        if any(_path_is_within(path, item) for item in scope):
+            raise ContractError(
+                "approved_restoration_files: ownership_collision: must remain "
+                "outside canonical workstream ownership"
+            )
+    restoration_set = set(restoration_files)
+    owned_report_files = [path for path in report_files if path not in restoration_set]
+    for path in owned_report_files:
+        if not any(_path_is_within(path, item) for item in scope):
+            raise ContractError(
+                "changed_files: ownership_collision: a non-restoration path is "
+                "outside canonical workstream ownership"
+            )
+    ownership_rows: list[tuple[str, list[str]]] = []
+    for card in cards:
+        card_id = card["card_id"]
+        ownership = card["ownership"]
+        assert isinstance(card_id, str)
+        assert isinstance(ownership, list)
+        ownership_rows.append((card_id, ownership))
+
+    rows: list[dict[str, object]] = []
+    shared_files: list[dict[str, object]] = []
+    unclaimed_files: list[str] = []
+    claimed_files: list[str] = []
+    for path in owned_report_files:
+        owners = [
+            card_id
+            for card_id, ownership in ownership_rows
+            if any(_path_is_within(path, scope) for scope in ownership)
+        ]
+        if not owners:
+            unclaimed_files.append(path)
+        else:
+            claimed_files.append(path)
+        if len(owners) > 1:
+            shared_files.append({"path": path, "card_ids": owners})
+    for card_id, ownership in ownership_rows:
+        rows.append(
+            {
+                "card_id": card_id,
+                "files": [
+                    path
+                    for path in owned_report_files
+                    if any(_path_is_within(path, scope) for scope in ownership)
+                ],
+            }
+        )
+    return {
+        "schema": ATTEMPT_FILE_ATTRIBUTION_SCHEMA,
+        "attempt_id": identifier,
+        "changed_files": files,
+        "excluded_graph_bookkeeping_files": bookkeeping_files,
+        "card_rows": rows,
+        "shared_files": shared_files,
+        "unclaimed_files": unclaimed_files,
+        "approved_restoration_files": restoration_files,
+        "reconciliation": {
+            "status": "complete",
+            "report_files": report_files,
+            "claimed_files": claimed_files,
+            "unclaimed_files": unclaimed_files,
+            "approved_restoration_files": restoration_files,
+        },
     }
 
 
@@ -1410,8 +2289,16 @@ def _layers(workstreams: Sequence[Workstream]) -> list[list[str]]:
     return result
 
 
-def compile_round_manifest(request: object) -> dict[str, object]:
-    """Compile a planned DAG without dispatching, queueing, or writing lineage."""
+def compile_round_manifest(
+    request: object,
+    *,
+    guide_bytes: bytes | None = None,
+) -> dict[str, object]:
+    """Compile a planned DAG without dispatching, queueing, or writing lineage.
+
+    A source-bound guide is parsed only from immutable bytes supplied by the
+    thin resolver.  The pure contract never opens a working-tree guide path.
+    """
 
     _request_within_budget(request, "round manifest request")
     raw = _exact_keys(
@@ -1424,9 +2311,50 @@ def compile_round_manifest(request: object) -> dict[str, object]:
             "planned_ready_layer",
             "expected_launch_count",
         },
-        optional={"completed_workstreams"},
+        optional={"completed_workstreams", "guide", "record_required", "legacy_v1"},
     )
+    if "guide" not in raw and raw.get("legacy_v1") is not True:
+        raise ContractError(
+            "round manifest request: guide_binding_required: declare the "
+            "source-bound guide identity, or state legacy_v1: true explicitly — "
+            "an omitted guide must never silently erase record obligations"
+        )
+    guide_digest = _digest(raw["guide_digest"], "guide_digest")
+    guide: dict[str, str] | None = None
+    record_required: list[dict[str, object]] = []
+    if "guide" in raw:
+        guide = _source_bound_guide(raw["guide"], "guide")
+        if guide["digest"] != guide_digest:
+            raise ContractError(
+                "guide.digest must exactly match guide_digest in the round manifest request"
+            )
+        if guide_bytes is None:
+            raise ContractError(
+                "source-bound guide compilation requires immutable guide bytes"
+            )
+        actual_guide_digest = f"sha256:{hashlib.sha256(guide_bytes).hexdigest()}"
+        if actual_guide_digest != guide_digest:
+            raise ContractError(
+                "source-bound guide bytes do not match the declared guide digest"
+            )
+        if "record_required" not in raw:
+            raise ContractError(
+                "source-bound guide compilation requires an explicit record_required array"
+            )
+        assert guide_bytes is not None
     workstreams = _workstreams(raw["workstreams"])
+    if guide is not None:
+        assert guide_bytes is not None
+        selected_cards = [
+            card for workstream in workstreams for card in workstream.cards
+        ]
+        record_required = reconcile_guide_record_required(
+            parse_guide_record_required(guide_bytes, selected_cards),
+            raw["record_required"],
+            selected_cards=selected_cards,
+        )
+    elif "record_required" in raw:
+        raise ContractError("record_required declarations require a source-bound guide")
     _layers(workstreams)
     completed = sorted(
         _bounded_items(
@@ -1514,9 +2442,9 @@ def compile_round_manifest(request: object) -> dict[str, object]:
             }
         )
     base_ref_set = canonical_ref_set(raw["base_ref_set"], "base_ref_set")
-    return {
+    result: dict[str, object] = {
         "schema": ROUND_MANIFEST_SCHEMA,
-        "guide_digest": _digest(raw["guide_digest"], "guide_digest"),
+        "guide_digest": guide_digest,
         "base_ref_set": base_ref_set,
         "base_ref_set_digest": sha256_digest(base_ref_set),
         "completed_workstreams": completed,
@@ -1551,9 +2479,20 @@ def compile_round_manifest(request: object) -> dict[str, object]:
             "observation_scope": "compiler-planning-only",
         },
     }
+    if guide is not None:
+        # Keep v1 manifests without a source-bound guide byte-for-byte
+        # compatible. A bound guide, including one with zero markers, always
+        # carries an explicit derived set.
+        result["guide"] = guide
+        result["record_required"] = record_required
+    return result
 
 
-def validate_compiled_round_manifest(value: object) -> dict[str, object]:
+def validate_compiled_round_manifest(
+    value: object,
+    *,
+    guide_bytes: bytes | None = None,
+) -> dict[str, object]:
     """Rebuild and exactly match a manifest emitted by :func:`compile_round_manifest`.
 
     The ready-layer runner consumes an externally stored compiled manifest.  It
@@ -1582,22 +2521,38 @@ def validate_compiled_round_manifest(value: object) -> dict[str, object]:
             "planned",
             "plan_vs_derived",
         },
+        optional={"guide", "record_required"},
     )
     planned = _exact_keys(
         raw["planned"],
         "compiled round manifest.planned",
         required={"ready_layer", "expected_launch_count"},
     )
-    expected = compile_round_manifest(
-        {
-            "guide_digest": raw["guide_digest"],
-            "base_ref_set": raw["base_ref_set"],
-            "workstreams": raw["workstreams"],
-            "completed_workstreams": raw["completed_workstreams"],
-            "planned_ready_layer": planned["ready_layer"],
-            "expected_launch_count": planned["expected_launch_count"],
-        }
-    )
+    request: dict[str, object] = {
+        "guide_digest": raw["guide_digest"],
+        "base_ref_set": raw["base_ref_set"],
+        "workstreams": raw["workstreams"],
+        "completed_workstreams": raw["completed_workstreams"],
+        "planned_ready_layer": planned["ready_layer"],
+        "expected_launch_count": planned["expected_launch_count"],
+    }
+    if "guide" in raw:
+        if "record_required" not in raw:
+            raise ContractError(
+                "source-bound compiled round manifest requires record_required"
+            )
+        request["guide"] = raw["guide"]
+        request["record_required"] = raw["record_required"]
+    elif "record_required" in raw:
+        raise ContractError(
+            "non-source-bound compiled round manifest must not carry record_required"
+        )
+    else:
+        # A compiled manifest without a guide binding already consumed its
+        # explicit legacy_v1 opt-out at compile time; the reconstruction
+        # restates it so revalidation cannot refuse what compilation accepted.
+        request["legacy_v1"] = True
+    expected = compile_round_manifest(request, guide_bytes=guide_bytes)
     if canonical_json(raw) != canonical_json(expected):
         raise ContractError(
             "compiled round manifest does not exactly reproduce compiler output"
@@ -1658,6 +2613,7 @@ def compile_local_ready_launch_request(
     manifest: object,
     *,
     root: Path,
+    guide_bytes: bytes | None = None,
 ) -> dict[str, object]:
     """Bind direct local launch descriptors to one exact ready layer.
 
@@ -1666,7 +2622,9 @@ def compile_local_ready_launch_request(
     command from guide prose.
     """
 
-    compiled_manifest = validate_compiled_round_manifest(manifest)
+    compiled_manifest = validate_compiled_round_manifest(
+        manifest, guide_bytes=guide_bytes
+    )
     _request_within_budget(request, "local ready launch request")
     raw = _exact_keys(
         request,
@@ -1970,6 +2928,7 @@ def _cards(value: object) -> list[dict[str, object]]:
             raw,
             f"cards[{index}]",
             required={"id", "title", "instructions"},
+            optional={"ownership", "record_required"},
         )
         identifier = _string(
             item["id"], f"cards[{index}].id", limit=MAX_MANIFEST_IDENTIFIER_BYTES
@@ -1986,15 +2945,72 @@ def _cards(value: object) -> list[dict[str, object]]:
             minimum=1,
             limit=2_000,
         )
+        ownership = _handoff_paths(
+            item.get("ownership", []),
+            f"cards[{index}].ownership",
+        )
+        record_required = _record_required_keys(
+            item.get("record_required", []),
+            f"cards[{index}].record_required",
+        )
         total_bytes += len(title.encode("utf-8")) + sum(
             len(item.encode("utf-8")) for item in instructions
         )
-        cards.append({"id": identifier, "title": title, "instructions": instructions})
+        cards.append(
+            {
+                "id": identifier,
+                "title": title,
+                "instructions": instructions,
+                "ownership": ownership,
+                "record_required": record_required,
+            }
+        )
     if total_bytes > MAX_CARD_TEXT_BYTES:
         raise ContractError(
             "cards exceed the minimal-brief byte budget; pass card requirements, not a guide"
         )
     return cards
+
+
+def _reconcile_worker_brief_record_required(
+    cards: Sequence[Mapping[str, object]],
+    source_records: object | None,
+) -> None:
+    """Require worker keys to be the exact compiled guide-marker output.
+
+    A brief is intentionally not handed guide bytes.  Its only lawful route for
+    record evidence is the full, reconciled mapping emitted by the source-bound
+    round manifest; carrying a manually typed card key would recreate the seam
+    the manifest compiler closes.
+    """
+
+    actual = _record_required_policy(cards)
+    if source_records is None:
+        if actual:
+            raise ContractError(
+                "cards.record_required requires guide_record_required from the compiled round manifest"
+            )
+        return
+    declared = _guide_record_declarations(source_records, "guide_record_required")
+    expected = sorted(
+        (
+            {"card_id": str(item["card_id"]), "key": str(item["key"])}
+            for item in declared
+        ),
+        key=lambda item: (item["card_id"], item["key"]),
+    )
+    selected_cards = {str(card["id"]) for card in cards}
+    unexpected = [item for item in expected if item["card_id"] not in selected_cards]
+    if unexpected:
+        item = unexpected[0]
+        raise ContractError(
+            "guide_record_required: wrong-card mapping "
+            f"{item['card_id']}/{item['key']} is not selected for this brief"
+        )
+    if actual != expected:
+        raise ContractError(
+            "cards.record_required must exactly match the compiled guide_record_required mapping"
+        )
 
 
 def _exact_base(value: object) -> dict[str, object]:
@@ -2049,6 +3065,7 @@ def _output_contract(
     workstream_id: str,
     cards: Sequence[Mapping[str, object]],
     exact_base: Mapping[str, object],
+    record_required: Sequence[Mapping[str, str]],
 ) -> dict[str, object]:
     """Compile the immutable commit/report protocol plus bounded card additions."""
 
@@ -2104,6 +3121,11 @@ def _output_contract(
                 "Deviations: {list or none}",
                 "Blocked: {list or none}",
             ],
+            "record_required": [dict(item) for item in record_required],
+            "record_evidence_fence": (
+                "<!-- start-impl-record-evidence: IMPL-N/key --> followed by a "
+                "non-empty fenced Markdown block; preserve it unchanged in the final report"
+            ),
             "additional_required": additional,
         },
     }
@@ -2222,7 +3244,7 @@ def compile_worker_brief(request: object) -> dict[str, object]:
             "handoff_requirements",
             "execution",
         },
-        optional={"attempt", "schema_version"},
+        optional={"attempt", "schema_version", "guide_record_required"},
     )
     schema_version = raw.get("schema_version", 1)
     if (
@@ -2259,6 +3281,19 @@ def compile_worker_brief(request: object) -> dict[str, object]:
     workstream_id = _workstream_id(raw["workstream_id"])
     guide = _handoff_guide(raw["guide"], "guide")
     cards = _cards(raw["cards"])
+    _reconcile_worker_brief_record_required(cards, raw.get("guide_record_required"))
+    for card in cards:
+        card_id = card["id"]
+        card_ownership = card["ownership"]
+        assert isinstance(card_id, str)
+        assert isinstance(card_ownership, list)
+        for path in card_ownership:
+            assert isinstance(path, str)
+            if not any(_path_is_within(path, scope) for scope in ownership):
+                raise ContractError(
+                    f"cards.{card_id}.ownership: out_of_scope: {path} must be within "
+                    "the workstream's exclusive ownership"
+                )
     exact_base = _exact_base(raw["exact_base"])
     handoff_requirements = _handoff_requirements(
         raw["handoff_requirements"], "handoff_requirements"
@@ -2270,11 +3305,13 @@ def compile_worker_brief(request: object) -> dict[str, object]:
         raise ContractError(
             "failed or reworked worker briefs require prior_attempt evidence"
         )
+    record_required = _record_required_policy(cards)
     output = _output_contract(
         raw["output_contract"],
         workstream_id=workstream_id,
         cards=cards,
         exact_base=exact_base,
+        record_required=record_required,
     )
     notes: list[str] = []
     launch_permitted = True
@@ -2332,6 +3369,7 @@ def compile_worker_brief(request: object) -> dict[str, object]:
         "handoff_contract": {
             "schema": WORKSTREAM_HANDOFF_SCHEMA,
             **handoff_requirements,
+            "record_required": record_required,
         },
         "safeguards": [
             "Verify the expected base before writing; refuse a stale or dirty base.",

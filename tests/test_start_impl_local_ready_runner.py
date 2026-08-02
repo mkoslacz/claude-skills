@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -77,6 +78,7 @@ def compiled_manifest(*, workstream_ids: list[str]) -> dict[str, object]:
     return CONTRACT.compile_round_manifest(
         {
             "guide_digest": digest("b"),
+            "legacy_v1": True,
             "base_ref_set": ref_set(),
             "workstreams": [
                 {
@@ -296,6 +298,7 @@ class LocalReadyRunnerContractTests(unittest.TestCase):
         deviating = CONTRACT.compile_round_manifest(
             {
                 "guide_digest": digest("b"),
+                "legacy_v1": True,
                 "base_ref_set": ref_set(),
                 "workstreams": [
                     {
@@ -416,6 +419,124 @@ class LocalReadyRunnerCliTests(unittest.TestCase):
             rendered = json.dumps(receipt, sort_keys=True)
             for forbidden in ("lineage", "delivery", "verification", "ui", "handoff"):
                 self.assertNotIn(forbidden, rendered.casefold())
+
+    def test_cli_revalidates_source_bound_manifest_before_local_ready(self) -> None:
+        """A source-bound manifest reaches local dispatch only through resolved bytes."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "repo"
+            root.mkdir()
+            worktree = make_worktree(base / "worktree")
+            guide = b"""\
+### IMPL-1: Local-ready source card
+
+#### Definition of Done
+
+- [ ] **(record-required)** Keep local dispatch source-bound.
+"""
+            guide_digest = "sha256:" + hashlib.sha256(guide).hexdigest()
+            marker_text = "Keep local dispatch source-bound."
+            manifest = CONTRACT.compile_round_manifest(
+                {
+                    "guide_digest": guide_digest,
+                    "guide": {
+                        "artifact_id": "art_local_ready_source_fixture",
+                        "digest": guide_digest,
+                        "source_ref": f"git:{'d' * 40}:docs/guide.md",
+                    },
+                    "base_ref_set": ref_set(),
+                    "workstreams": [
+                        {
+                            "id": "A",
+                            "cards": ["IMPL-1"],
+                            "ownership": ["a.py"],
+                            "depends_on": [],
+                        }
+                    ],
+                    "planned_ready_layer": ["A"],
+                    "expected_launch_count": 1,
+                    "record_required": [
+                        {
+                            "card_id": "IMPL-1",
+                            "ordinal": 1,
+                            "text": marker_text,
+                            "text_fingerprint": "sha256:"
+                            + hashlib.sha256(marker_text.encode("utf-8")).hexdigest(),
+                            "key": "guide_marker_dod_01",
+                        }
+                    ],
+                },
+                guide_bytes=guide,
+            )
+            manifest_path = base / "source-manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            request_path = base / "request.json"
+            request_path.write_text(
+                json.dumps(
+                    {
+                        "schema": CONTRACT.LOCAL_READY_LAUNCH_REQUEST_SCHEMA,
+                        "manifest_digest": CONTRACT.sha256_digest(manifest),
+                        "launches": [launch_descriptor("A", worktree)],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            receipt_path = base / "receipt.json"
+            stdout = StringIO()
+            with (
+                patch.object(
+                    RUNNER,
+                    "source_bound_compiled_manifest_guide_bytes",
+                    return_value=guide,
+                ) as resolver,
+                redirect_stdout(stdout),
+            ):
+                status = RUNNER.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--manifest",
+                        str(manifest_path),
+                        "--request",
+                        str(request_path),
+                        "--output",
+                        str(receipt_path),
+                    ]
+                )
+            self.assertEqual(0, status, stdout.getvalue())
+            resolver.assert_called_once()
+            self.assertEqual("succeeded", json.loads(stdout.getvalue())["status"])
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual("succeeded", receipt["outcome"])
+
+            no_bytes_stdout = StringIO()
+            with (
+                patch.object(
+                    RUNNER,
+                    "source_bound_compiled_manifest_guide_bytes",
+                    return_value=None,
+                ),
+                patch.object(RUNNER.subprocess, "Popen", side_effect=AssertionError),
+                redirect_stdout(no_bytes_stdout),
+            ):
+                no_bytes_status = RUNNER.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--manifest",
+                        str(manifest_path),
+                        "--request",
+                        str(request_path),
+                        "--output",
+                        str(base / "no-bytes-receipt.json"),
+                    ]
+                )
+            self.assertEqual(2, no_bytes_status)
+            self.assertIn(
+                "source-bound guide compilation requires immutable guide bytes",
+                no_bytes_stdout.getvalue(),
+            )
 
     def test_unsafe_output_refuses_before_any_spawn(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

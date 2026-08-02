@@ -167,9 +167,10 @@ ROUTING_TABLE_ROWS = (
     (
         "Graph and cases exist, but the flow's preflight returns `STALE_CODE_HEAD` "
         "on a ref-set field and the graph has exactly one head",
-        "The code moved outside the pipeline. An ingress carries the head itself "
-        "and needs nothing; every other flow records the movement "
-        "(`### Out-of-pipeline code movement`), then continues on the new frontier.",
+        "Stop and establish whether the movement was external. Only an explicitly "
+        "confirmed external move may be recorded through `### Out-of-pipeline code "
+        "movement`; a same-invocation document settlement follows the finalization "
+        "protocol instead. No reader auto-carries an observed checkout head.",
     ),
     (
         "A ledger this toolkit's code cannot read",
@@ -191,6 +192,13 @@ PIPELINE_CARVE_OUT = (
     "ref-set field, with exactly one graph head, means the code moved outside "
     "the pipeline."
 )
+START_IMPL_PIPELINE_CARVE_OUT = (
+    "One stale result has a possible recovery route instead of an automatic "
+    "continuation: `STALE_CODE_HEAD` on a ref-set field, with exactly one graph "
+    "head, requires proof that the code moved **outside** the pipeline and an "
+    "explicit confirmation before `manual_hotfix` can record it via "
+    "`### Out-of-pipeline code movement` in `references/lineage-v4.md`."
+)
 REVIEW_INGRESS_CARVE_OUT = (
     "`STALE_CODE_HEAD:source_ref_set` with exactly one graph head is the one "
     "such condition with a defined remedy rather than a stop: the code moved "
@@ -207,7 +215,7 @@ SHARED_REVIEW_INGRESS_SKILLS = frozenset(
 )
 CARVE_OUT_BY_SKILL = {
     "impl-guide": PIPELINE_CARVE_OUT,
-    "start-impl": PIPELINE_CARVE_OUT,
+    "start-impl": START_IMPL_PIPELINE_CARVE_OUT,
     "impl-verify": PIPELINE_CARVE_OUT,
     "merge-reviews": PIPELINE_CARVE_OUT,
     "redo-code-review": (
@@ -241,11 +249,10 @@ PARTIAL_ROOT_RECOMMENDATION = (
 # asserted present in the reference first, so the check cannot rot into a no-op
 # by outliving the sentence it guards.
 REFERENCE_ONLY_SENTENCES = (
-    "`current_refs` is the last code head the graph actually recorded, and only "
-    "four events move it",
+    "`current_refs` is the last code head the graph actually recorded.",
     "It is not a deadlock, and the state is ordinary.",
-    "Record the `integration` run with `append` at the checkout's git ref set.",
-    "The code moved outside the pipeline. An ingress carries the head itself",
+    "`observed` auto-carry is forbidden",
+    "`pipeline_settlement` is deliberately not this escape hatch.",
 )
 
 
@@ -527,7 +534,7 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
     def test_the_movement_route_is_one_named_section(self) -> None:
         # Raw and unique for the same reason as the routing heading: every
         # skill in `GRAPH_TOUCHING_SKILLS` cites
-        # `## Out-of-pipeline code movement` as a literal string.
+        # `### Out-of-pipeline code movement` as a literal string.
         self.assertIn("\n### Out-of-pipeline code movement\n", self.raw)
         self.assertEqual(1, self.raw.count("\n### Out-of-pipeline code movement\n"))
 
@@ -573,7 +580,8 @@ class OutOfPipelineMovementContractTests(ContractTextAssertions):
         self.assert_states(
             CONTRACT_PATH,
             self.text,
-            "Append `integration_recorded` with `append`, using "
+            "Record the `integration` run with `append` at the checkout's git ref set, "
+            "then append `integration_recorded` with `append`, using "
             "`operation: manual_hotfix`, `expected_head_set` equal to the graph's current "
             "refs, `result_ref_set` equal to the checkout's ref set, an empty "
             "`attempt_ids`, and a `reason` naming what moved the code.",
@@ -628,7 +636,7 @@ class SkillInvocationContractTests(ContractTextAssertions):
                 self.assert_states(
                     source,
                     text,
-                    "`## Out-of-pipeline code movement` in `references/lineage-v4.md`",
+                    "`### Out-of-pipeline code movement` in `references/lineage-v4.md`",
                     "names no movement section to route its carve-out to",
                 )
 
@@ -1909,14 +1917,14 @@ class CrossFileDeferralContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "**A movement record never substitutes for the work.**",
+            "**An explicit external movement record never substitutes for the work.**",
             "no longer forbids substituting a movement record for a repair",
         )
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "the honest ledger is that event **plus** a real attempt over the "
-            "same cases afterwards.",
+            "It moves the head and asserts nothing else — no hypothesis, no case "
+            "scope, no DoD claim.",
             "no longer says what an honest record of a movement-carried repair is",
         )
 
@@ -2246,7 +2254,7 @@ class GitRefFinalizationContractTests(ContractTextAssertions):
             f"{START_IMPL_PATH}: the clean-commit rule is no longer in its section",
         )
         self.assertIn(
-            "Complete every write that belongs in the round's result, commit it",
+            "Complete every source-tree write that belongs in the round's result, commit it",
             body,
             f"{START_IMPL_PATH}: result refs can be derived before the tree is clean",
         )
@@ -2822,8 +2830,7 @@ class PriorAttemptHistoryContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.step,
-            "**Do not read the event files under `.review-lineage/v4/events` "
-            "yourself.**",
+            "**Do not read legacy event files or sidecar objects yourself.**",
             "the step no longer refuses the hand-parsing it replaced",
         )
 
@@ -3075,8 +3082,8 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.block,
-            "- **Movement records:** one entry per attemptless `manual_hotfix` "
-            "this run appended, or `none`:",
+            "- **External movement records:** one entry per explicitly confirmed "
+            "attemptless `manual_hotfix` this run appended, or `none`:",
             "the movement record has no slot and must be improvised again",
         )
         self.assert_states(
@@ -3108,8 +3115,8 @@ class RepeatableLineageBlockContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "**A movement record gets its own list, not a row in the integration "
-            "one.**",
+            "**An external movement record gets its own list, not a row in the "
+            "integration one.**",
             "no longer says why a movement is not an integration row",
         )
         self.assertNotIn("Integration proof", self.text)
@@ -3200,15 +3207,18 @@ class AgentLedgerScopeContractTests(ContractTextAssertions):
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "`.review-lineage/` in your worktree is absent or a stale copy. Do "
-            "not run `python3 references/lineage-v4.py lint` / `append` / "
-            "`register-artifact` or any other graph command",
+            "The canonical ledger is the orchestrator's imported Git-ref sidecar; any "
+            "`.review-lineage/v4/events/` directory is read-only legacy input and "
+            "`.review-lineage/pending/` is caller staging. Do not run "
+            "`python3 references/lineage-v4.py lint` / `append` / "
+            "`register-artifact`, a storage cutover/fetch/import operation, or any "
+            "other graph command.",
             "the block no longer names the commands an agent must not run",
         )
         self.assert_states(
             START_IMPL_PATH,
             self.text,
-            "do not treat a result from one as meaningful",
+            "do not treat a result from a worktree as meaningful",
             "an agent may still quote a worktree lint as evidence",
         )
 
@@ -3674,15 +3684,16 @@ class FinalizationFindingHomeContractTests(ContractTextAssertions):
         )
 
     def test_the_order_itself_is_unchanged(self) -> None:
-        # The resolution is where the findings go, not a reordered contract.
-        # `tests/test_lineage_v4_code_product_contract.py` owns the exact string;
-        # this asserts only that the reconciliation did not quietly rewrite it.
+        # The resolution is where the findings go, not a reordered contract. The
+        # sidecar cutover made the document commit and its settlement explicit;
+        # this keeps the findings reconciliation coupled to that one order.
         self.assertIn(
-            "lint complete → finalize the bytes → record the run → register "
-            "those exact bytes on the frontier the run left → append the events "
-            "that resolve the artifact → lint",
+            "lint complete → finalize the bytes → commit the document source revision "
+            "→ verify document_ref_set and bytes at that commit → publish the "
+            "same-invocation sidecar run + artifact binding + pipeline_settlement → "
+            "append dependent lifecycle events only where the flow requires them → lint",
             self.contract,
-            f"{ARTIFACTS_PATH}: the finalization order was rewritten instead of reconciled",
+            f"{ARTIFACTS_PATH}: the sidecar finalization order was rewritten instead of reconciled",
         )
 
 
@@ -4355,19 +4366,18 @@ class FilesChangedFromDiffContractTests(ContractTextAssertions):
             "the base/result revisions are no longer derived from their ref sets",
         )
 
-    def test_review_lineage_churn_is_excluded_explicitly(self) -> None:
+    def test_sidecar_storage_does_not_pollute_the_source_diff(self) -> None:
         self.assert_states(
             START_IMPL_PATH,
             self.diff_rule(),
-            "git diff {base_sha}..{result_sha} --name-only -- . ':!.review-lineage'",
-            "the diff command no longer excludes .review-lineage",
+            "git diff {base_sha}..{result_sha} --name-only -- .",
+            "the diff command no longer derives source changes from the committed range",
         )
         self.assert_states(
             START_IMPL_PATH,
             self.diff_rule(),
-            "`.review-lineage/` is excluded explicitly — its churn is "
-            "graph bookkeeping, not code, and would dominate a naive diff",
-            "no longer says why .review-lineage is excluded",
+            "After cutover, sidecar transactions do not appear in this source-tree diff.",
+            "no longer says why sidecar bookkeeping cannot pollute the source diff",
         )
 
     def test_documentation_in_the_committed_range_is_left_in(self) -> None:

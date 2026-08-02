@@ -13,6 +13,11 @@ from .findings_table import (
     finding_producer_key,
     parse_findings_table,
 )
+from .artifact_binding import (
+    artifact_binding_projection,
+    binding_uses_bound_revision,
+    read_bound_document_bytes,
+)
 from .locator import parse_document_ref
 from .model import (
     CASE_OPENING_ARTIFACT_TYPES,
@@ -21,7 +26,7 @@ from .model import (
     LedgerError,
     load_graph,
 )
-from .digests import DigestError, file_digest
+from .digests import DigestError, file_digest, sha256_bytes
 
 # The artifact types whose document is scanned for a findings table.
 #
@@ -73,6 +78,8 @@ class DocumentScan:
     """Everything one pass over the registered documents established."""
 
     document_integrity: dict[str, int]
+    artifact_binding_integrity: dict[str, int]
+    artifact_bindings: tuple[dict[str, Any], ...] = ()
     mutated_artifacts: tuple[str, ...] = ()
     unadmitted_findings: dict[str, int] = field(default_factory=dict)
     unadmitted_rows: tuple[dict[str, Any], ...] = ()
@@ -102,97 +109,104 @@ def _admitted_producer_keys(graph: Graph) -> dict[str, set[str]]:
     return admitted
 
 
+def _check_artifact_binding(
+    root_path: Path,
+    *,
+    artifact: dict[str, Any],
+    binding_state: dict[str, Any],
+    checkout_keys: frozenset[str],
+    repository_keys: dict[str, str],
+) -> tuple[str, bytes | None]:
+    """Read one artifact at its governed binding and classify its bytes.
+
+    Bound revisions always use the immutable Git blob.  Legacy registrations
+    retain the original worktree compatibility path, including its distinct
+    unavailable and other-repository outcomes.
+    """
+
+    effective = binding_state["effective_binding"]
+    if binding_uses_bound_revision(binding_state):
+        resolved = read_bound_document_bytes(
+            root_path,
+            document_ref=effective["document_ref"],
+            document_ref_set=effective["document_ref_set"],
+            repo_keys_by_repo_id=repository_keys,
+            checkout_repository_keys=checkout_keys,
+        )
+        if resolved.status != "bytes":
+            return resolved.status, None
+        assert resolved.raw_bytes is not None
+        raw_bytes = resolved.raw_bytes
+        return (
+            "verified_bytes"
+            if sha256_bytes(raw_bytes) == artifact["content_digest"]
+            else "digest_mismatch",
+            raw_bytes,
+        )
+
+    locator = parse_document_ref(effective["document_ref"], "document_ref")
+    if locator.repo_key not in checkout_keys:
+        return "legacy_other_repository", None
+    document_path = root_path.joinpath(*locator.path.split("/"))
+    try:
+        actual_digest = file_digest(document_path)
+    except DigestError:
+        return "legacy_unavailable", None
+    integrity = (
+        "legacy_verified"
+        if actual_digest == artifact["content_digest"]
+        else "legacy_digest_mismatch"
+    )
+    try:
+        return integrity, document_path.read_bytes()
+    except OSError:
+        return "legacy_unavailable", None
+
+
 def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
-    """Compare each registered artifact's bound digest against its local file,
-    and its findings table against the rows the graph has already admitted.
+    """Read every modern artifact from its bound revision, never from ``HEAD``.
 
-    Returns the census of what happened to every artifact on the graph, and the
-    IDs whose document is present and no longer matches.  Both come from one
-    pass, so the count and the named set cannot drift apart.
+    A post-cutover artifact has an explicit ``document_ref_set`` (or a later
+    correction relation), so its claimed bytes are read as ``git show
+    <revision>:<path>``.  The detailed census distinguishes verified bytes,
+    digest mismatch, a missing path at that bound revision and a repository the
+    lint root cannot establish.  Historical artifacts without an explicit
+    binding retain the former worktree-only check; calling their old locator a
+    failed revision binding would rewrite the meaning of immutable history.
 
-    The digest is already on the graph and the path is already inside
-    ``document_ref``, so the whole check is one read per artifact.  **Measured**
-    on this toolkit's 442-event ledger with 88 registered artifacts — at 9.3 ms,
-    against **173 ms** for the :func:`load_graph` it runs after: **5.4% of a
-    lint**.  There is deliberately no opt-out, and the reason is the ratio
-    rather than the milliseconds, which will rot.  This check is
-    linear in artifact *bytes* and graph loading is linear in *events*; a ledger
-    grows both together, so the share stays roughly where it is.  The criterion
-    for revisiting is therefore stated and not a number: make it opt-out if a
-    measurement ever shows it costing more than the graph load it follows.
-
-    Four outcomes, and only one of them is a defect:
-
-    ``verified``
-        Present at the locator's path under ``root``, bytes match.
-    ``mutated``
-        Present, bytes differ.  The finalized document was edited after it was
-        registered; this is what the check exists to find.
-    ``unavailable``
-        Nothing readable at that path in this checkout — missing, moved, or a
-        directory now.  **Not a warning of any kind.**  A worktree may
-        legitimately lack ``docs/``, a finished artifact may have been archived,
-        and a ledger only grows — so warning here would fire on ordinary states
-        forever and train readers to skim past the warning that matters.
-    ``other_repository``
-        The locator names a repository this root is not established to be a
-        checkout of (see :func:`local_repository_keys`).  Not checkable here.
-
-    The pass is read-only and offline, as every ``lint`` path must be.  It
-    re-parses each locator through :func:`lineage.locator.parse_document_ref`
-    rather than restating the grammar; ``_apply_artifact`` validated the same
-    string before it entered the projection, so the parse cannot fail here.
-
-    **The findings scan rides on this same walk**, for the reason the walk
-    exists: the locator is already parsed, the path already resolved, and the
-    document already known to be present.  **Measured** on a fixture holding
-    this repository's real ``docs/`` corpus — 99 documents, 1803 KiB, 62
-    registered artifacts of which 38 are case-opening and therefore scanned —
-    the walk goes from **2.4 ms to 7.6 ms**, so the scan adds **5.2 ms**
-    against a 148 ms :func:`load_graph` on the same fixture: **3.5% of a
-    lint**.  Two thirds of that is `str.splitlines`, not matching.
-
-    That is a larger share than the byte check's 0.1%, and it is the same
-    trade: the byte check is one digest over bytes, this one parses them.  The
-    criterion for revisiting is the one already stated above and it is
-    unchanged — opt out if a measurement ever shows it costing more than the
-    graph load it follows.  At 3.5% there is two orders of magnitude of room,
-    and the share shrinks on a larger ledger rather than growing: this scan is
-    linear in the *bytes of case-opening documents*, a set that grows by one
-    report per run, while graph loading is linear in *events*, which every step
-    of every flow appends to.
-
-    Its census partitions the *same* set of artifacts, so the two totals are
-    equal by construction, and its seven outcomes mirror the four above:
-
-    ``all_rows_admitted``
-        Scanned, a findings table read, every row already a case.
-    ``rows_unadmitted``
-        Scanned, and at least one row has no observation against this artifact.
-        The one outcome that produces a warning — and it is a fact about *work*,
-        never a defect in the ledger, so it must not make ``lint`` non-complete.
-    ``no_findings_table``
-        Scanned, no findings table.  **The common case by a wide margin** and
-        emphatically not an error: most registered artifacts are guides,
-        receipts and reports that never had one, and a verification report that
-        found nothing writes "None." as prose rather than as a row.
-    ``columns_unreadable``
-        A table follows a findings heading without carrying the four columns
-        the admission scheme reads.  Counted apart from ``no_findings_table``
-        because collapsing them would let a table full of real findings report
-        as "nothing here", which is the gap this check exists to close.
-    ``not_case_opening``
-        The artifact's type cannot open a case from a findings table at all
-        (see :data:`FINDINGS_TABLE_ARTIFACT_TYPES`).
-    ``unavailable`` / ``other_repository``
-        The document could not be read here.  The same two conditions the byte
-        check reports under the same two names — reused deliberately rather than
-        answered a second way, because it is one fact about one file.
+    ``document_integrity`` remains the compact compatibility census used by
+    existing consumers.  ``artifact_binding_integrity`` is the truthful modern
+    breakdown, and ``artifact_bindings`` carries every original/effective pair.
+    The findings table is parsed from the same raw bytes that were checked.
     """
 
     root_path = Path(root)
     checkout_keys = local_repository_keys(graph)
+    repository_keys = {
+        repo_id: repository["repo_key"]
+        for repo_id, repository in graph.repositories.items()
+    }
     census = {"verified": 0, "mutated": 0, "unavailable": 0, "other_repository": 0}
+    binding_census = {
+        "verified_bytes": 0,
+        "digest_mismatch": 0,
+        "missing_at_bound_revision": 0,
+        "unavailable_repository": 0,
+        "legacy_verified": 0,
+        "legacy_digest_mismatch": 0,
+        "legacy_unavailable": 0,
+        "legacy_other_repository": 0,
+    }
+    compatibility_bucket = {
+        "verified_bytes": "verified",
+        "digest_mismatch": "mutated",
+        "missing_at_bound_revision": "unavailable",
+        "unavailable_repository": "other_repository",
+        "legacy_verified": "verified",
+        "legacy_digest_mismatch": "mutated",
+        "legacy_unavailable": "unavailable",
+        "legacy_other_repository": "other_repository",
+    }
     findings_census = {
         "all_rows_admitted": 0,
         "rows_unadmitted": 0,
@@ -206,31 +220,58 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
     mutated: list[str] = []
     unadmitted_rows: list[dict[str, Any]] = []
     unreadable_findings_artifacts: list[str] = []
+    bindings: list[dict[str, Any]] = []
     for artifact_id, artifact in sorted(graph.artifacts.items()):
-        locator = parse_document_ref(artifact["document_ref"], "document_ref")
-        if locator.repo_key not in checkout_keys:
-            census["other_repository"] += 1
-            findings_census["other_repository"] += 1
-            continue
-        document_path = root_path.joinpath(*locator.path.split("/"))
-        try:
-            actual_digest = file_digest(document_path)
-        except DigestError:
-            # One seam for every "the bytes are not here" condition — missing,
-            # moved, a directory now, unreadable — because `file_digest` already
-            # wraps every `OSError`.  An `is_file()` pre-check in front of it
-            # would be a second branch that no input can reach separately.
-            census["unavailable"] += 1
-            findings_census["unavailable"] += 1
-            continue
-        if actual_digest == artifact["content_digest"]:
-            census["verified"] += 1
-        else:
-            census["mutated"] += 1
+        binding_state = graph.artifact_bindings.get(artifact_id)
+        if binding_state is None:
+            # Defensive fallback for callers holding a manually assembled Graph.
+            # A normal replay initializes this alongside every artifact.
+            binding_state = {
+                "original_binding": {
+                    "document_ref": artifact["document_ref"],
+                    "document_ref_set": artifact["document_ref_set"],
+                },
+                "effective_binding": {
+                    "document_ref": artifact["document_ref"],
+                    "document_ref_set": artifact["document_ref_set"],
+                },
+                "original_document_ref_set_explicit": False,
+                "correction_event_ids": [],
+            }
+        integrity, raw_bytes = _check_artifact_binding(
+            root_path,
+            artifact=artifact,
+            binding_state=binding_state,
+            checkout_keys=checkout_keys,
+            repository_keys=repository_keys,
+        )
+
+        binding_census[integrity] += 1
+        census[compatibility_bucket[integrity]] += 1
+        projection = artifact_binding_projection(graph, artifact_id)
+        bindings.append(
+            {
+                **projection,
+                "integrity": integrity,
+                "verification_mode": (
+                    "bound_revision"
+                    if binding_uses_bound_revision(binding_state)
+                    else "legacy_worktree"
+                ),
+            }
+        )
+        if integrity in {"digest_mismatch", "legacy_digest_mismatch"}:
             mutated.append(artifact_id)
+        if raw_bytes is None:
+            findings_census[
+                "other_repository"
+                if integrity in {"unavailable_repository", "legacy_other_repository"}
+                else "unavailable"
+            ] += 1
+            continue
         findings_census[
-            _scan_findings(
-                document_path,
+            _scan_findings_bytes(
+                raw_bytes,
                 artifact_id=artifact_id,
                 artifact=artifact,
                 admitted=admitted_keys.get(artifact_id, frozenset()),
@@ -240,6 +281,8 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
         ] += 1
     return DocumentScan(
         document_integrity=census,
+        artifact_binding_integrity=binding_census,
+        artifact_bindings=tuple(bindings),
         mutated_artifacts=tuple(mutated),
         unadmitted_findings=findings_census,
         unadmitted_rows=tuple(unadmitted_rows),
@@ -247,8 +290,8 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
     )
 
 
-def _scan_findings(
-    document_path: Path,
+def _scan_findings_bytes(
+    document_bytes: bytes,
     *,
     artifact_id: str,
     artifact: dict[str, Any],
@@ -256,28 +299,21 @@ def _scan_findings(
     unadmitted_rows: list[dict[str, Any]],
     unreadable_findings_artifacts: list[str],
 ) -> str:
-    """Compare one present document's findings table to what was admitted.
+    """Compare one already-resolved raw document's findings to admitted rows.
 
-    Returns the census bucket this artifact belongs in, and appends one record
-    per unadmitted row.  **The digest above is left reading its own bytes.**
-    Sharing one read would mean digesting the bytes here instead of through
-    :func:`lineage.digests.file_digest`, which is the single definition of what
-    an artifact's digest *is* — a second spelling of it in the linter is the
-    restatement this package has been bitten by four times, and it would sit in
-    the one function whose entire job is to detect a byte-level difference.  The
-    second read is therefore deliberate, is confined to the case-opening subset,
-    and is measured: see :func:`check_registered_documents`.
+    Bound artifacts reach this function from ``git show`` and legacy artifacts
+    from their local file.  Parsing the supplied bytes avoids a second mutable
+    pathname lookup after a digest that was deliberately resolved at a fixed
+    revision.
     """
 
     if artifact["artifact_type"] not in FINDINGS_TABLE_ARTIFACT_TYPES:
         return "not_case_opening"
     try:
-        text = document_path.read_text(encoding="utf-8")
-        table = parse_findings_table(text)
-    except (OSError, UnicodeDecodeError):
-        # Readable as bytes a moment ago, not readable as text now: a race, or
-        # a document that is not UTF-8.  It cannot be scanned, and "cannot be
-        # scanned" already has a name in this census.
+        table = parse_findings_table(document_bytes.decode("utf-8"))
+    except UnicodeDecodeError:
+        # A binary document can still have a valid raw-byte digest.  It simply
+        # cannot be parsed as a findings table.
         return "unavailable"
     if table.state != PARSED:
         # The parser's two non-parsing states map one-to-one onto census
@@ -364,6 +400,8 @@ def lint(root: Path | str) -> dict[str, Any]:
         warnings.append("HISTORY_INCOMPLETE:" + ",".join(legacy_cases))
     scan = check_registered_documents(root, graph)
     document_integrity = scan.document_integrity
+    artifact_binding_integrity = scan.artifact_binding_integrity
+    artifact_bindings = list(scan.artifact_bindings)
     if scan.mutated_artifacts:
         # A warning and never an error, for the reason the census documents: an
         # artifact someone archived must not make `lint` non-complete, so the
@@ -389,6 +427,8 @@ def lint(root: Path | str) -> dict[str, Any]:
             "warnings": warnings + sorted(set(graph.errors)),
             "graph_heads": list(graph.heads),
             "document_integrity": document_integrity,
+            "artifact_binding_integrity": artifact_binding_integrity,
+            "artifact_bindings": artifact_bindings,
             "unadmitted_findings": scan.unadmitted_findings,
             "unadmitted_findings_rows": list(scan.unadmitted_rows),
             "unreadable_findings_artifacts": list(scan.unreadable_findings_artifacts),
@@ -400,6 +440,8 @@ def lint(root: Path | str) -> dict[str, Any]:
             "warnings": warnings + ["PARALLEL_GRAPH_HEADS_REQUIRE_RECONCILIATION"],
             "graph_heads": list(graph.heads),
             "document_integrity": document_integrity,
+            "artifact_binding_integrity": artifact_binding_integrity,
+            "artifact_bindings": artifact_bindings,
             "unadmitted_findings": scan.unadmitted_findings,
             "unadmitted_findings_rows": list(scan.unadmitted_rows),
             "unreadable_findings_artifacts": list(scan.unreadable_findings_artifacts),
@@ -423,6 +465,14 @@ def lint(root: Path | str) -> dict[str, Any]:
         # clean" from "silently checked nothing", which is the same
         # detectable-but-not-detected gap this check was added to close.
         "document_integrity": document_integrity,
+        # The exact revision-aware result.  The compact compatibility census
+        # above remains for old consumers; this one makes a missing historical
+        # path materially different from a repository unavailable to this host.
+        "artifact_binding_integrity": artifact_binding_integrity,
+        # Each row preserves the registration's original locator beside the
+        # correction relation's effective locator, so no reader has to infer a
+        # rewrite from a changed path string.
+        "artifact_bindings": artifact_bindings,
         # The same rule, for the same reason, one check later.  Both censuses
         # partition every registered artifact, so each sums to
         # `counts["artifacts"]` and "nothing unadmitted" is arithmetically

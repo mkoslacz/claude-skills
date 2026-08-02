@@ -48,7 +48,12 @@ lineage event.
   attempt, progress, artifact, and integration events.
 - Refuse a dirty or stale expected base, a foreign file edit that is not the
   narrow build/import restoration exception, and a workstream with no actual
-  targeted-test evidence. A passing prose claim never substitutes for output.
+  targeted-test evidence. `serial_base_contamination` is the named earlier
+  diagnosis and ordering improvement for the pre-existing ownership refusal
+  when a serial protected range contains that foreign source path; rebuild it
+  on an isolated ref from the exact base rather than relabelling the path as
+  unclaimed. It does not widen the rejected file set. A passing prose claim
+  never substitutes for output.
 - Do not claim `verified_resolved`, release, deployment, host dispatch,
   queueing, or rendering evidence. Only `impl-verify` can close a case; only
   a host adapter can report host facts.
@@ -90,18 +95,25 @@ Use the executable contracts rather than recreating their schemas:
   than copying either command or promoting either local fact.
 - `references/start-impl-worker-brief.md` and
   `start-impl/tools/worker_brief.py` compile the minimal structured worker
-  brief. Do not paste an entire guide, report, or unrelated phase into a
-  worker prompt.
+  brief, including card-local ownership and stable keys for every
+  `record-required` DoD item. Do not paste an entire guide, report, or
+  unrelated phase into a worker prompt.
 - `start-impl/tools/workstream_handoff.py` rejects a completed worker handoff
   before merge coordination unless its guide, selected cards, `BASE_OK` base
   evidence, ownership scope, cross-file requirements, exclusions, and actual
   targeted-test output exactly match the canonical compiled worker brief it
-  digests. It resolves an explicit protected tag, verifies the same brief base,
-  and derives the real Git diff itself; caller-provided policy and file lists
-  are not acceptance inputs. Its Git reads accept only the physical primary
-  worktree's non-symlink `.git` directory under a sterile history/environment
-  boundary. It is a structural gate only: existing ownership rules remain
-  authority.
+  digests. It also requires every compiled record key to carry one non-empty,
+  card-bound fenced block and returns card attribution derived from the real
+  Git diff; caller-provided policy and file lists are not acceptance inputs.
+  Its Git reads accept only the physical primary worktree's non-symlink `.git`
+  directory under a sterile history/environment boundary. It is a structural
+  gate only: existing ownership rules remain authority. A returned
+  `unclaimed_files` row is lawful only when the path is inside that worker's
+  compiler-bound ownership but outside every selected card's attribution scope;
+  it is never a way to carry another workstream's diff. A separately returned
+  `approved_restoration_files` row may contain only exact, already-validated
+  build/import restoration paths; it remains visible as an ownership collision,
+  never as an unclaimed card row.
 - `append` is the continued-flow route that opens `attempt_started`.
   [`references/start-impl-routing.md`](references/start-impl-routing.md) step 4
   owns its complete event-body shape; `worker_brief.py` separately compiles the

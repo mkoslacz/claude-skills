@@ -14,6 +14,20 @@ from what the invocation has`), then open the attempt. Commission a new review
 only when no report exists anywhere, and scope it to the area the guide
 touches.
 
+Resolve storage before resolving graph state. For a cut-over graph, explicitly
+fetch/import the sidecar transaction namespace and validate its cutover marker
+and imported bytes; for a pre-cutover graph, use only the complete readable
+legacy source. A missing marker, partial import, unreadable transaction, or
+ambiguous choice between the two stores is **BLOCKED**. Do not recover by
+copying event files, writing Git refs, or treating the checkout's ordinary
+branch refs as a ledger transport.
+
+For a post-cutover guide or source artifact, resolve its finalized document
+through the registered `document_ref_set` as well as its ID, digest, producing
+run, and semantic `ref_set`. The document revision proves the immutable bytes;
+the semantic ref set proves the code context. Neither may be replaced with a
+path lookup, `HEAD`, or the other field.
+
 Everything below governs a **continuation**: a run that claims an existing
 guide, case, and attempt. A graphless root run is a different mode, not a
 failed continuation — see `### Graphless root run` below.
@@ -72,20 +86,24 @@ Neither of the other two units survives contact with the code:
    record the guide's declared case IDs and the scoped `project-cases` output
    rather than silently treating the subset as the whole guide. The guide path
    is a locator; IDs and refs are authority.
-2. There is no separate preflight command: every rule a preflight layer once
-   enforced is enforced at apply time by the projection handlers, so a bad
-   frontier, scope or guide is refused by the append itself. Read the graph's
-   state with `flow: start-impl` in mind — `mode: create` or `mode: resume` —
-   then run the shared `lint`. Continue only on `complete`.
+2. There is no separate lifecycle preflight command: every rule a preflight
+   layer once enforced is enforced at apply time by the projection handlers, so
+   a bad frontier, scope or guide is refused by the append itself. The storage
+   resolver above is still mandatory before that read. Read the graph's state
+   with `flow: start-impl` in mind — `mode: create` or `mode: resume` — then run
+   the shared `lint`. Continue only on `complete`.
 3. `ambiguous`, `stale`, `unavailable`, or `invalid` means **BLOCKED**. Do not
    substitute a newer guide, use `HEAD`, or choose an attempt from a directory
    listing. Reconcile the graph/head conflict or ask for the missing immutable
    reference first.
-   One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a
-   ref-set field, with exactly one graph head, means the code moved outside the
-   pipeline. Record it via `## Out-of-pipeline code movement` in
-   `references/lineage-v4.md`, then re-run this preflight on the new frontier.
-   Every other stale stays BLOCKED.
+   One stale result has a possible recovery route instead of an automatic
+   continuation: `STALE_CODE_HEAD` on a ref-set field, with exactly one graph
+   head, requires proof that the code moved **outside** the pipeline and an
+   explicit confirmation before `manual_hotfix` can record it via
+   `### Out-of-pipeline code movement` in `references/lineage-v4.md`. A reader
+   must never auto-carry an `observed` checkout head. A same-invocation document
+   commit uses its bounded `pipeline_settlement` during finalization, not this
+   external route. Every other stale stays BLOCKED.
    If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
    surface it in one line with its source kind and recommend a full review: the
    root was admitted from material narrower than a review of the code, so debt
@@ -279,7 +297,7 @@ repository's real cases untouched — state which applies before starting.
    receipt. The optional transport never writes the graph, and omitting it keeps
    the existing complete stdout JSON for an interactive read.
 
-   **Do not read the event files under `.review-lineage/v4/events` yourself.**
+   **Do not read legacy event files or sidecar objects yourself.**
    `project-cases` is the graph's only read path for per-case history; it
    appends nothing and takes no writer lock, so it is safe against a live
    ledger, and hand-parsing rebuilds by eye a projection the model already

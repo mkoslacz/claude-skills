@@ -85,6 +85,24 @@ Everything below governs a **continuation**: a run that claims an existing
 guide, case, and attempt. The detached legacy assessment is a different mode,
 not a failed continuation — see the detached legacy fallback below.
 
+Resolve storage before resolving graph state. Run `sidecar-status`; after a
+storage cutover, fetch/import the canonical Git-ref transaction namespace from
+the declared remote, validate the cutover marker and imported bytes, then lint.
+A clean clone or a linked checkout must not rely on a normal branch fetch:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The producer publishes its immutable transaction refs through the approved
+sidecar transport before this handoff; callers never write refs directly.
+`.review-lineage/v4/events/` is read-only legacy input after cutover, not an
+alternate active ledger. A missing marker, partial import, unreadable
+transaction, or ambiguous storage selection is unavailable and blocks normal
+verification.
+
 For an active continuation on the lineage graph, prepare one explicit resolver
 request with:
 
@@ -96,17 +114,22 @@ request with:
 
 Run `python3 references/lineage-v4.py lint --root .`. There is no separate
 preflight command: every rule a preflight layer once enforced is enforced at
-apply time by `impl-verify-batch` itself. Only `complete` authorizes a normal
-graph-flow verification. If the result is `ambiguous`, `stale`, `unavailable`, or
+apply time by the dedicated verification writer —
+`finalize-pipeline-verification-batch` after cutover and `impl-verify-batch`
+only for complete legacy storage. Only `complete` authorizes a normal graph-flow
+verification. If the result is `ambiguous`, `stale`, `unavailable`, or
 `invalid`, print a BLOCKED report with the exact reason unless the explicit
 detached-legacy fallback below is admitted. Do not inspect a newer-looking
 guide, use a symbolic branch, or infer an attempt from an implementation report.
 One stale result has a route instead of a stop: `STALE_CODE_HEAD` on a ref-set
 field, with exactly one graph head, means the code moved outside the pipeline.
-Record it via `## Out-of-pipeline code movement` in `references/lineage-v4.md`,
-then re-run this preflight on the new frontier. That route records movement
-only; it neither supplies the missing attempt nor closes anything. Every other
-stale stays BLOCKED.
+The route proceeds only where that movement is proven external and explicitly
+confirmed: record the attemptless `manual_hotfix` via
+`### Out-of-pipeline code movement` in `references/lineage-v4.md`. No resolver
+may auto-carry an observed checkout head. A same-invocation document commit uses
+its own bounded `pipeline_settlement`, not this route. The external record
+supplies neither the missing attempt nor a closure; re-run preflight on its new
+frontier. Every other stale stays BLOCKED.
 
 If the resolver or linter returns `ROOT_BOOTSTRAPPED_FROM_PARTIAL_SOURCE`,
 surface it in one line with its source kind and recommend a full review: the
@@ -170,32 +193,41 @@ merge, deployment, or live URL cannot substitute for that transition.
 
 1. Read the impl-guide in FULL — list all IMPL-{N} cards with their DoD, edge cases, test scenarios, and scope of changes.
 2. Read the source report(s) — understand the INTENT behind each finding, not just the letter of the card.
-3. Read the implementation report resolved through the attempt under verification — take its `implementation_report` artifact ID from the graph and open the path in that artifact's `document_ref`. Never guess it from a filename pattern and never take whichever file a `*-impl-report-*.md` glob sorts last: a document name is a locator, not authority (`### Artifact document names`, `references/lineage-v4-artifacts.md`), and every run writes its own immutable report. Its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
+3. Read the implementation report resolved through the attempt under verification — take its `implementation_report` artifact ID from the graph and open the path in that artifact's `document_ref` at its distinct `document_ref_set`. Its semantic `ref_set` remains the code state the report describes; do not substitute either binding for the other. Never guess it from a filename pattern and never take whichever file a `*-impl-report-*.md` glob sorts last: a document name is a locator, not authority (`### Artifact document names`, `references/lineage-v4-artifacts.md`), and every run writes its own immutable report. Its `## Deviations from plan` and `## Failed / skipped cards` sections record what the implementer actually hit, which is what separates 🔀 implemented differently from ❌ not implemented. A detached legacy assessment has no attempt: skip this unless the user supplied an exact report path. Never block on a missing report — note its absence in provenance and continue.
 4. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 5. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 6. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
 7. Record provenance for the final report: the source guide/ref, implementation report/ref when present, exact verification commands and outcomes, and the live/deployment boundary. A verification result must never be presented as a deployment proof.
-8. **Normal graph flow only:** Create a `run_recorded` verification event and a new immutable verification
-   artifact whose run is exactly `verification_run_id`; do not overwrite a prior
-   `*-verify-report.md`.
-   Both events follow `### Artifact finalization order` in
+8. **Normal graph flow only:** Create a new immutable verification artifact whose
+   run is exactly `verification_run_id`; do not overwrite a prior
+   `*-verify-report.md`. Prepare one complete finalization request: its
+   `run_recorded`, artifact, one `observation_recorded` per covered case,
+   `verification_recorded`, and settlement events share that invocation.
+   They follow `### Artifact finalization order` in
    `references/lineage-v4-artifacts.md` (relative to this skill), which is:
 
-   lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
+   lint complete → finalize the bytes → commit the document source revision → verify document_ref_set and bytes at that commit → publish the same-invocation sidecar run + artifact binding + pipeline_settlement → append dependent lifecycle events only where the flow requires them → lint
 
-   So the verification report is finalized before anything is hashed and then
-   registered from that finalized file, binding its raw bytes. A digest named
-   in the closure payload but never bound to bytes on disk proves nothing.
-9. **Normal graph flow only:** Append one exact `observation_recorded` per covered case for that same
-   verification artifact/run/ref, then append `verification_recorded` only via
-   `python3 references/lineage-v4.py impl-verify-batch --root . --request
-   verification-event.json --expect <exact-frontier>`. The generic `append`
-   command emits ordinary lifecycle events only and refuses every
-   provenance-establishing one, closure included; this dedicated writer stamps the
-   `impl-verify` producer. The closure payload must repeat
-   `verification_run_id` and its verification artifact digest. Then run `lint`
-   and a `verification_phase: recorded` resolver request on the final graph
-   frontier. Save or display the result only if both are `complete`.
+   So the verification report is finalized before anything is hashed, committed,
+   and bound from that exact document revision, binding its raw bytes. A digest named in the closure
+   payload but never bound to bytes on disk proves nothing.
+
+   Prepare the document finalization intent with
+   `prepare-pipeline-settlement` before committing. After that exact commit,
+   call `finalize-pipeline-verification-batch` once with the complete request
+   and `--artifact-file <final verification report>`. It atomically publishes
+   the run, document binding, observations, verification closure and
+   `pipeline_settlement` in one sidecar transaction. There is no standalone
+   settlement command and no legal intermediate artifact/closure append.
+   Pre-cutover legacy storage alone continues to use `impl-verify-batch`.
+9. **Normal graph flow only:** The one finalizer request carries one exact
+   `observation_recorded` per covered case for the same verification
+   artifact/run/ref, and its `verification_recorded` payload repeats
+   `verification_run_id` and the verification artifact digest. The generic
+   `append` command emits ordinary lifecycle events only and refuses every
+   provenance-establishing event, closure included. Then run `lint` and a
+   `verification_phase: recorded` resolver request on the final graph frontier.
+   Save or display the result only if both are `complete`.
 10. **Normal graph flow only:** Admit this report's own `## Findings` rows, so a
     finding this run observed does not wait for someone to remember:
 
@@ -333,6 +365,8 @@ boundary format and deferred-write rule above instead.
 - **Guide / attempts / cases:** `{guide_artifact_id}` / `{attempt_ids}` / `{case_ids}`; guide scope `{guide_case_ids}`; outstanding `{outstanding_case_ids}`
 - **Verification run / artifact:** `{verification_run_id}` / `{verify_artifact_id}` at `{verify_artifact_digest}`
 - **Verified ref set:** `{repo/component → head/tree/content digest}`
+- **Document binding:** `{document_ref}` at `{document_ref_set}`; semantic verification context `{verified_ref_set}`
+- **Pipeline settlement:** `{event_id}` / `{event_digest}` for this verification document commit, or `none` with the exact legacy pre-cutover reason
 - **Graph frontier:** `{event_id}` before and after the verify events
 - **Authority:** only this report's passed `verification_recorded` event may set
   listed cases to `verified_resolved`; it is not merge, deploy, or live proof.
@@ -462,8 +496,9 @@ case scope, ref set, graph frontier, and outcome:
 `attempt_count`, with each attempt's `hypothesis_id`, `hypothesis_digest`,
 `root_cause_digest` and `evidence_state` in the same response's `attempts` list.
 It materializes `cases[case_id]["attempts"]` (`lineage/model.py`) from the
-`attempt_started` events in `.review-lineage/v4/events/` whose `case_ids` include
-this case. Read it per case ID — never from card numbers, report filenames, or
+canonical graph events whose `case_ids` include this case — from the fetched,
+validated Git-ref sidecar after cutover, or from the complete read-only legacy
+source before cutover. Read it per case ID — never from card numbers, report filenames, or
 how many guides mention the case. A case with no attempt reports
 `attempt_count: 0` with an empty `attempts` list and `NO_ATTEMPT_RECORDED` in its
 `absent` list — never a missing key. A first verification reads 1 and escalates

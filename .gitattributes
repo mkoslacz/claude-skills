@@ -1,0 +1,3 @@
+# Lineage event files bind their original JSON bytes into the sidecar cutover
+# receipt.  They are evidence, not text to normalize on checkout.
+.review-lineage/v4/events/*.json -text

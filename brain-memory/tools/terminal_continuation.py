@@ -1,15 +1,20 @@
-"""Pure, deterministic terminal-continuation routing.
+"""Deterministic terminal-continuation routing.
 
-This module deliberately has no filesystem, process, network, or graph-writer
-dependency.  A caller gives it bounded terminal facts; it returns an advisory
-handoff and a record payload that a separate local writer may persist.
+The router reads only the repository's immediate ``*/SKILL.md`` inventory to
+validate a literal invocation identity.  It never writes files, starts a
+process, contacts a network service, or changes a graph.  A caller gives it
+bounded terminal facts; it returns an advisory handoff and a record payload
+that a separate local writer may persist.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
+from collections.abc import Collection
 from typing import Any, Final
 
 
@@ -115,6 +120,11 @@ _PREPARED_PAYLOAD_FIELDS: Final = frozenset(
     }
 )
 
+_REPOSITORY_ROOT: Final = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+)
+_SKILL_FILE_NAME: Final = "SKILL.md"
+
 
 class TerminalContinuationError(ValueError):
     """A bounded, caller-safe refusal of untrusted terminal facts."""
@@ -162,13 +172,12 @@ def _require_list(value: object, where: str, limit: int) -> list[Any]:
     return value
 
 
-def _require_string(
+def _require_text(
     value: object,
     where: str,
     *,
     allow_shell_text: bool = False,
     allow_goal_command: bool = False,
-    allow_dynamic_reference: bool = False,
     maximum_bytes: int = MAX_TEXT_BYTES,
     allow_newlines: bool = False,
 ) -> str:
@@ -184,21 +193,38 @@ def _require_string(
             codepoint <= 0x1F or codepoint == 0x7F or 0x80 <= codepoint <= 0x9F
         ):
             raise TerminalContinuationError("CONTROL_TEXT_FORBIDDEN", where)
-    lowered = value.lower()
     is_goal_command = allow_goal_command and value.startswith("/goal")
     if (
-        "artifact://" in lowered
+        "artifact://" in value.lower()
         or (value.startswith(("/", "~", "file:")) and not is_goal_command)
         or "../" in value
     ):
         raise TerminalContinuationError("NON_PORTABLE_REFERENCE", where)
-    if not allow_dynamic_reference and (
-        re.search(r"\blatest\b", lowered) or value == "HEAD"
-    ):
-        raise TerminalContinuationError("DYNAMIC_REFERENCE", where)
     if not allow_shell_text and ("$(`" in value or "$(" in value):
         raise TerminalContinuationError("SHELL_SHAPED_IDENTITY", where)
     return value
+
+
+def _require_reference_text(
+    value: object,
+    where: str,
+    *,
+    allow_shell_text: bool = False,
+    maximum_bytes: int = MAX_TEXT_BYTES,
+    allow_newlines: bool = False,
+) -> str:
+    """Accept literal selector text, never a dynamic or path-only reference."""
+
+    text = _require_text(
+        value,
+        where,
+        allow_shell_text=allow_shell_text,
+        maximum_bytes=maximum_bytes,
+        allow_newlines=allow_newlines,
+    )
+    if re.search(r"\blatest\b", text.lower()) or text == "HEAD":
+        raise TerminalContinuationError("DYNAMIC_REFERENCE", where)
+    return text
 
 
 def _require_literal_text(
@@ -206,7 +232,7 @@ def _require_literal_text(
 ) -> str:
     """Accept short display data, never a report body, event object, or transcript."""
 
-    text = _require_string(
+    text = _require_text(
         value,
         where,
         allow_shell_text=allow_shell_text,
@@ -221,12 +247,11 @@ def _require_literal_text(
 def _require_goal_condition(value: object, where: str) -> str:
     """A goal condition is literal operator text, not an immutable selector."""
 
-    text = _require_string(
+    text = _require_text(
         value,
         where,
         allow_shell_text=True,
         allow_goal_command=True,
-        allow_dynamic_reference=True,
         maximum_bytes=MAX_GOAL_BYTES,
         allow_newlines=True,
     )
@@ -241,15 +266,87 @@ def _require_enum(value: object, allowed: frozenset[str], where: str) -> str:
     return value
 
 
-def _require_identifier(
-    value: object, where: str, *, allow_dynamic_reference: bool = False
-) -> str:
-    text = _require_string(
-        value, where, allow_dynamic_reference=allow_dynamic_reference
-    )
+def _require_identifier(value: object, where: str) -> str:
+    """Validate an opaque identifier, including a literal ``latest`` token."""
+
+    text = _require_text(value, where)
     if not _IDENTIFIER.fullmatch(text):
         raise TerminalContinuationError("INVALID_IDENTIFIER", where)
     return text
+
+
+def _require_reference_identifier(value: object, where: str) -> str:
+    """Validate an identifier only where it selects an immutable reference."""
+
+    text = _require_reference_text(value, where)
+    if not _IDENTIFIER.fullmatch(text):
+        raise TerminalContinuationError("INVALID_IDENTIFIER", where)
+    return text
+
+
+def discover_skill_names(
+    root: str | os.PathLike[str] | None = None,
+) -> frozenset[str]:
+    """Return the closed immediate ``*/SKILL.md`` inventory for one repository.
+
+    The default is derived from this tool's repository root.  ``root`` exists
+    only for deterministic fixtures and must not broaden discovery beyond the
+    single directory level that installation exposes as skills.
+    """
+
+    repository_root = _REPOSITORY_ROOT if root is None else os.fspath(root)
+    names: set[str] = set()
+    try:
+        with os.scandir(repository_root) as entries:
+            for entry in entries:
+                if not entry.is_dir(follow_symlinks=True):
+                    continue
+                skill_path = os.path.join(entry.path, _SKILL_FILE_NAME)
+                try:
+                    skill_stat = os.stat(skill_path)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(skill_stat.st_mode):
+                    continue
+                if not _IDENTIFIER.fullmatch(entry.name):
+                    raise TerminalContinuationError(
+                        "INVALID_SKILL_INVENTORY", entry.name
+                    )
+                names.add(entry.name)
+    except OSError as error:
+        raise TerminalContinuationError(
+            "SKILL_INVENTORY_UNAVAILABLE", "invocation.skill"
+        ) from error
+    return frozenset(names)
+
+
+def _require_skill_identity(
+    value: object,
+    where: str,
+    *,
+    skill_inventory: Collection[str] | None = None,
+) -> str:
+    """Validate an opaque invocation skill against the discovered closed set."""
+
+    skill = _require_identifier(value, where)
+    if skill_inventory is None:
+        discovered = discover_skill_names()
+    elif isinstance(skill_inventory, Collection) and not isinstance(
+        skill_inventory, (str, bytes)
+    ):
+        discovered = frozenset(skill_inventory)
+    else:
+        raise TerminalContinuationError("INVALID_SKILL_INVENTORY", where)
+    if not discovered:
+        raise TerminalContinuationError("SKILL_INVENTORY_EMPTY", where)
+    if any(
+        not isinstance(item, str) or not _IDENTIFIER.fullmatch(item)
+        for item in discovered
+    ):
+        raise TerminalContinuationError("INVALID_SKILL_INVENTORY", where)
+    if skill not in discovered:
+        raise TerminalContinuationError("UNKNOWN_SKILL", where)
+    return skill
 
 
 def _require_digest(value: object, where: str) -> str:
@@ -273,7 +370,7 @@ def _require_tree(value: object, where: str) -> str:
 
 
 def _require_component(value: object, where: str) -> str:
-    component = _require_string(value, where)
+    component = _require_reference_text(value, where)
     if (
         component in {".", ".."}
         or component.startswith("/")
@@ -285,7 +382,7 @@ def _require_component(value: object, where: str) -> str:
 
 
 def _require_repository_key(value: object, where: str) -> str:
-    repository = _require_string(value, where)
+    repository = _require_reference_text(value, where)
     if not _REPOSITORY_KEY.fullmatch(repository):
         raise TerminalContinuationError("INVALID_REPOSITORY_KEY", where)
     return repository
@@ -305,7 +402,8 @@ def _require_case_ids(value: object, where: str) -> list[str]:
 
 def _require_ids(value: object, where: str, limit: int = MAX_REFERENCES) -> list[str]:
     identifiers = [
-        _require_identifier(item, where) for item in _require_list(value, where, limit)
+        _require_reference_identifier(item, where)
+        for item in _require_list(value, where, limit)
     ]
     if len(identifiers) != len(set(identifiers)):
         raise TerminalContinuationError("DUPLICATE_IDENTIFIER", where)
@@ -338,11 +436,15 @@ def _require_reference(value: object, where: str) -> dict[str, Any]:
     }
     if set(raw) != required:
         raise TerminalContinuationError("INCOMPLETE_REFERENCE", where)
-    artifact_id = _require_identifier(raw["artifact_id"], f"{where}.artifact_id")
+    artifact_id = _require_reference_identifier(
+        raw["artifact_id"], f"{where}.artifact_id"
+    )
     digest = _require_digest(raw["digest"], f"{where}.digest")
-    run_id = _require_identifier(raw["run_id"], f"{where}.run_id")
-    document_ref = _require_string(raw["document_ref"], f"{where}.document_ref")
-    repository_id = _require_identifier(raw["repository_id"], f"{where}.repository_id")
+    run_id = _require_reference_identifier(raw["run_id"], f"{where}.run_id")
+    document_ref = _require_reference_text(raw["document_ref"], f"{where}.document_ref")
+    repository_id = _require_reference_identifier(
+        raw["repository_id"], f"{where}.repository_id"
+    )
     repository_key = _require_repository_key(
         raw["repository_key"], f"{where}.repository_key"
     )
@@ -404,7 +506,9 @@ def _require_ref_set(value: object, where: str) -> list[dict[str, str]]:
             raise TerminalContinuationError("INCOMPLETE_REF_SET", row_where)
         refs.append(
             {
-                "repo_id": _require_identifier(row["repo_id"], f"{row_where}.repo_id"),
+                "repo_id": _require_reference_identifier(
+                    row["repo_id"], f"{row_where}.repo_id"
+                ),
                 "component": _require_component(
                     row["component"], f"{row_where}.component"
                 ),
@@ -455,7 +559,7 @@ def _require_refresh_proof(
     if set(raw) != allowed:
         raise TerminalContinuationError("INCOMPLETE_REFRESH_PROOF", "refresh_proof")
     graph_heads = [
-        _require_identifier(item, "refresh_proof.graph_heads")
+        _require_reference_identifier(item, "refresh_proof.graph_heads")
         for item in _require_list(
             raw["graph_heads"], "refresh_proof.graph_heads", MAX_REFERENCES
         )
@@ -577,7 +681,8 @@ def _require_graph(value: object) -> dict[str, Any]:
         raise TerminalContinuationError("INCOMPLETE_GRAPH_FACTS", "evidence.graph")
     frontier = _require_list(raw["frontier"], "evidence.graph.frontier", MAX_REFERENCES)
     normalized_frontier = [
-        _require_identifier(item, "evidence.graph.frontier") for item in frontier
+        _require_reference_identifier(item, "evidence.graph.frontier")
+        for item in frontier
     ]
     if not normalized_frontier or len(normalized_frontier) != len(
         set(normalized_frontier)
@@ -651,7 +756,9 @@ def _validate_root(raw: object) -> dict[str, Any]:
     return root
 
 
-def _validate_invocation(value: object) -> dict[str, str]:
+def _validate_invocation(
+    value: object, *, skill_inventory: Collection[str] | None = None
+) -> dict[str, str]:
     """Validate invocation identity and its optional literal goal condition."""
 
     invocation_raw = _require_mapping(value, "invocation")
@@ -676,11 +783,13 @@ def _validate_invocation(value: object) -> dict[str, str]:
     }
     if not invocation_required.issubset(invocation_raw):
         raise TerminalContinuationError("INCOMPLETE_INVOCATION", "invocation")
-    # A discovered skill name is a literal invocation identity, not a selector.
-    # In particular, latest-changes-review must not be mistaken for the
-    # forbidden dynamic latest reference token used by evidence fields.
-    skill = _require_identifier(
-        invocation_raw["skill"], "invocation.skill", allow_dynamic_reference=True
+    # ``skill`` and ``invocation_key`` are opaque invocation identity, not a
+    # reference selector.  The skill itself must nevertheless exist in the
+    # filesystem-derived closed inventory.
+    skill = _require_skill_identity(
+        invocation_raw["skill"],
+        "invocation.skill",
+        skill_inventory=skill_inventory,
     )
     mode = _require_enum(invocation_raw["mode"], _MODES, "invocation.mode")
     invocation_key = _require_identifier(
@@ -689,9 +798,7 @@ def _validate_invocation(value: object) -> dict[str, str]:
     interaction = _require_enum(
         invocation_raw["interaction"], _INTERACTIONS, "invocation.interaction"
     )
-    occurred_at = _require_string(
-        invocation_raw["occurred_at"], "invocation.occurred_at"
-    )
+    occurred_at = _require_text(invocation_raw["occurred_at"], "invocation.occurred_at")
     if not _TIMESTAMP.fullmatch(occurred_at):
         raise TerminalContinuationError("INVALID_TIMESTAMP", "invocation.occurred_at")
     goal_condition = invocation_raw.get("goal_condition")
@@ -760,7 +867,7 @@ def _validate_context(value: object) -> dict[str, str]:
         ),
     }
     if "vault_context" in context_raw:
-        vault_context = _require_string(
+        vault_context = _require_reference_text(
             context_raw["vault_context"], "context.vault_context"
         )
         if not _VAULT_REF.fullmatch(vault_context):

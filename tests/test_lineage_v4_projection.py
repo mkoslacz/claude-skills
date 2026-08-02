@@ -36,6 +36,7 @@ from lineage.projection import (
     SUMMARY_OMITTED_CASE_FIELDS,
     SUMMARY_RETAINED_CASE_FIELDS,
     TITLE_TRUNCATED,
+    project_artifact_bindings,
     project_cases,
     summarize_cases,
 )
@@ -2004,6 +2005,53 @@ class SubjectMatchingContractTests(unittest.TestCase):
         pointer = "Asking the reverse\nquestion — does a case already exist for this described subject"
         self.assertIn(pointer, contract)
         self.assertNotIn(pointer, self.section)
+
+
+class ArtifactBindingProjectionTests(unittest.TestCase):
+    """Artifact retrieval bindings are projected without becoming case state."""
+
+    def setUp(self) -> None:
+        self.h = LedgerHarness()
+        self.addCleanup(self.h.close)
+
+    def test_original_and_effective_binding_are_always_explicit(self) -> None:
+        _run_id, artifact_id = self.h.run_and_artifact(
+            "binding-projection",
+            run_type="implementation",
+            artifact_type="implementation_report",
+            refs=self.h.base_refs,
+        )
+
+        result = project_artifact_bindings(self.h.root, [artifact_id])
+
+        self.assertEqual("complete", result["status"])
+        self.assertEqual(1, len(result["artifact_bindings"]))
+        row = result["artifact_bindings"][0]
+        self.assertEqual(artifact_id, row["artifact_id"])
+        self.assertEqual(row["original_binding"], row["effective_binding"])
+        self.assertEqual([], row["correction_event_ids"])
+        self.assertEqual(
+            self.h.graph.artifacts[artifact_id]["document_ref"],
+            row["original_binding"]["document_ref"],
+        )
+
+    def test_missing_or_duplicate_artifact_ids_are_not_silently_projected(self) -> None:
+        _run_id, artifact_id = self.h.run_and_artifact(
+            "binding-projection-errors",
+            run_type="implementation",
+            artifact_type="implementation_report",
+            refs=self.h.base_refs,
+        )
+
+        duplicate = project_artifact_bindings(self.h.root, [artifact_id, artifact_id])
+        missing = project_artifact_bindings(self.h.root, ["artifact-not-recorded"])
+
+        self.assertEqual("invalid", duplicate["status"])
+        self.assertEqual(["DUPLICATE_ARTIFACT_ID"], duplicate["reasons"])
+        self.assertEqual("unavailable", missing["status"])
+        self.assertEqual(
+            ["MISSING_REF:artifact:artifact-not-recorded"], missing["reasons"]
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

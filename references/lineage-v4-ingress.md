@@ -7,7 +7,39 @@ routing, vocabulary, the event envelope and the per-flow table; this file owns
 what happens between "the bytes are finalized" and "the graph holds cases".
 
 Nothing here grants authority the operating contract withholds. In particular:
-ingress opens cases and closes none, and only `impl-verify-batch` may close one.
+ingress opens cases and closes none, and only the dedicated `impl-verify`
+verification writer may close one.
+
+## Storage and document bindings
+
+Resolve storage before any ingress or replay. After cutover, the Git-ref
+sidecar is authoritative and `.review-lineage/v4/events/` is read-only legacy
+input. A clean clone or another checkout first fetches/imports the explicit
+transaction namespace from its declared remote, validates the cutover marker
+and imported immutable bytes, then runs `lint`:
+
+```text
+python3 references/lineage-v4.py sidecar-fetch --root . --remote <declared-remote>
+python3 references/lineage-v4.py sidecar-status --root .
+python3 references/lineage-v4.py lint --root .
+```
+
+The producing checkout publishes immutable transaction refs through the
+approved sidecar transport — `sidecar-push` on the producing host, `sidecar-fetch`
+on the consuming one; no caller copies events, writes refs, or substitutes
+a normal branch fetch. Missing marker, partial import, unreadable transaction,
+or competing store selection is unavailable. Before cutover, only the complete
+readable legacy source may be replayed.
+
+Every post-cutover document has two different bindings. Its semantic `ref_set`
+or `source_ref_set` is the code context the report observed; its
+`document_ref_set` is the committed revision that contains the final bytes named
+by `document_ref`. They can be identical but are never interchangeable. The
+document-finalization writer verifies the bytes at `document_ref_set`; it does
+not infer a document revision from a semantic ref set, a worktree, or `HEAD`.
+It prepares its owned intent with `prepare-pipeline-settlement` before the
+source commit and publishes run, artifact, and settlement together only through
+`finalize-pipeline-artifact`; no standalone settlement command exists.
 
 ## Root-review ingress
 
@@ -19,15 +51,30 @@ python3 references/lineage-v4.py ingest-review --root . --request review-ingress
 ```
 
 The request carries the project/repository identity, the `component`, immutable
-run/artifact IDs, a portable `document_ref`, the expected graph frontier, the
-`source_ref_set`, and stable local producer keys plus normalized fingerprints.
-That frontier has no default at any entry point — a caller who states nothing
-receives `MISSING_REF:expected_graph_heads` and nothing is written.
+run/artifact IDs, a portable `document_ref`, the expected graph frontier, and
+stable local producer keys plus normalized fingerprints. The checkout derives
+the semantic `source_ref_set`; a caller does not supply one. A normal request
+must state `project_id`, `project_key`, `repo_id`, `repo_key`, `component`,
+`review_run_id`, `artifact_id`, `document_ref`, `expected_graph_heads`,
+`findings`, and `source_available` — including `source_available: true` when
+the source is available. `bootstrap` is additionally required only for a
+`GENESIS` root and `recorded_at` remains optional. Post-cutover receipt handling
+separately binds the final bytes at `document_ref_set`; it must not collapse that
+document revision into the semantic source ref set. The required-presence
+boundary is pinned here and in the review recipe for the contract test:
 
-The handler derives the checkout's git ref set itself and refuses a stated set
-that does not match it (`SOURCE_HEAD_STALE:<field>:<stated>:<actual>`), so a
-review of a dirty tree is refused rather than recorded. The receipt returns the
-final artifact/run/ref set, heads, created/related cases, mappings, and any
+<!-- lineage-cli-required-keys: ingest-review = expected_graph_heads findings source_available -->
+
+`findings: []` is a valid explicit clean-review result. Omitting `findings`,
+`expected_graph_heads`, or `source_available` is an unavailable request
+(`MISSING_REF:<key>`) that appends nothing; no entry point invents a frontier.
+
+The handler derives the checkout's Git ref set itself; there is no caller-stated
+source ref set to compare. A dirty or unavailable checkout is refused by that
+host derivation before a review can be recorded (`GIT_TREE_DIRTY:...` is
+`stale`; other typed Git-head failures keep their own declared status). The
+receipt returns the final artifact/run/semantic ref set, document ref set,
+heads, created/related cases, mappings, and any
 blocked ambiguity. `new`, `exact`, `related`, and `regression` are distinct
 matching outcomes; ambiguity never silently deduplicates. A report with no
 verifiable source identity remains useful to a human but is `SOURCE_UNAVAILABLE`,
@@ -102,7 +149,7 @@ and the warning that marker produces.
 | `implementation_report` | `start-impl` | its `## Findings` table | `start-impl` |
 | `delta_review` | `redo-code-review` | its delta findings table | that review's own producer |
 | `session_note` | `session-wrap-up` | nothing — it has no findings table | `session-wrap-up` |
-| `proposal` | `impl-guide` (`## OPERATOR PROPOSAL`) | its `items` list | `impl-guide-proposal` |
+| `proposal` | `impl-guide` (`## OPERATOR PROPOSAL — when the operator states the work instead of naming a report` in [`../impl-guide/SKILL.md`](../impl-guide/SKILL.md)) | its `items` list | `impl-guide-proposal` |
 
 One vocabulary difference is load-bearing and this is where it is missed: a
 proposal's list is carried under `items`, not `findings`, and may not be empty —
@@ -222,6 +269,13 @@ reopen it. That one condition is the whole difference between "the head moved
 for unrelated reasons, and this claim still holds" and "the head moved because
 this claim stopped being true".
 
+This is **recorded carry-forward only**. The reader follows an existing,
+validated integration edge; it never creates one because the checkout happens
+to be newer. An external difference first needs read-only proof and explicit
+operator confirmation for an attemptless `manual_hotfix`; a producer's own
+document commit is represented only by that producer's bounded
+`pipeline_settlement`. `observed` auto-carry is forbidden in both cases.
+
 **Planning uses the same window, and did not always.** A guide's
 `source_ref_set` passes the same carry-forward test, so a report whose findings
 this ingress admits can also be named as `/impl-guide`'s source. While that gate
@@ -232,6 +286,8 @@ an immutable artifact was written, which never stops being true.
 `expected_head_set`, `verified_ref_set` and `audited_ref_set` stay strict,
 because each asserts something about the head a caller is acting on *now*, where
 a carried-forward answer is a wrong answer rather than an old document.
+The separate `document_ref_set` stays a document-byte binding: it may locate an
+older report revision but does not make a stale semantic source current.
 
 For the same reason `/impl-guide` accepts an `implementation_report` as a
 planning source. Every artifact type that may open a case must be plannable, or
@@ -271,6 +327,23 @@ row by construction rather than by two implementations agreeing. Stating both
 `findings` and `--artifact-file` is refused: two answers to one question, and
 picking either silently is how a transcription drifts from its document.
 
+The two request forms are deliberately disjoint:
+
+- Without `--artifact-file`, state `project_id`, `project_key`, `artifact_id`,
+  `artifact_digest`, `run_id`, `expected_graph_heads`, and `findings`.
+  `findings: []` is an explicit idempotent admission answer; omitting the key is
+  `MISSING_REF:findings`, not that answer.
+- With `--artifact-file`, state the same identity and frontier fields plus
+  `producer`, and omit `findings`. The command derives rows from the final
+  registered bytes; a simultaneous list is
+  `FINDINGS_LIST_CONFLICTS_WITH_ARTIFACT_FILE:findings`.
+
+`recorded_at` is optional in either form. The explicit-list required-presence
+boundary is pinned for the same documentation contract test as the other
+ingresses:
+
+<!-- lineage-cli-required-keys: ingest-findings = findings -->
+
 **This is what earns `findings_observed` its place among the dedicated
 writers.** The file's digest is compared to the `artifact_digest` the request
 states, so a request naming the right revision while the rows come out of an
@@ -280,7 +353,7 @@ That is a fact about bytes outside the event log, which projection cannot see.
 Four consequences:
 
 - **The producing skill admits its own artifact's findings**, as the step after
-  `register-artifact` in `## Artifact finalization order`
+  `register-artifact` in `### Artifact finalization order`
   ([`lineage-v4-artifacts.md`](lineage-v4-artifacts.md)). `impl-verify` and
   `start-impl` carry it in their `Allowed append` column for exactly that
   artifact. This opens a case; it closes none, and it is not a verification.
@@ -408,13 +481,25 @@ and projection.
 `review_merged` is deliberately separate from `review_ingested`. A merged report
 is a presentation layer, so reusing review ingress would incorrectly create
 fresh observations or cases. First supply an explicit receipt for every chosen
-source artifact (artifact ID/digest, review run ID, and exact ref set), then map
+source artifact (artifact ID/digest, review run ID, exact semantic ref set, and
+document ref set), then map
 every source observation exactly once into one or more presentation rows:
 
 ```text
 python3 references/lineage-v4.py ingest-merged-review --root . \
   --request merge-request.json --artifact-file docs/audits/merged-review.md
 ```
+
+The merge request must state `project_id`, `project_key`, `merge_run_id`,
+`artifact_id`, `document_ref`, `source_ref_set`, `source_artifacts`,
+`presentation_rows`, `expected_graph_heads`, and `source_available` — including
+`source_available: true` when applicable. `recorded_at` is optional. Both lists
+must be present: explicit `source_artifacts: []` is refused because a merge needs
+at least two sources, while explicit `presentation_rows: []` is valid only when
+those sources have no observations to present. Omitting either list or
+`source_available` is `MISSING_REF:<key>` and appends nothing.
+
+<!-- lineage-cli-required-keys: ingest-merged-review = presentation_rows source_artifacts source_available -->
 
 The source list is canonicalized but never selected by filename, date, version,
 branch, search result, or `latest`. All source receipts must have the same

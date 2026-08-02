@@ -32,13 +32,28 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .schema import canonical_json, sha256
 
 
+GitHeadStatus = Literal["stale", "unavailable", "invalid"]
+"""The closed CLI status vocabulary a Git-head refusal may select."""
+
+
+_GIT_HEAD_STATUSES = frozenset({"stale", "unavailable", "invalid"})
+
+
 class GitHeadError(ValueError):
-    """The working tree cannot supply a clean, pinned git head."""
+    """A Git-head refusal with a status independent of its diagnostic text."""
+
+    status: GitHeadStatus
+
+    def __init__(self, reason: str, *, status: GitHeadStatus) -> None:
+        if status not in _GIT_HEAD_STATUSES:
+            raise ValueError(f"INVALID_GIT_HEAD_STATUS:{status}")
+        super().__init__(reason)
+        self.status = status
 
 
 # These are local metadata reads; ten seconds tolerates a briefly contended
@@ -46,29 +61,56 @@ class GitHeadError(ValueError):
 _GIT_TIMEOUT_SECONDS = 10
 _QUOTED_HOST_PATH = re.compile(r"(?<=['\"])(?:(?:[A-Za-z]:)?[\\/])[^'\"]+")
 _HOST_PATH = re.compile(r"(?<![A-Za-z0-9_])(?:(?:[A-Za-z]:)?[\\/])[^\s'\":]+")
-_REPOSITORY_SELECTING_GIT_ENVIRONMENT_KEYS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
+_REPOSITORY_SELECTING_GIT_ENVIRONMENT_KEYS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+    }
 )
 
 
-def _isolated_git_environment() -> dict[str, str]:
-    """Keep the caller environment except Git's repository selectors.
+def _is_repository_selecting_git_environment_key(key: str) -> bool:
+    """Return whether one inherited Git variable can redirect identity reads.
 
-    ``git -C`` does not win over inherited ``GIT_DIR`` / ``GIT_WORK_TREE`` /
-    ``GIT_INDEX_FILE`` / ``GIT_COMMON_DIR``.  Passing those through would let
-    a hook or wrapper bind an admission to another repository.  Everything
-    else, including ``HOME`` and ``PATH``, remains intact: Git and its local
-    helpers retain the normal host environment while the repository identity
-    stays attached to the explicit ``-C`` root.
+    Git config entries are deliberately a prefix family rather than a numbered
+    inventory.  A caller may set a sparse or future index, and filtering only
+    the indices known when this module was written would restore the redirect
+    vector the next time Git accepts one.
     """
 
-    environment = dict(os.environ)
-    for key in _REPOSITORY_SELECTING_GIT_ENVIRONMENT_KEYS:
-        environment.pop(key, None)
-    return environment
+    return key in _REPOSITORY_SELECTING_GIT_ENVIRONMENT_KEYS or key.startswith(
+        ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+    )
+
+
+def _isolated_git_environment() -> dict[str, str]:
+    """Keep host behavior while removing Git variables that select identity.
+
+    ``git -C`` does not win over every inherited repository selector.  Fixed
+    selectors (work tree, namespace, object store, discovery ceiling and
+    config source) and the unbounded ``GIT_CONFIG_KEY_*`` /
+    ``GIT_CONFIG_VALUE_*`` family can all redirect the identity Git resolves.
+    Passing any of them through would let a hook or wrapper bind an admission
+    to another repository.  Everything else, including ``HOME``, ``PATH``,
+    locale and unrelated user configuration, remains intact.
+    """
+
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not _is_repository_selecting_git_environment_key(key)
+    }
 
 
 def _git_subcommand(args: tuple[str, ...]) -> str:
@@ -106,13 +148,14 @@ def _git(root: Path | str, *args: str) -> str:
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise GitHeadError(f"GIT_TIMEOUT:{subcommand}") from exc
+        raise GitHeadError(f"GIT_TIMEOUT:{subcommand}", status="unavailable") from exc
     except OSError as exc:
-        raise GitHeadError("GIT_UNAVAILABLE") from exc
+        raise GitHeadError("GIT_UNAVAILABLE", status="unavailable") from exc
     if completed.returncode != 0:
         raise GitHeadError(
             "GIT_HEAD_UNAVAILABLE:"
-            f"{subcommand}:{_git_argument(args)}:{_bounded_stderr(completed.stderr)}"
+            f"{subcommand}:{_git_argument(args)}:{_bounded_stderr(completed.stderr)}",
+            status="unavailable",
         )
     # Status porcelain uses its first two columns as state, so a leading space
     # is data: `` M path`` must not become ``M path`` before its path field is
@@ -176,7 +219,7 @@ def current_git_ref_set(
     tree_sha = _git(root, "rev-parse", "HEAD^{tree}")
     status = _git(root, "status", "--porcelain=v1", "-z")
     if status:
-        raise GitHeadError(_dirty_tree_reason(status))
+        raise GitHeadError(_dirty_tree_reason(status), status="stale")
     return [
         {
             "repo_id": repo_id,
@@ -188,31 +231,48 @@ def current_git_ref_set(
     ]
 
 
-def require_ref_set_matches_git(
-    root: Path | str, ref_set: Any, *, repo_id: str
+def require_ref_set_identity(
+    ref_set: Any,
+    *,
+    repo_id: str,
+    component: str | None = None,
 ) -> None:
-    """Refuse a stated source ref set that does not describe this checkout.
+    """Refuse a ref set whose stable repository/component identity is wrong.
 
-    The check a dedicated writer runs immediately before admission: the graph
-    can validate a ref's *shape*, but only the host can say whether the stated
-    commit is what is actually checked out here, and whether the tree is
-    clean.  One ref per repository component is compared; a ref set naming a
-    repository this root is not a checkout of cannot be verified here and is
-    refused rather than trusted.
+    This comparison performs no Git I/O.  It is deliberately separate from
+    checkout-currency verification so callers that cannot inspect a local
+    checkout can still prove that a source belongs to the repository and,
+    when supplied, component they claim.  ``component=None`` preserves the
+    compatibility contract for direct library callers that predate component
+    identity.
     """
 
     if not isinstance(ref_set, list) or not ref_set:
-        raise GitHeadError("GIT_REF_SET_REQUIRED")
+        raise GitHeadError("GIT_REF_SET_REQUIRED", status="invalid")
     for ref in ref_set:
         if not isinstance(ref, dict):
-            raise GitHeadError("GIT_REF_SET_REQUIRED")
+            raise GitHeadError("GIT_REF_SET_REQUIRED", status="invalid")
         if ref.get("repo_id") != repo_id:
-            raise GitHeadError("SOURCE_REF_SET_REPOSITORY_MISMATCH")
+            raise GitHeadError("SOURCE_REF_SET_REPOSITORY_MISMATCH", status="invalid")
+        if component is not None and ref.get("component") != component:
+            raise GitHeadError("SOURCE_REF_SET_COMPONENT_MISMATCH", status="invalid")
+
+
+def _require_ref_set_matches_checkout(
+    root: Path | str, ref_set: list[dict[str, Any]]
+) -> None:
+    """Refuse a ref set whose head, tree, or content is not this checkout.
+
+    Stable repository/component identity belongs to
+    :func:`require_ref_set_identity`; this internal helper performs only the
+    live Git checkout comparison after that boundary has validated the ref set.
+    """
+
     head_sha = _git(root, "rev-parse", "HEAD")
     tree_sha = _git(root, "rev-parse", "HEAD^{tree}")
     status = _git(root, "status", "--porcelain=v1", "-z")
     if status:
-        raise GitHeadError(_dirty_tree_reason(status))
+        raise GitHeadError(_dirty_tree_reason(status), status="stale")
     expected = {
         "head": f"git:{head_sha}",
         "tree": f"git-tree:{tree_sha}",
@@ -222,8 +282,28 @@ def require_ref_set_matches_git(
         for field, value in expected.items():
             if ref.get(field) != value:
                 raise GitHeadError(
-                    f"SOURCE_HEAD_STALE:{field}:{ref.get(field)}:{value}"
+                    f"SOURCE_HEAD_STALE:{field}:{ref.get(field)}:{value}",
+                    status="stale",
                 )
+
+
+def require_ref_set_matches_git(
+    root: Path | str,
+    ref_set: Any,
+    *,
+    repo_id: str,
+    component: str | None = None,
+) -> None:
+    """Refuse a stated source ref set that does not describe this checkout.
+
+    The public complete check composes stable repository/component identity
+    with the live checkout's head/tree/content comparison.  Live ingress can
+    use the two boundaries independently only when its caller deliberately
+    disables checkout-currency verification; it must never disable identity.
+    """
+
+    require_ref_set_identity(ref_set, repo_id=repo_id, component=component)
+    _require_ref_set_matches_checkout(root, ref_set)
 
 
 def canonical_ref_json(ref_set: list[dict[str, Any]]) -> str:

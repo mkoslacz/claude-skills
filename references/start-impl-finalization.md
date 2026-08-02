@@ -33,9 +33,11 @@ run makes.** `lineage/git_head.py` derives `head` from `git rev-parse HEAD`,
 later write leaves the recorded ref describing a tree that does not contain it.
 
 The lean root has no file-walking manifest or per-run exclusion union. Complete
-every write that belongs in the round's result, commit it, and derive
-`result_ref_set` only from that clean checkout. The artifact-specific lifecycle
-still follows `### Artifact finalization order` in
+every source-tree write that belongs in the round's result, commit it, and
+derive `result_ref_set` only from that clean checkout. A sidecar ledger append
+does not make the source tree dirty and is not an excuse to register uncommitted
+report bytes. The artifact-specific lifecycle still follows
+`### Artifact finalization order` in
 `references/lineage-v4-artifacts.md`.
 
 **The last round is ordered: merge → apply cross-file deferrals → final check →
@@ -185,13 +187,17 @@ of the guide's filename. Do not overwrite the prior report. Follow
 `### Artifact finalization order` in
 `references/lineage-v4-artifacts.md` (relative to this skill), which is:
 
-lint complete → finalize the bytes → record the run → register those exact bytes on the frontier the run left → append the events that resolve the artifact → lint
+lint complete → finalize the bytes → commit the document source revision → verify document_ref_set and bytes at that commit → publish the same-invocation sidecar run + artifact binding + pipeline_settlement → append dependent lifecycle events only where the flow requires them → lint
 
-Here the run is an implementation `run_recorded` event, the artifact is the
-finished report registered from its finalized file so its raw bytes are bound,
-and the events that resolve it are each exact attempt plus all
-integration/reconciliation events. Write the whole summary before that
-registration, never after it: the digest covers what is on disk.
+Here the run is an implementation `run_recorded` record, the artifact is the
+finished report bound to exact bytes at its committed portable `document_ref`,
+and `pipeline_settlement` records the writer's own source commit in that same
+sidecar invocation. The semantic `ref_set` remains the code state the run
+implemented; `document_ref_set` is the distinct revision containing the report.
+Write the whole summary before the source commit, never after it: the digest
+covers immutable bytes another checkout can resolve. Do not substitute a
+generic append, direct Git-ref write, `HEAD`, or an attemptless
+`manual_hotfix` for this settlement.
 
 **The order's last step is `lint`, and it is read-only.** `start-impl` runs it
 per round, before that round's `integration_recorded`, so its result is already
@@ -210,6 +216,8 @@ verified or released.
 - **Project:** {project_id} / {project_key}
 - **Guide:** {guide_artifact_id}; guide cases {guide_case_ids}; outstanding {outstanding_case_ids}
 - **Graph frontier:** {event_id and digest}
+- **Document binding:** {document_ref}; semantic {ref_set}; document bytes at {document_ref_set}
+- **Pipeline settlement:** {event_id and digest}; source {document_ref_set}; or `none` with reason for a legacy pre-cutover artifact
 - **Attempts:** one entry per attempt, in the order they were opened:
   - **Attempt:** {attempt_id}; attempt cases {case_ids}; hypothesis {hypothesis_id} ({hypothesis_digest}); {root cause {root_cause_digest} for an all-defect attempt | approach {approach_digest} for an all-capability attempt}
     **Base / expected / result refs:** {exact ref sets}
@@ -222,9 +230,9 @@ verified or released.
     **Attempts bound:** {attempt_ids}; **cases:** {case_ids} — the exact union of those attempts' scopes
     **Progress evidence:** {attempt_source_ref_sets} — each entry binds one attempt's result ref set and progress evidence digest
   - [... one such entry per integration, or `none` with reason if this run appended none]
-- **Movement records:** one entry per attemptless `manual_hotfix` this run appended, or `none`:
+- **External movement records:** one entry per explicitly confirmed attemptless `manual_hotfix` this run appended, or `none`:
   - **Movement:** {event_id}; **heads:** {expected_head_set} → {result_ref_set}; `attempt_ids` and `case_ids` both empty
-    **Reason:** {what moved the code}; the event ID and result ref set above are the record.
+    **Reason:** {external change that moved the code}; the event ID and result ref set above are the record.
   - [... one such entry per movement record]
 - **Evidence/release boundary:** unverified; {not merged / merged but not deployed / not deployed}; never infer live state.
 ```
@@ -253,7 +261,7 @@ improvise one global proof. Measured on this toolkit's own run: eight attempts,
 three integrations and four code heads reported under one label, as `Round 1 —
 … Rounds 2–3 — …`.
 
-**A movement record gets its own list, not a row in the integration one.** Both
+**An external movement record gets its own list, not a row in the integration one.** Both
 are `integration_recorded` events, but an attemptless `manual_hotfix` asserts no
 repair — empty `attempt_ids`, empty `case_ids`, nothing bound — and printing it
 among integrations that did bind attempts is the substitution
@@ -264,27 +272,58 @@ that moved no code from a run that forgot to say.
 ### The Files changed column is derived from the diff, not from card scope
 
 **Compute the `## Results` table's Files changed column from a real `git diff`,
-never from what each card's own Scope section claims.** The `head` in each ref
-set is `git:<full SHA>`; the SHA after `git:` is a Git revision, so
-`{base_sha}` and `{result_sha}` can be passed directly to `git diff`. Derive
-them from the result-set heads after removing the `git:` prefix. Then:
+never from what each card's own Scope section claims.** For worker-attributed
+rows, the accepted `workstream_handoff.py` `file_attribution` matrix is the
+only report input: the gate obtains its `changed_files` from the protected
+committed Git diff (`git diff --no-ext-diff --name-only -z --no-renames`) and
+reconciles that raw list against the card-level ownership which the compiler
+bound into the worker brief. A report author does not supply a second file list.
 
-```bash
-git diff {base_sha}..{result_sha} --name-only -- . ':!.review-lineage'
-```
+For a round result, derive the committed source range from the recorded ref
+sets. The `head` in each ref set is `git:<full SHA>`; the SHA after `git:` is a
+Git revision, so `{base_sha}` and `{result_sha}` can be passed directly to `git
+diff`. Read them from the result-set heads after removing the `git:` prefix.
+Then run `git diff {base_sha}..{result_sha} --name-only -- .`. After cutover,
+sidecar transactions do not appear in this source-tree diff. A file in the
+committed `{base_sha}..{result_sha}` range is still a file the diff finds; leave
+it in rather than special-casing it out.
 
-`.review-lineage/` is excluded explicitly — its churn is graph bookkeeping, not
-code, and would dominate a naive diff. A file in the committed
-`{base_sha}..{result_sha}` range is still a file the diff finds; leave it in
-rather than special-casing it out.
+The matrix has one `card_rows` entry for every selected card, including an empty
+list when that card touched no committed file; `shared_files` names files
+matching more than one card; and `unclaimed_files` retains every changed path
+which matches no card **only after the gate has proved it lies inside the
+workstream ownership**. More specifically, a file the diff contains that no
+card's own Scope claims still appears in the table; it never makes an outside-workstream path
+acceptable. `approved_restoration_files` is the separate, exact Git-path list
+of already-validated minimal build/import restorations outside that ownership;
+it is never folded into `unclaimed_files`. `excluded_graph_bookkeeping_files`
+may contain only `.review-lineage` paths. Renames are represented by their old
+and new paths because the Git derivation deliberately uses `--no-renames`;
+deletions remain paths in the same matrix. Reprint these values rather than
+collapsing them into a narrative claim.
 
-Keep the per-card attribution — which IMPL claims which file is still useful —
-but reconcile the two lists: **a file the diff contains that no card's own
-Scope claims still appears in the table**, in the Files changed column of a
-row attributed `(round — no card claims this)` rather than silently dropped.
-That gap is exactly the signal this rule exists to surface: a sanctioned
+**A file in `unclaimed_files` still appears in the report.** Put it in the Files
+changed column of a row attributed `(round — no card claims this)` rather than
+silently dropped, and in `Files changed by the round, claimed by no card`; do
+not silently assign it to a nearby card. That gap is the signal for a sanctioned
 cross-file edit (`Ownership collision:`, `#### Cross-file work an agent could
-not apply`) reaches the diff without ever being on a card's own Scope list.
+not apply`) or a scope omission.
+
+**A file in `approved_restoration_files` is not a `(round — no card claims
+this)` row.** Reprint it in the workstream's `Ownership collision:` record and
+in `## Deviations from plan` with the validated minimal build/import edit and
+the failure it restored. It stays visible precisely because it is outside the
+worker's ordinary ownership, not because a nearby card acquired it.
+
+### Record-required evidence is byte-preserved final-report input
+
+For every row in the accepted handoff's `record_evidence`, copy the exact
+`fenced_output` string into a `## Record-required evidence` section of the
+implementation artifact. The compiler-bound card/key pair is the final report's
+index; do not paraphrase, normalize whitespace, merge two records, or turn a
+negative scan into a conclusion. A report with a checked record-required DoD
+but without its corresponding accepted fenced block is incomplete and must not
+be finalized.
 
 Save the report body as:
 
@@ -317,6 +356,11 @@ Save the report body as:
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
 **Files changed by the round, claimed by no card:** {list of paths, or `none`}
+
+## Record-required evidence
+[Exact `fenced_output` blocks from accepted workstream handoffs, one per
+compiler-bound `IMPL-N/record_key`, byte-preserved; or `none` when the guide
+compiled no record-required items.]
 
 ## Architectural changes
 [Shared mechanisms introduced, patterns extracted, layers added/changed — with rationale]
