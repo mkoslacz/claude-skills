@@ -602,7 +602,9 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(SidecarError, "SIDECAR_TRANSACTION_COLLISION"):
             publish_events(self.root, [event])
 
-    def test_repository_plane_is_canonical_for_nested_and_linked_worktrees(self) -> None:
+    def test_repository_plane_is_canonical_for_nested_and_linked_worktrees(
+        self,
+    ) -> None:
         """A reader/writer never derives sidecar authority from ``root/.git``."""
 
         non_git = Path(self._temporary.name) / "non-git"
@@ -619,9 +621,11 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         linked = Path(self._temporary.name) / "linked-reader"
         self.git("worktree", "add", "-q", "-b", "sidecar-linked-reader", str(linked))
         self.addCleanup(
-            lambda: self.git("worktree", "remove", "--force", str(linked))
-            if linked.exists()
-            else None
+            lambda: (
+                self.git("worktree", "remove", "--force", str(linked))
+                if linked.exists()
+                else None
+            )
         )
 
         root_plane = repository_plane(self.root)
@@ -664,7 +668,9 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         remote_before = self.git("rev-parse", published.ref.ref, root=remote)
         with self.assertRaisesRegex(SidecarError, "SIDECAR_TRANSACTION_COLLISION"):
             push_namespace(self.root, str(remote))
-        self.assertEqual(remote_before, self.git("rev-parse", published.ref.ref, root=remote))
+        self.assertEqual(
+            remote_before, self.git("rev-parse", published.ref.ref, root=remote)
+        )
 
     def test_sidecar_push_reports_remote_rejection_without_creating_a_ref(self) -> None:
         event = self.event("evt-sidecar-push-rejected")
@@ -678,7 +684,9 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
             push_namespace(self.root, str(remote))
         self.assertEqual(
             "",
-            self.git("for-each-ref", "--format=%(refname)", published.ref.ref, root=remote),
+            self.git(
+                "for-each-ref", "--format=%(refname)", published.ref.ref, root=remote
+            ),
         )
 
     def test_sidecar_fetch_refuses_to_replace_an_immutable_local_ref(self) -> None:
@@ -695,7 +703,9 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         local_before = self.git("rev-parse", published.ref.ref, root=clone)
         with self.assertRaisesRegex(SidecarError, "SIDECAR_TRANSACTION_COLLISION"):
             fetch_namespace(clone, "origin")
-        self.assertEqual(local_before, self.git("rev-parse", published.ref.ref, root=clone))
+        self.assertEqual(
+            local_before, self.git("rev-parse", published.ref.ref, root=clone)
+        )
 
     def test_migrate_legacy_preserves_source_bytes_and_uses_one_transaction(
         self,

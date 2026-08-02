@@ -2733,6 +2733,7 @@ class ProducingSkillsAdmitTheirOwnFindingsTests(unittest.TestCase):
             self.assertIn("`related_case_ids`", region)
             self.assertIn("explicit `findings` list", region)
 
+
 @unittest.skipUnless(shutil.which("git"), "Git is required")
 class ArtifactBindingCorrectionTests(unittest.TestCase):
     """Corrections preserve artifact identity while replacing only retrieval binding."""
@@ -2773,7 +2774,7 @@ class ArtifactBindingCorrectionTests(unittest.TestCase):
         self.documents: dict[str, Path] = {}
         for index in range(1, 9):
             path = docs / f"receipt-{index}.md"
-            path.write_bytes(f"# Receipt {index}\n".encode("utf-8"))
+            path.write_bytes(f"# Receipt {index}\n".encode())
             self.documents[f"artifact-correction-{index}"] = path
         (docs / "wrong.md").write_bytes(b"# Different document\n")
         self.git("add", "docs")
@@ -2804,8 +2805,7 @@ class ArtifactBindingCorrectionTests(unittest.TestCase):
     @staticmethod
     def scope(refs: list[dict[str, str]]) -> list[dict[str, str]]:
         return [
-            {"repo_id": ref["repo_id"], "component": ref["component"]}
-            for ref in refs
+            {"repo_id": ref["repo_id"], "component": ref["component"]} for ref in refs
         ]
 
     def event(
@@ -2944,11 +2944,13 @@ class ArtifactBindingCorrectionTests(unittest.TestCase):
             self.assertEqual(expected["run_id"], row["run_id"])
             self.assertEqual(expected["ref_set"], row["ref_set"])
             self.assertEqual(expected["content_digest"], row["content_digest"])
-            self.assertIn(self.old_refs[0]["head"], row["original_binding"]["document_ref"])
-            self.assertIn(self.new_refs[0]["head"], row["effective_binding"]["document_ref"])
-            self.assertEqual(
-                self.old_refs, row["original_binding"]["document_ref_set"]
+            self.assertIn(
+                self.old_refs[0]["head"], row["original_binding"]["document_ref"]
             )
+            self.assertIn(
+                self.new_refs[0]["head"], row["effective_binding"]["document_ref"]
+            )
+            self.assertEqual(self.old_refs, row["original_binding"]["document_ref_set"])
             self.assertEqual(
                 self.new_refs, row["effective_binding"]["document_ref_set"]
             )
@@ -2978,9 +2980,7 @@ class ArtifactBindingCorrectionTests(unittest.TestCase):
 
         forged_run = dict(correction)
         forged_run["run_id"] = "run-forged"
-        self.assert_refused(
-            [forged_run], r"^ARTIFACT_BINDING_CORRECTION_RUN_MISMATCH$"
-        )
+        self.assert_refused([forged_run], r"^ARTIFACT_BINDING_CORRECTION_RUN_MISMATCH$")
         forged_semantic_ref = dict(correction)
         forged_semantic_ref["ref_set"] = self.new_refs
         self.assert_refused(
@@ -3003,14 +3003,10 @@ class ArtifactBindingCorrectionTests(unittest.TestCase):
         no_change = dict(correction)
         no_change["document_ref"] = no_change["previous_document_ref"]
         no_change["document_ref_set"] = no_change["previous_document_ref_set"]
-        self.assert_refused(
-            [no_change], r"^ARTIFACT_BINDING_CORRECTION_NO_CHANGE$"
-        )
+        self.assert_refused([no_change], r"^ARTIFACT_BINDING_CORRECTION_NO_CHANGE$")
         wrong_ref_set = dict(correction)
         wrong_ref_set["document_ref_set"] = self.old_refs
-        self.assert_refused(
-            [wrong_ref_set], r"^DOCUMENT_REF_REVISION_NOT_ADMITTED:"
-        )
+        self.assert_refused([wrong_ref_set], r"^DOCUMENT_REF_REVISION_NOT_ADMITTED:")
         duplicate = [dict(correction), dict(correction)]
         self.assert_refused(
             duplicate,
@@ -3027,7 +3023,7 @@ class ArtifactBindingCorrectionTests(unittest.TestCase):
         )
         self.assert_refused(
             [missing_bytes],
-            r"^ARTIFACT_BINDING_CORRECTION_DOCUMENT_MISSING_AT_BOUND_REVISION:"
+            r"^ARTIFACT_BINDING_CORRECTION_DOCUMENT_MISSING_AT_BOUND_REVISION:",
         )
         mismatched_bytes = dict(correction)
         mismatched_bytes["document_ref"] = (

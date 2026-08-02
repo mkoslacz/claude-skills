@@ -111,9 +111,7 @@ def artifact_binding_projection(graph: Graph, artifact_id: str) -> dict[str, Any
     artifact = graph._artifact(normalized_id)
     binding = graph.artifact_bindings.get(normalized_id)
     if binding is None:  # Defensive for a projection built from an older object.
-        binding = initial_artifact_binding(
-            artifact, document_ref_set_explicit=False
-        )
+        binding = initial_artifact_binding(artifact, document_ref_set_explicit=False)
     return {
         "artifact_id": normalized_id,
         "run_id": artifact["run_id"],
@@ -139,9 +137,7 @@ def _correction_binding(value: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _normalise_correction(
-    graph: Graph, value: Any, *, index: int
-) -> dict[str, Any]:
+def _normalise_correction(graph: Graph, value: Any, *, index: int) -> dict[str, Any]:
     """Validate one relation against the currently effective artifact state."""
 
     label = f"artifact_binding_corrections[{index}]"
@@ -154,7 +150,9 @@ def _normalise_correction(
     semantic_ref_set = validate_ref_set(value.get("ref_set"), f"{label}.ref_set")
     if not ref_sets_equal(semantic_ref_set, artifact["ref_set"]):
         raise _error("ARTIFACT_BINDING_CORRECTION_SEMANTIC_REF_MISMATCH")
-    content_digest = validate_digest(value.get("content_digest"), f"{label}.content_digest")
+    content_digest = validate_digest(
+        value.get("content_digest"), f"{label}.content_digest"
+    )
     if content_digest != artifact["content_digest"]:
         raise _error("ARTIFACT_BINDING_CORRECTION_DIGEST_IDENTITY_MISMATCH")
 
@@ -172,11 +170,11 @@ def _normalise_correction(
     if prior_document_ref != effective["document_ref"]:
         raise _error("ARTIFACT_BINDING_CORRECTION_PREVIOUS_DOCUMENT_REF_MISMATCH")
     if not ref_sets_equal(prior_document_ref_set, effective["document_ref_set"]):
-        raise _error(
-            "ARTIFACT_BINDING_CORRECTION_PREVIOUS_DOCUMENT_REF_SET_MISMATCH"
-        )
+        raise _error("ARTIFACT_BINDING_CORRECTION_PREVIOUS_DOCUMENT_REF_SET_MISMATCH")
 
-    document_ref = validate_document_ref(value.get("document_ref"), f"{label}.document_ref")
+    document_ref = validate_document_ref(
+        value.get("document_ref"), f"{label}.document_ref"
+    )
     document_ref_set = validate_ref_set(
         value.get("document_ref_set"), f"{label}.document_ref_set"
     )
@@ -226,8 +224,7 @@ def normalise_artifact_binding_corrections(
             raise _error(f"DUPLICATE_ARTIFACT_BINDING_CORRECTION:{artifact_id}")
         seen.add(artifact_id)
         expected_scope.update(
-            (ref["repo_id"], ref["component"])
-            for ref in correction["document_ref_set"]
+            (ref["repo_id"], ref["component"]) for ref in correction["document_ref_set"]
         )
         normalized.append(correction)
     if require_scope:
@@ -362,7 +359,9 @@ def verify_artifact_binding_corrections_at_revision(
             )
         assert resolved.raw_bytes is not None
         if sha256_bytes(resolved.raw_bytes) != correction["content_digest"]:
-            raise GraphError(f"ARTIFACT_BINDING_CORRECTION_DIGEST_MISMATCH:{artifact_id}")
+            raise GraphError(
+                f"ARTIFACT_BINDING_CORRECTION_DIGEST_MISMATCH:{artifact_id}"
+            )
     return corrections
 
 

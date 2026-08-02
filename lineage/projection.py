@@ -346,7 +346,9 @@ def project_artifact_bindings(
         selected = sorted(graph.artifacts)
     else:
         try:
-            normalized = [require_id(value, "request.artifact_ids") for value in artifact_ids]
+            normalized = [
+                require_id(value, "request.artifact_ids") for value in artifact_ids
+            ]
         except GraphError as exc:
             return {"status": "invalid", "reasons": [str(exc)], "warnings": []}
         if len(set(normalized)) != len(normalized):

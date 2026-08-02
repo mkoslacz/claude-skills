@@ -2457,11 +2457,12 @@ class BoundRevisionDocumentIntegrityTests(unittest.TestCase):
 
     def scope(self, refs: list[dict[str, str]]) -> list[dict[str, str]]:
         return [
-            {"repo_id": ref["repo_id"], "component": ref["component"]}
-            for ref in refs
+            {"repo_id": ref["repo_id"], "component": ref["component"]} for ref in refs
         ]
 
-    def event(self, event_id: str, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def event(
+        self, event_id: str, event_type: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
         return {
             "event_id": event_id,
             "event_type": event_type,
@@ -2523,7 +2524,9 @@ class BoundRevisionDocumentIntegrityTests(unittest.TestCase):
         )
         return artifact_id
 
-    def test_dirty_worktree_cannot_replace_the_bytes_at_the_bound_revision(self) -> None:
+    def test_dirty_worktree_cannot_replace_the_bytes_at_the_bound_revision(
+        self,
+    ) -> None:
         artifact_id = self.register(
             "bound-worktree", locator_path="docs/report.md", artifact_file=self.document
         )
@@ -2582,9 +2585,13 @@ class BoundRevisionDocumentIntegrityTests(unittest.TestCase):
         self.assertEqual("missing_at_bound_revision", by_id[missing]["integrity"])
         self.assertEqual("digest_mismatch", by_id[mismatched]["integrity"])
         self.assertEqual("unavailable_repository", by_id[unavailable]["integrity"])
-        self.assertEqual(1, result["artifact_binding_integrity"]["missing_at_bound_revision"])
+        self.assertEqual(
+            1, result["artifact_binding_integrity"]["missing_at_bound_revision"]
+        )
         self.assertEqual(1, result["artifact_binding_integrity"]["digest_mismatch"])
-        self.assertEqual(1, result["artifact_binding_integrity"]["unavailable_repository"])
+        self.assertEqual(
+            1, result["artifact_binding_integrity"]["unavailable_repository"]
+        )
         self.assertEqual(
             [f"ARTIFACT_BYTES_MUTATED:{mismatched}"], self.document_warnings(result)
         )

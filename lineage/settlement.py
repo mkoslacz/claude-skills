@@ -765,9 +765,7 @@ def _metadata_json_paths(directory: Path) -> tuple[Path, ...]:
         raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNREADABLE")
     try:
         return tuple(
-            path
-            for path in sorted(directory.iterdir())
-            if path.suffix == ".json"
+            path for path in sorted(directory.iterdir()) if path.suffix == ".json"
         )
     except OSError as exc:
         raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNREADABLE") from exc
@@ -810,9 +808,9 @@ def _metadata_entry(path: Path, *, kind: str) -> dict[str, Any]:
         entry["state"] = "invalid"
         return entry
     if kind == "intent":
-        expected_name = hashlib.sha256(
-            value["invocation_id"].encode("utf-8")
-        ).hexdigest() + ".json"
+        expected_name = (
+            hashlib.sha256(value["invocation_id"].encode("utf-8")).hexdigest() + ".json"
+        )
         identity = value["intent_digest"]
     else:
         expected_name = value["intent_digest"].removeprefix("sha256:") + ".json"
@@ -848,7 +846,9 @@ def _published_settlement_intents(
     published: set[str] = set()
     for event in graph.events.values():
         payload = event.get("payload")
-        proof = payload.get("pipeline_settlement") if isinstance(payload, dict) else None
+        proof = (
+            payload.get("pipeline_settlement") if isinstance(payload, dict) else None
+        )
         if isinstance(proof, dict) and isinstance(proof.get("intent_digest"), str):
             published.add(proof["intent_digest"])
     return published, {"state": "complete"}
@@ -992,9 +992,9 @@ def _intent_is_stale(root: Path | str, intent: dict[str, Any]) -> bool | None:
     return True
 
 
-def _settlement_metadata_rows(root: Path | str) -> tuple[
-    list[dict[str, Any]], list[dict[str, Any]], set[str], dict[str, str]
-]:
+def _settlement_metadata_rows(
+    root: Path | str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str], dict[str, str]]:
     intents = [
         _metadata_entry(path, kind="intent")
         for path in _metadata_json_paths(_intent_directory(root))
@@ -1005,14 +1005,10 @@ def _settlement_metadata_rows(root: Path | str) -> tuple[
     ]
     published, graph_proof = _published_settlement_intents(root)
     valid_intents = {
-        entry["intent_digest"]: entry
-        for entry in intents
-        if entry["state"] == "valid"
+        entry["intent_digest"]: entry for entry in intents if entry["state"] == "valid"
     }
     valid_receipts = {
-        entry["intent_digest"]: entry
-        for entry in receipts
-        if entry["state"] == "valid"
+        entry["intent_digest"]: entry for entry in receipts if entry["state"] == "valid"
     }
     for entry in intents:
         if entry["state"] != "valid":
@@ -1027,9 +1023,7 @@ def _settlement_metadata_rows(root: Path | str) -> tuple[
             entry["state"] = "published"
         elif receipt is None:
             entry["state"] = (
-                "stale_intent"
-                if _intent_is_stale(root, entry["value"])
-                else "prepared"
+                "stale_intent" if _intent_is_stale(root, entry["value"]) else "prepared"
             )
         else:
             entry["state"] = "pending_publication"
@@ -1039,9 +1033,7 @@ def _settlement_metadata_rows(root: Path | str) -> tuple[
         digest = entry["intent_digest"]
         intent = valid_intents.get(digest)
         if intent is None:
-            entry["state"] = (
-                "retained_receipt" if digest in published else "orphan"
-            )
+            entry["state"] = "retained_receipt" if digest in published else "orphan"
         elif not _receipt_matches_intent(entry["value"], intent["value"]):
             entry["state"] = "mismatch"
         elif digest in published:
@@ -1098,12 +1090,8 @@ def _metadata_cleanup_candidates(
     for entry in entries:
         state = entry["state"]
         digest = entry.get("intent_digest")
-        eligible = (
-            state == "stale_intent"
-            or (
-                state in {"published", "retained_receipt"}
-                and digest in published
-            )
+        eligible = state == "stale_intent" or (
+            state in {"published", "retained_receipt"} and digest in published
         )
         if not eligible or not isinstance(entry.get("modified_at_epoch"), float):
             continue
@@ -1158,9 +1146,7 @@ def settlement_metadata_inventory(
             "counts": {
                 "intents": len(intents),
                 "receipts": len(receipts),
-                "published": sum(
-                    entry["state"] == "published" for entry in entries
-                ),
+                "published": sum(entry["state"] == "published" for entry in entries),
                 "stale_intents": sum(
                     entry["state"] == "stale_intent" for entry in intents
                 ),
@@ -1242,9 +1228,7 @@ def _preflight_settlement_metadata_cleanup(
         retention_seconds=retention_seconds,
         graph_proof_complete=True,
     )
-    candidates_by_target = {
-        row["target_id"]: row for row in candidate_rows
-    }
+    candidates_by_target = {row["target_id"]: row for row in candidate_rows}
     entries_by_target = {
         _metadata_target_id(entry): entry
         for entry in entries

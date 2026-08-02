@@ -2006,6 +2006,7 @@ class SubjectMatchingContractTests(unittest.TestCase):
         self.assertIn(pointer, contract)
         self.assertNotIn(pointer, self.section)
 
+
 class ArtifactBindingProjectionTests(unittest.TestCase):
     """Artifact retrieval bindings are projected without becoming case state."""
 

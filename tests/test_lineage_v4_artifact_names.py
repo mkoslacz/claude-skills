@@ -170,7 +170,9 @@ class NoSkillComposesFromASourceFilenameTests(unittest.TestCase):
 class PipelineSettlementArtifactContractTests(unittest.TestCase):
     """The document finalizer's movement cannot be read as repair evidence."""
 
-    def test_contract_names_semantic_reachability_and_excludes_work_claims(self) -> None:
+    def test_contract_names_semantic_reachability_and_excludes_work_claims(
+        self,
+    ) -> None:
         contract = read(CONTRACT_PATH)
         region = section(contract, "### Which events the generic writer may emit")
 
@@ -189,6 +191,7 @@ class PipelineSettlementArtifactContractTests(unittest.TestCase):
         notes = read(PIPELINE_NOTES_PATH)
         self.assertIn("`pipeline_settlement` carries source reachability", notes)
         self.assertIn("no evidence, repair, verification, release", notes)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
