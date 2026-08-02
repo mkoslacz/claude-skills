@@ -29,8 +29,8 @@ For each root:
 4. Read only the source rows needed to copy their original severity/priority, add a short impact
    note, and choose a concrete next action. Do not invent one combined score. Keep exact
    `{source path}#{ID}` identity. Similar wording is not identity.
-5. Save `docs/audits/open-threads-YYYYMMDD.md`. Rebuild it from current evidence; it is a disposable
-   projection and never an `/impl-guide` source.
+5. Save `docs/audits/open-threads-YYYYMMDD-HHMM.md`. Rebuild it from current evidence; it is a
+   disposable projection and never an `/impl-guide` source.
 6. Run the lossless check again after saving.
 
 ## Output

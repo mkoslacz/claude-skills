@@ -97,7 +97,7 @@ version.txt
 |---|---|
 | Code/product/UX/conversion/legal review | `docs/audits/{type}-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
-| Open-thread snapshot | `docs/audits/open-threads-YYYYMMDD.md` |
+| Open-thread snapshot | `docs/audits/open-threads-YYYYMMDD-HHMM.md` |
 | Implementation guide | `docs/impl-guides/{name}-impl-guide.md` |
 | Implementation report | `docs/impl-guides/{name}-impl-report.md` |
 | Verification report | `docs/impl-guides/{name}-verify-report.md` |

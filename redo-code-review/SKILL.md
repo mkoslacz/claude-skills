@@ -234,6 +234,7 @@ What does not hurt now but will in 3-6 months.
 - **Do not inflate** — file deleted != "fix". It's "removed with code."
 - **Stable IDs** — preserve a prior `CR-nn` when the finding is the same; allocate a new ID only
   for genuinely new work. Use location, behavior, and root cause to decide identity.
+- **A preserved label is still a new identity per version** — a downstream card must cite every open recurrence (`finding_guard.py open`) as an additional `**Source:**` ref, never one already closed by verification.
 - **Distinguish new-in-new from new-in-old** — use `git diff {prev-SHA}..HEAD -- {file}` to determine if the finding location was modified since the last audit. If the file/function was changed → "New (new code)". If unchanged → "New (old code)". This matters: new-in-new means the implementation round introduced defects; new-in-old means the audit got deeper. Both are valid findings but they tell different stories.
 - **Cross-check verify reports** — findings from impl-verify that the audit agents missed are real gaps in the audit. Flag them explicitly so the audit process improves over time.
 - **Regression is the worst status** — a finding that was independently verified and came back signals a broken fix process. Highlight it prominently.
