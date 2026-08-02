@@ -1,0 +1,43 @@
+{
+  "event_digest": "sha256:7bf01f37d25a754684bce6c7c31bf01797379d580c80c7ed09bb93e29ec5698b",
+  "event_id": "evt_attempt_pointer_contract_parity_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_source_identity_boundary_20260801_started"
+  ],
+  "parents": [
+    "evt_attempt_source_identity_boundary_20260801_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_pointer_contract_parity_20260801",
+    "case_ids": [
+      "case_8717d74767f7bff7eba04967",
+      "case_8dceb37a99a0ca0cbbf053c4"
+    ],
+    "evidence": "R2 at git:6e5be65a0267bbc345658267684f15ec728cf34b implements IMPL-1 and IMPL-2 from accepted candidate c92f6b9d3ad48f36e4a113b2ebb2c681659db62d, freshly cherry-picked after B. Targeted A contract suite: 69 tests in 4.531s, OK; independent physical-clone handoff accepted. A source-bound compiler run resolved the graph binding to git:34e131a4a947373ac81c9e637e66d5cadf81fb65:docs/impl-guides/pointer-contracts-art_pointer_hygiene_contract_plan_20260801.md and derived IMPL-2/DoD-7 -> guide_marker_dod_07 through brief, handoff, and report; omission control refused record_required: missing declaration IMPL-2/7. IMPL-1 is only a prose/diagnostic re-label over the existing ownership refusal; the minimal local_ready_runner.py build/import restoration lets that source-bound manifest reach existing local dispatch. Round full gate: 1009 tests in 404.043s, OK; branch coverage 79.4%; Ruff format/check, Node 69 tests, ShellCheck, and installer 36 links passed. Mypy reports only the pre-existing baseline lineage/artifact_binding.py:263 arg-type error. Sidecar status and graph lint were complete; the only lint warning is the deliberately unadmitted Plan 1 findings. ROUTE CHANGE from recorded hypothesis: none.",
+    "evidence_digest": "sha256:f7f23e9276e638586bd092c48cd8ceb2e06a737dd7edf0ac5f328a648f15f27b",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1d77291964131356ddc9aa5b09c6fe89cc63c2b591f0c53e6ef1025e40d1259a",
+        "head": "git:6e5be65a0267bbc345658267684f15ec728cf34b",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:1c7e6e518ac93ab492f0b55fefdf8967801266f1"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T09:12:21Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
