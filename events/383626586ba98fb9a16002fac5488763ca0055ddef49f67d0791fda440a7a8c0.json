@@ -1,0 +1,47 @@
+{
+  "event_digest": "sha256:383626586ba98fb9a16002fac5488763ca0055ddef49f67d0791fda440a7a8c0",
+  "event_id": "evt_6bb8171900824ad1aea45832",
+  "event_type": "integration_recorded",
+  "expected_graph_heads": [
+    "evt_5d725828270d412c9aa3a458"
+  ],
+  "parents": [
+    "evt_5d725828270d412c9aa3a458"
+  ],
+  "payload": {
+    "attempt_ids": [],
+    "case_ids": [],
+    "expected_head_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:8505baa02fd8a42bbac6991533159ae09115b8277ba8efeba7d4308c266ec12b",
+        "head": "git:e52d424aa5780e4061e1b51f942c24b34b542f26",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:ef531f63c369b4e328066c57534f77ba6337b3f0"
+      }
+    ],
+    "operation": "manual_hotfix",
+    "reason": "operator-instructed residue closure of both verified plans: refusal-order, guide binding, duplicate evidence, no-op integration, drift tests, plane probes, anchor inventory, continuity matrix, contract prose",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:9336c7ea39609c97d807314f3f67a1f2266acde3334f1e660d6bdac7332bcebf",
+        "head": "git:4c9f9527890bd05a0a17357e6ab15dea72061d40",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:153b281d26f18f05fe525f20257d18864aaea661"
+      }
+    ]
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T11:02:39Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
