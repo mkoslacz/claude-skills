@@ -1,0 +1,40 @@
+{
+  "event_digest": "sha256:8321195d5205ade61ff6912908f7a46d56c216024c66568b794b3b55997c9afb",
+  "event_id": "evt_pointer_hygiene_contract_impl_run_20260802",
+  "event_type": "run_recorded",
+  "expected_graph_heads": [
+    "evt_pointer_contracts_round_1_integration_20260802"
+  ],
+  "parents": [
+    "evt_pointer_contracts_round_1_integration_20260802"
+  ],
+  "payload": {
+    "input_artifact_ids": [
+      "art_pointer_hygiene_contract_plan_20260801"
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1d77291964131356ddc9aa5b09c6fe89cc63c2b591f0c53e6ef1025e40d1259a",
+        "head": "git:6e5be65a0267bbc345658267684f15ec728cf34b",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:1c7e6e518ac93ab492f0b55fefdf8967801266f1"
+      }
+    ],
+    "run_id": "run_pointer_hygiene_contract_impl_20260802",
+    "run_type": "implementation",
+    "status": "completed"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T09:19:54Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
