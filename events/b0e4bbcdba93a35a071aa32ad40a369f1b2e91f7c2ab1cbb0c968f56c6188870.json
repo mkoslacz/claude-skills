@@ -1,0 +1,51 @@
+{
+  "event_digest": "sha256:b0e4bbcdba93a35a071aa32ad40a369f1b2e91f7c2ab1cbb0c968f56c6188870",
+  "event_id": "evt_sidecar_completion_impl_artifact_20260802",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_sidecar_completion_impl_run_20260802"
+  ],
+  "parents": [
+    "evt_sidecar_completion_impl_run_20260802"
+  ],
+  "payload": {
+    "artifact_id": "art_sidecar_completion_impl_20260802",
+    "artifact_type": "implementation_report",
+    "based_on": [
+      "art_sidecar_completion_plan_20260801"
+    ],
+    "content_digest": "sha256:5acdd30cece6af5fc102ce6c83064b1fddd868796ad525fe79dc401151978851",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:7ed5970a5271f4f9a459acd836097a20bffea81a:docs/impl-guides/sidecar-completion-art_sidecar_completion_impl_20260802.md",
+    "document_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:5ed4e7077be49b23ed8ded1286b4d98ae49869c02f008a5159dd7ed887d0cfa4",
+        "head": "git:7ed5970a5271f4f9a459acd836097a20bffea81a",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:d397a9e5293978936b1bd4860e539a3975bf835d"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+        "head": "git:6459df144727e88c0a343db079b9856743baa220",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+      }
+    ],
+    "run_id": "run_sidecar_completion_impl_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T08:03:22Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
