@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:a80e0d7d80ccb655f9de5313e2c69b6a63e24c112ef8558a0cd41f36787add4d",
+  "event_id": "evt_attempt_sidecar_evidence_capture_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_sidecar_evidence_capture_20260801_started"
+  ],
+  "parents": [
+    "evt_attempt_sidecar_evidence_capture_20260801_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_sidecar_evidence_capture_20260801",
+    "case_ids": [
+      "case_7a4bdc324dbeca8fd6595150"
+    ],
+    "evidence": "D evidence-only control completed at git:6459df144727e88c0a343db079b9856743baa220. The compiler issued IMPL-13/adversarial_external_movement, IMPL-13/two_session_no_self_movement, and IMPL-13/validator_record_evidence_mapping. Fixture-only two-session control: two pipeline settlements completed in sidecar mode; the second preflight was complete with no manual_hotfix and no refresh question. Adversarial control: dirty checkout refused GIT_TREE_DIRTY:1:src/dirty.py; unrelated external commit refused STALE_CODE_HEAD:source_ref_set and left graph heads unchanged. Validator receipt accepted the exact three blocks and refused missing, transcribed-without-marker-and-fence, orphan, and wrong-card mutations. Targeted validator/e2e gate: 51 tests in 17.050s, OK. No independent source patch exists; this progress binds evidence to the current exact source ref and does not claim code arrival. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:9a8fb28516f0e1acabddd24529b434234c9dc27d217d6903ad6ff4aaf1208638",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+        "head": "git:6459df144727e88c0a343db079b9856743baa220",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T07:31:18Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
