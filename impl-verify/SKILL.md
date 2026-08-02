@@ -96,6 +96,8 @@ After verifying individual cards — evaluate the WHOLE:
 - Do existing tests still pass
 - Did the changes break existing features
 - Does the build compile without errors/warnings
+- Downgrading a card an earlier committed report marked `verified` to `failed`/`blocked` requires a
+  new `IV-nn` row carrying the regression — closure is optimistic and the lossless check enforces it
 
 #### 3c. Missed aspects
 Check whether the implementation missed aspects from SOURCE REPORTS that may not have made it into the guide:

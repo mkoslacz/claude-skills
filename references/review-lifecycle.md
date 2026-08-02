@@ -54,6 +54,10 @@ Allowed verification outcomes: `verified`, `partial`, `failed`, `not checked`, `
 `verified` closes the linked finding at the evidenced ref. A later review saying `not observed at
 this ref` does not close it.
 
+Closure is optimistic: outcomes union across reports, so one `verified` holds even when another
+disagrees. A verification that downgrades a card an earlier committed report marked `verified` to
+`failed` or `blocked` MUST emit an `IV-nn` finding carrying the regression; the checker enforces it.
+
 A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
 
