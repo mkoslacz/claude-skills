@@ -1395,6 +1395,16 @@ def _handoff_record_evidence(value: object) -> list[dict[str, str]]:
                 "handoff.record_evidence["
                 f"{index}]: wrong_card_record_key: marker must match the record card_id and key"
             )
+        body = "\n".join(parsed["fenced_output"].split("\n")[2:-1])
+        for prior in result:
+            prior_body = "\n".join(prior["fenced_output"].split("\n")[2:-1])
+            if prior["key"] != key and prior_body == body:
+                raise ContractError(
+                    "handoff.record_evidence["
+                    f"{index}]: duplicate_record_output: byte-identical captured "
+                    f"output under two record keys ({prior['key']}, {key}); each "
+                    "record-required item needs its own captured output"
+                )
         if key in keys:
             raise ContractError(
                 "handoff.record_evidence: duplicate_record_key: "
@@ -1657,22 +1667,12 @@ def validate_workstream_handoff(
                 f"{path} is not in the committed file list"
             )
     cross_file_paths = {item["path"] for item in expected_cross_file_scope}
-    if protected_range_commit_count > 1:
-        for path in committed_files:
-            if any(_path_is_within(path, exclusion) for exclusion in exclusions):
-                continue
-            if any(_path_is_within(path, scope) for scope in expected_owned_scope):
-                continue
-            if path in collision_paths:
-                continue
-            raise ContractError(
-                "repository.diff: serial_base_contamination: protected commit spans "
-                f"{protected_range_commit_count} commits from the canonical "
-                "worker-brief base and its base-to-result diff contains "
-                f"{path} outside canonical worker ownership; re-run the worker on an "
-                "isolated ref from the exact canonical worker-brief base. Do not "
-                "reclassify foreign paths as unclaimed_files."
-            )
+    # The most specific refusal reports first: excluded_file and out_of_scope
+    # classify each path before the serial diagnosis, so a worker that wrote
+    # into an excluded or deferred path is told the real violation.  Only the
+    # residual foreign path gets the serial diagnosis, and only on a
+    # multi-commit protected range; a single-commit range keeps the ordinary
+    # ownership refusal.
     for index, path in enumerate(committed_files):
         if any(_path_is_within(path, exclusion) for exclusion in exclusions):
             raise ContractError(
@@ -1686,6 +1686,15 @@ def validate_workstream_handoff(
             raise ContractError(
                 "changed_files["
                 f"{index}]: out_of_scope: {path} is deferred cross-file work, not a worker edit"
+            )
+        if protected_range_commit_count > 1:
+            raise ContractError(
+                "repository.diff: serial_base_contamination: protected commit spans "
+                f"{protected_range_commit_count} commits from the canonical "
+                "worker-brief base and its base-to-result diff contains "
+                f"{path} outside canonical worker ownership; re-run the worker on an "
+                "isolated ref from the exact canonical worker-brief base. Do not "
+                "reclassify foreign paths as unclaimed_files."
             )
         raise ContractError(
             "changed_files["
@@ -2302,8 +2311,14 @@ def compile_round_manifest(
             "planned_ready_layer",
             "expected_launch_count",
         },
-        optional={"completed_workstreams", "guide", "record_required"},
+        optional={"completed_workstreams", "guide", "record_required", "legacy_v1"},
     )
+    if "guide" not in raw and raw.get("legacy_v1") is not True:
+        raise ContractError(
+            "round manifest request: guide_binding_required: declare the "
+            "source-bound guide identity, or state legacy_v1: true explicitly — "
+            "an omitted guide must never silently erase record obligations"
+        )
     guide_digest = _digest(raw["guide_digest"], "guide_digest")
     guide: dict[str, str] | None = None
     record_required: list[dict[str, object]] = []
@@ -2532,6 +2547,11 @@ def validate_compiled_round_manifest(
         raise ContractError(
             "non-source-bound compiled round manifest must not carry record_required"
         )
+    else:
+        # A compiled manifest without a guide binding already consumed its
+        # explicit legacy_v1 opt-out at compile time; the reconstruction
+        # restates it so revalidation cannot refuse what compilation accepted.
+        request["legacy_v1"] = True
     expected = compile_round_manifest(request, guide_bytes=guide_bytes)
     if canonical_json(raw) != canonical_json(expected):
         raise ContractError(

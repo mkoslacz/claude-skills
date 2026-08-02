@@ -347,6 +347,15 @@ reads the replacement raw Git blob and refuses the append unless its digest
 equals the artifact's existing `content_digest`. It never reads a mutable
 working-tree path as correction proof.
 
+### Correcting an immutable claim
+
+A registered artifact's claim is corrected only by a **new** artifact that
+names the corrected artifact exactly — by artifact ID, and registered with
+`supersedes` pointing at it — never by editing the sealed document. A
+prose-only erratum is discoverable only forward: a reader resolving the
+superseded artifact finds nothing pointing at the correction unless the
+`supersedes` edge carries it.
+
 ### Artifact document names
 
 Every pipeline artifact is written as **`{subject-slug}-{artifact_id}.md`**, and

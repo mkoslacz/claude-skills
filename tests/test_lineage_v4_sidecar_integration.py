@@ -286,6 +286,78 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         )
         self.assertEqual("", self.git("status", "--porcelain=v1", root=clone))
 
+    def test_continuity_circuit_matrix_is_repeatable(self) -> None:
+        """The continuity-circuit acceptance rows as one repeatable control.
+
+        Encodes the one-shot ``/private/tmp`` driver's core rows so the whole
+        circuit can be re-run from the repository: a local append leaves the
+        tree clean, a bare-remote publication and a clean clone reconstruct the
+        identical frontier, a nested root resolves the same plane, and an
+        external movement moves no graph head and stays visible as movement.
+        """
+
+        from lineage.model import append_lifecycle_event
+
+        refs = self.init_sidecar(self.root)
+        frontier = graph_heads(self.root)
+
+        # Row: local append — tree stays clean, frontier advances, lint complete.
+        appended = append_lifecycle_event(
+            self.root,
+            self.run_event(
+                event_id="evt-circuit-append", run_id="run-circuit-append", refs=refs
+            ),
+            frontier,
+        )
+        self.assertEqual("", self.git("status", "--porcelain"))
+        after_append = graph_heads(self.root)
+        self.assertNotEqual(frontier, after_append)
+        self.assertEqual("complete", lint(self.root)["status"])
+
+        # Row: bare-remote publication — every transaction ref arrives.
+        remote = Path(self._temporary.name) / "circuit-origin.git"
+        subprocess.run(
+            ["git", "init", "--bare", "-q", str(remote)],
+            check=True,
+            capture_output=True,
+        )
+        self.git("remote", "add", "origin", str(remote))
+        push_namespace(self.root, "origin")
+        local_refs = self.git(
+            "for-each-ref", "refs/review-lineage/v4/transactions/"
+        ).splitlines()
+        remote_refs = self.git(
+            "ls-remote", "origin", "refs/review-lineage/v4/transactions/*"
+        ).splitlines()
+        self.assertEqual(len(local_refs), len(remote_refs))
+
+        # Row: clean-clone reconstruction — empty before fetch, identical after.
+        self.git("push", "-q", "origin", "HEAD:refs/heads/main")
+        clone = Path(self._temporary.name) / "circuit-clone"
+        subprocess.run(
+            ["git", "clone", "-q", str(remote), str(clone)],
+            check=True,
+            capture_output=True,
+        )
+        self.assertEqual((), transaction_refs(clone))
+        fetch_namespace(clone, "origin")
+        self.assertEqual(after_append, graph_heads(clone))
+        self.assertEqual("complete", lint(clone)["status"])
+
+        # Row: nested root — same plane, same frontier, no second ledger.
+        nested = self.root / "nested" / "checkout"
+        nested.mkdir(parents=True)
+        self.assertEqual(after_append, graph_heads(nested))
+
+        # Row: external movement negative — a git commit outside the pipeline
+        # moves no graph head, breaks nothing, and stays visible as movement.
+        (self.root / "external.md").write_bytes(b"external movement\n")
+        self.commit(self.root, "external movement")
+        self.assertEqual(after_append, graph_heads(self.root))
+        self.assertEqual("complete", lint(self.root)["status"])
+        moved = self.refs(self.root)
+        self.assertNotEqual(refs[0]["head"], moved[0]["head"])
+
     def test_two_independent_writers_at_one_frontier_use_real_cas(self) -> None:
         """Authorization precedes the existing CAS refusal for linked worktrees."""
 

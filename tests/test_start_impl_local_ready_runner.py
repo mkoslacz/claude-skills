@@ -78,6 +78,7 @@ def compiled_manifest(*, workstream_ids: list[str]) -> dict[str, object]:
     return CONTRACT.compile_round_manifest(
         {
             "guide_digest": digest("b"),
+            "legacy_v1": True,
             "base_ref_set": ref_set(),
             "workstreams": [
                 {
@@ -297,6 +298,7 @@ class LocalReadyRunnerContractTests(unittest.TestCase):
         deviating = CONTRACT.compile_round_manifest(
             {
                 "guide_digest": digest("b"),
+                "legacy_v1": True,
                 "base_ref_set": ref_set(),
                 "workstreams": [
                     {

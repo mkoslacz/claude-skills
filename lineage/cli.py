@@ -43,6 +43,7 @@ from .model import (
 from .storage import (
     SidecarError,
     fetch_namespace,
+    impl_save_anchor_inventory,
     migrate_legacy,
     preflight_orphaned_transaction_removal,
     push_namespace,
@@ -598,6 +599,8 @@ def run_gc(args: argparse.Namespace) -> int:
         args.root,
         remote=args.remote if args.inventory_only else None,
     )
+    if args.inventory_only and sidecar_inventory.get("repository_state") == "git":
+        sidecar_inventory["impl_save_anchors"] = impl_save_anchor_inventory(args.root)
     if args.removal_preflight is not None:
         if (
             args.expected_object is None

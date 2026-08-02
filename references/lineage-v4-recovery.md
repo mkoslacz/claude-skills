@@ -227,6 +227,20 @@ fix it by omitting the field or carrying your real offset
 are write-time only and cannot be retroactive — an event's digest covers its
 `recorded_at` — so the stamps already on a ledger are untouched.
 
+## The primary checkout is behind an authorized worktree settlement
+
+An authorized linked-worktree settlement advances `current_refs` to the
+worktree's document commit; the primary checkout's HEAD does not move. Nothing
+is corrupted: the commit exists in the shared repository, every graph read from
+any root of the plane already sees it, and `lint` stays `complete`.
+
+The one-step recovery is to bring the primary's branch up to that commit —
+`git merge --ff-only <settled-commit>` (or check it out) from the primary —
+before the primary's next producer invocation. A primary that instead commits
+new work from its stale tip simply records the next movement the ordinary way;
+nothing here strands an attempt or requires reconciliation, because the plane
+has one ref store and the settlement was granted, not competing.
+
 ## A sidecar is missing from a clean clone
 
 Do not diagnose a post-cutover clone from the absence or presence of

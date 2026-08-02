@@ -114,6 +114,12 @@ handoff pinned to both worktree identities and heads. If either head moves, or
 another linked checkout tries to write, the operation is refused; the primary
 must explicitly reclaim or issue a fresh handoff. This local ownership boundary
 does not travel through the remote and does not alter graph authority.
+**An authorized worktree settlement leaves the primary checkout behind by
+design**: `current_refs` then names the worktree's document commit while the
+primary HEAD stays on its own branch tip. That is a documented ordinary state,
+not corruption — the commit is reachable in the shared repository — and its
+one-step recovery is `## The primary checkout is behind an authorized worktree
+settlement` in [`lineage-v4-recovery.md`](lineage-v4-recovery.md).
 
 **A code head is a plain git commit on a clean tree.** `lineage/git_head.py` is
 the single source of that identity: `head` is `git:<commit-sha>`, `tree` is

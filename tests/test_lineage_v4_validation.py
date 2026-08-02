@@ -1186,6 +1186,62 @@ class ReviewIngressRefusalTests(unittest.TestCase):
         )
 
 
+class NoOpIntegrationRefusalTests(unittest.TestCase):
+    """A carry integration whose ref sets are identical arrives no code."""
+
+    @staticmethod
+    def _noop_event(operation: str, *, distinct: bool = False) -> dict[str, object]:
+        row = {
+            "repo_id": "repo_x",
+            "component": "toolkit",
+            "head": "git:" + "a" * 40,
+            "tree": "git-tree:" + "b" * 40,
+            "content_digest": "sha256:" + "c" * 64,
+        }
+        result = dict(row)
+        if distinct:
+            result["head"] = "git:" + "d" * 40
+        return {
+            "schema": "review-lineage/v4",
+            "event_id": "evt_noop_probe",
+            "event_type": "integration_recorded",
+            "project": {"project_id": "prj_x", "project_key": "example/x"},
+            "scope": [{"repo_id": "repo_x", "component": "toolkit"}],
+            "payload": {
+                "attempt_ids": ["attempt_x"],
+                "case_ids": ["case_x"],
+                "operation": operation,
+                "expected_head_set": [row],
+                "result_ref_set": [result],
+            },
+        }
+
+    def test_new_no_op_carry_appends_are_refused_before_any_ledger_access(
+        self,
+    ) -> None:
+        for operation in ("merge", "cherry_pick", "rebase"):
+            with (
+                self.subTest(operation=operation),
+                self.assertRaisesRegex(
+                    GraphError, f"NO_OP_INTEGRATION_ARRIVES_NO_CODE:{operation}"
+                ),
+            ):
+                model.append_lifecycle_event(
+                    "/nonexistent-root", self._noop_event(operation), "GENESIS"
+                )
+
+    def test_a_real_movement_passes_the_no_op_boundary(self) -> None:
+        """The guard reads only the payload; a distinct result reaches the ledger."""
+
+        with self.assertRaises(Exception) as caught:
+            model.append_lifecycle_event(
+                "/nonexistent-root",
+                self._noop_event("merge", distinct=True),
+                "GENESIS",
+            )
+        self.assertNotIn("NO_OP_INTEGRATION", str(caught.exception))
+
+
 class SourceIdentityBoundaryTests(unittest.TestCase):
     """IMPL-3 — stable identity never follows the optional live-head gate."""
 

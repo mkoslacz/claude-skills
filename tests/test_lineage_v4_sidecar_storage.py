@@ -642,6 +642,43 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         self.assertEqual(transaction_refs(self.root), transaction_refs(linked))
         self.assertEqual("sidecar", sidecar_status(nested).mode)
         self.assertEqual("sidecar", sidecar_status(linked).mode)
+        # The graph frontier is identical from every root of the same
+        # repository plane — the second-ledger hole stays closed.
+        from lineage.model import graph_heads
+
+        self.assertEqual(graph_heads(self.root), graph_heads(nested))
+        self.assertEqual(graph_heads(self.root), graph_heads(linked))
+
+    def test_impl_save_anchor_inventory_lists_tags_read_only(self) -> None:
+        """Recovery anchors become auditable without mutating a single tag."""
+
+        from lineage.storage import impl_save_anchor_inventory
+
+        self.assertEqual([], impl_save_anchor_inventory(self.root))
+        head = self.git("rev-parse", "HEAD")
+        tag = f"impl-save/T-{head}"
+        self.git("tag", tag, head)
+        anchors = impl_save_anchor_inventory(self.root)
+        self.assertEqual(1, len(anchors))
+        self.assertEqual(f"refs/tags/{tag}", anchors[0]["ref"])
+        self.assertEqual(head, anchors[0]["object_id"])
+        # read-only: the census never deletes or moves a tag
+        self.assertEqual(head, self.git("rev-parse", f"refs/tags/{tag}"))
+
+    def test_plane_resolution_never_probes_root_dot_git_by_filesystem(self) -> None:
+        """The old ``root/.git`` existence oracle must not return: it opened a
+        second legacy ledger for a subdirectory root."""
+
+        import inspect
+        import lineage.model as model_module
+
+        source = inspect.getsource(model_module._sidecar_is_active)
+        self.assertNotIn('/ ".git"', source)
+        self.assertNotIn("'.git').exists", source)
+        self.assertNotIn('".git").exists', source)
+        # Non-vacuity: the probe pattern is detectable when present.
+        mutant = source + '\n_x = (Path(".") / ".git").exists()\n'
+        self.assertIn('/ ".git"', mutant)
 
     def test_sidecar_push_empty_namespace_is_a_valid_remote_census(self) -> None:
         remote = self.bare_remote("empty-sidecar-remote.git")

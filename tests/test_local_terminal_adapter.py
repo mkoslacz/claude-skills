@@ -68,6 +68,7 @@ def one_ready_manifest() -> dict[str, object]:
 
     return CONTRACT.compile_round_manifest(
         {
+            "legacy_v1": True,
             "guide_digest": digest("b"),
             "base_ref_set": [
                 {

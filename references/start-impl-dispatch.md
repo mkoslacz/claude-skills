@@ -55,7 +55,13 @@ For each round in the execution plan:
 
    The request names every guide workstream and its dependencies, an
    orchestrator-asserted base, and caller-asserted `completed_workstreams` that
-   routing preflight has already proved integrated. Launch only the compiled
+   routing preflight has already proved integrated. A request that names a
+   registered guide binds it (`guide` + `guide_digest`); omitting the `guide`
+   block entirely requires the explicit `legacy_v1: true` opt-out, or the
+   compiler refuses with `guide_binding_required` — an omitted guide must never
+   silently erase record obligations. Each record-evidence entry must carry its
+   own captured output: byte-identical output under two record keys is refused
+   as `duplicate_record_output`. Launch only the compiled
    `ready_layer`; it is compiler-derived from supplied planning inputs, not an
    attempt, lineage integration, graph write, host dispatch, queue, or wait fact.
 2. **Open one attempt per workstream in the ready layer** — bind it by running
@@ -348,6 +354,27 @@ anti-pattern that would have stopped it. Read the `feedback` memories yourself i
 step 4 of "Before you start" and distil only the card-relevant, bounded facts
 into the compiler's `relevant_evidence`; never hand an agent a memory path,
 archive, or raw feedback text.
+
+### Run permissions, policy boundaries, and the round gate
+
+Three run-level rules the handoff states **before** dispatch, so consent is
+collected once rather than discovered mid-flight:
+
+- **Declared permissions.** The handoff names every host permission the round
+  will need — the ledger append lock, `update-ref` in the sidecar transaction
+  namespace, settlement metadata writes, and any operator-authorized action a
+  card marks `**(operator-authorized)**`. An action outside the declared set is
+  a stop, not an improvisation.
+- **A policy boundary is routable.** When the executing environment's policy
+  refuses a valid implementation slice despite operator consent, the round does
+  not obfuscate, substitute a preflight for execution, or burn the hypothesis:
+  it preserves the candidate unintegrated, names the refusal, and routes the
+  slice to another authorized environment on the same fresh base — the operator
+  supplies or approves the transferred capability explicitly.
+- **A code-arrival integration needs the full gate.** A round records
+  `integration_recorded` for arrived code only after the complete repository
+  gate — full test suite, format, lint, and type check — not a targeted subset;
+  a targeted gate is a worker-level signal, never integration evidence.
 
 ### The ledger rule in the compiler input
 

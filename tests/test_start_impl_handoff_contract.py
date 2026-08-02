@@ -402,6 +402,16 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
                 True,
                 "serial_base_contamination",
             ),
+            # The most specific refusal reports first: an excluded or deferred
+            # path on a multi-commit range names its real violation instead of
+            # being masked by the serial diagnosis.
+            (
+                "excluded on a serial range",
+                [".review-lineage/pending.json", "foreign.py"],
+                2,
+                True,
+                "excluded_file",
+            ),
         )
         for name, files, commit_count, expected_reject, expected_reason in cases:
             with self.subTest(row=name):

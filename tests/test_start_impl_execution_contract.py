@@ -187,6 +187,7 @@ def manifest_request() -> dict[str, object]:
 
     return {
         "guide_digest": digest("c"),
+        "legacy_v1": True,
         "base_ref_set": ref_set("d"),
         "workstreams": [
             {
@@ -632,6 +633,49 @@ class RoundManifestContractTests(unittest.TestCase):
         self.assertNotIn("record_required", legacy)
         self.assertEqual(legacy, CONTRACT.validate_compiled_round_manifest(legacy))
 
+    def test_manifest_without_guide_or_legacy_opt_out_is_refused(self) -> None:
+        """An omitted guide never silently erases record obligations."""
+
+        request = manifest_request()
+        del request["legacy_v1"]
+        with self.assertRaisesRegex(CONTRACT.ContractError, "guide_binding_required"):
+            CONTRACT.compile_round_manifest(request)
+        request["legacy_v1"] = True
+        request["planned_ready_layer"] = ["A", "B"]
+        request["expected_launch_count"] = 2
+        compiled = CONTRACT.compile_round_manifest(request)
+        self.assertEqual(compiled, CONTRACT.validate_compiled_round_manifest(compiled))
+
+    def test_record_evidence_refuses_byte_identical_output_under_two_keys(
+        self,
+    ) -> None:
+        """Wrong output under the right key: one capture cannot serve two records."""
+
+        def entry(card_id: str, key: str, body: str) -> dict[str, str]:
+            fenced = (
+                f"<!-- start-impl-record-evidence: {card_id}/{key} -->\n"
+                "```text\n"
+                f"{body}\n"
+                "```"
+            )
+            return {"card_id": card_id, "key": key, "fenced_output": fenced}
+
+        same = "Ran 26 tests in 86.523s\nOK"
+        with self.assertRaisesRegex(CONTRACT.ContractError, "duplicate_record_output"):
+            CONTRACT._handoff_record_evidence(
+                [
+                    entry("IMPL-1", "first_record", same),
+                    entry("IMPL-3", "second_record", same),
+                ]
+            )
+        distinct = CONTRACT._handoff_record_evidence(
+            [
+                entry("IMPL-1", "first_record", same),
+                entry("IMPL-3", "second_record", "local 49 / origin 49"),
+            ]
+        )
+        self.assertEqual(2, len(distinct))
+
     def test_manifest_refuses_invalid_completion_and_nested_ownership(self) -> None:
         request = manifest_request()
         request["completed_workstreams"] = ["C"]
@@ -652,6 +696,7 @@ class RoundManifestContractTests(unittest.TestCase):
         def with_streams(streams: list[dict[str, object]]) -> dict[str, object]:
             return {
                 "guide_digest": digest("c"),
+                "legacy_v1": True,
                 "base_ref_set": ref_set("d"),
                 "workstreams": streams,
                 "planned_ready_layer": [streams[0]["id"]],
@@ -950,6 +995,33 @@ class RoundManifestContractTests(unittest.TestCase):
                     )
                 ],
                 "text-drift declaration",
+            ),
+            (
+                "fingerprint drift",
+                [
+                    {
+                        **guide_record_declaration(
+                            "IMPL-1",
+                            2,
+                            "Capture the immutable mapping.",
+                            "guide_marker_dod_02",
+                        ),
+                        "text_fingerprint": "sha256:" + "f" * 64,
+                    }
+                ],
+                "text-fingerprint-drift declaration",
+            ),
+            (
+                "key drift",
+                [
+                    guide_record_declaration(
+                        "IMPL-1",
+                        2,
+                        "Capture the immutable mapping.",
+                        "drifted_key_name",
+                    )
+                ],
+                "key-drift declaration",
             ),
         ]
         for name, declarations, reason in cases:

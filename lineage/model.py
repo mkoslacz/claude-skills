@@ -1808,6 +1808,22 @@ def append_lifecycle_event(
         raise _error(
             f"PROVENANCE_EVENT_REQUIRES_DEDICATED_WRITER:{event_type}:{command}"
         )
+    if event_type == "integration_recorded" and isinstance(event, dict):
+        payload = event.get("payload")
+        if isinstance(payload, dict):
+            operation = payload.get("operation")
+            expected_set = payload.get("expected_head_set")
+            result_set = payload.get("result_ref_set")
+            # A carry operation whose expected and result ref sets are identical
+            # arrives no code: recording it as ``merge``/``cherry_pick``/
+            # ``rebase`` would project an ``integration_state`` that is
+            # indistinguishable from real code arrival.  Historical events
+            # replay untouched — this boundary refuses only new appends.
+            if (
+                operation in {"merge", "cherry_pick", "rebase"}
+                and expected_set == result_set
+            ):
+                raise _error(f"NO_OP_INTEGRATION_ARRIVES_NO_CODE:{operation}")
     return append_event(root, event, expected_heads)
 
 

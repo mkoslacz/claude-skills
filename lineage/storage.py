@@ -1919,6 +1919,31 @@ def sidecar_transaction_inventory(
     return inventory
 
 
+def impl_save_anchor_inventory(root: Path | str) -> list[dict[str, str]]:
+    """List immutable ``impl-save`` recovery anchors so they are auditable.
+
+    The anchors are worktree-salvage provenance that ``lint`` and
+    ``project-cases`` deliberately never read; this read-only census makes them
+    visible to the operator instead of dormant until the next ``/start-impl``
+    preflight trips over them.  Nothing here mutates or classifies a tag.
+    """
+
+    _require_repository_plane(root)
+    output = _git(
+        root,
+        "for-each-ref",
+        "--format=%(refname)%00%(objectname)",
+        "refs/tags/impl-save/",
+    )
+    anchors: list[dict[str, str]] = []
+    for line in output.decode("utf-8", errors="replace").splitlines():
+        if "\x00" not in line:
+            continue
+        refname, objectname = line.split("\x00", 1)
+        anchors.append({"ref": refname, "object_id": objectname})
+    return anchors
+
+
 def preflight_orphaned_transaction_removal(
     root: Path | str,
     *,

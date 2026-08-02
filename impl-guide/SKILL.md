@@ -499,6 +499,7 @@ Follow the pattern in: [existing code that does something similar, if any]
 - [ ] **(orchestrator-only)** [criterion no part of which the agent's worktree can satisfy]
 - [ ] **(orchestrator-confirms)** [criterion the agent satisfies in-process; the orchestrator runs the real one]
 - [ ] **(record-required)** [criterion whose deliverable is a record — a scan, a measurement, a reproduction, a negative — closed only with pasted output]
+- [ ] **(operator-authorized)** [criterion whose action needs authority no agent holds — a push, deploy, purchase, or production write; the handoff carries the operator's explicit grant before dispatch, or the card splits the action out as an operator step]
 - [ ] Existing tests pass
 - [ ] New tests cover the change
 - [ ] Linting / CI passes
