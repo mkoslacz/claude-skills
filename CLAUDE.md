@@ -41,6 +41,11 @@ resolves, every verification covers its guide, and committed artifacts are not r
 an in-memory graph and writes no state. Do not add a registry, event log, hidden Git refs, generated
 manifest, or duplicate JSON without a measured failure this check cannot expose.
 
+Closure is an optimistic union: `verified` closes a card even when another report assigns a worse
+outcome, because the union has no ordering. Git supplies the missing temporal order, so a changed
+report that downgrades a card an unchanged committed report marked `verified` must emit at least one
+`IV-nn` finding — that row, not a mutated outcome, carries the regression forward as open work.
+
 ## Skill map
 
 | Skill | Responsibility |
@@ -85,6 +90,10 @@ Local vault availability never implies MCP/network health.
 - Never overwrite an older report; increment its version.
 - Commit new lifecycle artifacts after the lossless check, staging no unrelated work.
 - Prefer an explicit artifact path. Discovery may suggest candidates but does not manufacture identity.
+- A persisting finding gets a new identity in every audit version. A card addressing one cites every
+  still-open recurrence as an additional `**Source:**` ref; enumerate them with `finding_guard.py open`.
+- A repeatable artifact carries a minute stamp, never a day stamp — a same-day rerun would otherwise
+  rewrite a committed artifact and deadlock against the immutability guard.
 - Preserve user changes in a dirty worktree and avoid broad destructive Git commands.
 - For large reviews or guide execution, follow the skill's explicit parallelization plan.
 - Keep generated caches outside the repository when practical.
@@ -111,7 +120,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.1.0`.
+- Version: `5.2.0`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
@@ -124,6 +133,16 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 - Moving the repository breaks installed symlinks; rerun `./install.sh`.
 - `install.sh` is idempotent and does not replace foreign same-named links.
+- `check` defaults `--base` to `HEAD` inside a Git work tree, so a bare run enforces the immutability
+  and Handoff guards instead of printing a hollow `ok`. Outside a work tree, or before the first
+  commit, it warns on stderr and still exits 0. `open` never defaults a base — it stays a pure
+  derivation, because the documented `open` flows run against in-progress drafts.
+- Git status and diff paths are read as `-z` NUL records. Reverting to line splitting silently
+  reintroduces bogus keys for renames and for any path with a space or non-ASCII character — a
+  Polish report filename was the measured case, and the miss is silent, not an error.
+- A worktree makes a healthy repo look broken: checkouts with `core.symlinks=false` materialize every
+  `{skill}/references` symlink as a 13-byte text file, so the symlink contract test fails 18 times.
+  Run that check in the main tree; never "repair" the links from inside a worktree.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
 - A missing finding in a later review is not evidence of resolution.

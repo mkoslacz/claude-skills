@@ -67,4 +67,4 @@ cd design-prototype/tools && npm ci && npm run test && npm run test:coverage
 `SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. Put detailed multi-area
 checklists in on-demand shared references.
 
-Current version: `5.1.0`. Active skills do not read or write the retired graph archive.
+Current version: `5.2.0`. Active skills do not read or write the retired graph archive.

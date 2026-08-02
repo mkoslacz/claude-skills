@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.2.0] - 2026-08-02
+
+### Added
+
+- The lossless check rejects a verification report that downgrades a card an unchanged committed
+  report marked `verified` unless it emits at least one `IV-nn` finding, so a regression found in a
+  later round reopens as tracked work instead of disappearing into an unordered outcome union
+  [IMPL-1].
+- Test coverage for `## Finding projection` parsing — duplicate and dangling projection refs — and
+  for the `unplanned` and `not attempted` open states [IMPL-7].
+
+### Changed
+
+- `check` defaults `--base` to `HEAD` inside a Git work tree, so a bare run no longer skips the
+  immutability and Handoff guards and prints a hollow `ok`; outside a work tree it warns on stderr
+  and exits 0. `open` still takes no default base and stays a pure derivation [IMPL-4].
+- Open-thread snapshots are minute-stamped (`open-threads-YYYYMMDD-HHMM.md`), so a second run on the
+  same day no longer rewrites a committed artifact and deadlocks against the immutability guard
+  [IMPL-3].
+- A card addressing a persisting finding must cite every still-open recurrence as an additional
+  `**Source:**` ref, so older identities stop accumulating as `unplanned` duplicates per re-audit
+  round [IMPL-6].
+
+### Fixed
+
+- Git status and diff paths are read as `-z` NUL records, so renames and paths containing spaces or
+  non-ASCII characters are guarded instead of silently missing every lookup. A `git mv` of a
+  committed lifecycle artifact previously exited 0 with `ok` [IMPL-5].
+- CI computes the guard base from `github.event.before` on push events under a full-depth checkout,
+  so a multi-commit push is guarded across its whole range rather than only its last commit; branch
+  creation and force pushes fall back to `HEAD^` [IMPL-2].
+
 ## [5.1.0] - 2026-08-02
 
 ### Added
