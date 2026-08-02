@@ -109,6 +109,60 @@ def _admitted_producer_keys(graph: Graph) -> dict[str, set[str]]:
     return admitted
 
 
+def _check_artifact_binding(
+    root_path: Path,
+    *,
+    artifact: dict[str, Any],
+    binding_state: dict[str, Any],
+    checkout_keys: frozenset[str],
+    repository_keys: dict[str, str],
+) -> tuple[str, bytes | None]:
+    """Read one artifact at its governed binding and classify its bytes.
+
+    Bound revisions always use the immutable Git blob.  Legacy registrations
+    retain the original worktree compatibility path, including its distinct
+    unavailable and other-repository outcomes.
+    """
+
+    effective = binding_state["effective_binding"]
+    if binding_uses_bound_revision(binding_state):
+        resolved = read_bound_document_bytes(
+            root_path,
+            document_ref=effective["document_ref"],
+            document_ref_set=effective["document_ref_set"],
+            repo_keys_by_repo_id=repository_keys,
+            checkout_repository_keys=checkout_keys,
+        )
+        if resolved.status != "bytes":
+            return resolved.status, None
+        assert resolved.raw_bytes is not None
+        raw_bytes = resolved.raw_bytes
+        return (
+            "verified_bytes"
+            if sha256_bytes(raw_bytes) == artifact["content_digest"]
+            else "digest_mismatch",
+            raw_bytes,
+        )
+
+    locator = parse_document_ref(effective["document_ref"], "document_ref")
+    if locator.repo_key not in checkout_keys:
+        return "legacy_other_repository", None
+    document_path = root_path.joinpath(*locator.path.split("/"))
+    try:
+        actual_digest = file_digest(document_path)
+    except DigestError:
+        return "legacy_unavailable", None
+    integrity = (
+        "legacy_verified"
+        if actual_digest == artifact["content_digest"]
+        else "legacy_digest_mismatch"
+    )
+    try:
+        return integrity, document_path.read_bytes()
+    except OSError:
+        return "legacy_unavailable", None
+
+
 def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
     """Read every modern artifact from its bound revision, never from ``HEAD``.
 
@@ -184,47 +238,13 @@ def check_registered_documents(root: Path | str, graph: Graph) -> DocumentScan:
                 "original_document_ref_set_explicit": False,
                 "correction_event_ids": [],
             }
-        effective = binding_state["effective_binding"]
-        raw_bytes: bytes | None = None
-        if binding_uses_bound_revision(binding_state):
-            resolved = read_bound_document_bytes(
-                root_path,
-                document_ref=effective["document_ref"],
-                document_ref_set=effective["document_ref_set"],
-                repo_keys_by_repo_id=repository_keys,
-                checkout_repository_keys=checkout_keys,
-            )
-            if resolved.status == "bytes":
-                assert resolved.raw_bytes is not None
-                raw_bytes = resolved.raw_bytes
-                integrity = (
-                    "verified_bytes"
-                    if sha256_bytes(raw_bytes) == artifact["content_digest"]
-                    else "digest_mismatch"
-                )
-            else:
-                integrity = resolved.status
-        else:
-            locator = parse_document_ref(effective["document_ref"], "document_ref")
-            if locator.repo_key not in checkout_keys:
-                integrity = "legacy_other_repository"
-            else:
-                document_path = root_path.joinpath(*locator.path.split("/"))
-                try:
-                    actual_digest = file_digest(document_path)
-                except DigestError:
-                    integrity = "legacy_unavailable"
-                else:
-                    integrity = (
-                        "legacy_verified"
-                        if actual_digest == artifact["content_digest"]
-                        else "legacy_digest_mismatch"
-                    )
-                    try:
-                        raw_bytes = document_path.read_bytes()
-                    except OSError:
-                        integrity = "legacy_unavailable"
-                        raw_bytes = None
+        integrity, raw_bytes = _check_artifact_binding(
+            root_path,
+            artifact=artifact,
+            binding_state=binding_state,
+            checkout_keys=checkout_keys,
+            repository_keys=repository_keys,
+        )
 
         binding_census[integrity] += 1
         census[compatibility_bucket[integrity]] += 1

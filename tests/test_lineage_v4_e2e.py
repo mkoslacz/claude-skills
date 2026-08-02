@@ -516,17 +516,17 @@ class LineageLeanEndToEndTests(unittest.TestCase):
         self.assertEqual("complete", health["status"])
         self.assertEqual([], health["unadmitted_findings_rows"])
 
-        # ── 9. Byte tampering of a registered report is loudly visible. ──
+        # ── 9. A dirty worktree cannot alter bound registered bytes. ──
         report.write_text("# Review\n\nedited after registration\n", encoding="utf-8")
         tampered = lint(self.root)
-        self.assertIn(
-            "ARTIFACT_BYTES_MUTATED:art-review",
-            [
-                warning
-                for warning in tampered["warnings"]
-                if warning.startswith("ARTIFACT_BYTES_MUTATED")
-            ],
+        self.assertEqual([], tampered["warnings"])
+        tampered_binding = next(
+            binding
+            for binding in tampered["artifact_bindings"]
+            if binding["artifact_id"] == "art-review"
         )
+        self.assertEqual("bound_revision", tampered_binding["verification_mode"])
+        self.assertEqual("verified_bytes", tampered_binding["integrity"])
 
         # ── 10. gc clears leftover pending staging and nothing else. ──
         staging = self.root / ".review-lineage" / "pending" / "leftover.json"

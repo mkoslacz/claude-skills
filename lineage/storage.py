@@ -294,7 +294,7 @@ def _has_discoverable_git_marker(root: Path | str) -> bool:
 
     This is only a no-Git fast path.  It deliberately walks ancestors so a
     nested repository path and a linked worktree's `.git` *file* reach the
-    canonical ``git rev-parse`` resolver below; a marker never itself selects a
+    canonical ``git rev-parse`` discovery path below; a marker never itself selects a
     sidecar plane.  Keeping this distinction in storage prevents callers from
     recreating a root-local `.git` probe while preserving deterministic legacy
     behavior for detached filesystem fixtures.
@@ -372,7 +372,7 @@ def git_common_dir(root: Path | str) -> Path:
     """Return the canonical shared metadata directory for ``root``.
 
     This compatibility helper is also the storage-owned repository-plane
-    resolver for callers that only need the common directory.
+    lookup for callers that only need the common directory.
     """
 
     return _require_repository_plane(root).common_dir

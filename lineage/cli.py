@@ -559,11 +559,9 @@ def run_recover(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_gc(args: argparse.Namespace) -> int:
-    # Inventory comes first: a broken marker or transaction must never be
-    # hidden by deleting unrelated caller staging. Transaction refs are
-    # immutable graph authority; the only related route is a non-mutating
-    # preflight, never a deletion.
+def _validate_gc_arguments(args: argparse.Namespace) -> bool:
+    """Validate mutually dependent gc flags and return whether pruning was requested."""
+
     if (
         args.settlement_retention_seconds is not None
         and args.settlement_retention_seconds < 0
@@ -587,6 +585,15 @@ def run_gc(args: argparse.Namespace) -> int:
             raise ValueError("PIPELINE_SETTLEMENT_PRUNE_CONFIRMATION_REQUIRED")
     elif args.confirm_settlement_prune is not None:
         raise ValueError("PIPELINE_SETTLEMENT_PRUNE_TARGETS_REQUIRED")
+    return has_settlement_prune
+
+
+def run_gc(args: argparse.Namespace) -> int:
+    # Inventory comes first: a broken marker or transaction must never be
+    # hidden by deleting unrelated caller staging. Transaction refs are
+    # immutable graph authority; the only related route is a non-mutating
+    # preflight, never a deletion.
+    has_settlement_prune = _validate_gc_arguments(args)
     sidecar_inventory = sidecar_transaction_inventory(
         args.root,
         remote=args.remote if args.inventory_only else None,
