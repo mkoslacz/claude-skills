@@ -26,7 +26,7 @@ Execute an implementation guide. You are the lead developer — you read the pla
 ## INPUT
 
 Optional argument — path to the impl-guide:
-- `docs/impl-guides/code-review-report-v3-impl-guide.md`
+- `docs/impl-guides/code-review-report-v3-impl-guide-20260802-2311.md`
 - If no argument — consider only guides whose `## Handoff` has Source, Scope, State, Evidence,
   and Next; select one only when unambiguous
 - If no guide exists — inform the user and suggest `/impl-guide`
@@ -52,125 +52,44 @@ Optional second argument — comma-separated card IDs to implement:
 
 **Follow the execution plan from the impl-guide.** If it says Round 1 has 3 parallel workstreams — launch 3 agents in parallel.
 
+**Resolve the runtime first.** Follow `references/runtime-execution.md` (relative to this skill)
+before launching anything: detect the active runtime, map each workstream's `Reasoning tier` onto the
+options this session actually exposes, and pick the workspace mode — isolated workspace, shared
+working directory, or single-agent sequential. That reference owns the isolated merge and recovery
+protocol, the shared-directory ownership rules, the mandatory HEAD precondition, and what the
+implementation report must record about all three. Never tell an agent it is isolated when the
+runtime does not isolate.
+
 ### How to launch a round
 
 For each round in the execution plan:
 
 1. Identify the workstreams in that round.
-2. **Launch one agent per workstream** using the Agent tool with `isolation: "worktree"`. Set the `model` parameter from the card's `Model` field (`opus` or `sonnet`). If a workstream has mixed models across cards, use the highest (opus > sonnet). If no `Model` field exists on a card, default to `opus`. Each agent gets:
+2. **Launch one agent per workstream**, at the resolved tier (mixed cards take the highest; a card
+   with no tier defaults to `high`) and in the resolved workspace mode. Each agent gets:
+   - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
+   - The exact list of files it owns, and the instruction to create or modify nothing else
    - Path to the impl-guide file
    - Its assigned workstream and card numbers (e.g., "Workstream A: IMPL-1, IMPL-4, IMPL-7")
-   - Any card merges you identified in step 6 of "Before you start"
+   - Any card merges you identified in step 7 of "Before you start"
    - Path to CLAUDE.md for project conventions
    - Path to the source report for original context
    - The full "How to implement a card" section below (copy it into the agent prompt)
    - Path to `references/quality-feedback-loop.md` for synthesis format (if quality scripts exist)
+   - The commit rule for the resolved mode, taken verbatim from `references/runtime-execution.md`
    - Instruction to return a **workstream report** when done (format below)
-3. Agents in the same round run **in parallel**.
-4. Wait for ALL agents in the round to complete.
-5. **Merge worktree results** (see Worktree merge protocol below).
-6. **Reconcile agent results:**
+3. **Compare each agent's reported HEAD with the expected base.** A mismatch stops that agent's work
+   until it is resolved — a stale base produces plausible work against the wrong code.
+4. Agents in the same round run **in parallel**.
+5. Wait for ALL agents in the round to complete.
+6. **Integrate** as the resolved mode prescribes — merge and recovery, or serial orchestrator-only
+   integration (`references/runtime-execution.md`).
+7. **Reconcile agent results:**
    - Read each agent's workstream report
    - Check for overlapping root causes between workstreams (two agents may have independently discovered the same underlying problem)
    - If overlap exists — reconcile before next round: keep the better abstraction, remove the duplicate
    - Run the full test suite to catch cross-workstream issues
-7. Start the next round.
-
-### Worktree merge protocol
-
-Each agent runs in an isolated worktree (`isolation: "worktree"`). To merge results back:
-
-**CRITICAL: Agent commit rule.** Every agent prompt MUST include this instruction:
-
-> **IMPORTANT — Worktree commit rule:** You are running in an isolated git worktree.
-> When you are DONE with all your work, you MUST commit all your changes with a
-> descriptive message. Do NOT leave changes uncommitted. The commit message should
-> follow the format: `feat: {workstream summary} [{card IDs}]`.
-> After committing:
-> 1. Run `git status` — confirm working tree is clean. If commit failed (pre-commit hook), fix and retry.
-> 2. Run `git rev-parse HEAD` — note the commit hash.
-> 3. **Create a tag to protect the commit from cleanup:**
->    `git tag impl-save/{workstream-letter} HEAD`
->    (e.g., `git tag impl-save/A HEAD`)
-> 4. Include the commit hash in your workstream report under `Commit:`.
-> Do NOT report a commit hash if `git status` shows uncommitted changes.
-
-**Why tags are critical:** Worktree auto-cleanup removes the worktree **and its branch**
-even when the branch has commits ahead of main. This makes the commit a dangling object
-that `git gc` will eventually delete. A lightweight tag anchors the commit — tags are
-NOT removed by worktree cleanup — so the orchestrator can always cherry-pick it.
-
-**Orchestrator validation — before merge:** When an agent completes, immediately check its workstream report for a `Commit:` line. Recovery priority order:
-1. **Tag** — `git tag -l "impl-save/*"` — most reliable, survives worktree cleanup.
-2. **Commit hash** from report — `git cat-file -t <hash>` to verify it still exists.
-3. **worktreeBranch** from agent result — may already be deleted by cleanup.
-4. **worktreePath** from agent result — copy files if worktree dir still exists.
-5. If nothing found → declare WORKTREE LOSS immediately (don't wait for the merge phase).
-
-**Timeout / error recovery:** If an agent times out, crashes, or returns an error without a workstream report:
-1. Check for tags: `git tag -l "impl-save/*"` — if the agent tagged before crashing, the commit is safe.
-2. Check worktree branch: `git log worktree-agent-<id> --oneline` — salvage any commits found.
-3. Partial progress is better than re-implementing from scratch.
-
-**How to merge after agents complete:**
-
-Primary path — cherry-pick from tag or commit hash:
-```bash
-# From tag (most reliable):
-git cherry-pick impl-save/A
-# From raw commit hash:
-git cherry-pick <commit-hash>
-# From branch (if it survived cleanup):
-git cherry-pick <commit-hash>..worktree-agent-<id>
-```
-
-If cherry-pick hits conflicts:
-- For files within the agent's card scope → prefer the agent's version.
-- For shared files both agents touched → reconcile manually, keeping the better abstraction.
-- If conflict is complex (architectural disagreement between agents) → resolve before continuing to next agent's merge.
-
-Fallback — copy from worktree path (if worktree dir still exists):
-```bash
-cp <worktree_path>/<changed_file> <main_path>/<changed_file>
-```
-
-For agents with no recoverable changes (no tag, no hash, no branch, no worktree):
-- The agent's work is lost. **Report this as a WORKTREE LOSS incident** (see below) and re-implement directly.
-
-**After merging all agents in a round:**
-1. Run the full test suite to catch cross-workstream conflicts.
-2. Commit the merged result as a round-level commit: `chore: merge round {N} [{card IDs}]`.
-3. Clean up tags: `git tag -l "impl-save/*" | xargs git tag -d` — tags served their purpose, commit is now on main.
-4. **The round commit is mandatory before starting the next round** — agents in round N+1 must work on a clean, committed baseline. Never start a new round with uncommitted merge results.
-
-### Worktree loss incident reporting
-
-When an agent's worktree changes are lost (no worktreePath, no worktreeBranch, no branch in git), this is a **significant failure** that wastes compute and time. Report it prominently so the user is aware:
-
-```
-╔══════════════════════════════════════════════════════════════════╗
-║  WORKTREE LOSS — agent work lost, must re-implement             ║
-╠══════════════════════════════════════════════════════════════════╣
-║  Agent: {agent_id}                                              ║
-║  Workstream: {workstream letter + name}                         ║
-║  Cards: {IMPL-N, IMPL-M}                                       ║
-║  Reported changes: {summary of what agent said it did}          ║
-║  Recovery: {cherry-pick from branch / copy from worktree /      ║
-║            MUST RE-IMPLEMENT}                                   ║
-║  Time wasted: {agent duration from result metadata}             ║
-╚══════════════════════════════════════════════════════════════════╝
-```
-
-Print this **immediately** when detected — don't bury it in the reconciliation summary. The user needs to see which agents' work survived and which didn't.
-
-After all agents in a round complete, print a round-level merge summary:
-
-```
-Round N merge results:
-  Agent {id} (WS-A): cherry-picked {hash} ✅
-  Agent {id} (WS-B): copied from worktree ✅
-  Agent {id} (WS-C): WORKTREE LOSS — re-implementing ❌
-```
+8. Start the next round. The round must be committed before the next one starts.
 
 ### Workstream report format (returned by each agent)
 
@@ -178,7 +97,8 @@ A workstream report is a collection of per-card entries (same format as Progress
 
 ```
 Workstream {letter}: {name} — {status}
-Commit: {git rev-parse HEAD hash}
+Base: {HEAD reported before any work started}
+Commit: {hash, or `not committed — orchestrator integrates` in a shared directory}
 
 {per-card entries — see PROGRESS TRACKING format}
 
@@ -189,7 +109,7 @@ Blocked: {list or none}
 
 ### Single-workstream fallback
 
-If the execution plan has only one workstream, or if the user asks — implement sequentially without spawning sub-agents.
+If the execution plan has only one workstream, if the runtime exposes no agent API at all, or if the user asks — implement sequentially without spawning sub-agents, and record in the implementation report that the round ran that way.
 
 ## HOW TO IMPLEMENT A CARD
 
@@ -247,7 +167,11 @@ This is the **fast tier** run — unit tests + coverage on changed files. Target
 
 ### Step 6: Commit
 
-**You MUST commit all changes before finishing.** This is critical when running in a worktree — uncommitted changes risk being lost during worktree cleanup. Commit after each card or after all cards in your workstream are done.
+**Who commits depends on the workspace mode** (`references/runtime-execution.md`). In an isolated
+workspace you MUST commit all your changes before finishing — uncommitted work is lost to worktree
+cleanup — and tag the commit so the orchestrator can recover it. In a shared working directory you
+must NOT commit, stash, checkout, branch, or reset; you edit only the files you own and the
+orchestrator integrates serially.
 
 Commit message reflects the actual scope, not just the card title:
 
@@ -257,11 +181,9 @@ Commit message reflects the actual scope, not just the card title:
 
 If multiple cards were merged because of shared root cause — reference all of them.
 
-After committing:
-1. Run `git status` — confirm working tree is clean. If not, fix and recommit.
-2. Run `git rev-parse HEAD` — note the commit hash.
-3. **Tag the commit** to protect it from worktree cleanup: `git tag impl-save/{workstream-letter} HEAD` (e.g., `git tag impl-save/A HEAD`). This is critical — worktree cleanup deletes branches but NOT tags.
-4. Include the **commit hash** in your workstream report under `Commit:`. This allows the orchestrator to cherry-pick your work.
+When you did commit, follow the isolated-workspace commit rule in `references/runtime-execution.md`
+verbatim — clean `git status`, note the hash, tag it, and report the hash. When you did not, say so
+in the workstream report and list the files you changed.
 
 ### Step 7: If the root cause is massive
 
@@ -349,7 +271,11 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 
 ### Implementation report
 
-Save as `docs/impl-guides/{guide-name}-impl-report.md`:
+Save as `docs/impl-guides/{guide-name}-impl-report-YYYYMMDD-HHMM.md`. The minute stamp is the
+attempt's identity — a retry, a partial reimplementation, or a second pass over the same guide writes
+a **new** file and never edits or overwrites a committed one. `Source:` names the exact guide path,
+plus the previous attempt's exact path when this run continues one. Two runs inside the same minute
+collide and fail closed on the immutability guard; write the second in the next minute.
 
 ```markdown
 # Implementation Report — {guide name}
@@ -359,6 +285,9 @@ Save as `docs/impl-guides/{guide-name}-impl-report.md`:
 - **Source report:** {path}
 - **Result commit:** {SHA, or `uncommitted` with reason}
 - **Toolkit version:** {version from version.txt}
+- **Runtime and workspace mode:** {detected runtime; isolated workspace | shared working directory | single-agent sequential}
+- **Reasoning tier applied:** {per workstream, plus any tier that degraded and to what}
+- **Agent bases:** {the HEAD each agent reported, and how any mismatch was resolved}
 - **Baseline tests:** {count before}
 - **Final tests:** {count after} ({+N new})
 - **Branch coverage (changed files):** {X%} (or N/A if no quality scripts)
@@ -422,7 +351,7 @@ Implementation complete: X/Y cards done
   Architectural changes: N shared mechanisms introduced
   Warnings: N patterns to watch
   Tests: N passing (+M new)
-  Report: docs/impl-guides/{name}-impl-report.md
+  Report: docs/impl-guides/{name}-impl-report-YYYYMMDD-HHMM.md
   Next: /impl-verify to check compliance
 ```
 

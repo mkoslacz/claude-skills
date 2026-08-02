@@ -14,6 +14,7 @@ in memory and rejects silent loss; there is no persisted graph, event store, sid
   references -> ../references
 references/                    shared and on-demand procedures
 references/finding_guard.py    in-memory lifecycle derivation and integrity gate
+references/runtime-execution.md  runtime adapter: tier mapping, workspace mode, HEAD precondition
 docs/audits/                   versioned reports
 docs/impl-guides/              guides, implementation and verification reports
 design-prototype/tools/        executable prototype pipeline
@@ -120,7 +121,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.2.0`.
+- Version: `5.3.0`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
@@ -147,3 +148,14 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
 - A missing finding in a later review is not evidence of resolution.
 - A quick review with actionable findings must save them; clean quick reviews stay chat-only.
+- `### IMPL-nn:` with a colon creates card identity, so only a guide may use it. A report that
+  discusses a card writes `### IMPL-nn — …`; the colon form made the documented `impl-verify`
+  template fail the check that same skill mandates. The template test now pins this both ways.
+- A downgrade is `failed`, `partial`, or `blocked` and needs an `IV-nn` row. `not checked` is an
+  abstention, not a contradiction, and is deliberately outside the rule.
+- The skill payload budget caps one file; `tests/test_skill_behaviour.py` caps what one invocation
+  actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
+  run through its area files — the per-invocation ceiling is the gate that sees that.
+- Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
+  from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
+  failing, and pre-cutover notes are never validated against a contract written after them.

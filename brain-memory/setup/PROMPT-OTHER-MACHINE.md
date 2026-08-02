@@ -61,7 +61,7 @@ Wykonaj kolejno:
 
 9. Nie konfiguruj zdalnego ChatGPT ani ChatGPT Work w chmurze. Ten bootstrap nie daje im dostępu do lokalnego vaultu ani lokalnego stdio MCP; osobny zdalny MCP / Secure MCP Tunnel wymaga odrębnej decyzji i uprawnień.
 
-10. Na końcu przetestuj lokalny odczyt: przeczytaj w wybranym vaulcie `AI/__manifest.md`, `AI/Working-Agreement.md` i `AI/Owner-Profile.md`. Jeśli ta sesja przyniosła trwały wynik, zapisz jedną własną notatkę jako `YYYY-MM-DD-HHMM-codex-<slug>.md` zgodnie z aktualnym kontraktem manifestu; dla v2 dodaj routing, uzasadnienie decyzji i lekcję z triggerem, jeśli dotyczą tej sesji.
+10. Na końcu przetestuj lokalny odczyt: przeczytaj w wybranym vaulcie `AI/__manifest.md`, `AI/Working-Agreement.md` i `AI/Owner-Profile.md`. Jeśli ta sesja przyniosła trwały wynik, zapisz jedną własną notatkę jako `YYYY-MM-DD-HHMM-codex-<slug>.md` zgodnie z aktualnym kontraktem manifestu; dodaj routing, uzasadnienie decyzji i lekcję z triggerem, jeśli dotyczą tej sesji.
 
 W raporcie końcowym podaj oddzielnie: zainstalowane linki do skilla, lokalnie poprawne elementy, otwarte ręczne działania, dokładny stan MCP oraz potwierdzenie, że zdalny ChatGPT jest poza zakresem.
 ```

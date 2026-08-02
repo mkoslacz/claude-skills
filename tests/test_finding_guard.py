@@ -157,8 +157,8 @@ class FindingGuardTests(unittest.TestCase):
         self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
         self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
 
-    def git(self, root: Path, *args: str) -> None:
-        subprocess.run(
+    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             ["git", "-C", str(root), *args],
             check=True,
             capture_output=True,
@@ -399,6 +399,38 @@ class FindingGuardTests(unittest.TestCase):
                 errors,
             )
 
+    def test_rejects_a_committed_mutation_at_a_non_ascii_path(self) -> None:
+        """Prove the `-z` on the `git diff` side carries the path on its own.
+
+        Both revisions are committed, so `git status` reports nothing and only
+        `git diff --name-only -z` can produce the path. Without `-z` Git quotes a
+        path holding a space or a non-ASCII character and octal-escapes the
+        non-ASCII bytes, so the record resolves against no file, `git show` fails,
+        and the rewrite of a committed artifact passes unnoticed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            relative = "docs/audits/przegląd raportu.md"
+            self.init_git(root)
+            self.write(root, relative, SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            self.write(root, relative, SOURCE.replace("first", "changed"))
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "rewrite review")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
+
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
+
+            self.assertEqual(
+                errors,
+                [
+                    f"{relative}: committed lifecycle artifact is immutable; "
+                    "write a new file"
+                ],
+            )
+
     def test_check_without_a_base_guards_against_git_head(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -496,6 +528,72 @@ class FindingGuardTests(unittest.TestCase):
             self.assertTrue(
                 any("downgrades verified" in error for error in errors), errors
             )
+
+    def test_treats_partial_as_a_downgrade_of_a_verified_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| partial |"),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row"
+                ],
+            )
+
+    def test_accepts_a_partial_downgrade_carrying_an_iv_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| partial |")
+                .replace("## Handoff", REGRESSION_ROW)
+                .replace("#{IMPL-01,IMPL-02}`", "#{IMPL-01,IMPL-02}`, `IV-01`"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_treats_not_checked_as_an_abstention_not_a_downgrade(self) -> None:
+        """`not checked` contradicts nothing, so it needs no `IV-nn` row.
+
+        Requiring one would force an honest partial-coverage report to invent a
+        regression it did not observe.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| not checked |"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_accepts_a_new_verification_repairing_a_committed_partial(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, REVERIFIED.replace("| failed |", "| partial |"))
+            self.write(root, "docs/impl-guides/reverify.md", VERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
 
     def test_accepts_a_reopening_verification_carrying_an_iv_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -62,7 +62,7 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 3. **Business-verify** — check every BC above (run the app if runnable; otherwise a
    behavioral check via integration/inspection). Print a BC pass/fail table.
 4. If open findings or unmet BC remain → `/impl-guide` (normal mode) on the latest
-   `*-verify-report.md` to generate the next iteration's cards. Then continue.
+   `*-verify-report-*.md` to generate the next iteration's cards. Then continue.
 
 ## Surface every turn (so the evaluator can judge)
 - Iteration number.
@@ -95,7 +95,7 @@ sprawdź behawioralnie). Wypisz w odpowiedzi: numer iteracji, dashboard impl-ver
 (completion %, findings crit/med/low), ważoną liczbę otwartych findings
 (3*crit+2*med+low), tabelę pass/fail dla BC oraz liczbę testów. Jeśli zostają
 findings lub niespełnione BC — odpal /impl-guide (tryb normalny) na najnowszym
-*-verify-report.md, by wygenerować karty następnej iteracji, i kontynuuj. Nigdy
+*-verify-report-*.md, by wygenerować karty następnej iteracji, i kontynuuj. Nigdy
 nie usuwaj ani nie osłabiaj testów; liczba testów nie może spaść między iteracjami.
 WARUNEK SPEŁNIONY gdy ALBO (sukces) completion=100% z 0 findings krytycznych ORAZ
 wszystkie {BC-1..BC-n} zielone jak wyżej, ALBO (stop) minęło {N} iteracji, lub

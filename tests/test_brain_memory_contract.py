@@ -1,0 +1,197 @@
+"""Contract tests for the read-only brain-memory session linter.
+
+`doctor.sh` resolves its vault only from a brain-memory `config.json` under the
+target home. These tests build a throwaway home whose config points at a fixture
+vault and pass it via `--target-home`, so nothing here reads or writes the
+operator's real config or the real Obsidian vault.
+
+What the fixtures pin down: the contract number and its cutover come from the
+vault's own `AI/Sessions/__manifest.md`, notes stamped before the cutover are
+never validated, and post-cutover notes are checked against whatever version the
+manifest declares — including a version this linter does not implement, which
+must warn instead of failing.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCTOR = ROOT / "brain-memory" / "setup" / "doctor.sh"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "brain-memory"
+CUTOVER = "2026-07-24-1720"
+
+
+class BrainMemoryContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("jq") is None:
+            raise unittest.SkipTest("doctor.sh needs jq")
+        if shutil.which("bash") is None:
+            raise unittest.SkipTest("doctor.sh needs bash")
+
+    def run_doctor(self, vault: str, *args: str) -> subprocess.CompletedProcess[str]:
+        """Run the session linter against a fixture vault in a throwaway home."""
+        vault_root = FIXTURES / vault
+        self.assertTrue(vault_root.is_dir(), f"missing fixture vault: {vault_root}")
+        with tempfile.TemporaryDirectory() as home:
+            config_dir = Path(home) / ".config" / "brain-memory"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "vault_root": str(vault_root),
+                        # No agent and no MCP: this run exercises only the
+                        # session-quality path.
+                        "installed_agents": [],
+                        "mcp_configured": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return subprocess.run(
+                [
+                    "bash",
+                    str(DOCTOR),
+                    "--target-home",
+                    home,
+                    "--session-quality",
+                    *args,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    @staticmethod
+    def lines(output: str, prefix: str) -> list[str]:
+        return [line for line in output.splitlines() if line.startswith(prefix)]
+
+    def assert_unmentioned(self, output: str, stem: str) -> None:
+        mentions = [line for line in output.splitlines() if stem in line]
+        self.assertEqual(mentions, [], f"{stem} should draw no linter output")
+
+    def assert_failed_with(self, output: str, stem: str, fragment: str) -> None:
+        matching = [
+            line
+            for line in self.lines(output, "FAIL")
+            if stem in line and fragment in line
+        ]
+        self.assertTrue(
+            matching,
+            f"expected a FAIL for {stem} containing {fragment!r}; got:\n{output}",
+        )
+
+    # --- contract 3 vault ---------------------------------------------------
+
+    def test_pre_cutover_note_is_reported_as_historical_not_failed(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        # The fixture note deliberately lacks `artifacts:` and the routing
+        # table — exactly the two real-vault failures the regression produced.
+        self.assert_unmentioned(result.stdout, "2026-07-19-0900")
+        self.assertIn(f"wpisów sprzed {CUTOVER} jest historycznych", result.stdout)
+
+    def test_valid_post_cutover_v3_note_passes(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assert_unmentioned(result.stdout, "2026-07-25-1000")
+
+    def test_post_cutover_note_on_the_old_contract_fails(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assert_failed_with(
+            result.stdout, "2026-07-25-1100", "oczekiwany jest session_contract: 3"
+        )
+
+    def test_v3_note_without_routing_table_fails(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assert_failed_with(
+            result.stdout, "2026-07-25-1200", "brak ## Routing pamięci"
+        )
+
+    def test_disallowed_record_type_delivery_state_pair_fails(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assert_failed_with(result.stdout, "2026-07-25-1300", "niedozwolona para")
+
+    def test_delivery_record_without_provenance_section_fails(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assert_failed_with(
+            result.stdout, "2026-07-25-1400", "## Stan wykonania i provenance"
+        )
+
+    def test_non_empty_artifacts_without_output_section_fails(self) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assert_failed_with(result.stdout, "2026-07-25-1500", "## Co powstało")
+
+    def test_contract3_vault_exits_non_zero_and_reads_the_manifest_version(
+        self,
+    ) -> None:
+        result = self.run_doctor("contract3-vault")
+        self.assertIn("sesje: manifest deklaruje session_contract: 3", result.stdout)
+        self.assertIn(f"okno walidacji kontraktu 3 od {CUTOVER}", result.stdout)
+        self.assertEqual(result.returncode, 1)
+        # Exactly the four invalid post-cutover notes plus the one still on the
+        # old contract fail; a note may raise more than one row (the missing
+        # routing table is both a missing heading and a missing row).
+        failing = {
+            line[len("FAIL sesja ") :][:15]
+            for line in self.lines(result.stdout, "FAIL")
+        }
+        self.assertEqual(
+            failing,
+            {
+                "2026-07-25-1100",
+                "2026-07-25-1200",
+                "2026-07-25-1300",
+                "2026-07-25-1400",
+                "2026-07-25-1500",
+            },
+        )
+
+    def test_since_narrows_the_window_above_the_cutover(self) -> None:
+        result = self.run_doctor("contract3-vault", "--since", "2026-07-25-1150")
+        self.assertIn("okno walidacji kontraktu 3 od 2026-07-25-1150", result.stdout)
+        # Now historical relative to the narrowed window.
+        self.assert_unmentioned(result.stdout, "2026-07-25-1100")
+        # Still inside the window.
+        self.assert_failed_with(
+            result.stdout, "2026-07-25-1200", "brak ## Routing pamięci"
+        )
+
+    # --- other declared contracts -------------------------------------------
+
+    def test_vault_on_contract_2_is_validated_against_2(self) -> None:
+        result = self.run_doctor("contract2-vault")
+        self.assertIn("sesje: manifest deklaruje session_contract: 2", result.stdout)
+        self.assertEqual(self.lines(result.stdout, "FAIL"), [])
+        self.assertEqual(result.returncode, 0)
+
+    def test_unknown_contract_warns_and_skips_instead_of_failing(self) -> None:
+        result = self.run_doctor("unknown-contract-vault")
+        warnings = [
+            line
+            for line in self.lines(result.stdout, "WARN")
+            if "session_contract: 99" in line
+        ]
+        self.assertTrue(
+            warnings, f"expected a warning naming 99; got:\n{result.stdout}"
+        )
+        self.assertEqual(self.lines(result.stdout, "FAIL"), [])
+        self.assertEqual(result.returncode, 0)
+
+    # --- the script never learns the version from this repository -----------
+
+    def test_doctor_does_not_hardcode_a_contract_number_for_validation(self) -> None:
+        text = DOCTOR.read_text(encoding="utf-8")
+        self.assertIn("frontmatter_value \"$manifest\" 'session_contract'", text)
+        self.assertIn("session_contract_cutover", text)
+        self.assertNotIn("grep -Fqx 'session_contract: 2'", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

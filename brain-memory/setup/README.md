@@ -99,7 +99,21 @@ Po instalacji uruchom tylko do odczytu:
 | Konfiguracja MCP | wpis istnieje per klient i ma oczekiwane bezpieczne argumenty; `--skip-mcp` jest pokazany jawnie |
 | Klucz hosta / sieć | klucz jest uprzednio zaufany, a po `--network` DNS, Tailscale i SSH odpowiadają |
 | Zaufanie hooka Codexa | hook jest zainstalowany; jego zaufanie sprawdza i nadaje człowiek w interfejsie |
-| Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy v2, nie zapisuje vaultu ani nie uruchamia hooków |
+| Jakość nowych sesji | opcjonalne `--session-quality` tylko czyta wpisy od cutoveru, nie zapisuje vaultu ani nie uruchamia hooków |
+
+`--session-quality` nie zna „swojej" wersji kontraktu. Numer i moment cutoveru
+odczytuje z frontmattera `AI/Sessions/__manifest.md` danego vaultu:
+
+- wpisy sprzed `session_contract_cutover:` są historyczne i nigdy nie są walidowane;
+- `--since` tylko zawęża okno — walidowane jest `max(cutover, --since)`;
+- wpis po cutoverze bez zadeklarowanego bieżącego kontraktu jest błędem;
+- kontrakt, którego linter nie implementuje, kończy się ostrzeżeniem i pominięciem
+  walidacji, a nie blokadą — vault może wyprzedzać repozytorium.
+
+Aby sprawdzić inny vault niż skonfigurowany (np. fixture w `tests/fixtures/brain-memory/`),
+przygotuj osobny katalog domowy z własnym `.config/brain-memory/config.json` i wskaż go
+przez `--target-home` albo `BRAIN_MEMORY_TARGET_HOME`. Nigdy nie podmieniaj w tym celu
+konfiguracji użytkownika ani nie ruszaj prawdziwego vaultu.
 
 Po `--apply` dla Codexa otwórz nową **interaktywną** sesję, wpisz `/hooks`, sprawdź pełną komendę `brain-memory` i ręcznie nadaj zaufanie. Nie używaj `--dangerously-bypass-hook-trust`.
 
@@ -109,9 +123,9 @@ Na końcu otwórz nową sesję w obu klientach i potwierdź, że potrafią przec
 2. `AI/Working-Agreement.md`;
 3. `AI/Owner-Profile.md`.
 
-Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`. Dla vaultu z `session_contract: 2` notatka musi mieć `## Routing pamięci`: preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
+Jeśli sesja przyniesie decyzję, artefakt, trwały fakt, preferencję/korektę Mateusza albo ważny ślepy zaułek, zapisz ręcznie jedną własną notatkę `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, zgodną z kontraktem zadeklarowanym w `AI/Sessions/__manifest.md` tego vaultu. Każda taka notatka musi mieć `## Routing pamięci`: preferencja/korekta → `AI/Working-Agreement`, stabilny fakt → `AI/Owner-Profile` lub `AI/Environment`, bieżąca decyzja/zobowiązanie → `AI/Current-State` albo projekt, a lekcja → właściwa procedura. W kontrakcie `session_contract: 3` dochodzą `record_type`, `delivery_state`, `semantic_summary` i `provenance_refs`, sekcja `## Stan wykonania i provenance` dla rekordów ze stanem dostawy oraz `## Co powstało`, gdy `artifacts:` nie jest puste; pary `record_type`/`delivery_state` wylicza manifest. Nie zapisuj sesji pustych, nie edytuj cudzych notatek i nie traktuj pojedynczej obserwacji agenta jako preferencji Mateusza.
 
-Jeżeli migrujesz istniejący vault do kontraktu v2, zachowaj historię append-only. Nie przerabiaj starych wpisów; po pierwszej nowej sesji możesz sprawdzać tylko nowe rekordy od umowionego momentu, np. `./doctor.sh --session-quality --since 2026-07-19-1200`.
+Migracja vaultu na nowszy kontrakt jest append-only: podnieś `session_contract:` i `session_contract_cutover:` w manifeście, a starych wpisów nie przerabiaj. Linter sam potraktuje je jako historyczne; `--since` służy wyłącznie do dalszego zawężenia okna, np. `./doctor.sh --session-quality --since 2026-08-02-2228`.
 
 ## Wycofanie
 

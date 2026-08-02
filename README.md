@@ -52,8 +52,8 @@ Typical cycle:
 ```text
 /extended-code-review
 /impl-guide docs/audits/code-review-report-vN.md
-/start-impl docs/impl-guides/...-impl-guide.md
-/impl-verify docs/impl-guides/...-impl-guide.md
+/start-impl docs/impl-guides/...-impl-guide-YYYYMMDD-HHMM.md
+/impl-verify docs/impl-guides/...-impl-guide-YYYYMMDD-HHMM.md
 /redo-code-review
 ```
 
@@ -98,9 +98,14 @@ version.txt
 | Code/product/UX/conversion/legal review | `docs/audits/{type}-review-report-v{N}.md` |
 | Merged review | `docs/audits/merged-review-v{N}.md` |
 | Open-thread snapshot | `docs/audits/open-threads-YYYYMMDD-HHMM.md` |
-| Implementation guide | `docs/impl-guides/{name}-impl-guide.md` |
-| Implementation report | `docs/impl-guides/{name}-impl-report.md` |
-| Verification report | `docs/impl-guides/{name}-verify-report.md` |
+| Implementation guide | `docs/impl-guides/{name}-impl-guide-YYYYMMDD-HHMM.md` |
+| Implementation report | `docs/impl-guides/{name}-impl-report-YYYYMMDD-HHMM.md` |
+| Verification report | `docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md` |
+
+Every repeatable producer carries a minute stamp. A retry, a partial reimplementation, or a
+re-verification writes a **new** file whose `## Handoff` `Source:` names the exact predecessor path;
+a committed artifact is never edited. Two runs inside the same minute collide and fail closed on the
+immutability guard — that is the accepted residual, not a bug to work around with a counter.
 
 ## Shared brain memory
 

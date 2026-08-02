@@ -67,4 +67,9 @@ cd design-prototype/tools && npm ci && npm run test && npm run test:coverage
 `SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. Put detailed multi-area
 checklists in on-demand shared references.
 
-Current version: `5.2.0`. Active skills do not read or write the retired graph archive.
+Current version: `5.3.0`. Active skills do not read or write the retired graph archive.
+
+Execution is runtime-neutral: cards state a reasoning tier and a capability requirement, never a
+vendor model name. `references/runtime-execution.md` maps that tier to the active runtime, defines
+the isolated and shared-directory paths, and requires every agent to report the commit it started
+from before doing work.

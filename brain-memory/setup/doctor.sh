@@ -19,8 +19,14 @@ Bez --network sprawdza wyłącznie lokalną instalację i raportuje stan MCP
 oddzielnie jako skonfigurowany, pominięty lub network-unverified.
 
 --session-quality jest odczytowym linterem nowych wpisów sesji. Nie zapisuje
-vaultu ani nie uruchamia hooków. Bez --since wpisy sprzed session_contract: 2
-są ostrzeżeniami legacy; z --since brak nowego kontraktu po tej chwili jest błędem.
+vaultu ani nie uruchamia hooków. Numer kontraktu i moment cutoveru pochodzą z
+AI/Sessions/__manifest.md vaultu, nie z tego skryptu. Wpisy sprzed cutoveru są
+historyczne i nigdy nie są walidowane. --since zawęża okno walidacji do
+max(cutover, --since); po tym momencie brak zadeklarowanego kontraktu jest błędem.
+
+Aby sprawdzić inny vault (np. fixture w testach), przygotuj osobny katalog domowy
+z .config/brain-memory/config.json i wskaż go przez --target-home albo
+BRAIN_MEMORY_TARGET_HOME. Nie modyfikuj w tym celu konfiguracji użytkownika.
 EOF
 }
 while [ "$#" -gt 0 ]; do
@@ -114,33 +120,68 @@ if has_agent claude; then
   fi
 fi
 
-is_v2_session() {
-  grep -Fqx 'session_contract: 2' "$1"
+# Kontrakty sesji, które ten linter potrafi sprawdzić. Numer obowiązujący dla
+# vaultu pochodzi z jego manifestu — tu jest tylko zakres zaimplementowany.
+SUPPORTED_CONTRACTS="2 3"
+# record_type, dla których manifest v3 wymaga sekcji stanu dostawy.
+DELIVERY_SECTION_TYPES="implementation-guide implementation-report implementation verification release configuration"
+BASE_REQUIRED_FIELDS=(
+  '^type: ai-session$'
+  '^date: [0-9]{4}-[0-9]{2}-[0-9]{2}$'
+  '^occurred_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T'
+  '^recorded_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T'
+  '^tool: (claude|codex|chatgpt-work|openclaw)$'
+  '^capture: (manual|imported)$'
+  '^topic: .+'
+  '^outcome: (done|partial|abandoned)$'
+  '^retrieval: '
+  '^artifacts: '
+  '^source_refs: '
+  '^canonical_files: '
+  '^decision_ids: '
+)
+CONTRACT3_REQUIRED_FIELDS=(
+  '^record_type: (implementation-guide|implementation-report|implementation|verification|release|decision|audit|investigation|configuration)$'
+  '^delivery_state: (planned|implemented|partial|verified|merged|deployed|blocked|superseded|not-applicable)$'
+  '^semantic_summary: .+'
+  '^provenance_refs: '
+)
+
+# Odczytuje pojedyncze pole wyłącznie z bloku frontmattera, bez komentarza.
+frontmatter_value() {
+  awk -v key="$2" '
+    NR == 1 { if ($0 != "---") exit; next }
+    /^---$/ { exit }
+    index($0, key ":") == 1 {
+      value = substr($0, length(key) + 2)
+      sub(/^[[:space:]]+/, "", value)
+      sub(/[[:space:]]*#.*$/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+      print value
+      exit
+    }
+  ' "$1"
 }
 
 has_section() {
   grep -Fqx "$2" "$1"
 }
 
-validate_v2_session() {
-  local note="$1" base="$2" pattern routing_rows
-  local required_patterns=(
-    '^type: ai-session$'
-    '^session_contract: 2$'
-    '^date: [0-9]{4}-[0-9]{2}-[0-9]{2}$'
-    '^occurred_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T'
-    '^recorded_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T'
-    '^tool: (claude|codex|chatgpt-work|openclaw)$'
-    '^capture: (manual|imported)$'
-    '^topic: .+'
-    '^outcome: (done|partial|abandoned)$'
-    '^retrieval: '
-    '^artifacts: '
-    '^source_refs: '
-    '^canonical_files: '
-    '^decision_ids: '
-  )
-  for pattern in "${required_patterns[@]}"; do
+allowed_delivery_states() {
+  case "$1" in
+    implementation-guide) printf 'planned blocked superseded' ;;
+    implementation-report | implementation) printf 'implemented partial blocked superseded' ;;
+    verification) printf 'verified partial blocked superseded' ;;
+    release) printf 'merged deployed partial blocked superseded' ;;
+    configuration) printf 'planned implemented verified blocked superseded' ;;
+    decision | audit | investigation) printf 'not-applicable superseded' ;;
+  esac
+}
+
+validate_session() {
+  local note="$1" base="$2" contract="$3"
+  local pattern routing_rows record_type delivery_state artifacts allowed
+  for pattern in "${BASE_REQUIRED_FIELDS[@]}"; do
     grep -Eq "$pattern" "$note" || fail "sesja $base: brak lub niepoprawne pole $pattern"
   done
 
@@ -155,24 +196,78 @@ validate_v2_session() {
   ' "$note")"
   [ "$routing_rows" -ge 3 ] || fail "sesja $base: ## Routing pamięci nie ma tabeli i co najmniej jednego wpisu"
 
-  if ! grep -Fqx 'decision_ids: []' "$note"; then
+  if [ "$(frontmatter_value "$note" 'decision_ids')" != "[]" ]; then
     has_section "$note" '## Decyzje' || fail "sesja $base: decision_ids wymaga ## Decyzje"
   fi
+
+  if [ "$contract" -ge 3 ]; then
+    for pattern in "${CONTRACT3_REQUIRED_FIELDS[@]}"; do
+      grep -Eq "$pattern" "$note" || fail "sesja $base: brak lub niepoprawne pole $pattern"
+    done
+    record_type="$(frontmatter_value "$note" 'record_type')"
+    delivery_state="$(frontmatter_value "$note" 'delivery_state')"
+    allowed="$(allowed_delivery_states "$record_type")"
+    if [ -n "$allowed" ] && [ -n "$delivery_state" ]; then
+      case " $allowed " in
+        *" $delivery_state "*) ;;
+        *) fail "sesja $base: niedozwolona para record_type: $record_type / delivery_state: $delivery_state" ;;
+      esac
+    fi
+    if [ -n "$record_type" ]; then
+      case " $DELIVERY_SECTION_TYPES " in
+        *" $record_type "*)
+          has_section "$note" '## Stan wykonania i provenance' ||
+            fail "sesja $base: record_type: $record_type wymaga ## Stan wykonania i provenance"
+          ;;
+      esac
+    fi
+    artifacts="$(frontmatter_value "$note" 'artifacts')"
+    if [ -n "$artifacts" ] && [ "$artifacts" != "[]" ]; then
+      has_section "$note" '## Co powstało' ||
+        fail "sesja $base: niepuste artifacts wymaga ## Co powstało"
+    fi
+  fi
+
   if grep -Eqi 'preferencj|korekt' "$note" && ! grep -Fq 'AI/Working-Agreement' "$note"; then
     warn "sesja $base: wygląda na preferencję/korektę bez śladu routingu do AI/Working-Agreement"
   fi
 }
 
 check_session_quality() {
-  local session_dir="$VAULT/AI/Sessions" manifest note base stamp expected
-  local total=0 v2=0 legacy=0
+  local session_dir="$VAULT/AI/Sessions" manifest note base stamp
+  local contract cutover window
+  local total=0 current=0 historical=0 legacy=0
   [ -d "$session_dir" ] || { fail "sesje: brak katalogu $session_dir"; return; }
   manifest="$session_dir/__manifest.md"
   [ -f "$manifest" ] || { fail "sesje: brak $manifest"; return; }
-  if grep -Fqx 'session_contract: 2' "$manifest"; then
-    pass "sesje: manifest session_contract v2"
+
+  contract="$(frontmatter_value "$manifest" 'session_contract')"
+  cutover="$(frontmatter_value "$manifest" 'session_contract_cutover')"
+  if [ -z "$contract" ]; then
+    warn "sesje: manifest nie deklaruje session_contract; pomijam walidację treści"
+    return
+  fi
+  case " $SUPPORTED_CONTRACTS " in
+    *" $contract "*) pass "sesje: manifest deklaruje session_contract: $contract" ;;
+    *)
+      warn "sesje: manifest deklaruje session_contract: $contract, którego ten linter nie zna; pomijam walidację"
+      return
+      ;;
+  esac
+  if [ -n "$cutover" ] && ! [[ "$cutover" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$ ]]; then
+    warn "sesje: niepoprawny session_contract_cutover: $cutover; traktuję jak brak"
+    cutover=""
+  fi
+
+  # Kontrakt wiąże tylko wpisy od cutoveru; --since może to okno zawęzić.
+  window="$cutover"
+  if [ -n "$QUALITY_SINCE" ] && { [ -z "$window" ] || [[ "$QUALITY_SINCE" > "$window" ]]; }; then
+    window="$QUALITY_SINCE"
+  fi
+  if [ -n "$window" ]; then
+    pass "sesje: okno walidacji kontraktu $contract od $window"
   else
-    warn "sesje: manifest nie deklaruje session_contract: 2; linter nie zmienia historii"
+    warn "sesje: manifest nie deklaruje cutoveru; walidowane są tylko wpisy same deklarujące kontrakt $contract"
   fi
 
   while IFS= read -r note; do
@@ -180,22 +275,23 @@ check_session_quality() {
     base="$(basename "$note")"
     stamp="${base:0:15}"
     total=$((total + 1))
-    expected=false
-    if [ -n "$QUALITY_SINCE" ] && [[ "$stamp" > "$QUALITY_SINCE" || "$stamp" == "$QUALITY_SINCE" ]]; then
-      expected=true
+    if [ -n "$window" ] && [[ "$stamp" < "$window" ]]; then
+      historical=$((historical + 1))
+      continue
     fi
-    if is_v2_session "$note"; then
-      v2=$((v2 + 1))
-      validate_v2_session "$note" "$base"
-    elif [ "$expected" = true ]; then
-      fail "sesja $base: po $QUALITY_SINCE oczekiwany jest session_contract: 2"
+    if [ "$(frontmatter_value "$note" 'session_contract')" = "$contract" ]; then
+      current=$((current + 1))
+      validate_session "$note" "$base" "$contract"
+    elif [ -n "$window" ]; then
+      fail "sesja $base: po $window oczekiwany jest session_contract: $contract"
     else
       legacy=$((legacy + 1))
     fi
   done < <(find "$session_dir" -maxdepth 1 -type f -name '????-??-??-????-*.md' -print)
 
-  [ "$legacy" -eq 0 ] || warn "sesje: $legacy legacy wpisów poza kontraktem v2 (pozostawione append-only)"
-  pass "sesje: sprawdzono $total wpisów; v2: $v2"
+  [ "$historical" -eq 0 ] || warn "sesje: $historical wpisów sprzed $window jest historycznych (append-only, nie walidowane)"
+  [ "$legacy" -eq 0 ] || warn "sesje: $legacy wpisów poza kontraktem $contract (pozostawione append-only)"
+  pass "sesje: sprawdzono $total wpisów; kontrakt $contract: $current"
 }
 
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality

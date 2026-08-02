@@ -61,7 +61,7 @@ If quality scripts exist — follow the Fallback Hierarchy in `references/qualit
 
 ### Step 4b: Cross-reference with verify report (if exists)
 
-Check `docs/impl-guides/` for `*-verify-report.md` files generated since the previous audit. If a verify report exists:
+Check `docs/impl-guides/` for `*-verify-report-*.md` files generated since the previous audit. If a verify report exists:
 1. Read its findings table.
 2. For each verify-report finding, check whether the v{N} audit independently detected it.
 3. Any verify-report finding NOT captured by the audit agents → add it as a finding (status: PERSISTS or NEW depending on origin).

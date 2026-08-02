@@ -27,6 +27,9 @@ lossless check after saving.
    validation, permission, offline/stale-data, and destructive-action states.
 4. Collect metadata and choose `docs/audits/ux-review-report-v{N}.md`. When a prior report exists,
    re-audit from scratch, keep matching `UX-nn` IDs, and call absence only `not observed at this ref`.
+   Mark a preserved ID persisting: it is still a new identity per version, so a downstream card cites
+   every open recurrence (`finding_guard.py open`) as an added `**Source:**` ref, never one already
+   closed by verification.
 5. State evidence limits. A static screenshot cannot prove focus order, loading behavior, recovery,
    responsiveness, or screen-reader semantics. Put unexercised checks in `NOT CHECKED`.
 

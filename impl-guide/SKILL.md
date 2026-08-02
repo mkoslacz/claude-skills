@@ -90,6 +90,8 @@ For each finding, create a card (format below). Proportionality matters:
 
 A workstream = cards that touch the same files/modules OR depend on each other.
 Cards in DIFFERENT workstreams must be fully independent — parallel execution without merge conflicts.
+List the files each workstream owns; those lists must be disjoint. That ownership is what lets a
+runtime without workspace isolation run the round safely (`references/runtime-execution.md`).
 
 ### Step 5: Identify new patterns this guide will introduce
 
@@ -103,9 +105,16 @@ Summarize these in the output (format below) so implementing agents know what ar
 ### Step 6: Save and display
 
 1. Create `docs/impl-guides/` if needed.
-2. File name: `{report-name-without-extension}-impl-guide.md`
-3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
-4. Save, run the lossless check, and display to the user.
+2. File name: `{report-name-without-extension}-impl-guide-YYYYMMDD-HHMM.md`. The minute stamp is the
+   run's identity — every run writes a **new** file and never edits or overwrites a committed one.
+3. `## Handoff` `Source:` names the exact predecessor path: the report this guide plans from, plus
+   the previous attempt's exact path when this is a re-plan of the same scope. A second attempt is a
+   new file linked to the first, never an edit of it.
+4. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
+5. Save, run the lossless check, and display to the user.
+
+Two runs inside the same minute collide and fail closed on the immutability guard. That is the
+accepted residual: write the second one in the next minute rather than adding a counter.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 
@@ -128,7 +137,8 @@ Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports 
 **Source:** {exact report path}#{stable finding ID}
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
-**Model:** {opus OR sonnet}
+**Reasoning tier:** {high OR standard}
+**Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 
 #### Context
 Why we're doing this. What exists now and why it's insufficient. Point to specific code.
@@ -181,21 +191,24 @@ Follow the pattern in: [existing code that does something similar, if any]
 ```markdown
 ## Execution plan
 
+Runtime and workspace mode: resolved at execution time per `references/runtime-execution.md`.
+Each agent below owns exactly the files listed for it; no path is owned by two agents.
+
 ### Round 1 (parallel)
-- **Agent 1 — Workstream A: {name}** — IMPL-1, IMPL-4, IMPL-7 — files: `src/auth/*` — complexity: M — model: opus
-- **Agent 2 — Workstream B: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — model: sonnet
+- **Agent 1 — Workstream A: {name}** — IMPL-1, IMPL-4, IMPL-7 — files: `src/auth/*` — complexity: M — reasoning: high
+- **Agent 2 — Workstream B: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — reasoning: standard
 
 ### Round 2 (after Round 1)
-- **Agent 3 — Workstream C: {name}** — IMPL-3, IMPL-6 — requires: Workstream A — complexity: S — model: sonnet
+- **Agent 3 — Workstream C: {name}** — IMPL-3, IMPL-6 — requires: Workstream A — complexity: S — reasoning: standard
 
 ### Round 3 (sequential) — Integration
 - Verify all changes together, integration + e2e tests, resolve conflicts
 
-| Round | Agents | Cards | Complexity | Model | Dependencies |
-|-------|--------|-------|------------|-------|--------------|
-| 1     | 2 parallel | 5 | M | opus, sonnet | none |
-| 2     | 1 | 2 | S | sonnet | Round 1 |
-| 3     | 1 sequential | integration | S | opus | Round 2 |
+| Round | Agents | Cards | Complexity | Reasoning | Dependencies |
+|-------|--------|-------|------------|-----------|--------------|
+| 1     | 2 parallel | 5 | M | high, standard | none |
+| 2     | 1 | 2 | S | standard | Round 1 |
+| 3     | 1 sequential | integration | S | high | Round 2 |
 
 ## Handoff
 - Source: `{exact report path or operator request}`
@@ -207,24 +220,29 @@ Follow the pattern in: [existing code that does something similar, if any]
 
 ---
 
-## MODEL ASSIGNMENT
+## REASONING TIER AND CAPABILITY REQUIREMENTS
 
-Each card gets a `Model` field — `opus` or `sonnet`. This controls which model the executing agent uses in start-impl. The orchestrator always runs on the session model (typically opus).
+A card states what the work needs; it never names a vendor model. `start-impl` maps the tier onto
+whatever the active runtime exposes — see `references/runtime-execution.md`.
 
-**Assign `sonnet` when ALL of these are true:**
+**Assign `standard` when ALL of these are true:**
 - Card touches ≤3 files
 - Complexity is S or M
 - The change follows an existing pattern (add endpoint like existing ones, add field, rename, move)
 - No cross-module reasoning needed — the card is self-contained
 
-**Assign `opus` when ANY of these is true:**
+**Assign `high` when ANY of these is true:**
 - Card touches >3 files or multiple modules
 - Complexity is L or XL
 - Refactoring, architectural change, or new shared mechanism
 - Card creates a pattern others depend on (listed in "New Patterns This Guide Introduces")
 - Cross-cutting concern (auth, error handling, middleware) affecting multiple layers
 
-**Default: `opus`** — when uncertain, prefer the stronger model. The cost difference is worth it for correctness.
+**Default: `high`** — when uncertain, prefer the stronger tier. The cost difference is worth it for correctness.
+
+**`Requires:`** names a capability the card cannot run without — most often `isolated workspace`,
+when two parallel agents would otherwise write the same file. Add the line only when it is true; an
+unmet requirement forces the card into its own round rather than silently overlapping another agent.
 
 ## GUIDELINES
 

@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "measured_at_commit": "98c4f3f",
+  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. 'evidence_skills' are the family members that emit a lifecycle artifact and are therefore checked for stable-ID rows, the five-field Handoff, and the guard's outcome vocabulary. Every member left out of that list must carry a reason in 'gaps' — a declared gap, never a silent skip.",
+  "families": {
+    "review": {
+      "skills": [
+        "extended-code-review",
+        "redo-code-review",
+        "latest-changes-review",
+        "merge-reviews",
+        "open-threads"
+      ],
+      "evidence_skills": [
+        "extended-code-review",
+        "redo-code-review",
+        "latest-changes-review",
+        "merge-reviews",
+        "open-threads"
+      ],
+      "gaps": {}
+    },
+    "delivery": {
+      "skills": ["impl-guide", "start-impl", "impl-verify"],
+      "evidence_skills": ["impl-guide", "start-impl", "impl-verify"],
+      "gaps": {}
+    },
+    "experience": {
+      "skills": [
+        "ux-review",
+        "product-review",
+        "conversion-review",
+        "legal-review"
+      ],
+      "evidence_skills": [
+        "ux-review",
+        "product-review",
+        "conversion-review",
+        "legal-review"
+      ],
+      "gaps": {}
+    },
+    "design": {
+      "skills": ["design-prototype"],
+      "evidence_skills": [],
+      "gaps": {
+        "design-prototype": "Covered here for routing and context cost only. It emits a prototype, not a lifecycle artifact, and its output behaviour already has 69 Node tests in design-prototype/tools; repeating them in Python would add cost without adding evidence."
+      }
+    },
+    "memory": {
+      "skills": ["brain-memory", "session-wrap-up", "vault-review"],
+      "evidence_skills": ["vault-review"],
+      "gaps": {
+        "brain-memory": "Writes vault session notes under a contract the vault's own manifest declares; brain-memory/setup/doctor.sh validates that contract, and this tier must not duplicate or second-guess it.",
+        "session-wrap-up": "Writes CLAUDE.md and memory files, not a lifecycle artifact with stable finding IDs; it reaches review-lifecycle.md only on the conditional path, which is correct for a skill that usually wraps a session with no review artifacts in it."
+      }
+    }
+  },
+  "unassigned": {
+    "kickstart": "Project bootstrap. It emits no finding rows and belongs to no review family; routing still covers it as a competitor.",
+    "learn-project": "Context discovery. Same reason as kickstart: no lifecycle artifact, so only routing and the all-skills accounting apply."
+  }
+}

@@ -31,7 +31,9 @@ lossless check after saving.
 5. Determine `DATA-BACKED`, `PARTIAL`, or `HEURISTIC` evidence mode. Missing counsel decisions,
    contracts, DPIAs, logs, order samples, or CMP/analytics access go to `NOT CHECKED`.
 6. Choose `docs/audits/legal-review-report-v{N}.md`. A rerun preserves matching `LEG-nn` IDs and
-   records changed evidence; it does not declare legal closure.
+   records changed evidence; it does not declare legal closure. Mark a preserved ID persisting: it is
+   still a new identity per version, so a downstream card cites every open recurrence
+   (`finding_guard.py open`) as an added `**Source:**` ref, never one already closed by verification.
 
 ## Sources and evidence
 

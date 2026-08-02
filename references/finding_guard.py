@@ -449,12 +449,15 @@ def _silent_downgrades(
 ) -> list[str]:
     """Reject a re-verification that reopens a card while emitting no finding.
 
-    Closure unions outcomes across reports without ordering, so a later `failed`
-    or `blocked` outcome cannot reopen an already closed finding on its own. The
-    base comparison supplies the order the union lacks: a changed report that
-    downgrades a card an unchanged committed report marked `verified` must carry
-    the regression as at least one finding row. Only changed artifacts are
-    named, so the error is always fixable in the file being written.
+    Closure unions outcomes across reports without ordering, so a later `failed`,
+    `partial`, or `blocked` outcome cannot reopen an already closed finding on
+    its own. The base comparison supplies the order the union lacks: a changed
+    report that downgrades a card an unchanged committed report marked `verified`
+    must carry the regression as at least one finding row. `not checked` is
+    absent on purpose — abstaining from a check contradicts nothing, and
+    demanding a finding there would punish an honest partial-coverage report.
+    Only changed artifacts are named, so the error is always fixable in the file
+    being written.
     """
     closed = {
         card_ref
@@ -471,7 +474,7 @@ def _silent_downgrades(
         downgraded = sorted(
             card_ref
             for card_ref, outcome in artifact.verifications.items()
-            if outcome in {"failed", "blocked"} and card_ref in closed
+            if outcome in {"failed", "partial", "blocked"} and card_ref in closed
         )
         if downgraded:
             errors.append(

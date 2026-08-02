@@ -133,14 +133,33 @@ Path: `AI/Sessions/YYYY-MM-DD-HHMM-<tool>-<slug>.md`, where `<tool>` is the actu
 
 One file per session, named by author and timestamp, means two agents never write the same file — that is what keeps Obsidian Sync from producing conflicts. **Never edit someone else's session file.** To correct an earlier finding, write a new file and link the old one.
 
-Template: `AI/Sessions/__manifest.md`. Follow the contract actually declared there.
-For a vault using `session_contract: 2`, new qualifying notes use its additive
-frontmatter (`retrieval`, `source_refs`, `canonical_files`) and a non-empty
-`## Routing pamięci` table. That table records each durable item, its kind, its
-canonical home or session-only reason, and the action taken. Include `## Decyzje`
-when there is a decision (choice, why/evidence, material rejected alternative or
-constraint, owner/scope and revisit trigger) and `## Lekcje wielokrotnego użycia`
-when a conclusion should change future work (trigger → do/avoid → why).
+Template **and contract**: `AI/Sessions/__manifest.md`. Read `session_contract:`
+and `session_contract_cutover:` from its frontmatter and write to the version
+that vault declares — never to a version this skill remembers. The contract binds
+only notes stamped from the cutover onward; anything older stays exactly as
+written.
+
+Every qualifying note carries a non-empty `## Routing pamięci` table recording
+each durable item, its kind, its canonical home or session-only reason, and the
+action taken. On top of v2's `retrieval`, `source_refs` and `canonical_files`,
+`session_contract: 3` adds `record_type`, `delivery_state`, `semantic_summary`
+(what, why, strongest evidence, boundary) and `provenance_refs` (`plan:` /
+`report:` / `change:` / `verify:` / `live:`), plus `## Stan wykonania i
+provenance` for record types that carry a delivery state
+(`implementation-guide`, `implementation-report`, `implementation`,
+`verification`, `release`, `configuration`) and `## Co powstało` whenever
+`artifacts:` is non-empty. `record_type` and `delivery_state` are a literal pair
+the manifest enumerates: a plan is `planned`, not `verified`, and `deployed`
+needs `live:` evidence. Include `## Decyzje` when there is a decision (choice,
+why/evidence, material rejected alternative or constraint, owner/scope and
+revisit trigger) and `## Lekcje wielokrotnego użycia` when a conclusion should
+change future work (trigger → do/avoid → why).
+
+Check what you wrote with the read-only
+`setup/doctor.sh --session-quality [--since YYYY-MM-DD-HHMM]`. It takes the
+contract number and cutover from the manifest, never validates pre-cutover
+notes, and warns instead of failing when a vault declares a contract it does not
+implement.
 
 Keep the actual event date in `date:` and add `occurred_at:` plus `recorded_at:`
 whenever the exact times are known. Add `writer_host:` when an artifact exists only

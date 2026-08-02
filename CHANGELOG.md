@@ -5,6 +5,58 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.0] - 2026-08-02
+
+### Added
+
+- `references/runtime-execution.md` — the on-demand runtime adapter. Cards now state a neutral
+  reasoning tier and an explicit capability requirement instead of a vendor model name, and
+  `start-impl` maps that tier against what the active runtime actually exposes. The
+  shared-directory path (disjoint file ownership, orchestrator-only commits, serial integration)
+  is first-class, not a degraded fallback, and an agent is never told it has isolation the runtime
+  does not provide [IMPL-1].
+- A mandatory HEAD precondition: every agent reports the commit it started from and the
+  orchestrator compares it with the expected base before work begins. The previous round lost time
+  to worktrees silently provisioned at `8c86eae`, a commit predating this pipeline [IMPL-1].
+- `tests/test_skill_behaviour.py` — a small behavioural evaluation tier measuring routing
+  (omission and false claims over a fixture of task briefs), required evidence (report templates
+  parsed and fed through the guard), per-invocation context cost against per-family ceilings, and
+  finding survival across a real six-file lifecycle chain. It cannot judge whether a review finds
+  the right defects; that needs a model in the loop, and the module says so [IMPL-3].
+- `tests/test_brain_memory_contract.py` and a fixture vault covering a historical v2 note, a valid
+  post-cutover v3 note, and five distinct invalid post-cutover notes [IMPL-4].
+- A contract test that materializes the documented report templates and runs them through
+  `finding_guard.analyze()`, so a template can no longer drift away from the parser silently
+  [IMPL-8].
+
+### Changed
+
+- `brain-memory/setup/doctor.sh` negotiates the session contract from the vault's
+  `AI/Sessions/__manifest.md` instead of hardcoding a version: it reads the declared contract and
+  cutover, validates new notes against them, never fails pre-cutover notes, and warns and skips
+  when the vault declares a contract this repository does not implement. v3 frontmatter, the
+  mandatory `## Routing pamięci` table, `## Stan wykonania i provenance`, `## Co powstało`, and the
+  manifest's `record_type`/`delivery_state` pairing are enforced for post-cutover notes [IMPL-4].
+- Guides, implementation reports, and verification reports are minute-stamped, and each names its
+  exact predecessor in `Source:`. A retry is a new linked file, never an edit of a committed one —
+  the deadlock fixed for `open-threads` in 5.2.0 was a workflow-wide naming class [IMPL-2].
+- `partial` joins `failed` and `blocked` as a downgrade that must carry an `IV-nn` row. An
+  independent verifier stating a DoD is unmet is the same contradiction as a failure, and it
+  previously vanished into the unordered union. `not checked` is deliberately excluded: abstaining
+  from a check contradicts nothing [IMPL-5].
+- `impl-verify`'s per-card heading is colon-free, so it is no longer parsed as a card definition.
+  A verification report written to the documented template now passes the check that same skill
+  mandates; the template's Handoff Scope line was wrapping card refs and IV IDs in one backtick
+  pair, which matched no ref pattern at all [IMPL-8].
+- `ux-review` and `legal-review` instruct marking a preserved ID as persisting, so the
+  consumer-side rule added in 5.2.0 has something to trigger on [IMPL-7].
+
+### Fixed
+
+- The `-z` flag on the `git diff` side of the change scan now has a regression test. Removing it
+  previously left the whole suite green while `guard_changes` silently returned no errors for a
+  rewritten committed artifact at a non-ASCII path [IMPL-6].
+
 ## [5.2.0] - 2026-08-02
 
 ### Added

@@ -29,7 +29,7 @@ Verify whether the implementation matches the plan. Check EVERY card from the im
 ## INPUT
 
 This skill accepts an optional argument — the path to the impl-guide:
-- `docs/impl-guides/code-review-report-v3-impl-guide.md`
+- `docs/impl-guides/code-review-report-v3-impl-guide-20260802-2311.md`
 - If no argument — consider only guides whose `## Handoff` has Source, Scope, State, Evidence,
   and Next; select one only when unambiguous
 - If no guide exists at all — inform the user and suggest `/impl-guide`
@@ -115,7 +115,7 @@ Check whether the implementation missed aspects from SOURCE REPORTS that may not
 #### 3e. Quality metrics
 If quality scripts exist (`test:coverage`, `test:mutation`, or equivalents — see `references/quality-feedback-loop.md` > How to Detect Quality Scripts):
 
-**Determine scope:** get the list of files changed during implementation from the implementation report (`docs/impl-guides/*-impl-report.md` > Results table > Files changed), or fall back to `git diff {pre-impl-commit}..HEAD --name-only` (the pre-impl commit SHA is in the impl-report metadata).
+**Determine scope:** get the list of files changed during implementation from the implementation report (`docs/impl-guides/*-impl-report-*.md` > Results table > Files changed), or fall back to `git diff {pre-impl-commit}..HEAD --name-only` (the pre-impl commit SHA is in the impl-report metadata).
 
 - Follow the Fallback Hierarchy in `references/quality-feedback-loop.md` — run what's configured (mutation + coverage → coverage only → skip).
 - Run coverage scoped to those files. Report branch coverage %.
@@ -136,7 +136,12 @@ Quick check of new code specifically:
 
 ## REPORT FORMAT
 
-Save as `docs/impl-guides/{guide-name}-verify-report.md` and display in chat.
+Save as `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md` and display in chat. The
+minute stamp is the round's identity — a re-verification writes a **new** file and never edits or
+overwrites a committed one. `Source:` names the exact guide and implementation-report paths, plus the
+previous attempt's exact path when this round re-checks an earlier verification. Two rounds inside
+the same minute collide and fail closed on the immutability guard; write the second in the next
+minute.
 
 ```markdown
 # Implementation Verification Report
@@ -190,7 +195,7 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 
 ## Per-card verification
 
-### IMPL-1: {title} — ✅/⚠️/❌/🔀/🗑️
+### IMPL-1 — {title} ✅/⚠️/❌/🔀/🗑️
 
 **Status:** {one-sentence description}
 
@@ -278,11 +283,11 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 ## Next step
 
 To generate a fix plan from these findings, run:
-`/impl-guide docs/impl-guides/{name}-verify-report.md`
+`/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md`
 
 ## Handoff
 - Source: `{exact guide and implementation-report paths}`
-- Scope: `{every exact guide path#IMPL-ID plus every new IV-nn finding ID}`
+- Scope: `{every exact guide path#IMPL-ID}`, {every new IV-nn finding ID}
 - State: `verified | partial | blocked`
 - Evidence: `{verified commit and strongest independent test command}`
 - Next: `none` or `/impl-guide {this exact report path}`
@@ -290,6 +295,10 @@ To generate a fix plan from these findings, run:
 
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.
+
+**Per-card headings must stay colon-free** (`### IMPL-1 — {title}`, never `### IMPL-1: {title}`).
+Only a guide creates card identity; `finding_guard.py` reads `### IMPL-nn:` as a card definition, so
+a colon here makes the checker demand a source finding for a heading that is only a detail section.
 
 ---
 
@@ -312,5 +321,5 @@ verification row and every `IV-nn` appears in Findings and Handoff Scope.
 
 Suggest based on the completion score:
 - **100% complete, no findings:** `/redo-code-review` in a **new session** to confirm overall improvement, then `/session-wrap-up` to close the iteration.
-- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report.md` in a **new session** to generate fix cards from the findings, then `/start-impl` to execute them.
+- **Requires fixes:** `/impl-guide docs/impl-guides/{name}-verify-report-YYYYMMDD-HHMM.md` in a **new session** to generate fix cards from the findings, then `/start-impl` to execute them.
 - **Requires significant work:** same as above, but flag to the user that another full iteration is needed.
