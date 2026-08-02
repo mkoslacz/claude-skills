@@ -89,6 +89,22 @@ VERIFICATION = """# Verification
 - Next: `/impl-guide docs/impl-guides/verify.md`
 """
 
+MERGE = """# Merged review
+
+## Finding projection
+| Source finding | Severity | Problem |
+|---|---|---|
+| `docs/audits/review.md#CR-01` | critical | first |
+| `docs/audits/review.md#CR-02` | medium | second |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/merge.md`
+"""
+
 
 class FindingGuardTests(unittest.TestCase):
     def write(self, root: Path, relative: str, content: str) -> None:
@@ -179,6 +195,82 @@ class FindingGuardTests(unittest.TestCase):
             errors = GUARD.analyze(root).errors
 
             self.assertTrue(any("must cover every card" in error for error in errors))
+
+    def test_accepts_a_projection_of_every_source_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/audits/merge.md", MERGE)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                [
+                    artifact.projections
+                    for artifact in analysis.artifacts
+                    if artifact.projections
+                ],
+                [["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"]],
+            )
+
+    def test_rejects_a_duplicate_projection_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/audits/merge.md",
+                MERGE.replace(
+                    "| `docs/audits/review.md#CR-02` | medium | second |",
+                    "| `docs/audits/review.md#CR-01` | medium | repeated |",
+                ).replace("#{CR-01,CR-02}", "#CR-01"),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any("duplicate projection refs" in error for error in errors), errors
+            )
+
+    def test_rejects_a_projection_of_a_missing_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/audits/merge.md", MERGE.replace("CR-02", "CR-99"))
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any("missing projected finding" in error for error in errors), errors
+            )
+
+    def test_derives_unplanned_and_not_attempted_open_states(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/impl-guides/guide.md",
+                GUIDE.replace(
+                    "### IMPL-02: Second\n**Source:** `docs/audits/review.md#CR-02`\n\n",
+                    "",
+                ).replace("#{CR-01,CR-02}", "#CR-01"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                GUARD.open_findings(analysis),
+                [
+                    (
+                        "not attempted",
+                        "docs/audits/review.md#CR-01",
+                        "docs/impl-guides/guide.md#IMPL-01",
+                    ),
+                    ("unplanned", "docs/audits/review.md#CR-02", "no guide"),
+                ],
+            )
 
     def test_rejects_mutation_of_a_committed_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
