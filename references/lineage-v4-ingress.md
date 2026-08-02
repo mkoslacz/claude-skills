@@ -25,7 +25,8 @@ python3 references/lineage-v4.py lint --root .
 ```
 
 The producing checkout publishes immutable transaction refs through the
-approved sidecar transport; no caller copies events, writes refs, or substitutes
+approved sidecar transport — `sidecar-push` on the producing host, `sidecar-fetch`
+on the consuming one; no caller copies events, writes refs, or substitutes
 a normal branch fetch. Missing marker, partial import, unreadable transaction,
 or competing store selection is unavailable. Before cutover, only the complete
 readable legacy source may be replayed.

@@ -259,11 +259,16 @@ def _locator_is_bound_to_ref_set(
     document_ref_set: Sequence[Mapping[str, Any]],
     repo_keys_by_repo_id: Mapping[str, str],
 ) -> bool:
-    return any(
-        repo_keys_by_repo_id.get(ref.get("repo_id")) == locator_repo_key
-        and ref.get("head") == locator_revision
-        for ref in document_ref_set
-    )
+    for ref in document_ref_set:
+        repo_id = ref.get("repo_id")
+        if not isinstance(repo_id, str):
+            continue
+        if (
+            repo_keys_by_repo_id.get(repo_id) == locator_repo_key
+            and ref.get("head") == locator_revision
+        ):
+            return True
+    return False
 
 
 def _git(root: Path | str, *args: str) -> subprocess.CompletedProcess[bytes] | None:

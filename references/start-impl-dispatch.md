@@ -353,8 +353,9 @@ archive, or raw feedback text.
 
 The worker worktree is not the orchestrator's ledger boundary, and this fails
 quietly rather than emptily. After cutover, canonical events live in the
-Git-ref sidecar and a worktree may expose some shared Git state without holding
-the orchestrator's fetched/imported transaction set or its cutover proof. Before
+Git-ref sidecar, and a linked worktree shares that ref store — it holds the
+orchestrator's identical transaction set, so the barrier is the write-ownership
+gate and this rule, never the worktree's ignorance of the graph. Before
 cutover, `.review-lineage/v4/events/` is either absent from the worktree or a
 stale legacy copy. In neither case can a worker establish the graph that this
 run is appending to. Measured on this toolkit's own run: two agents reported

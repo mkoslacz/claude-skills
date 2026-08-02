@@ -162,8 +162,11 @@ against the separately bound `document_ref_set`, not guessed from the semantic
 `ref_set`; a legacy record without that field remains readable under its
 historical binding. Both results are **warnings, not errors** —
 `ARTIFACT_BYTES_MUTATED:<ids>` and `ARTIFACT_FINDINGS_UNADMITTED:<ids>` leave
-`complete` as `complete`, because the graph is internally consistent and it is a
-local file, or work in progress, that moved. A document that is absent, moved or
+`complete` as `complete`, because the graph is internally consistent. For a
+post-cutover artifact the bytes are read at the bound revision, so a working-tree
+edit cannot raise the warning: it now means the bound revision's bytes disagree
+with the registered digest — a wrong or corrected binding. Only for a legacy
+record without `document_ref_set` does it still mean a local file that moved. A document that is absent, moved or
 archived is counted `unavailable`, so an ordinary checkout without `docs/` is
 never fatal. Every result carries a `document_integrity` census and an
 `unadmitted_findings` census, each summing to the number of registered
