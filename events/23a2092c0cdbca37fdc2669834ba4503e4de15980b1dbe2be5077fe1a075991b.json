@@ -1,0 +1,184 @@
+{
+  "event_digest": "sha256:23a2092c0cdbca37fdc2669834ba4503e4de15980b1dbe2be5077fe1a075991b",
+  "event_id": "evt_c31920f747f51901403bf54c",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_09c35a78644386ebde8dddfa"
+  ],
+  "parents": [
+    "evt_09c35a78644386ebde8dddfa"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:7023be2fd2654904afba91677429c8802e1e3b5bb4ce32d4ab71f1c6a29e6227",
+    "artifact_id": "art_pointer_contracts_verify_20260802",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_8962e6829112243e80dcd51f",
+          "fingerprint": "sha256:68d7dbd21f47852e3992b417e0caff3d721558dcaae84a40e5cf531483b60aac",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The guide-omission seam survives one level up: a round-manifest request that simply omits the `guide` block compiles a legacy-v1 manifest with zero record obligations and no refusal, and no document requires source-binding for guides that carry markers — the original silent-erasure failure mode, relocated."
+        },
+        "case_id": "case_8962e6829112243e80dcd51f",
+        "fingerprint": "sha256:68d7dbd21f47852e3992b417e0caff3d721558dcaae84a40e5cf531483b60aac",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_contracts_verify_20260802",
+          "case_id": "case_8962e6829112243e80dcd51f",
+          "observation_id": "obs_6b05ebb65fb602074fa748ad",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+              "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+            }
+          ],
+          "run_id": "run_pointer_contracts_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_contracts_verify_20260802:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_052840fe8a86913641725b73",
+          "fingerprint": "sha256:0199448a364bbc3e6ef987c0d02f62c46560be5ab123da1430624cbcf1481aa4",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The serial-contamination diagnostic runs before the ordinary ownership loop and `continue`s past excluded paths, so on multi-commit ranges it masks the more specific `excluded_file` and `out_of_scope` refusals — a worker that wrote into an excluded path is told to rebuild on an isolated ref instead of being told the real violation; reproduced with n=1 vs n=2 commits."
+        },
+        "case_id": "case_052840fe8a86913641725b73",
+        "fingerprint": "sha256:0199448a364bbc3e6ef987c0d02f62c46560be5ab123da1430624cbcf1481aa4",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_contracts_verify_20260802",
+          "case_id": "case_052840fe8a86913641725b73",
+          "observation_id": "obs_2ddc2548fa8c293ff290626e",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+              "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+            }
+          ],
+          "run_id": "run_pointer_contracts_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_contracts_verify_20260802:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_d7de35e1ce46d84beb5359e9",
+          "fingerprint": "sha256:c339968ca73a6b3df039069ef1396a2430fdaf0caf02eadc600281348c4cae5c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The advertised `text-fingerprint-drift` and `key-drift` refusals are reachable and correct but untested, and the deletion-guard mutation test asserts only that two call-substrings appear in the source slice."
+        },
+        "case_id": "case_d7de35e1ce46d84beb5359e9",
+        "fingerprint": "sha256:c339968ca73a6b3df039069ef1396a2430fdaf0caf02eadc600281348c4cae5c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_contracts_verify_20260802",
+          "case_id": "case_d7de35e1ce46d84beb5359e9",
+          "observation_id": "obs_e09b046273b76194d28f1d2f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+              "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+            }
+          ],
+          "run_id": "run_pointer_contracts_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_contracts_verify_20260802:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_d89d09e3f05d9a5ef6a316c5",
+          "fingerprint": "sha256:2ef82fe7cf9a050e30763fd27751ee7aa9ea42b91f7c983acbcfdc1694fddfbe",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The IMPL-1 erratum names no artifact ID or document path and the new report artifact was registered with `supersedes: None`, so a reader resolving the superseded historical claim finds nothing pointing at the correction."
+        },
+        "case_id": "case_d89d09e3f05d9a5ef6a316c5",
+        "fingerprint": "sha256:2ef82fe7cf9a050e30763fd27751ee7aa9ea42b91f7c983acbcfdc1694fddfbe",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_contracts_verify_20260802",
+          "case_id": "case_d89d09e3f05d9a5ef6a316c5",
+          "observation_id": "obs_86dc5f5045365bddfd87ee69",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+              "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+            }
+          ],
+          "run_id": "run_pointer_contracts_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_contracts_verify_20260802:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_375ef2556dce224c7f88e8b6",
+          "fingerprint": "sha256:0665cb8845a5e009cac0d7bed5eb157cbc34e0e1b6b341ec1a3d212a9e9a37a9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The block labelled \"Current graph-bound compiler output at R2\" is a curated excerpt whose key set does not exist in the real compiler output (including an unreproducible top-level `sha256`), and the truth table's clean row short-circuits without touching the validator."
+        },
+        "case_id": "case_375ef2556dce224c7f88e8b6",
+        "fingerprint": "sha256:0665cb8845a5e009cac0d7bed5eb157cbc34e0e1b6b341ec1a3d212a9e9a37a9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_pointer_contracts_verify_20260802",
+          "case_id": "case_375ef2556dce224c7f88e8b6",
+          "observation_id": "obs_a8d8e298293a150bde6135bb",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+              "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+            }
+          ],
+          "run_id": "run_pointer_contracts_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_pointer_contracts_verify_20260802:finding-5"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+        "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+      }
+    ],
+    "run_id": "run_pointer_contracts_verify_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T10:15:05Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
