@@ -1,0 +1,46 @@
+{
+  "event_digest": "sha256:3523e3348b5b8dc5b5639febac7f2b290af0dfd4545070372dc0bba48b316b00",
+  "event_id": "evt_attempt_sidecar_runtime_recovery_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_sidecar_runtime_recovery_20260801_started"
+  ],
+  "parents": [
+    "evt_attempt_sidecar_runtime_recovery_20260801_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_sidecar_runtime_recovery_20260801",
+    "case_ids": [
+      "case_0243bfd996152029c716e848",
+      "case_291b88e4d7a0786e89142e32",
+      "case_2b0f4f0af329f6dc7f71714e",
+      "case_6f1e5124c22560aa5f711445",
+      "case_85cc7d9761269d97735397e3"
+    ],
+    "evidence": "B completed at git:6459df144727e88c0a343db079b9856743baa220. IMPL-5/6/8/9 targeted sidecar suite: 227 tests in 223.348s, OK. IMPL-7 compare-and-delete tests: 2 tests in 3.824s, OK; command exercised only in fixtures. Round final gate: 995 tests in 300.080s, OK, branch coverage 79.4%; ruff format/check clean; sidecar-status and graph lint complete. Mypy reports only the pre-existing baseline artifact_binding.py:263 arg-type error. Deviation: the executable IMPL-7 slice was delivered out-of-band by the operator-authorized Claude Code session after the policy block, on the route defined by DEC-2026-08-02-sidecar-plan1-policy-boundary; it was independently re-gated, committed, tagged, handoff-validated, and cherry-picked in this round. ROUTE CHANGE from the recorded hypothesis: none.",
+    "evidence_digest": "sha256:1f0fe70d453b1bf60329a9bcf49ae0422aa51a2d88ad68e23606e5b11a8923ff",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+        "head": "git:6459df144727e88c0a343db079b9856743baa220",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T07:16:29Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
