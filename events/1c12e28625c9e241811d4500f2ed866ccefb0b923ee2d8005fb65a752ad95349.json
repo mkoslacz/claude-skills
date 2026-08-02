@@ -1,0 +1,105 @@
+{
+  "event_digest": "sha256:1c12e28625c9e241811d4500f2ed866ccefb0b923ee2d8005fb65a752ad95349",
+  "event_id": "evt_11d0835a700b4babbee1f88d",
+  "event_type": "verification_recorded",
+  "expected_graph_heads": [
+    "evt_91828aa5bd8a40a6b74ce96e"
+  ],
+  "parents": [
+    "evt_91828aa5bd8a40a6b74ce96e"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_sidecar_transport_authority_20260801",
+      "attempt_sidecar_runtime_recovery_20260801",
+      "attempt_artifact_binding_truth_20260801",
+      "attempt_sidecar_evidence_capture_20260801",
+      "attempt_sidecar_circuit_completion_20260801"
+    ],
+    "case_results": [
+      {
+        "case_id": "case_56c0f436bccea8738f86844f",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_47524970fd9fc79224200658",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_bddf05f472afc4a415d56d70",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_839ed0d62efb2e9c42929a2c",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_85cc7d9761269d97735397e3",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_6f1e5124c22560aa5f711445",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_0243bfd996152029c716e848",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_f0a60e3b381c01af80c726c5",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_291b88e4d7a0786e89142e32",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_2b0f4f0af329f6dc7f71714e",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_0421ac18ab12a17de400b1da",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_7a4bdc324dbeca8fd6595150",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_498acc7540a436dcfe7484fd",
+        "result": "unresolved"
+      },
+      {
+        "case_id": "case_46af27ef65ad6c5af15469be",
+        "result": "unresolved"
+      }
+    ],
+    "emitted_by": "impl-verify",
+    "guide_artifact_id": "art_sidecar_completion_plan_20260801",
+    "outcome": "partial",
+    "verification_run_id": "run_sidecar_completion_verify_20260802",
+    "verified_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+        "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+      }
+    ],
+    "verify_artifact_digest": "sha256:5318d24e87be47675ec9d445775e39fe27183a1aed77839c3758f90aaba6e748",
+    "verify_artifact_id": "art_sidecar_completion_verify_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T10:13:43Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
