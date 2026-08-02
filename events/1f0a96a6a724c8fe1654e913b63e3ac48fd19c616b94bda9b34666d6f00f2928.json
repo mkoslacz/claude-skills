@@ -1,0 +1,358 @@
+{
+  "event_digest": "sha256:1f0a96a6a724c8fe1654e913b63e3ac48fd19c616b94bda9b34666d6f00f2928",
+  "event_id": "evt_09c35a78644386ebde8dddfa",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_7af678ccd73b43148346daa1"
+  ],
+  "parents": [
+    "evt_7af678ccd73b43148346daa1"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:5318d24e87be47675ec9d445775e39fe27183a1aed77839c3758f90aaba6e748",
+    "artifact_id": "art_sidecar_completion_verify_20260802",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_69342f936d6152150fc9944b",
+          "fingerprint": "sha256:592887c5007731d3c6367d5ead0e3e18b47f9aac79c9a332945071f3dfd86c0d",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The repo-wide mypy gate is red with exactly one error in a file this round created (`47207b7`), while the implementation report calls it an \"unchanged baseline… proven present on pre-B base `8c8d522`\" — a mid-round commit; three cards' DoD require a passing mypy gate and the claim is false."
+        },
+        "case_id": "case_69342f936d6152150fc9944b",
+        "fingerprint": "sha256:592887c5007731d3c6367d5ead0e3e18b47f9aac79c9a332945071f3dfd86c0d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_69342f936d6152150fc9944b",
+          "observation_id": "obs_04a38588de773274a7c53c90",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_a60e86da33b28ea7d916ea78",
+          "fingerprint": "sha256:7dc38378a97710e815e2d2a1c54c044b106b329e221dd962ea00f126eecc425d",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Three accuracy gaps in the registered report: the recovery-review table covered 4 of 7 existing `impl-save/F-*` tags without stating the subset; the eight corrected artifact IDs are pinned by no test (synthetic shape only); `CLAUDE.md` still states branch coverage 80.0% against the measured 79.4%."
+        },
+        "case_id": "case_a60e86da33b28ea7d916ea78",
+        "fingerprint": "sha256:7dc38378a97710e815e2d2a1c54c044b106b329e221dd962ea00f126eecc425d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_a60e86da33b28ea7d916ea78",
+          "observation_id": "obs_2fd19e07c02c7a26ef84cb6c",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-10"
+      },
+      {
+        "case": {
+          "case_id": "case_84cbd0eb60226e614c0863e3",
+          "fingerprint": "sha256:bcc054e446800271f4182f0a55485c41978ee109698d8e698e0568b71ed8f29d",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Origin census is local 65 / origin 49: sixteen transactions (all lifecycle since the one-time backup) exist on one machine only; the push capability exists and is tested, but no routine push is authorized."
+        },
+        "case_id": "case_84cbd0eb60226e614c0863e3",
+        "fingerprint": "sha256:bcc054e446800271f4182f0a55485c41978ee109698d8e698e0568b71ed8f29d",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_84cbd0eb60226e614c0863e3",
+          "observation_id": "obs_f989c3cd09c46c55238b0939",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-11"
+      },
+      {
+        "case": {
+          "case_id": "case_61bc1f4692afc37ac2839cfe",
+          "fingerprint": "sha256:fcdff98b5cc6b15b685f80e5f97f22b54643e6628fe88e8e3e5107d35122f8c1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The factually false worktree rationale IMPL-3 was written to remove survives byte-identical (\"a worktree may expose some shared Git state without holding the orchestrator's… transaction set\") — linked worktrees share the common dir and hold the identical transaction set; the file is in the card's Scope and no commit of the round touched it."
+        },
+        "case_id": "case_61bc1f4692afc37ac2839cfe",
+        "fingerprint": "sha256:fcdff98b5cc6b15b685f80e5f97f22b54643e6628fe88e8e3e5107d35122f8c1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_61bc1f4692afc37ac2839cfe",
+          "observation_id": "obs_62b419ac899a5581454b07f2",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_a23d8c6a26eeb2f66c1cf59e",
+          "fingerprint": "sha256:cc611e55ac3ffa279fc9230fcce584554f63b69a39ac44b7dda89b40add2bfe9",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "An authorized linked-worktree settlement advances `current_refs` to the worktree's commit while the primary checkout HEAD stays behind — the displaced stale-head shape the source case named — and the round's test asserts it as ordinary success with no contract rule or recovery documented."
+        },
+        "case_id": "case_a23d8c6a26eeb2f66c1cf59e",
+        "fingerprint": "sha256:cc611e55ac3ffa279fc9230fcce584554f63b69a39ac44b7dda89b40add2bfe9",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_a23d8c6a26eeb2f66c1cf59e",
+          "observation_id": "obs_4145fd1f13c7178b15c3a637",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_2b0574c15183950dcf9b23c8",
+          "fingerprint": "sha256:919b5bb70877f62f6ed52852912b25f92434962317e41fbf096604e39487947a",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The record-evidence gate validates marker/fence/key shape but nothing about content, and the round's own registered report ships the same generic unittest summary under two different record keys (IMPL-1 census-and-clone, IMPL-3 owner-ref-controls) — the \"wrong output under the right key\" mutation of the defect this circuit was built to stop."
+        },
+        "case_id": "case_2b0574c15183950dcf9b23c8",
+        "fingerprint": "sha256:919b5bb70877f62f6ed52852912b25f92434962317e41fbf096604e39487947a",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_2b0574c15183950dcf9b23c8",
+          "observation_id": "obs_d167fcd104b4dba54b738fd2",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_b725eccd43889d6fd63570c3",
+          "fingerprint": "sha256:b64c22df6b8f9debb1d0f3ad7c153a6a2fe87bc49329518bbe6eb82fa8bac18e",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "`integration_recorded` has no anti-no-op rule, so an `operation: merge` with identical expected/result ref sets (\"evidence-only binding\") projects `integration_state=merged` indistinguishable from real code arrival; the qualifier lives only in report prose — the graph-truth standard IMPL-11 enforces for artifacts, applied inconsistently to integrations."
+        },
+        "case_id": "case_b725eccd43889d6fd63570c3",
+        "fingerprint": "sha256:b64c22df6b8f9debb1d0f3ad7c153a6a2fe87bc49329518bbe6eb82fa8bac18e",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_b725eccd43889d6fd63570c3",
+          "observation_id": "obs_625411a0a629743f99e3b52d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-5"
+      },
+      {
+        "case": {
+          "case_id": "case_1d13adcb1bf10c3fc02c6004",
+          "fingerprint": "sha256:d65853794ecee480b58604166a3be2a067e0fce9b9e4066d638d59cde418ea16",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The IMPL-14 acceptance matrix ran once from an untracked `/private/tmp` driver and its progress evidence digest points at `/tmp` stdout — nothing in the repository can re-run the continuity circuit as one control."
+        },
+        "case_id": "case_1d13adcb1bf10c3fc02c6004",
+        "fingerprint": "sha256:d65853794ecee480b58604166a3be2a067e0fce9b9e4066d638d59cde418ea16",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_1d13adcb1bf10c3fc02c6004",
+          "observation_id": "obs_b688cf86bef0177126160eca",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-6"
+      },
+      {
+        "case": {
+          "case_id": "case_1aed35f1394f133c8d2c1c86",
+          "fingerprint": "sha256:dc88c597d46bc620ef8980a53a73692ab81729cb9f853cf9673f5e3a1fc4e1c1",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The `ARTIFACT_BYTES_MUTATED` explanation still describes the pre-IMPL-10 rule (a moved working-tree file triggers it) that the bound-revision change made false; the new sentence was appended without reconciling the old paragraph."
+        },
+        "case_id": "case_1aed35f1394f133c8d2c1c86",
+        "fingerprint": "sha256:dc88c597d46bc620ef8980a53a73692ab81729cb9f853cf9673f5e3a1fc4e1c1",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_1aed35f1394f133c8d2c1c86",
+          "observation_id": "obs_72a80d3b0366f4880f11a0d5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-7"
+      },
+      {
+        "case": {
+          "case_id": "case_9c1fc5a1ed39e236af00e305",
+          "fingerprint": "sha256:bd59b5f66175a098a8a57ca900c89fd328daa7750d83b3b06d1214342a91ec0c",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The transport is still \"the approved sidecar transport\", unnamed, though `sidecar-push`/`sidecar-fetch` now exist and IMPL-1's DoD required naming it everywhere it was undefined."
+        },
+        "case_id": "case_9c1fc5a1ed39e236af00e305",
+        "fingerprint": "sha256:bd59b5f66175a098a8a57ca900c89fd328daa7750d83b3b06d1214342a91ec0c",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_9c1fc5a1ed39e236af00e305",
+          "observation_id": "obs_56b3dc513408fba140076b8d",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-8"
+      },
+      {
+        "case": {
+          "case_id": "case_0274029a57b4997c22ee6916",
+          "fingerprint": "sha256:81e6e48ff00f311b73ae2ce6ffefced48af520ae18528bba56b2ad7bd8310db3",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The plane-oracle fix lacks the DoD's mutation control (restore the `.git` probe, assert the named failure) and a CLI-level nested-root run; the nested test asserts mode+refs but not heads/project identity."
+        },
+        "case_id": "case_0274029a57b4997c22ee6916",
+        "fingerprint": "sha256:81e6e48ff00f311b73ae2ce6ffefced48af520ae18528bba56b2ad7bd8310db3",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_verify_20260802",
+          "case_id": "case_0274029a57b4997c22ee6916",
+          "observation_id": "obs_608e6896e737b2e922828e33",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+              "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+            }
+          ],
+          "run_id": "run_sidecar_completion_verify_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_verify_20260802:finding-9"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:e1134ff704f5866e14b8dba0ed4650a51f90e8027d7c832f3b207a8100948a42",
+        "head": "git:1df5b99be2625afdef8f12782946b6b57d71761e",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:b0bdf11bcaff045977377cdb9340c4071be42543"
+      }
+    ],
+    "run_id": "run_sidecar_completion_verify_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T10:15:01Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
