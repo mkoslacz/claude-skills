@@ -231,21 +231,20 @@ def current_git_ref_set(
     ]
 
 
-def require_ref_set_matches_git(
-    root: Path | str,
+def require_ref_set_identity(
     ref_set: Any,
     *,
     repo_id: str,
     component: str | None = None,
 ) -> None:
-    """Refuse a stated source ref set that does not describe this checkout.
+    """Refuse a ref set whose stable repository/component identity is wrong.
 
-    The check a dedicated writer runs immediately before admission: the graph
-    can validate a ref's *shape*, but only the host can say whether the stated
-    repository/component pair names this checkout, whether the stated commit
-    is what is actually checked out here, and whether the tree is clean.  Live
-    ingress supplies both members of that pair; the optional component keeps
-    direct library callers made before that ingress contract compatible.
+    This comparison performs no Git I/O.  It is deliberately separate from
+    checkout-currency verification so callers that cannot inspect a local
+    checkout can still prove that a source belongs to the repository and,
+    when supplied, component they claim.  ``component=None`` preserves the
+    compatibility contract for direct library callers that predate component
+    identity.
     """
 
     if not isinstance(ref_set, list) or not ref_set:
@@ -257,6 +256,18 @@ def require_ref_set_matches_git(
             raise GitHeadError("SOURCE_REF_SET_REPOSITORY_MISMATCH", status="invalid")
         if component is not None and ref.get("component") != component:
             raise GitHeadError("SOURCE_REF_SET_COMPONENT_MISMATCH", status="invalid")
+
+
+def _require_ref_set_matches_checkout(
+    root: Path | str, ref_set: list[dict[str, Any]]
+) -> None:
+    """Refuse a ref set whose head, tree, or content is not this checkout.
+
+    Stable repository/component identity belongs to
+    :func:`require_ref_set_identity`; this internal helper performs only the
+    live Git checkout comparison after that boundary has validated the ref set.
+    """
+
     head_sha = _git(root, "rev-parse", "HEAD")
     tree_sha = _git(root, "rev-parse", "HEAD^{tree}")
     status = _git(root, "status", "--porcelain=v1", "-z")
@@ -274,6 +285,25 @@ def require_ref_set_matches_git(
                     f"SOURCE_HEAD_STALE:{field}:{ref.get(field)}:{value}",
                     status="stale",
                 )
+
+
+def require_ref_set_matches_git(
+    root: Path | str,
+    ref_set: Any,
+    *,
+    repo_id: str,
+    component: str | None = None,
+) -> None:
+    """Refuse a stated source ref set that does not describe this checkout.
+
+    The public complete check composes stable repository/component identity
+    with the live checkout's head/tree/content comparison.  Live ingress can
+    use the two boundaries independently only when its caller deliberately
+    disables checkout-currency verification; it must never disable identity.
+    """
+
+    require_ref_set_identity(ref_set, repo_id=repo_id, component=component)
+    _require_ref_set_matches_checkout(root, ref_set)
 
 
 def canonical_ref_json(ref_set: list[dict[str, Any]]) -> str:
