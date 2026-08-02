@@ -131,6 +131,20 @@ class FindingGuardTests(unittest.TestCase):
         self.git(root, "config", "user.email", "test@example.com")
         self.git(root, "config", "user.name", "Test")
 
+    def run_guard(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "references" / "finding_guard.py"),
+                *args,
+                "--root",
+                str(root),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
     def test_derives_open_state_without_persisting_a_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -345,6 +359,61 @@ class FindingGuardTests(unittest.TestCase):
                 ),
                 errors,
             )
+
+    def test_check_without_a_base_guards_against_git_head(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("immutable", result.stderr)
+
+    def test_check_without_a_base_warns_outside_a_git_work_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("guards were skipped", result.stderr)
+            self.assertTrue(result.stdout.startswith("finding guard: ok"))
+
+    def test_check_without_a_base_warns_in_a_repository_without_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("guards were skipped", result.stderr)
+
+    def test_open_without_a_base_stays_a_pure_derivation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+
+            result = self.run_guard(root, "open")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            self.assertIn("open findings: 2 / 2", result.stdout)
 
     def test_reads_status_records_without_desynchronizing_on_a_rename(self) -> None:
         record = (
