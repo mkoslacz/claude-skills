@@ -48,9 +48,11 @@ lineage event.
   attempt, progress, artifact, and integration events.
 - Refuse a dirty or stale expected base, a foreign file edit that is not the
   narrow build/import restoration exception, and a workstream with no actual
-  targeted-test evidence. A serial protected range with a foreign source path
-  is `serial_base_contamination`: rebuild it on an isolated ref from the exact
-  base rather than relabelling the path as unclaimed. A passing prose claim
+  targeted-test evidence. `serial_base_contamination` is the named earlier
+  diagnosis and ordering improvement for the pre-existing ownership refusal
+  when a serial protected range contains that foreign source path; rebuild it
+  on an isolated ref from the exact base rather than relabelling the path as
+  unclaimed. It does not widen the rejected file set. A passing prose claim
   never substitutes for output.
 - Do not claim `verified_resolved`, release, deployment, host dispatch,
   queueing, or rendering evidence. Only `impl-verify` can close a case; only

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import copy
+import contextlib
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -11,7 +15,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+from lineage.model import Graph
 from tools.skill_payload_budget import START_IMPL_KERNEL_CAP_BYTES, analyse
 
 
@@ -19,6 +25,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = REPOSITORY_ROOT / "start-impl" / "tools" / "execution_contract.py"
 RECEIPT_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "quality_gate_receipt.py"
 MANIFEST_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "round_manifest.py"
+ROUND_MANIFEST_PATH = MANIFEST_CLI
 WORKER_BRIEF_CLI = REPOSITORY_ROOT / "start-impl" / "tools" / "worker_brief.py"
 FIXTURE = REPOSITORY_ROOT / "references" / "start-impl-worker-brief-fixture.json"
 POLICY = REPOSITORY_ROOT / "references" / "skill-byte-budget-exceptions.json"
@@ -58,10 +65,60 @@ def load_contract() -> Any:
 CONTRACT = load_contract()
 
 
+def load_round_manifest() -> Any:
+    """Load the graph-aware CLI adapter without touching a repository graph."""
+
+    spec = importlib.util.spec_from_file_location(
+        "start_impl_round_manifest_test", ROUND_MANIFEST_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ROUND_MANIFEST = load_round_manifest()
+
+
+def load_worker_brief_adapter() -> Any:
+    """Load the CLI transport adapter without resolving a real graph."""
+
+    spec = importlib.util.spec_from_file_location(
+        "start_impl_worker_brief_adapter_test", WORKER_BRIEF_CLI
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+WORKER_BRIEF_ADAPTER = load_worker_brief_adapter()
+
+
 def digest(letter: str) -> str:
     """Return a valid, deterministic SHA-256 spelling for fixtures."""
 
     return f"sha256:{letter * 64}"
+
+
+def guide_record_declaration(
+    card_id: str,
+    ordinal: int,
+    text: str,
+    key: str,
+) -> dict[str, object]:
+    """Build one full source-derived marker declaration for a worker fixture."""
+
+    return {
+        "card_id": card_id,
+        "ordinal": ordinal,
+        "text": text,
+        "text_fingerprint": "sha256:"
+        + hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "key": key,
+    }
 
 
 def ref_set(letter: str = "a") -> list[dict[str, str]]:
@@ -564,6 +621,17 @@ class RoundManifestContractTests(unittest.TestCase):
             manifest["authority_boundary"]["completed_workstreams"],
         )
 
+    def test_legacy_v1_manifest_without_guide_or_marker_set_stays_valid(self) -> None:
+        """A historical non-source-bound v1 manifest remains consumable unchanged."""
+
+        request = manifest_request()
+        request["planned_ready_layer"] = ["A", "B"]
+        request["expected_launch_count"] = 2
+        legacy = CONTRACT.compile_round_manifest(request)
+        self.assertNotIn("guide", legacy)
+        self.assertNotIn("record_required", legacy)
+        self.assertEqual(legacy, CONTRACT.validate_compiled_round_manifest(legacy))
+
     def test_manifest_refuses_invalid_completion_and_nested_ownership(self) -> None:
         request = manifest_request()
         request["completed_workstreams"] = ["C"]
@@ -689,6 +757,420 @@ class RoundManifestContractTests(unittest.TestCase):
         worker["exact_base"]["ref_set"] = ref_set_many(33)
         with self.assertRaisesRegex(CONTRACT.ContractError, "exceeds 32"):
             CONTRACT.compile_worker_brief(worker)
+
+    def test_source_bound_manifest_parses_only_selected_dod_markers(self) -> None:
+        """Prose, fences and orchestrator markers cannot become worker evidence."""
+
+        guide = b"""\
+**(record-required)** This prose is not a DoD item.
+
+### IMPL-1: First card
+
+#### Definition of Done
+
+- [ ] An ordinary checkbox.
+- [ ] **(record-required)** Capture alpha
+  across wrapped source lines.
+- [ ] **(orchestrator-only)** Run the main-checkout command.
+
+```markdown
+### IMPL-9: Example only
+#### Definition of Done
+- [ ] **(record-required)** This must stay ignored.
+```
+
+### IMPL-2: Second card
+
+#### Definition of Done
+
+- [ ] **(orchestrator-confirms)** Confirm a live state.
+- [ ] **(record-required)** Capture beta.
+"""
+        alpha = "Capture alpha across wrapped source lines."
+        beta = "Capture beta."
+        guide_digest = "sha256:" + hashlib.sha256(guide).hexdigest()
+        request = {
+            "guide_digest": guide_digest,
+            "guide": {
+                "artifact_id": "art_source_bound_fixture",
+                "digest": guide_digest,
+                "source_ref": f"git:{'a' * 40}:docs/guide.md",
+            },
+            "base_ref_set": ref_set("d"),
+            "workstreams": [
+                self.stream("A", cards=["IMPL-1"], ownership=["alpha.py"]),
+                self.stream("B", cards=["IMPL-2"], ownership=["beta.py"]),
+            ],
+            "planned_ready_layer": ["A", "B"],
+            "expected_launch_count": 2,
+            "record_required": [
+                guide_record_declaration("IMPL-1", 2, alpha, "guide_marker_dod_02"),
+                guide_record_declaration("IMPL-2", 2, beta, "guide_marker_dod_02"),
+            ],
+        }
+
+        # The same ordinal in two cards must become distinct, deterministic keys.
+        for declaration in request["record_required"]:
+            assert isinstance(declaration, dict)
+            card_id = declaration["card_id"]
+            fingerprint = declaration["text_fingerprint"]
+            assert isinstance(card_id, str)
+            assert isinstance(fingerprint, str)
+            declaration["key"] = (
+                f"guide_marker_{card_id.casefold().replace('-', '_')}_dod_02_"
+                f"{fingerprint.removeprefix('sha256:')[:12]}"
+            )
+
+        manifest = CONTRACT.compile_round_manifest(request, guide_bytes=guide)
+        expected = request["record_required"]
+        self.assertEqual(expected, manifest["record_required"])
+        self.assertEqual(2, len({item["key"] for item in expected}))
+        self.assertNotIn("This prose", json.dumps(manifest))
+        self.assertNotIn("Example only", json.dumps(manifest))
+        full = CONTRACT.parse_guide_record_required(guide, ["IMPL-1", "IMPL-2"])
+        partial = CONTRACT.parse_guide_record_required(guide, ["IMPL-1"])
+        self.assertEqual(
+            [item for item in full if item["card_id"] == "IMPL-1"], partial
+        )
+        self.assertTrue(partial[0]["key"].startswith("guide_marker_impl_1_dod_02_"))
+
+        reordered = b"""\
+### IMPL-2: Second card
+
+#### Definition of Done
+
+- [ ] **(orchestrator-confirms)** Confirm a live state.
+- [ ] **(record-required)** Capture beta.
+
+### IMPL-1: First card
+
+#### Definition of Done
+
+- [ ] An ordinary checkbox.
+- [ ] **(record-required)** Capture alpha
+  across wrapped source lines.
+- [ ] **(orchestrator-only)** Run the main-checkout command.
+"""
+        reordered_digest = "sha256:" + hashlib.sha256(reordered).hexdigest()
+        reordered_request = json.loads(json.dumps(request))
+        reordered_request["guide_digest"] = reordered_digest
+        reordered_source = reordered_request["guide"]
+        assert isinstance(reordered_source, dict)
+        reordered_source["digest"] = reordered_digest
+        self.assertEqual(
+            expected,
+            CONTRACT.compile_round_manifest(reordered_request, guide_bytes=reordered)[
+                "record_required"
+            ],
+        )
+
+    def test_source_bound_manifest_reconciles_every_declaration_and_empty_set(
+        self,
+    ) -> None:
+        """Missing and stale marker declarations fail before a worker brief exists."""
+
+        guide = b"""\
+### IMPL-1: Source card
+
+#### Definition of Done
+
+- [ ] One ordinary item.
+- [ ] **(record-required)** Capture the immutable mapping.
+"""
+        guide_digest = "sha256:" + hashlib.sha256(guide).hexdigest()
+        good = guide_record_declaration(
+            "IMPL-1",
+            2,
+            "Capture the immutable mapping.",
+            "guide_marker_dod_02",
+        )
+
+        def request(declarations: list[dict[str, object]]) -> dict[str, object]:
+            return {
+                "guide_digest": guide_digest,
+                "guide": {
+                    "artifact_id": "art_source_bound_fixture",
+                    "digest": guide_digest,
+                    "source_ref": f"git:{'b' * 40}:docs/guide.md",
+                },
+                "base_ref_set": ref_set("d"),
+                "workstreams": [self.stream("A", cards=["IMPL-1"])],
+                "planned_ready_layer": ["A"],
+                "expected_launch_count": 1,
+                "record_required": declarations,
+            }
+
+        self.assertEqual(
+            [good],
+            CONTRACT.compile_round_manifest(request([good]), guide_bytes=guide)[
+                "record_required"
+            ],
+        )
+        cases: list[tuple[str, list[dict[str, object]], str]] = [
+            ("missing", [], "missing declaration"),
+            ("duplicate", [good, good], "duplicate declaration"),
+            (
+                "orphan",
+                [
+                    guide_record_declaration(
+                        "IMPL-1", 7, "An unrelated record.", "orphan_record"
+                    )
+                ],
+                "orphan declaration",
+            ),
+            (
+                "wrong card",
+                [
+                    guide_record_declaration(
+                        "IMPL-2",
+                        2,
+                        "Capture the immutable mapping.",
+                        "wrong_card_record",
+                    )
+                ],
+                "wrong-card declaration",
+            ),
+            (
+                "wrong ordinal",
+                [
+                    guide_record_declaration(
+                        "IMPL-1",
+                        1,
+                        "Capture the immutable mapping.",
+                        "wrong_ordinal_record",
+                    )
+                ],
+                "wrong-ordinal declaration",
+            ),
+            (
+                "text drift",
+                [
+                    guide_record_declaration(
+                        "IMPL-1", 2, "Capture different text.", "guide_marker_dod_02"
+                    )
+                ],
+                "text-drift declaration",
+            ),
+        ]
+        for name, declarations, reason in cases:
+            with (
+                self.subTest(reason=name),
+                self.assertRaisesRegex(CONTRACT.ContractError, reason),
+            ):
+                CONTRACT.compile_round_manifest(
+                    request(declarations), guide_bytes=guide
+                )
+
+        empty_guide = guide.replace(b"**(record-required)** ", b"")
+        empty_digest = "sha256:" + hashlib.sha256(empty_guide).hexdigest()
+        empty_request = request([])
+        empty_request["guide_digest"] = empty_digest
+        source = empty_request["guide"]
+        assert isinstance(source, dict)
+        source["digest"] = empty_digest
+        self.assertEqual(
+            [],
+            CONTRACT.compile_round_manifest(empty_request, guide_bytes=empty_guide)[
+                "record_required"
+            ],
+        )
+
+    def test_source_parser_refuses_duplicate_selected_card_headings(self) -> None:
+        """A repeated IMPL heading cannot make one marker declaration ambiguous."""
+
+        duplicate = b"""\
+### IMPL-1: First appearance
+
+#### Definition of Done
+
+- [ ] **(record-required)** Capture the first row.
+
+### IMPL-1: Repeated appearance
+
+#### Definition of Done
+
+- [ ] **(record-required)** Capture the second row.
+"""
+        with self.assertRaisesRegex(
+            CONTRACT.ContractError, "duplicate card heading IMPL-1"
+        ):
+            CONTRACT.parse_guide_record_required(duplicate, ["IMPL-1"])
+
+    def test_exact_bound_guide_derives_bootstrap_marker_after_implementation(
+        self,
+    ) -> None:
+        """The post-change parser, not the bootstrap declaration, derives IMPL-2/7."""
+
+        source_ref = (
+            "git:34e131a4a947373ac81c9e637e66d5cadf81fb65:"
+            "docs/impl-guides/pointer-contracts-art_pointer_hygiene_contract_plan_20260801.md"
+        )
+        shown = subprocess.run(
+            ["git", "show", source_ref.removeprefix("git:")],
+            cwd=REPOSITORY_ROOT,
+            capture_output=True,
+            check=True,
+        ).stdout
+        guide_digest = "sha256:" + hashlib.sha256(shown).hexdigest()
+        self.assertEqual(
+            "sha256:6f94f2623c9eefdac1d4231dfa09b388056128c8c92b66f24180e3fb327cd5cd",
+            guide_digest,
+        )
+        matrix_text = (
+            "Paste the derived guide-marker → compiled-key → report-block matrix "
+            "for this guide and one negative omission control."
+        )
+        declaration = guide_record_declaration(
+            "IMPL-2", 7, matrix_text, "guide_marker_dod_07"
+        )
+        request = {
+            "guide_digest": guide_digest,
+            "guide": {
+                "artifact_id": "art_pointer_hygiene_contract_plan_20260801",
+                "digest": guide_digest,
+                "source_ref": source_ref,
+            },
+            "base_ref_set": ref_set("d"),
+            "workstreams": [self.stream("A", cards=["IMPL-2"])],
+            "planned_ready_layer": ["A"],
+            "expected_launch_count": 1,
+            "record_required": [declaration],
+        }
+        manifest = CONTRACT.compile_round_manifest(request, guide_bytes=shown)
+        self.assertEqual([declaration], manifest["record_required"])
+        self.assertEqual(source_ref, manifest["guide"]["source_ref"])
+
+    def test_graph_resolver_reads_only_effective_bound_git_bytes(self) -> None:
+        """The CLI adapter derives the source ref from an artifact binding, not input."""
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*arguments: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    ["git", *arguments],
+                    cwd=root,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "contract@example.test")
+            git("config", "user.name", "Contract Test")
+            guide_path = root / "docs" / "guide.md"
+            guide_path.parent.mkdir()
+            bound = (
+                b"### IMPL-1: Bound guide\n\n#### Definition of Done\n\n- [ ] done\n"
+            )
+            guide_path.write_bytes(bound)
+            git("add", "docs/guide.md")
+            git("commit", "-qm", "bound guide")
+            commit = git("rev-parse", "HEAD").stdout.strip()
+            tree = git("rev-parse", "HEAD^{tree}").stdout.strip()
+            # A matching dirty worktree must not replace the committed blob.
+            guide_path.write_text(
+                "unbound working-tree replacement\n", encoding="utf-8"
+            )
+            bound_digest = "sha256:" + hashlib.sha256(bound).hexdigest()
+            document_ref = f"repo:github.com/fixture/guide@git:{commit}:docs/guide.md"
+            document_ref_set = [
+                {
+                    "repo_id": "repo_fixture",
+                    "component": "toolkit",
+                    "head": f"git:{commit}",
+                    "tree": f"git-tree:{tree}",
+                    "content_digest": digest("d"),
+                }
+            ]
+            graph = Graph(events={}, topological_order=[], heads=())
+            graph.repositories = {
+                "repo_fixture": {"repo_key": "github.com/fixture/guide"}
+            }
+            graph.artifacts = {
+                "art_bound_guide": {
+                    "artifact_type": "guide",
+                    "run_id": "run_bound_guide",
+                    "ref_set": document_ref_set,
+                    "content_digest": bound_digest,
+                    "document_ref": document_ref,
+                    "document_ref_set": document_ref_set,
+                }
+            }
+            graph.artifact_bindings = {
+                "art_bound_guide": {
+                    "original_binding": {
+                        "document_ref": document_ref,
+                        "document_ref_set": document_ref_set,
+                    },
+                    "effective_binding": {
+                        "document_ref": document_ref,
+                        "document_ref_set": document_ref_set,
+                    },
+                    "original_document_ref_set_explicit": True,
+                    "correction_event_ids": [],
+                }
+            }
+            request = {
+                "guide": {
+                    "artifact_id": "art_bound_guide",
+                    "digest": bound_digest,
+                }
+            }
+            with patch.object(ROUND_MANIFEST, "load_graph", return_value=graph):
+                resolved_request, resolved_bytes = (
+                    ROUND_MANIFEST.source_bound_guide_request(root, request)
+                )
+            self.assertEqual(bound, resolved_bytes)
+            self.assertEqual(
+                f"git:{commit}:docs/guide.md",
+                resolved_request["guide"]["source_ref"],
+            )
+            self.assertNotIn("source_ref", request["guide"])
+
+            compiled_manifest = {"guide": resolved_request["guide"]}
+            with patch.object(ROUND_MANIFEST, "load_graph", return_value=graph):
+                self.assertEqual(
+                    bound,
+                    ROUND_MANIFEST.source_bound_compiled_manifest_guide_bytes(
+                        root, compiled_manifest
+                    ),
+                )
+            changed_binding = {
+                "guide": {
+                    **resolved_request["guide"],
+                    "source_ref": f"git:{'f' * 40}:docs/guide.md",
+                }
+            }
+            with (
+                patch.object(ROUND_MANIFEST, "load_graph", return_value=graph),
+                self.assertRaisesRegex(ROUND_MANIFEST.ContractError, "binding changed"),
+            ):
+                ROUND_MANIFEST.source_bound_compiled_manifest_guide_bytes(
+                    root, changed_binding
+                )
+
+            mismatched = {
+                "guide": {
+                    "artifact_id": "art_bound_guide",
+                    "digest": digest("e"),
+                }
+            }
+            with (
+                patch.object(ROUND_MANIFEST, "load_graph", return_value=graph),
+                self.assertRaisesRegex(ROUND_MANIFEST.ContractError, "digest_mismatch"),
+            ):
+                ROUND_MANIFEST.source_bound_guide_request(root, mismatched)
+
+    def test_source_parser_and_reconciliation_calls_are_mutation_guarded(self) -> None:
+        """Deleting either source-derived guard leaves this focused suite red."""
+
+        implementation = CONTRACT_PATH.read_text(encoding="utf-8")
+        start = implementation.index("def compile_round_manifest(")
+        end = implementation.index("def validate_compiled_round_manifest(")
+        compiler = implementation[start:end]
+        self.assertIn("parse_guide_record_required(", compiler)
+        self.assertIn("reconcile_guide_record_required(", compiler)
 
     def test_manifest_cli_never_changes_a_lineage_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1107,6 +1589,11 @@ class WorkerBriefContractTests(unittest.TestCase):
         assert isinstance(card, dict)
         card["record_required"] = ["negative_scan"]
         card["ownership"] = ["tests/test_fixture.py"]
+        request["guide_record_required"] = [
+            guide_record_declaration(
+                "IMPL-1", 1, "Capture the fixture negative scan.", "negative_scan"
+            )
+        ]
 
         brief = CONTRACT.compile_worker_brief(request)
         handoff = brief["handoff_contract"]
@@ -1134,6 +1621,14 @@ class WorkerBriefContractTests(unittest.TestCase):
                 "record_required": ["negative_scan"],
             }
         )
+        duplicate["guide_record_required"] = [
+            guide_record_declaration(
+                "IMPL-1", 1, "Capture the fixture negative scan.", "negative_scan"
+            ),
+            guide_record_declaration(
+                "IMPL-2", 1, "Capture the second fixture scan.", "negative_scan"
+            ),
+        ]
         with self.assertRaisesRegex(CONTRACT.ContractError, "globally unique"):
             CONTRACT.compile_worker_brief(duplicate)
 
@@ -1145,6 +1640,232 @@ class WorkerBriefContractTests(unittest.TestCase):
         out_of_scope_card["ownership"] = ["outside.py"]
         with self.assertRaisesRegex(CONTRACT.ContractError, "out_of_scope"):
             CONTRACT.compile_worker_brief(out_of_scope)
+
+    def test_worker_brief_derives_marker_map_from_source_bound_manifest(self) -> None:
+        """The CLI adapter, rather than a caller, carries manifest markers forward."""
+
+        guide = b"""\
+### IMPL-1: Source-bound card
+
+#### Definition of Done
+
+- [ ] **(record-required)** Preserve the source mapping.
+"""
+        guide_digest = "sha256:" + hashlib.sha256(guide).hexdigest()
+        declaration = guide_record_declaration(
+            "IMPL-1",
+            1,
+            "Preserve the source mapping.",
+            "guide_marker_dod_01",
+        )
+        manifest = CONTRACT.compile_round_manifest(
+            {
+                "guide_digest": guide_digest,
+                "guide": {
+                    "artifact_id": "art_source_bound_worker_fixture",
+                    "digest": guide_digest,
+                    "source_ref": f"git:{'c' * 40}:docs/guide.md",
+                },
+                "base_ref_set": ref_set("d"),
+                "workstreams": [
+                    {
+                        "id": "A",
+                        "cards": ["IMPL-1"],
+                        "ownership": ["tests/test_fixture.py"],
+                        "depends_on": [],
+                    }
+                ],
+                "planned_ready_layer": ["A"],
+                "expected_launch_count": 1,
+                "record_required": [declaration],
+            },
+            guide_bytes=guide,
+        )
+        request = self.fixture_request()
+        request["guide"] = {
+            "artifact_id": "art_source_bound_worker_fixture",
+            "digest": guide_digest,
+        }
+        cards = request["cards"]
+        assert isinstance(cards, list)
+        card = cards[0]
+        assert isinstance(card, dict)
+        card.pop("record_required", None)
+        resolved = {"guide": copy.deepcopy(manifest["guide"])}
+        with patch.object(
+            WORKER_BRIEF_ADAPTER,
+            "source_bound_guide_request",
+            return_value=(resolved, guide),
+        ):
+            derived = WORKER_BRIEF_ADAPTER.request_with_derived_guide_record_required(
+                REPOSITORY_ROOT, request, manifest
+            )
+        brief = CONTRACT.compile_worker_brief(derived)
+        self.assertNotIn("record_required", card)
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            request_path = temporary_path / "worker-request.json"
+            manifest_path = temporary_path / "round-manifest.json"
+            request_path.write_text(json.dumps(request), encoding="utf-8")
+            manifest_path.write_text(
+                CONTRACT.canonical_json(manifest), encoding="utf-8"
+            )
+            captured = io.StringIO()
+            with (
+                patch.object(
+                    WORKER_BRIEF_ADAPTER,
+                    "source_bound_guide_request",
+                    return_value=(resolved, guide),
+                ),
+                contextlib.redirect_stdout(captured),
+            ):
+                status = WORKER_BRIEF_ADAPTER.main(
+                    [
+                        "--root",
+                        str(REPOSITORY_ROOT),
+                        "--request",
+                        str(request_path),
+                        "--round-manifest",
+                        str(manifest_path),
+                    ]
+                )
+        self.assertEqual(0, status)
+        self.assertEqual(brief, json.loads(captured.getvalue()))
+        expected = [{"card_id": "IMPL-1", "key": "guide_marker_dod_01"}]
+        handoff = brief["handoff_contract"]
+        output = brief["output_contract"]
+        assert isinstance(handoff, dict)
+        assert isinstance(output, dict)
+        report = output["report"]
+        assert isinstance(report, dict)
+        self.assertEqual(expected, handoff["record_required"])
+        self.assertEqual(expected, report["record_required"])
+        derived_cards = derived["cards"]
+        assert isinstance(derived_cards, list)
+        self.assertEqual(["guide_marker_dod_01"], derived_cards[0]["record_required"])
+        self.assertEqual([declaration], derived["guide_record_required"])
+
+        policy = CONTRACT.derive_workstream_handoff_policy(brief)
+        base = policy["base"]
+        assert isinstance(base, dict)
+        candidate = {
+            "schema": CONTRACT.WORKSTREAM_HANDOFF_SCHEMA,
+            "worker_brief_digest": policy["worker_brief_digest"],
+            "guide": copy.deepcopy(policy["guide"]),
+            "cards": policy["cards"],
+            "base_evidence": {
+                "git_commit": base["git_commit"],
+                "ref_set_digest": base["ref_set_digest"],
+                "status": "BASE_OK",
+            },
+            "owned_scope": policy["owned_scope"],
+            "cross_file_scope": policy["cross_file_scope"],
+            "ownership_result": {"status": "clean", "collisions": []},
+            "required_evidence": [
+                {
+                    "card_id": "IMPL-1",
+                    "kind": "targeted_test",
+                    "output": "Ran 1 test in 0.001s; OK",
+                }
+            ],
+            "record_evidence": [
+                {
+                    "card_id": "IMPL-1",
+                    "key": "guide_marker_dod_01",
+                    "fenced_output": "\n".join(
+                        [
+                            "<!-- start-impl-record-evidence: "
+                            "IMPL-1/guide_marker_dod_01 -->",
+                            "```text",
+                            "Manifest-derived marker reached the handoff gate.",
+                            "```",
+                        ]
+                    ),
+                }
+            ],
+            "declared_exclusions": policy["declared_exclusions"],
+        }
+        accepted = CONTRACT.validate_workstream_handoff(
+            brief, candidate, ["tests/test_fixture.py"]
+        )
+        self.assertEqual("accepted", accepted["status"])
+        self.assertEqual(candidate["record_evidence"], accepted["record_evidence"])
+
+        manual = self.fixture_request()
+        manual["guide"] = request["guide"]
+        manual["guide_record_required"] = [declaration]
+        with self.assertRaisesRegex(
+            WORKER_BRIEF_ADAPTER.ContractError, "must not be supplied"
+        ):
+            WORKER_BRIEF_ADAPTER.request_with_derived_guide_record_required(
+                REPOSITORY_ROOT, manual, manifest
+            )
+
+        forged = self.fixture_request()
+        forged["guide"] = request["guide"]
+        forged_cards = forged["cards"]
+        assert isinstance(forged_cards, list)
+        forged_card = forged_cards[0]
+        assert isinstance(forged_card, dict)
+        forged_card["record_required"] = ["forged_marker"]
+        with (
+            patch.object(
+                WORKER_BRIEF_ADAPTER,
+                "source_bound_guide_request",
+                return_value=(resolved, guide),
+            ),
+            self.assertRaisesRegex(WORKER_BRIEF_ADAPTER.ContractError, "must match"),
+        ):
+            WORKER_BRIEF_ADAPTER.request_with_derived_guide_record_required(
+                REPOSITORY_ROOT, forged, manifest
+            )
+
+    def test_worker_brief_cli_refuses_unbound_manual_marker_bypass(self) -> None:
+        """The public dispatcher cannot accept marker fields without a manifest."""
+
+        declaration = guide_record_declaration(
+            "IMPL-1", 1, "Capture a forged manual row.", "forged_marker"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            request_path = Path(temporary) / "worker-request.json"
+            cases = (
+                (
+                    "manual mapping",
+                    lambda request: request.__setitem__(
+                        "guide_record_required", [declaration]
+                    ),
+                    "guide_record_required requires --round-manifest",
+                ),
+                (
+                    "manual card key",
+                    lambda request: request["cards"][0].__setitem__(
+                        "record_required", ["forged_marker"]
+                    ),
+                    "record_required requires --round-manifest",
+                ),
+            )
+            for name, mutate, reason in cases:
+                with self.subTest(bypass=name):
+                    request = self.fixture_request()
+                    mutate(request)
+                    request_path.write_text(json.dumps(request), encoding="utf-8")
+                    completed = subprocess.run(
+                        [
+                            "python3",
+                            str(WORKER_BRIEF_CLI),
+                            "--root",
+                            str(REPOSITORY_ROOT),
+                            "--request",
+                            str(request_path),
+                        ],
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(
+                        2, completed.returncode, completed.stdout + completed.stderr
+                    )
+                    self.assertIn(reason, completed.stdout)
 
     def test_standard_json_and_markdown_dispatches_keep_every_required_field(
         self,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -38,6 +39,24 @@ CONTRACT = load_contract()
 
 def digest(letter: str) -> str:
     return f"sha256:{letter * 64}"
+
+
+def guide_record_declaration(
+    card_id: str,
+    ordinal: int,
+    text: str,
+    key: str,
+) -> dict[str, object]:
+    """Build one exact row emitted by the source-bound manifest compiler."""
+
+    return {
+        "card_id": card_id,
+        "ordinal": ordinal,
+        "text": text,
+        "text_fingerprint": "sha256:"
+        + hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "key": key,
+    }
 
 
 def ref_set() -> list[dict[str, str]]:
@@ -183,6 +202,11 @@ def record_required_brief(*, base_commit: str = "e" * 40) -> dict[str, object]:
     card = cards[0]
     assert isinstance(card, dict)
     card["record_required"] = ["negative_scan"]
+    request["guide_record_required"] = [
+        guide_record_declaration(
+            "IMPL-7", 1, "Capture the fixture negative scan.", "negative_scan"
+        )
+    ]
     return CONTRACT.compile_worker_brief(request)
 
 
@@ -337,6 +361,56 @@ class WorkstreamHandoffContractTests(unittest.TestCase):
         self.assertEqual(
             candidate["worker_brief_digest"], result["worker_brief_digest"]
         )
+
+    def test_serial_diagnostic_preserves_the_legacy_ownership_refusal_envelope(
+        self,
+    ) -> None:
+        """Serial contamination only changes the earlier reason, never the reject set."""
+
+        brief = worker_brief()
+
+        def old_ownership_loop_rejects(files: list[str]) -> bool:
+            return any(path != "owned.py" for path in files)
+
+        def actual_reason(
+            files: list[str], *, protected_commit_count: int
+        ) -> str | None:
+            if not files:
+                # A clean workstream has no protected worker commit to hand off;
+                # this truth-table row tests the ownership predicate only.
+                return None
+            try:
+                CONTRACT.validate_workstream_handoff(
+                    brief,
+                    handoff(brief),
+                    files,
+                    protected_range_commit_count=protected_commit_count,
+                )
+            except CONTRACT.ContractError as error:
+                return str(error)
+            return None
+
+        cases = (
+            ("clean", [], 1, False, None),
+            ("owned", ["owned.py"], 1, False, None),
+            ("serial owned", ["owned.py"], 2, False, None),
+            ("foreign", ["foreign.py"], 1, True, "ownership_collision"),
+            (
+                "serially contaminated",
+                ["foreign.py", "owned.py"],
+                2,
+                True,
+                "serial_base_contamination",
+            ),
+        )
+        for name, files, commit_count, expected_reject, expected_reason in cases:
+            with self.subTest(row=name):
+                reason = actual_reason(files, protected_commit_count=commit_count)
+                self.assertEqual(expected_reject, old_ownership_loop_rejects(files))
+                self.assertEqual(expected_reject, reason is not None)
+                if expected_reason is not None:
+                    assert reason is not None
+                    self.assertIn(expected_reason, reason)
 
     def test_field_level_refusals_cover_malformed_stale_cards_scope_and_evidence(
         self,
