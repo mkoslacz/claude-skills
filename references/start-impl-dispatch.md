@@ -78,18 +78,31 @@ For each round in the execution plan:
    guide header and the recorded attempt facts. Send the compiler's **exact
    canonical JSON stdout** as the worker's implementation prompt. Refuse the
    run if the compiler does not emit it or its `launch_permitted` value is
-   false. During compilation, put each guide `**(record-required)**` item in
-   that card's sorted `record_required` list with one globally unique
-   lower-snake-case key, and put the card's report-attribution scope in its
-   sorted `ownership` list. These are bounded claim inputs, not prose the
-   worker may invent. Do **not** append a guide path, source report, full phase
-   section, feedback archive, or another prompt wrapper; those are orchestrator
-   inputs, not worker payload. For the repository-local process route, open
+   false. The round-manifest compiler resolves the registered guide artifact's
+   effective document binding, reads only its immutable Git blob, checks its raw
+   digest, and emits only selected-card Definition-of-Done checkbox obligations.
+   It scans the immutable guide's other card markers solely to keep a collision
+   key unchanged when a later dispatch selects a subset. It derives an explicit
+   empty `record_required` set where no selected markers exist and reconciles
+   every declared card/ordinal/text-fingerprint/key mapping before dispatch. A
+   unique ordinal keeps the stable `guide_marker_dod_07` form; only a cross-card
+   ordinal collision adds deterministic card/fingerprint identity to the key.
+   Prose, fenced examples, and adjacent `orchestrator-only` or
+   `orchestrator-confirms` markers are not record evidence. Pass the compiled
+   manifest with `worker_brief.py --round-manifest`: that adapter re-resolves
+   the effective binding, rechecks the bytes and derives both the selected
+   cards' keys and `guide_record_required` itself. Without `--round-manifest`,
+   the public brief CLI refuses either manual marker field. The same derived
+   card/key pair then reaches handoff and the final report. These are bounded
+   claim inputs, not prose the worker may invent. Do **not** append a guide path, source report,
+   full phase section, feedback archive, or another prompt wrapper; those are
+   orchestrator inputs, not worker payload. For the repository-local process route, open
    attempts first through this lifecycle route, then follow [the local ready
    runner](start-impl-local-ready-runner.md) with the already compiled manifest
-   and one exact argv/worktree descriptor per ready workstream. Its external
-   receipt records local process facts only; it neither writes lineage nor
-   substitutes for verification or user-facing delivery evidence.
+   and one exact argv/worktree descriptor per ready workstream. The process
+   route re-resolves and rechecks any source-bound guide bytes before launch.
+   Its external receipt records local process facts only; it neither writes
+   lineage nor substitutes for verification or user-facing delivery evidence.
 4. **Launch one agent per ready workstream** using the Agent tool with
    `isolation: "worktree"`. Set the `model` parameter from the card's `Model`
    field (`opus` or `sonnet`), using the highest card model if mixed. The tool
@@ -480,20 +493,21 @@ non-symlink `.git` directory and no `commondir`; its Git reads strip inherited
 `GIT_*` state, disable replacement objects and use a controlled `PATH`. A
 refusal means do not pick: repair the handoff or re-run the workstream.
 
-**Serial-base contamination is a topology refusal, not an ownership repair.**
-Before the ordinary ownership rule, the gate counts the protected
-base-to-result range. If it spans more than one commit and its real Git diff
-contains a path outside the compiler-bound workstream ownership, it refuses
-`serial_base_contamination` and tells the worker to rebuild on an isolated ref
-from the exact brief base. Do not reclassify that foreign path as
-`unclaimed_files`: an unclaimed row is lawful only for a changed path inside
-the workstream ownership but outside every selected card's attribution scope.
-A valid, already-documented minimal build/import restoration is the sole
+**Serial-base contamination is a named earlier diagnosis of the existing
+ownership refusal, not a new control.** Before the ordinary ownership rule, the
+gate counts the protected base-to-result range. If it spans more than one commit
+and its real Git diff contains a path outside the compiler-bound workstream
+ownership, the same foreign path the ordinary ownership check would reject is
+reported first as `serial_base_contamination` and tells the worker to rebuild on
+an isolated ref from the exact brief base. Do not reclassify that foreign path
+as `unclaimed_files`: an unclaimed row is lawful only for a changed path inside
+the workstream ownership but outside every selected card's attribution scope. A
+valid, already-documented minimal build/import restoration is the sole
 exception: the matrix lists its exact Git path in
 `approved_restoration_files`, not in `unclaimed_files`, and the final report
 keeps it visible as an ownership collision and deviation. A worker's own
-multi-commit range remains lawful when every changed path stays within its
-bound ownership.
+multi-commit range remains lawful when every changed path stays within its bound
+ownership.
 
 **Before each pick, verify the commit's base.** This is the orchestrator's half
 of the round-correctness condition stated in `### The expected base in the compiler

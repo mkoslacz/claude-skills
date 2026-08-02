@@ -25,6 +25,7 @@ from execution_contract import (
     prepare_external_output,
     write_prepared_json,
 )
+from round_manifest import source_bound_compiled_manifest_guide_bytes
 
 
 @dataclass
@@ -173,10 +174,12 @@ def main(argv: list[str] | None = None) -> int:
         root = Path(args.root)
         manifest = load_json(args.manifest)
         request = load_json(args.request)
+        guide_bytes = source_bound_compiled_manifest_guide_bytes(root, manifest)
         launch_request = compile_local_ready_launch_request(
             request,
             manifest,
             root=root,
+            guide_bytes=guide_bytes,
         )
         output = prepare_external_output(root, args.output)
         if output.path.exists():
