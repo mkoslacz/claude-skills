@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:1c1632c3db08a374bdee91085ffd938d3ff4389ab231869b537e4f83568ec98f",
+  "event_id": "evt_attempt_sidecar_circuit_completion_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_sidecar_circuit_completion_20260801_started"
+  ],
+  "parents": [
+    "evt_attempt_sidecar_circuit_completion_20260801_started"
+  ],
+  "payload": {
+    "attempt_id": "attempt_sidecar_circuit_completion_20260801",
+    "case_ids": [
+      "case_46af27ef65ad6c5af15469be"
+    ],
+    "evidence": "IMPL-14 continuity-circuit acceptance matrix completed hermetically at git:6459df144727e88c0a343db079b9856743baa220 without changing the storage core. Captured matrix output is /private/tmp/sidecar-plan1-E-matrix-20260802.stdout. All eight rows passed: local append; owner-worktree settlement (including the required SIDECAR_WRITE_PRIMARY_OWNER_REQUIRED refusal before the granted finalizer); local-bare namespace publication; clean-clone reconstruction solely through explicit fetch; nested-root common authority plane; revision-bound lint after dirty worktree mutation; eight corrected historical receipts; and unrelated-movement stale refusal with unchanged graph heads. The fixture used only a temporary local bare remote and did not invoke sidecar-remove-transaction, mutate the real sidecar, or contact origin. Current integrated lint was complete and reported eight corrected bindings as verified_bytes/bound_revision. No independent source patch exists; this progress binds circuit evidence to the exact result ref and does not claim code arrival. ROUTE CHANGE from the recorded third-attempt hypothesis: none.",
+    "evidence_digest": "sha256:96f9f8a1a3a875e234b4f5297c51c6bbccb40a9b84c8a5fe852b27a057c5bd46",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+        "head": "git:6459df144727e88c0a343db079b9856743baa220",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T07:45:42Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
