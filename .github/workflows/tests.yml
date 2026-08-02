@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -24,8 +24,21 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Contract and utility tests
         run: python -m unittest discover -s tests -t .
+      - name: Compute lossless guard base
+        id: guard-base
+        run: |
+          base="HEAD^"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            before="${{ github.event.before }}"
+            zero="0000000000000000000000000000000000000000"
+            if [ -n "$before" ] && [ "$before" != "$zero" ] \
+                && git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              base="$before"
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Lossless finding lifecycle
-        run: python references/finding_guard.py check --root . --base HEAD^
+        run: python references/finding_guard.py check --root . --base "${{ steps.guard-base.outputs.base }}"
       - name: Skill byte budget
         run: python tools/skill_payload_budget.py
       - name: Python format
