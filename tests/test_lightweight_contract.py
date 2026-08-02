@@ -94,8 +94,18 @@ class LightweightContractTests(unittest.TestCase):
     def test_ci_runs_the_lossless_guard(self) -> None:
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         self.assertIn(
-            "references/finding_guard.py check --root . --base HEAD^", workflow
+            'references/finding_guard.py check --root . --base "${{ steps.guard-base.outputs.base }}"',
+            workflow,
         )
+        self.assertIn("id: guard-base", workflow)
+        self.assertIn('echo "base=$base" >> "$GITHUB_OUTPUT"', workflow)
+        # Push events must guard the full pushed range via github.event.before,
+        # not just the last commit — falling back to HEAD^ on branch creation
+        # (all-zero before) or an unreachable before (force push).
+        self.assertIn("github.event.before", workflow)
+        self.assertIn("0000000000000000000000000000000000000000", workflow)
+        self.assertIn('base="$before"', workflow)
+        self.assertIn('base="HEAD^"', workflow)
 
 
 if __name__ == "__main__":
