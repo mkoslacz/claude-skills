@@ -2068,6 +2068,12 @@ def recover_verification_batch(
     """Recover only the fixed pending verification batch, if one exists."""
 
     if _sidecar_is_active(root):
+        # A sidecar transaction cannot be half-visible. A durable legacy
+        # verification journal therefore remains a fatal recovery state after
+        # a later cutover; silently returning ``None`` would hide the only
+        # description of its potentially partial batch.
+        if verification_batch_transaction_path(root).exists():
+            raise LedgerError("VERIFICATION_BATCH_RECOVERY_REQUIRED")
         # A sidecar transaction becomes visible at one immutable ref update, so
         # no worktree journal can be pending or recovered.
         return None

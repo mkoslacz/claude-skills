@@ -31,7 +31,6 @@ from lineage.ingress import ingest_review, review_case_fingerprint
 from lineage.git_head import current_git_ref_set
 from lineage.storage import (
     CUTOVER_MARKER,
-    CUTOVER_MARKER_SCHEMA,
     SidecarError,
     fetch_namespace,
     load_events,
@@ -41,6 +40,7 @@ from lineage.storage import (
     repository_plane,
     sidecar_status,
     transaction_refs,
+    write_cutover_marker as write_storage_cutover_marker,
 )
 
 
@@ -101,23 +101,7 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         """Write the one immutable migration receipt a caller must commit."""
 
         marker = (root or self.root) / CUTOVER_MARKER
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(
-            json.dumps(
-                {
-                    "schema": CUTOVER_MARKER_SCHEMA,
-                    "storage": "git-ref-sidecar",
-                    "transaction_ref": published.ref.ref,
-                    "transaction_digest": published.ref.digest,
-                    "event_digests": list(published.event_digests),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        self.assertTrue(write_storage_cutover_marker(root or self.root, published))
         return marker
 
     def legacy_git_ledger(self) -> tuple[Path, list[dict[str, str]]]:
@@ -794,6 +778,11 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
         ).write_bytes(json.dumps(event, sort_keys=True).encode("utf-8"))
         published = migrate_legacy(self.root)
         marker = self.root / CUTOVER_MARKER
+        # Start from the actual current marker writer.  Each subtest changes
+        # only the one proof field under test, rather than duplicating either
+        # historical marker layout or its JSON serialization contract.
+        self.assertTrue(write_storage_cutover_marker(self.root, published))
+        canonical_receipt = json.loads(marker.read_text(encoding="utf-8"))
 
         for field, replacement, error in (
             (
@@ -808,13 +797,7 @@ class LineageV4SidecarStorageTests(unittest.TestCase):
             ),
         ):
             with self.subTest(field=field):
-                receipt: dict[str, Any] = {
-                    "schema": CUTOVER_MARKER_SCHEMA,
-                    "storage": "git-ref-sidecar",
-                    "transaction_ref": published.ref.ref,
-                    "transaction_digest": published.ref.digest,
-                    "event_digests": list(published.event_digests),
-                }
+                receipt = dict(canonical_receipt)
                 receipt[field] = replacement
                 marker.write_text(
                     json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8"

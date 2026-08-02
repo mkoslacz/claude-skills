@@ -22,18 +22,31 @@ than silently re-proving a different commit.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
 import os
 import re
 import subprocess
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .storage import SidecarError, require_sidecar_write_owner
+from .schema import LedgerError
+
+try:  # Prefer an advisory lock that also coordinates separate CLI processes.
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - exercised on non-Unix hosts.
+    _fcntl = None  # type: ignore[assignment]
+
+try:  # Windows exposes a stdlib byte-range lock instead of ``fcntl``.
+    import msvcrt as _msvcrt
+except ImportError:  # pragma: no cover - exercised outside Windows.
+    _msvcrt = None  # type: ignore[assignment]
+from .storage import require_sidecar_write_owner
 
 
 INTENT_SCHEMA = "review-lineage/v4-pipeline-settlement-intent"
@@ -48,10 +61,15 @@ _GIT_SELECTOR_ENVIRONMENT_KEYS = (
     "GIT_INDEX_FILE",
     "GIT_COMMON_DIR",
 )
+_METADATA_LOCK_NAME = "review-lineage-v4.pipeline-settlement.lock"
 
 
 class SettlementError(ValueError):
     """The active invocation cannot prove a pipeline-owned settlement."""
+
+
+class SettlementUnavailableError(LedgerError):
+    """A settlement request is well-formed but its proof plane is unavailable."""
 
 
 @dataclass(frozen=True)
@@ -318,6 +336,63 @@ def _receipt_path(root: Path | str, intent_digest: str) -> Path:
     return _receipt_directory(root) / (intent_digest.removeprefix("sha256:") + ".json")
 
 
+def _acquire_metadata_lock(handle: Any) -> None:
+    if _fcntl is not None:
+        _fcntl.flock(handle.fileno(), _fcntl.LOCK_EX)
+        return
+    if _msvcrt is not None:  # pragma: no cover - Windows-only runtime path.
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write("0")
+            handle.flush()
+            os.fsync(handle.fileno())
+        handle.seek(0)
+        _msvcrt.locking(handle.fileno(), _msvcrt.LK_LOCK, 1)
+        return
+    raise SettlementError("PIPELINE_SETTLEMENT_METADATA_LOCK_UNAVAILABLE")
+
+
+def _release_metadata_lock(handle: Any) -> None:
+    if _fcntl is not None:
+        _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+    elif _msvcrt is not None:  # pragma: no cover - Windows-only runtime path.
+        handle.seek(0)
+        _msvcrt.locking(handle.fileno(), _msvcrt.LK_UNLCK, 1)
+
+
+@contextlib.contextmanager
+def _settlement_metadata_lock(root: Path | str) -> Iterator[None]:
+    """Serialize metadata writers and exact cleanup in the Git common dir.
+
+    The normal graph writer owns its distinct sidecar/CAS lock before it calls
+    settlement. This narrower lock must therefore never call back into that
+    lock; its fixed order is ``sidecar lock -> settlement metadata lock``.
+    ``gc`` takes only this lock, so an intent/receipt cannot be observed after
+    ``O_EXCL`` creation but before its durable JSON body is written.
+    """
+
+    try:
+        lock_path = _git_common_dir(root) / _METADATA_LOCK_NAME
+        lock_path.touch(exist_ok=True)
+        handle = lock_path.open("a+")
+    except OSError as exc:
+        raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNWRITABLE") from exc
+    with handle:
+        try:
+            _acquire_metadata_lock(handle)
+        except OSError as exc:
+            raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNWRITABLE") from exc
+        try:
+            yield
+        finally:
+            try:
+                _release_metadata_lock(handle)
+            except OSError as exc:
+                raise SettlementError(
+                    "PIPELINE_SETTLEMENT_METADATA_UNWRITABLE"
+                ) from exc
+
+
 def _fsync_directory(path: Path) -> None:
     try:
         descriptor = os.open(path, os.O_RDONLY)
@@ -439,30 +514,33 @@ def prepare_pipeline_settlement(
         "document_bindings": normalized_bindings,
     }
     intent = {**body, "intent_digest": _sha256(body)}
-    path = _intent_path(root, normalized_invocation)
     # A process may restart after it committed the final document but before
     # it published the graph event.  The checkout is rightly no longer at the
     # expected base then, yet the already-persisted identical intent remains
     # the only deterministic recovery route.  A first preparation still proves
     # the base below; a different retry is refused before it can overwrite the
-    # old scope.
-    if path.exists():
-        existing = _validate_intent(
-            _read_immutable_json(
-                path,
-                missing="PIPELINE_SETTLEMENT_INTENT_MISSING",
+    # old scope. Hold that complete existence/read/base/write decision under
+    # the common-dir metadata lock so cleanup cannot unlink the same pathname
+    # between any two of those steps.
+    with _settlement_metadata_lock(root):
+        path = _intent_path(root, normalized_invocation)
+        if path.exists():
+            existing = _validate_intent(
+                _read_immutable_json(
+                    path,
+                    missing="PIPELINE_SETTLEMENT_INTENT_MISSING",
+                )
             )
+            if existing != intent:
+                raise SettlementError("PIPELINE_SETTLEMENT_INTENT_CONFLICT")
+            return existing
+        _require_one_checkout_ref_set(root, normalized_refs)
+        stored = _write_immutable_json(
+            path,
+            intent,
+            conflict="PIPELINE_SETTLEMENT_INTENT_CONFLICT",
         )
-        if existing != intent:
-            raise SettlementError("PIPELINE_SETTLEMENT_INTENT_CONFLICT")
-        return existing
-    _require_one_checkout_ref_set(root, normalized_refs)
-    stored = _write_immutable_json(
-        path,
-        intent,
-        conflict="PIPELINE_SETTLEMENT_INTENT_CONFLICT",
-    )
-    return _validate_intent(stored)
+        return _validate_intent(stored)
 
 
 def _require_clean_tree(root: Path | str) -> None:
@@ -678,6 +756,636 @@ def _validate_receipt(value: dict[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(value)
 
 
+def _metadata_json_paths(directory: Path) -> tuple[Path, ...]:
+    """List only direct, regular metadata files without creating a directory."""
+
+    if not directory.exists():
+        return ()
+    if not directory.is_dir() or directory.is_symlink():
+        raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNREADABLE")
+    try:
+        return tuple(
+            path
+            for path in sorted(directory.iterdir())
+            if path.suffix == ".json"
+        )
+    except OSError as exc:
+        raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNREADABLE") from exc
+
+
+def _metadata_entry(path: Path, *, kind: str) -> dict[str, Any]:
+    """Read one local record into a non-authoritative inventory row."""
+
+    entry: dict[str, Any] = {"name": path.name, "kind": kind, "path": path}
+    try:
+        if not path.is_file() or path.is_symlink():
+            entry["state"] = "invalid"
+            return entry
+        stat_result = path.stat()
+    except OSError:
+        entry["state"] = "invalid"
+        return entry
+    entry.update(
+        {
+            "modified_at_epoch": stat_result.st_mtime,
+            "_metadata_identity": (
+                stat_result.st_dev,
+                stat_result.st_ino,
+                stat_result.st_mtime_ns,
+                stat_result.st_size,
+            ),
+        }
+    )
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        entry["state"] = "invalid"
+        return entry
+    if not isinstance(raw, dict):
+        entry["state"] = "invalid"
+        return entry
+    try:
+        value = _validate_intent(raw) if kind == "intent" else _validate_receipt(raw)
+    except SettlementError:
+        entry["state"] = "invalid"
+        return entry
+    if kind == "intent":
+        expected_name = hashlib.sha256(
+            value["invocation_id"].encode("utf-8")
+        ).hexdigest() + ".json"
+        identity = value["intent_digest"]
+    else:
+        expected_name = value["intent_digest"].removeprefix("sha256:") + ".json"
+        identity = value["intent_digest"]
+    entry.update(
+        {
+            "state": "valid" if path.name == expected_name else "mismatch",
+            "value": value,
+            "intent_digest": identity,
+        }
+    )
+    return entry
+
+
+def _published_settlement_intents(
+    root: Path | str,
+) -> tuple[set[str], dict[str, str]]:
+    """Read graph proofs without making host-local metadata authoritative.
+
+    A damaged graph is visible in the inventory as unavailable proof; it is
+    never silently reclassified as an empty set of settlements.  That keeps
+    cleanup fail-closed while still giving an operator the metadata names that
+    need attention.
+    """
+
+    try:
+        from .model import load_graph
+        from .schema import GraphError, LedgerError
+
+        graph = load_graph(root)
+    except (GraphError, LedgerError, OSError) as exc:
+        return set(), {"state": "unavailable", "reason": str(exc)}
+    published: set[str] = set()
+    for event in graph.events.values():
+        payload = event.get("payload")
+        proof = payload.get("pipeline_settlement") if isinstance(payload, dict) else None
+        if isinstance(proof, dict) and isinstance(proof.get("intent_digest"), str):
+            published.add(proof["intent_digest"])
+    return published, {"state": "complete"}
+
+
+def _receipt_matches_intent(receipt: dict[str, Any], intent: dict[str, Any]) -> bool:
+    return (
+        receipt["intent_digest"] == intent["intent_digest"]
+        and receipt["expected_ref_set"] == intent["expected_ref_set"]
+        and receipt["document_bindings"] == intent["document_bindings"]
+    )
+
+
+def _registered_worktree_heads(root: Path | str) -> tuple[str, ...] | None:
+    """Read every registered worktree HEAD without trusting its host path.
+
+    Intent and receipt files live in Git's common directory. A cleanup started
+    from the primary worktree must therefore never decide that a linked
+    worktree's still-finalizable intent is stale merely because the primary
+    moved on. ``git worktree list --porcelain`` gives the shared set of heads;
+    the path fields are intentionally ignored, because the only proof needed
+    here is immutable Git ancestry.
+    """
+
+    try:
+        output = _git_text(root, "worktree", "list", "--porcelain")
+    except SettlementError:
+        return None
+    heads: list[str] = []
+    in_worktree = False
+    head: str | None = None
+    for line in (*output.splitlines(), ""):
+        if not line:
+            if in_worktree:
+                if head is None:
+                    return None
+                heads.append(head)
+            in_worktree = False
+            head = None
+            continue
+        if line.startswith("worktree "):
+            if in_worktree:
+                return None
+            in_worktree = True
+            continue
+        if in_worktree and line.startswith("HEAD "):
+            candidate = line.removeprefix("HEAD ")
+            if head is not None or _GIT_SHA_PATTERN.fullmatch(candidate) is None:
+                return None
+            head = candidate
+    if not heads:
+        return None
+    return tuple(sorted(set(heads)))
+
+
+def _head_can_still_settle_intent(
+    root: Path | str,
+    *,
+    expected_head: str,
+    candidate_head: str,
+    intent: Mapping[str, Any],
+) -> bool | None:
+    """Tell whether one live worktree HEAD still has the authorized route.
+
+    A direct child alone is insufficient: it can change a forbidden path or
+    carry wrong document bytes, both of which the finalizer would reject. Such
+    a child is stale *only if no other registered worktree is still at base or
+    has a valid finalization*. Git/metadata failures remain ``None`` so cleanup
+    fails closed instead of guessing that a route is gone.
+    """
+
+    if candidate_head == expected_head:
+        return True
+    try:
+        parents = _git_text(
+            root, "rev-list", "--parents", "-n", "1", candidate_head
+        ).split()
+        if (
+            len(parents) != 2
+            or parents[0] != candidate_head
+            or parents[1] != expected_head
+        ):
+            return False
+        changed_paths = _changed_paths(root, expected_head, candidate_head)
+        _require_only_allowed_paths(changed_paths, intent["allowed_paths"])
+        _require_document_blobs(
+            root,
+            candidate_head,
+            intent["document_bindings"],
+            changed_paths,
+        )
+    except SettlementError as exc:
+        refusal = str(exc)
+        if refusal.startswith(
+            (
+                "PIPELINE_SETTLEMENT_RESTRICTED_PATH:",
+                "PIPELINE_SETTLEMENT_DOCUMENT_MISSING:",
+                "PIPELINE_SETTLEMENT_DOCUMENT_UNCHANGED:",
+                "PIPELINE_SETTLEMENT_DOCUMENT_DIGEST_MISMATCH:",
+            )
+        ):
+            return False
+        return None
+    return True
+
+
+def _intent_is_stale(root: Path | str, intent: dict[str, Any]) -> bool | None:
+    """Whether every registered checkout lost the one authorized route.
+
+    An intent is common-dir metadata, so the answer must cover every linked
+    worktree, not just the checkout that happened to run ``gc``. A base HEAD
+    or a semantically valid direct child in *any* registered worktree retains
+    the intent. Only a fully resolved set of non-finalizable heads yields a
+    cleanup candidate; malformed worktree discovery or Git trouble remains
+    ``prepared`` through the ``None`` fail-closed result.
+    """
+
+    try:
+        expected_heads = {item["head"][4:] for item in intent["expected_ref_set"]}
+        if len(expected_heads) != 1:
+            return None
+        expected_head = next(iter(expected_heads))
+        if _GIT_SHA_PATTERN.fullmatch(expected_head) is None:
+            return None
+    except (KeyError, TypeError):
+        return None
+    heads = _registered_worktree_heads(root)
+    if heads is None:
+        return None
+    for candidate_head in heads:
+        finalizable = _head_can_still_settle_intent(
+            root,
+            expected_head=expected_head,
+            candidate_head=candidate_head,
+            intent=intent,
+        )
+        if finalizable is None:
+            return None
+        if finalizable:
+            return False
+    return True
+
+
+def _settlement_metadata_rows(root: Path | str) -> tuple[
+    list[dict[str, Any]], list[dict[str, Any]], set[str], dict[str, str]
+]:
+    intents = [
+        _metadata_entry(path, kind="intent")
+        for path in _metadata_json_paths(_intent_directory(root))
+    ]
+    receipts = [
+        _metadata_entry(path, kind="receipt")
+        for path in _metadata_json_paths(_receipt_directory(root))
+    ]
+    published, graph_proof = _published_settlement_intents(root)
+    valid_intents = {
+        entry["intent_digest"]: entry
+        for entry in intents
+        if entry["state"] == "valid"
+    }
+    valid_receipts = {
+        entry["intent_digest"]: entry
+        for entry in receipts
+        if entry["state"] == "valid"
+    }
+    for entry in intents:
+        if entry["state"] != "valid":
+            continue
+        digest = entry["intent_digest"]
+        receipt = valid_receipts.get(digest)
+        if receipt is not None and not _receipt_matches_intent(
+            receipt["value"], entry["value"]
+        ):
+            entry["state"] = "mismatch"
+        elif digest in published:
+            entry["state"] = "published"
+        elif receipt is None:
+            entry["state"] = (
+                "stale_intent"
+                if _intent_is_stale(root, entry["value"])
+                else "prepared"
+            )
+        else:
+            entry["state"] = "pending_publication"
+    for entry in receipts:
+        if entry["state"] != "valid":
+            continue
+        digest = entry["intent_digest"]
+        intent = valid_intents.get(digest)
+        if intent is None:
+            entry["state"] = (
+                "retained_receipt" if digest in published else "orphan"
+            )
+        elif not _receipt_matches_intent(entry["value"], intent["value"]):
+            entry["state"] = "mismatch"
+        elif digest in published:
+            entry["state"] = "published"
+        else:
+            entry["state"] = "pending_publication"
+    return intents, receipts, published, graph_proof
+
+
+def _public_metadata_row(entry: dict[str, Any], *, now: float) -> dict[str, Any]:
+    output = {
+        "name": entry["name"],
+        "kind": entry["kind"],
+        "state": entry["state"],
+    }
+    digest = entry.get("intent_digest")
+    if isinstance(digest, str):
+        output["intent_digest"] = digest
+    modified_at = entry.get("modified_at_epoch")
+    if isinstance(modified_at, float):
+        output["modified_at_epoch"] = modified_at
+        output["age_seconds"] = max(0, int(now - modified_at))
+    return output
+
+
+def _metadata_target_id(entry: Mapping[str, Any]) -> str:
+    """Return the literal operator target for one exact metadata file."""
+
+    kind = entry.get("kind")
+    name = entry.get("name")
+    digest = entry.get("intent_digest")
+    if (
+        kind not in {"intent", "receipt"}
+        or not isinstance(name, str)
+        or not isinstance(digest, str)
+    ):
+        raise SettlementError("PIPELINE_SETTLEMENT_METADATA_TARGET_INVALID")
+    return f"{kind}:{name}:{digest}"
+
+
+def _metadata_cleanup_candidates(
+    entries: Sequence[dict[str, Any]],
+    published: set[str],
+    *,
+    now: float,
+    retention_seconds: int | None,
+    graph_proof_complete: bool,
+) -> list[dict[str, Any]]:
+    """Select only graph-proven or conclusively stale metadata without mutating it."""
+
+    candidates: list[dict[str, Any]] = []
+    if not graph_proof_complete:
+        return candidates
+    for entry in entries:
+        state = entry["state"]
+        digest = entry.get("intent_digest")
+        eligible = (
+            state == "stale_intent"
+            or (
+                state in {"published", "retained_receipt"}
+                and digest in published
+            )
+        )
+        if not eligible or not isinstance(entry.get("modified_at_epoch"), float):
+            continue
+        age = max(0, int(now - entry["modified_at_epoch"]))
+        if retention_seconds is not None and age < retention_seconds:
+            continue
+        candidates.append(
+            {
+                "target_id": _metadata_target_id(entry),
+                "name": entry["name"],
+                "kind": entry["kind"],
+                "intent_digest": entry["intent_digest"],
+                "age_seconds": age,
+            }
+        )
+    return candidates
+
+
+def settlement_metadata_inventory(
+    root: Path | str,
+    *,
+    retention_seconds: int | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Return deterministic lifecycle states and the exact cleanup candidates."""
+
+    if retention_seconds is not None and (
+        not isinstance(retention_seconds, int)
+        or isinstance(retention_seconds, bool)
+        or retention_seconds < 0
+    ):
+        raise SettlementError("PIPELINE_SETTLEMENT_RETENTION_INVALID")
+    with _settlement_metadata_lock(root):
+        measured_now = time.time() if now is None else now
+        intents, receipts, published, graph_proof = _settlement_metadata_rows(root)
+        entries = [*intents, *receipts]
+        return {
+            "graph_proof": graph_proof,
+            "intents": [
+                _public_metadata_row(entry, now=measured_now) for entry in intents
+            ],
+            "receipts": [
+                _public_metadata_row(entry, now=measured_now) for entry in receipts
+            ],
+            "cleanup_candidates": _metadata_cleanup_candidates(
+                entries,
+                published,
+                now=measured_now,
+                retention_seconds=retention_seconds,
+                graph_proof_complete=graph_proof["state"] == "complete",
+            ),
+            "counts": {
+                "intents": len(intents),
+                "receipts": len(receipts),
+                "published": sum(
+                    entry["state"] == "published" for entry in entries
+                ),
+                "stale_intents": sum(
+                    entry["state"] == "stale_intent" for entry in intents
+                ),
+                "retained_receipts": sum(
+                    entry["state"] == "retained_receipt" for entry in receipts
+                ),
+                "cleanup_candidates": len(
+                    _metadata_cleanup_candidates(
+                        entries,
+                        published,
+                        now=measured_now,
+                        retention_seconds=retention_seconds,
+                        graph_proof_complete=graph_proof["state"] == "complete",
+                    )
+                ),
+            },
+        }
+
+
+def _normalise_prune_targets(value: Any) -> tuple[str, ...]:
+    """Require a literal, canonical list of exact host-metadata targets."""
+
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)) or not value:
+        raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_TARGETS_REQUIRED")
+    targets = tuple(value)
+    if any(not isinstance(target, str) for target in targets):
+        raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_TARGET_INVALID")
+    if targets != tuple(sorted(targets)) or len(set(targets)) != len(targets):
+        raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_TARGETS_NOT_CANONICAL")
+    for target in targets:
+        try:
+            kind, name, digest = target.split(":", 2)
+        except ValueError as exc:
+            raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_TARGET_INVALID") from exc
+        if (
+            kind not in {"intent", "receipt"}
+            or not name.endswith(".json")
+            or Path(name).name != name
+            or "/" in name
+            or "\\" in name
+        ):
+            raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_TARGET_INVALID")
+        _require_sha256(digest, "PRUNE_TARGET_DIGEST")
+    return targets
+
+
+def _require_prune_confirmation(targets: tuple[str, ...], confirmation: Any) -> None:
+    if not isinstance(confirmation, str) or confirmation != ",".join(targets):
+        raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_CONFIRMATION_REQUIRED")
+
+
+def _preflight_settlement_metadata_cleanup(
+    root: Path | str,
+    *,
+    retention_seconds: int,
+    target_ids: Any,
+    confirmation: Any,
+    now: float | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Bind a prune request to graph proof, age and exact file identity."""
+
+    if (
+        not isinstance(retention_seconds, int)
+        or isinstance(retention_seconds, bool)
+        or retention_seconds < 0
+    ):
+        raise SettlementError("PIPELINE_SETTLEMENT_RETENTION_INVALID")
+    targets = _normalise_prune_targets(target_ids)
+    _require_prune_confirmation(targets, confirmation)
+    measured_now = time.time() if now is None else now
+    intents, receipts, published, graph_proof = _settlement_metadata_rows(root)
+    if graph_proof["state"] != "complete":
+        raise SettlementUnavailableError("PIPELINE_SETTLEMENT_GRAPH_UNAVAILABLE")
+    entries = [*intents, *receipts]
+    candidate_rows = _metadata_cleanup_candidates(
+        entries,
+        published,
+        now=measured_now,
+        retention_seconds=retention_seconds,
+        graph_proof_complete=True,
+    )
+    candidates_by_target = {
+        row["target_id"]: row for row in candidate_rows
+    }
+    entries_by_target = {
+        _metadata_target_id(entry): entry
+        for entry in entries
+        if (
+            entry["state"] == "stale_intent"
+            or (
+                entry["state"] in {"published", "retained_receipt"}
+                and entry.get("intent_digest") in published
+            )
+        )
+        and isinstance(entry.get("modified_at_epoch"), float)
+    }
+    known_entries_by_target = {
+        _metadata_target_id(entry): entry
+        for entry in entries
+        if isinstance(entry.get("intent_digest"), str)
+    }
+    selected: list[dict[str, Any]] = []
+    selected_rows: list[dict[str, Any]] = []
+    for target in targets:
+        entry = entries_by_target.get(target)
+        candidate = candidates_by_target.get(target)
+        if entry is None and target not in known_entries_by_target:
+            # A retry after a completed unlink is a safe no-op. The literal
+            # target/confirmation are still checked before this answer, and
+            # no wildcard can turn an absent target into a broad selector.
+            selected_rows.append({"target_id": target, "state": "already_absent"})
+            continue
+        if entry is None or candidate is None:
+            raise SettlementError("PIPELINE_SETTLEMENT_PRUNE_TARGET_NOT_ELIGIBLE")
+        selected.append(entry)
+        selected_rows.append(candidate)
+    return selected, selected_rows
+
+
+def preflight_settlement_metadata_cleanup(
+    root: Path | str,
+    *,
+    retention_seconds: int,
+    target_ids: Sequence[str],
+    confirmation: str,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Report the exact confirmed metadata files a prune would remove."""
+
+    with _settlement_metadata_lock(root):
+        _entries, rows = _preflight_settlement_metadata_cleanup(
+            root,
+            retention_seconds=retention_seconds,
+            target_ids=target_ids,
+            confirmation=confirmation,
+            now=now,
+        )
+        return {"targets": rows, "mutation": "not_performed"}
+
+
+def _metadata_identity_is_current(entry: Mapping[str, Any]) -> tuple[bool, int]:
+    path = entry["path"]
+    assert isinstance(path, Path)
+    try:
+        if not path.is_file() or path.is_symlink():
+            return False, 0
+        stat_result = path.stat()
+    except FileNotFoundError:
+        return False, 0
+    except OSError as exc:
+        raise SettlementError("PIPELINE_SETTLEMENT_METADATA_UNWRITABLE") from exc
+    identity = (
+        stat_result.st_dev,
+        stat_result.st_ino,
+        stat_result.st_mtime_ns,
+        stat_result.st_size,
+    )
+    return identity == entry.get("_metadata_identity"), stat_result.st_size
+
+
+def cleanup_settlement_metadata(
+    root: Path | str,
+    *,
+    retention_seconds: int,
+    target_ids: Sequence[str],
+    confirmation: str,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Remove only a literally confirmed, graph-proven metadata target list."""
+
+    require_sidecar_write_owner(root)
+    with _settlement_metadata_lock(root):
+        # A handoff can change while the CLI waits for the metadata lock. Check
+        # it again at the last possible boundary before reading or unlinking
+        # common-dir state.
+        require_sidecar_write_owner(root)
+        entries, rows = _preflight_settlement_metadata_cleanup(
+            root,
+            retention_seconds=retention_seconds,
+            target_ids=target_ids,
+            confirmation=confirmation,
+            now=now,
+        )
+        sizes: dict[str, int] = {}
+        for entry in entries:
+            current, size = _metadata_identity_is_current(entry)
+            if not current:
+                raise SettlementError("PIPELINE_SETTLEMENT_METADATA_TARGET_CHANGED")
+            sizes[_metadata_target_id(entry)] = size
+        deleted_files = 0
+        deleted_bytes = 0
+        touched_directories: set[Path] = set()
+        for entry in entries:
+            # The shared lock serializes all cooperative writers. Re-check the
+            # exact inode/mtime/size immediately before unlink as a second
+            # fail-closed boundary for a local replacement that bypassed that
+            # lock after the initial all-target census.
+            current, _size = _metadata_identity_is_current(entry)
+            if not current:
+                raise SettlementError("PIPELINE_SETTLEMENT_METADATA_TARGET_CHANGED")
+            path = entry["path"]
+            assert isinstance(path, Path)
+            try:
+                path.unlink()
+            except FileNotFoundError as exc:
+                raise SettlementError(
+                    "PIPELINE_SETTLEMENT_METADATA_TARGET_CHANGED"
+                ) from exc
+            except OSError as exc:
+                raise SettlementError(
+                    "PIPELINE_SETTLEMENT_METADATA_UNWRITABLE"
+                ) from exc
+            deleted_files += 1
+            deleted_bytes += sizes[_metadata_target_id(entry)]
+            touched_directories.add(path.parent)
+        for directory in sorted(touched_directories):
+            _fsync_directory(directory)
+        return {
+            "deleted_files": deleted_files,
+            "deleted_bytes": deleted_bytes,
+            "skipped_changed": 0,
+            "targets": rows,
+        }
+
+
 def settle_pipeline_invocation(
     root: Path | str,
     event: dict[str, Any],
@@ -694,57 +1402,60 @@ def settle_pipeline_invocation(
     different state is refused.
     """
 
-    try:
-        require_sidecar_write_owner(root)
-    except SidecarError as exc:
-        raise SettlementError(str(exc)) from exc
+    require_sidecar_write_owner(root)
     normalized_invocation = _require_invocation_id(invocation_id)
-    intent = _validate_intent(
-        _read_immutable_json(
-            _intent_path(root, normalized_invocation),
-            missing="PIPELINE_SETTLEMENT_INTENT_MISSING",
+    with _settlement_metadata_lock(root):
+        # A linked-worktree handoff is mutable host state. Re-check it after
+        # waiting so a former owner cannot turn a stale grant into a receipt.
+        require_sidecar_write_owner(root)
+        intent = _validate_intent(
+            _read_immutable_json(
+                _intent_path(root, normalized_invocation),
+                missing="PIPELINE_SETTLEMENT_INTENT_MISSING",
+            )
         )
-    )
-    if intent["invocation_id"] != normalized_invocation:
-        raise SettlementError("PIPELINE_SETTLEMENT_INTENT_INVOCATION_MISMATCH")
-    normalized_heads = _normalise_heads(expected_heads)
-    expected_ref_set = intent["expected_ref_set"]
-    base_head, _base_tree = _require_one_checkout_ref_set_for_settlement(
-        root, expected_ref_set
-    )
-    _require_clean_tree(root)
-    result_ref_set, result_head, _result_tree = _result_ref_set(root, expected_ref_set)
-    _require_direct_child(root, base_head, result_head)
-    changed_paths = _changed_paths(root, base_head, result_head)
-    _require_only_allowed_paths(changed_paths, intent["allowed_paths"])
-    _require_document_blobs(
-        root, result_head, intent["document_bindings"], changed_paths
-    )
-    output_event = _normalise_event(
-        event,
-        expected_ref_set=expected_ref_set,
-        result_ref_set=result_ref_set,
-        expected_heads=normalized_heads,
-        invocation_id=normalized_invocation,
-        intent_digest=intent["intent_digest"],
-        document_bindings=intent["document_bindings"],
-    )
-    body = _receipt_without_digest(
-        invocation_id=normalized_invocation,
-        intent=intent,
-        expected_heads=normalized_heads,
-        result_ref_set=result_ref_set,
-        changed_paths=changed_paths,
-        event=output_event,
-    )
-    candidate_receipt = {**body, "receipt_digest": _sha256(body)}
-    stored = _write_immutable_json(
-        _receipt_path(root, intent["intent_digest"]),
-        candidate_receipt,
-        conflict="PIPELINE_SETTLEMENT_RESUME_MISMATCH",
-    )
-    receipt = _validate_receipt(stored)
-    return SettlementResult(event=output_event, receipt=receipt)
+        if intent["invocation_id"] != normalized_invocation:
+            raise SettlementError("PIPELINE_SETTLEMENT_INTENT_INVOCATION_MISMATCH")
+        normalized_heads = _normalise_heads(expected_heads)
+        expected_ref_set = intent["expected_ref_set"]
+        base_head, _base_tree = _require_one_checkout_ref_set_for_settlement(
+            root, expected_ref_set
+        )
+        _require_clean_tree(root)
+        result_ref_set, result_head, _result_tree = _result_ref_set(
+            root, expected_ref_set
+        )
+        _require_direct_child(root, base_head, result_head)
+        changed_paths = _changed_paths(root, base_head, result_head)
+        _require_only_allowed_paths(changed_paths, intent["allowed_paths"])
+        _require_document_blobs(
+            root, result_head, intent["document_bindings"], changed_paths
+        )
+        output_event = _normalise_event(
+            event,
+            expected_ref_set=expected_ref_set,
+            result_ref_set=result_ref_set,
+            expected_heads=normalized_heads,
+            invocation_id=normalized_invocation,
+            intent_digest=intent["intent_digest"],
+            document_bindings=intent["document_bindings"],
+        )
+        body = _receipt_without_digest(
+            invocation_id=normalized_invocation,
+            intent=intent,
+            expected_heads=normalized_heads,
+            result_ref_set=result_ref_set,
+            changed_paths=changed_paths,
+            event=output_event,
+        )
+        candidate_receipt = {**body, "receipt_digest": _sha256(body)}
+        stored = _write_immutable_json(
+            _receipt_path(root, intent["intent_digest"]),
+            candidate_receipt,
+            conflict="PIPELINE_SETTLEMENT_RESUME_MISMATCH",
+        )
+        receipt = _validate_receipt(stored)
+        return SettlementResult(event=output_event, receipt=receipt)
 
 
 def _require_one_checkout_ref_set_for_settlement(
@@ -785,7 +1496,11 @@ def _require_one_checkout_ref_set_for_settlement(
 
 __all__ = [
     "SettlementError",
+    "SettlementUnavailableError",
     "SettlementResult",
+    "cleanup_settlement_metadata",
+    "preflight_settlement_metadata_cleanup",
     "prepare_pipeline_settlement",
+    "settlement_metadata_inventory",
     "settle_pipeline_invocation",
 ]

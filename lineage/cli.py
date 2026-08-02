@@ -41,12 +41,21 @@ from .model import (
     register_finalized_artifact,
 )
 from .storage import (
-    CUTOVER_MARKER,
-    CUTOVER_MARKER_SCHEMA,
+    SidecarError,
     fetch_namespace,
     migrate_legacy,
+    preflight_orphaned_transaction_removal,
     push_namespace,
+    remove_orphaned_transaction,
+    require_sidecar_write_owner,
     sidecar_status,
+    sidecar_transaction_inventory,
+    write_cutover_marker,
+)
+from .settlement import (
+    cleanup_settlement_metadata,
+    preflight_settlement_metadata_cleanup,
+    settlement_metadata_inventory,
 )
 from .projection import project_cases, summarize_cases
 from .active_planning import project_active_planning_set
@@ -354,9 +363,87 @@ def parser() -> argparse.ArgumentParser:
 
     gc_parser = subparsers.add_parser(
         "gc",
-        help="delete leftover caller-written staging under .review-lineage/pending/",
+        help="inventory immutable sidecar state and clean bounded host-local scratch",
     )
     gc_parser.add_argument("--root", required=True)
+    gc_mode = gc_parser.add_mutually_exclusive_group()
+    gc_mode.add_argument(
+        "--inventory-only",
+        action="store_true",
+        help="read sidecar and settlement metadata state without deleting scratch",
+    )
+    gc_mode.add_argument(
+        "--removal-preflight",
+        metavar="REF",
+        help=(
+            "validate one operator-confirmed redundant-ref removal without "
+            "changing any ref"
+        ),
+    )
+    gc_mode.add_argument(
+        "--prune-settlement-target",
+        action="append",
+        default=[],
+        metavar="KIND:NAME:SHA256",
+        help="repeatable exact settlement metadata target; requires retention and literal confirmation",
+    )
+    gc_parser.add_argument(
+        "--settlement-retention-seconds",
+        type=int,
+        default=None,
+        metavar="SECONDS",
+        help="report graph-proven metadata old enough to prune; never deletes without exact targets",
+    )
+    gc_parser.add_argument(
+        "--confirm-settlement-prune",
+        metavar="SORTED_TARGETS",
+        help="literal comma-joined sorted target list required for settlement metadata pruning",
+    )
+    gc_parser.add_argument(
+        "--expected-object",
+        metavar="OBJECT_ID",
+        help="exact immutable object ID required by --removal-preflight",
+    )
+    gc_parser.add_argument(
+        "--confirm-removal",
+        metavar="REF_AT_OBJECT",
+        help="literal REF@OBJECT confirmation required by --removal-preflight",
+    )
+    gc_parser.add_argument(
+        "--remote",
+        help="remote inspected by --inventory-only or required to retain an exact object for removal preflight",
+    )
+
+    remove_parser = subparsers.add_parser(
+        "sidecar-remove-transaction",
+        help=(
+            "operator-confirmed compare-and-delete of exactly one orphaned "
+            "sidecar transaction ref"
+        ),
+    )
+    remove_parser.add_argument("--root", required=True)
+    remove_parser.add_argument(
+        "--ref",
+        required=True,
+        help="exact transaction ref to remove; never a namespace or wildcard",
+    )
+    remove_parser.add_argument(
+        "--expected-object",
+        required=True,
+        metavar="OBJECT_ID",
+        help="exact immutable object the ref must still point at",
+    )
+    remove_parser.add_argument(
+        "--confirm-removal",
+        required=True,
+        metavar="REF_AT_OBJECT",
+        help="literal REF@OBJECT confirmation restating the exact target",
+    )
+    remove_parser.add_argument(
+        "--remote",
+        required=True,
+        help="remote that must retain the exact object before removal",
+    )
 
     sidecar_status_parser = subparsers.add_parser(
         "sidecar-status",
@@ -438,54 +525,6 @@ def parser() -> argparse.ArgumentParser:
 PENDING_STAGING_DIRECTORY = Path(".review-lineage") / "pending"
 
 
-def _cutover_marker_value(published: Any) -> dict[str, Any]:
-    """Build the tracked, auditable boundary after an immutable import."""
-
-    return {
-        "schema": CUTOVER_MARKER_SCHEMA,
-        "storage": "git-ref-sidecar",
-        "transaction_ref": published.ref.ref,
-        "transaction_digest": published.ref.digest,
-        "event_digests": list(published.event_digests),
-    }
-
-
-def _write_cutover_marker(root: str, value: dict[str, Any]) -> bool:
-    """Create an idempotent cutover marker without replacing prior evidence."""
-
-    path = Path(root) / CUTOVER_MARKER
-    encoded = (
-        json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-    ).encode("utf-8")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    except FileExistsError:
-        try:
-            existing = path.read_bytes()
-        except OSError as exc:
-            raise LedgerError("SIDECAR_CUTOVER_MARKER_UNREADABLE") from exc
-        if existing != encoded:
-            raise LedgerError("SIDECAR_CUTOVER_MARKER_CONFLICT") from None
-        return False
-    except OSError as exc:
-        raise LedgerError("SIDECAR_CUTOVER_MARKER_UNWRITABLE") from exc
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
-        directory_descriptor = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_descriptor)
-        finally:
-            os.close(directory_descriptor)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-    return True
-
-
 def run_recover(args: argparse.Namespace) -> int:
     """Finish whichever journaled transaction is pending.
 
@@ -494,9 +533,18 @@ def run_recover(args: argparse.Namespace) -> int:
     needs the report bytes; the initialization journal needs nothing extra.
     """
 
-    recovered_batch = recover_verification_batch(
-        args.root, artifact_file=args.artifact_file
-    )
+    try:
+        recovered_batch = recover_verification_batch(
+            args.root, artifact_file=args.artifact_file
+        )
+    except LedgerError as exc:
+        # ``recover_verification_batch`` correctly refuses to run while an
+        # initialization journal is the only durable recovery description.
+        # That refusal is a routing signal for this umbrella command, not a
+        # failure of initialization recovery itself.
+        if str(exc) != "LEDGER_INITIALIZATION_RECOVERY_REQUIRED":
+            raise
+        recovered_batch = None
     recovered_initialization = (
         recover_initialization(args.root) if recovered_batch is None else None
     )
@@ -512,10 +560,132 @@ def run_recover(args: argparse.Namespace) -> int:
 
 
 def run_gc(args: argparse.Namespace) -> int:
+    # Inventory comes first: a broken marker or transaction must never be
+    # hidden by deleting unrelated caller staging. Transaction refs are
+    # immutable graph authority; the only related route is a non-mutating
+    # preflight, never a deletion.
+    if (
+        args.settlement_retention_seconds is not None
+        and args.settlement_retention_seconds < 0
+    ):
+        raise ValueError("PIPELINE_SETTLEMENT_RETENTION_INVALID")
+    has_settlement_prune = bool(args.prune_settlement_target)
+    if args.removal_preflight is None and any(
+        value is not None for value in (args.expected_object, args.confirm_removal)
+    ):
+        raise ValueError("SIDECAR_GC_REMOVAL_PREFLIGHT_REQUIRED")
+    if (
+        args.removal_preflight is None
+        and args.remote is not None
+        and not args.inventory_only
+    ):
+        raise ValueError("SIDECAR_GC_REMOVAL_PREFLIGHT_REQUIRED")
+    if has_settlement_prune:
+        if args.settlement_retention_seconds is None:
+            raise ValueError("PIPELINE_SETTLEMENT_PRUNE_RETENTION_REQUIRED")
+        if args.confirm_settlement_prune is None:
+            raise ValueError("PIPELINE_SETTLEMENT_PRUNE_CONFIRMATION_REQUIRED")
+    elif args.confirm_settlement_prune is not None:
+        raise ValueError("PIPELINE_SETTLEMENT_PRUNE_TARGETS_REQUIRED")
+    sidecar_inventory = sidecar_transaction_inventory(
+        args.root,
+        remote=args.remote if args.inventory_only else None,
+    )
+    if args.removal_preflight is not None:
+        if (
+            args.expected_object is None
+            or args.confirm_removal is None
+            or args.remote is None
+        ):
+            raise ValueError(
+                "SIDECAR_GC_REMOVAL_PREFLIGHT_REQUIRES_OBJECT_CONFIRMATION_AND_REMOTE"
+            )
+        removal_preflight = preflight_orphaned_transaction_removal(
+            args.root,
+            ref=args.removal_preflight,
+            object_id=args.expected_object,
+            confirmation=args.confirm_removal,
+            remote=args.remote,
+        )
+        emit(
+            {
+                "status": "complete",
+                "sidecar_inventory": sidecar_inventory,
+                "removal_preflight": removal_preflight,
+            }
+        )
+        return 0
+    inspection_only = args.inventory_only or (
+        args.settlement_retention_seconds is not None and not has_settlement_prune
+    )
+    if not inspection_only and sidecar_inventory["repository_state"] == "git":
+        # Both pending-staging cleanup and exact settlement pruning mutate
+        # host state.  Establish ownership before any preflight or unlink so
+        # a linked checkout cannot alter either plane without a handoff.
+        require_sidecar_write_owner(args.root)
+    if not inspection_only:
+        storage_mode = sidecar_inventory["storage_mode"]
+        if storage_mode == "cutover-pending":
+            raise SidecarError("SIDECAR_CUTOVER_MARKER_REQUIRED")
+        if storage_mode == "cutover-broken":
+            raise SidecarError("SIDECAR_CUTOVER_MISSING")
+        if storage_mode in {"unreadable", "conflicting"}:
+            raise SidecarError("SIDECAR_GC_STORAGE_UNAVAILABLE")
+    if sidecar_inventory["repository_state"] == "git":
+        metadata_before = settlement_metadata_inventory(
+            args.root, retention_seconds=args.settlement_retention_seconds
+        )
+    else:
+        metadata_before = {
+            "repository_state": "not-git",
+            "graph_proof": {"state": "not-applicable"},
+            "intents": [],
+            "receipts": [],
+            "cleanup_candidates": [],
+            "counts": {
+                "intents": 0,
+                "receipts": 0,
+                "published": 0,
+                "stale_intents": 0,
+                "retained_receipts": 0,
+                "cleanup_candidates": 0,
+            },
+        }
+    metadata_prune_preflight: dict[str, Any] | None = None
+    if has_settlement_prune:
+        if sidecar_inventory["repository_state"] != "git":
+            raise ValueError("PIPELINE_SETTLEMENT_PRUNE_REPOSITORY_REQUIRED")
+        assert args.settlement_retention_seconds is not None
+        assert args.confirm_settlement_prune is not None
+        metadata_prune_preflight = preflight_settlement_metadata_cleanup(
+            args.root,
+            retention_seconds=args.settlement_retention_seconds,
+            target_ids=args.prune_settlement_target,
+            confirmation=args.confirm_settlement_prune,
+        )
+    metadata_cleanup: dict[str, Any] = {
+        "deleted_files": 0,
+        "deleted_bytes": 0,
+        "skipped_changed": 0,
+        "targets": [],
+    }
+    if has_settlement_prune:
+        assert args.settlement_retention_seconds is not None
+        assert args.confirm_settlement_prune is not None
+        metadata_cleanup = cleanup_settlement_metadata(
+            args.root,
+            retention_seconds=args.settlement_retention_seconds,
+            target_ids=args.prune_settlement_target,
+            confirmation=args.confirm_settlement_prune,
+        )
+    # Exact metadata cleanup revalidates its graph proof and inode identity
+    # under the common-dir lock. If that later mutation refuses, leave caller
+    # staging untouched rather than returning an error after a different
+    # irreversible cleanup already happened.
     staging = Path(args.root) / PENDING_STAGING_DIRECTORY
     deleted_files = 0
     deleted_bytes = 0
-    if staging.is_dir():
+    if not inspection_only and staging.is_dir():
         for path in sorted(staging.rglob("*"), reverse=True):
             if path.is_file() or path.is_symlink():
                 deleted_bytes += path.lstat().st_size
@@ -524,13 +694,38 @@ def run_gc(args: argparse.Namespace) -> int:
             elif path.is_dir():
                 path.rmdir()
         staging.rmdir()
+    if sidecar_inventory["repository_state"] == "git":
+        metadata_after = settlement_metadata_inventory(
+            args.root, retention_seconds=args.settlement_retention_seconds
+        )
+    else:
+        metadata_after = metadata_before
     emit(
         {
             "status": "complete",
             "deleted_files": deleted_files,
             "deleted_bytes": deleted_bytes,
+            "sidecar_inventory": sidecar_inventory,
+            "settlement_metadata": {
+                "before": metadata_before,
+                "after": metadata_after,
+                "cleanup": metadata_cleanup,
+                "prune_preflight": metadata_prune_preflight,
+            },
         }
     )
+    return 0
+
+
+def run_sidecar_remove_transaction(args: argparse.Namespace) -> int:
+    removal = remove_orphaned_transaction(
+        args.root,
+        ref=args.ref,
+        object_id=args.expected_object,
+        confirmation=args.confirm_removal,
+        remote=args.remote,
+    )
+    emit({"status": "complete", "removal": removal})
     return 0
 
 
@@ -563,9 +758,7 @@ def run_sidecar_migrate(args: argparse.Namespace) -> int:
     published = migrate_legacy(args.root)
     marker_written = False
     if args.write_cutover_marker:
-        marker_written = _write_cutover_marker(
-            args.root, _cutover_marker_value(published)
-        )
+        marker_written = write_cutover_marker(args.root, published)
     emit(
         {
             "status": "complete",
@@ -1973,6 +2166,7 @@ SUBCOMMAND_HANDLERS = {
     "active-planning-set": run_active_planning_set,
     "lint": run_lint,
     "gc": run_gc,
+    "sidecar-remove-transaction": run_sidecar_remove_transaction,
     "sidecar-status": run_sidecar_status,
     "sidecar-migrate": run_sidecar_migrate,
     "sidecar-fetch": run_sidecar_fetch,

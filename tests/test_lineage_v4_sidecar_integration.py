@@ -9,7 +9,6 @@ implementation detail.
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import tempfile
@@ -32,7 +31,6 @@ from lineage.model import (
 from lineage.schema import LedgerError, StaleGraphHead
 from lineage.storage import (
     CUTOVER_MARKER,
-    CUTOVER_MARKER_SCHEMA,
     fetch_namespace,
     git_common_dir,
     grant_sidecar_write_handoff,
@@ -41,6 +39,7 @@ from lineage.storage import (
     reclaim_sidecar_write_handoff,
     sidecar_status,
     transaction_refs,
+    write_cutover_marker as write_storage_cutover_marker,
 )
 
 
@@ -127,23 +126,7 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
 
     def write_cutover_marker(self, root: Path, published: Any) -> Path:
         marker = root / CUTOVER_MARKER
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(
-            json.dumps(
-                {
-                    "schema": CUTOVER_MARKER_SCHEMA,
-                    "storage": "git-ref-sidecar",
-                    "transaction_ref": published.ref.ref,
-                    "transaction_digest": published.ref.digest,
-                    "event_digests": list(published.event_digests),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        self.assertTrue(write_storage_cutover_marker(root, published))
         return marker
 
     @staticmethod
