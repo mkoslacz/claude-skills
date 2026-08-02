@@ -362,6 +362,21 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _default_base(root: Path) -> str | None:
+    """`HEAD` when the root is a Git work tree that already has a commit.
+
+    Every documented flow passes `--base` explicitly, so this only decides what a
+    bare invocation does. Without a resolvable `HEAD` there is nothing to compare
+    against and the caller warns instead of failing.
+    """
+    inside = _git(root, "rev-parse", "--is-inside-work-tree")
+    if inside.returncode or inside.stdout.strip() != "true":
+        return None
+    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD").returncode:
+        return None
+    return "HEAD"
+
+
 def _status_paths(output: str) -> set[str]:
     """Read `git status --porcelain=v1 -z` records.
 
@@ -519,14 +534,27 @@ def main() -> int:
     parser.add_argument("command", choices=("check", "open"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument(
-        "--base", help="also reject edits/deletions of committed artifacts"
+        "--base",
+        help=(
+            "commit to compare against; also rejects edits/deletions of committed "
+            "artifacts. `check` defaults to HEAD inside a Git work tree"
+        ),
     )
     args = parser.parse_args()
     root = args.root.resolve()
     analysis = analyze(root)
     errors = list(analysis.errors)
-    if args.base:
-        errors.extend(guard_changes(root, args.base, analysis))
+    base = args.base
+    if base is None and args.command == "check":
+        base = _default_base(root)
+        if base is None:
+            print(
+                "warning: no Git HEAD to compare with; the immutability and "
+                "Handoff guards were skipped",
+                file=sys.stderr,
+            )
+    if base:
+        errors.extend(guard_changes(root, base, analysis))
     if errors:
         for error in sorted(set(errors)):
             print(f"ERROR: {error}", file=sys.stderr)
