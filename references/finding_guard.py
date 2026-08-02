@@ -362,12 +362,38 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _status_paths(output: str) -> set[str]:
+    """Read `git status --porcelain=v1 -z` records.
+
+    `-z` disables path quoting, so a path holding a space or a non-ASCII
+    character survives verbatim. A rename or copy record is followed by one
+    extra NUL-separated record carrying the original path; both ends are
+    reported — the new file needs the Handoff check, the old one is a
+    disappearing committed artifact.
+    """
+    paths: set[str] = set()
+    records = output.split("\0")
+    index = 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if len(record) < 4:
+            continue
+        paths.add(record[3:])
+        if record[0] in "RC" or record[1] in "RC":
+            if index < len(records) and records[index]:
+                paths.add(records[index])
+            index += 1
+    return paths
+
+
 def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
     errors: list[str] = []
     changed = _git(
         root,
         "diff",
         "--name-only",
+        "-z",
         "--diff-filter=AMDR",
         base,
         "--",
@@ -376,11 +402,12 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
     )
     if changed.returncode:
         return set(), [f"cannot compare with {base}: {changed.stderr.strip()}"]
-    paths = set(changed.stdout.splitlines())
+    paths = {record for record in changed.stdout.split("\0") if record}
     status = _git(
         root,
         "status",
         "--porcelain=v1",
+        "-z",
         "--untracked-files=all",
         "--",
         "docs/audits",
@@ -389,7 +416,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
     if status.returncode:
         errors.append(f"cannot read Git status: {status.stderr.strip()}")
     else:
-        paths.update(line[3:] for line in status.stdout.splitlines() if len(line) > 3)
+        paths.update(_status_paths(status.stdout))
     return paths, errors
 
 

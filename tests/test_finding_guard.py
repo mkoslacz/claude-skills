@@ -306,6 +306,56 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertTrue(any("complete Handoff" in error for error in errors))
 
+    def test_rejects_new_finding_rows_in_a_path_holding_a_space(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(
+                root,
+                "docs/audits/my review.md",
+                "## Findings\n| ID | Problem |\n|---|---|\n| CR-01 | lost |\n",
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(
+                any("complete Handoff" in error for error in errors), errors
+            )
+
+    def test_rejects_a_rename_of_a_committed_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.git(root, "mv", "docs/audits/review.md", "docs/audits/review-v2.md")
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(
+                any(
+                    error.startswith("docs/audits/review.md:") and "immutable" in error
+                    for error in errors
+                ),
+                errors,
+            )
+
+    def test_reads_status_records_without_desynchronizing_on_a_rename(self) -> None:
+        record = (
+            "R  docs/audits/new.md\0docs/audits/old.md\0?? docs/audits/my review.md\0"
+        )
+
+        self.assertEqual(
+            GUARD._status_paths(record),
+            {"docs/audits/new.md", "docs/audits/old.md", "docs/audits/my review.md"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
