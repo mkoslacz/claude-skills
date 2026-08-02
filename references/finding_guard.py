@@ -444,9 +444,47 @@ def _active_at_ref(root: Path, base: str, path: str) -> bool:
     return artifact.active
 
 
+def _silent_downgrades(
+    changed: set[str], current: dict[str, Artifact], analysis: Analysis
+) -> list[str]:
+    """Reject a re-verification that reopens a card while emitting no finding.
+
+    Closure unions outcomes across reports without ordering, so a later `failed`
+    or `blocked` outcome cannot reopen an already closed finding on its own. The
+    base comparison supplies the order the union lacks: a changed report that
+    downgrades a card an unchanged committed report marked `verified` must carry
+    the regression as at least one finding row. Only changed artifacts are
+    named, so the error is always fixable in the file being written.
+    """
+    closed = {
+        card_ref
+        for artifact in analysis.artifacts
+        if artifact.active and artifact.path not in changed
+        for card_ref, outcome in artifact.verifications.items()
+        if outcome == "verified"
+    }
+    errors: list[str] = []
+    for path in sorted(changed):
+        artifact = current.get(path)
+        if artifact is None or not artifact.active or artifact.findings:
+            continue
+        downgraded = sorted(
+            card_ref
+            for card_ref, outcome in artifact.verifications.items()
+            if outcome in {"failed", "blocked"} and card_ref in closed
+        )
+        if downgraded:
+            errors.append(
+                f"{path}: downgrades verified {', '.join(downgraded)}; "
+                "reopening a verified card requires an IV finding row"
+            )
+    return errors
+
+
 def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     changed, errors = _changed_paths(root, base)
     current = {artifact.path: artifact for artifact in analysis.artifacts}
+    errors.extend(_silent_downgrades(changed, current, analysis))
     for path in sorted(changed):
         if _active_at_ref(root, base, path):
             errors.append(
