@@ -1,0 +1,42 @@
+{
+  "event_digest": "sha256:624c0322dbae4162fca05b1b46e20e3acf966bc9fc2e92c36d127c027aff22f4",
+  "event_id": "evt_attempt_source_identity_boundary_20260801_progressed",
+  "event_type": "attempt_progressed",
+  "expected_graph_heads": [
+    "evt_attempt_pointer_contract_parity_20260801_progressed"
+  ],
+  "parents": [
+    "evt_attempt_pointer_contract_parity_20260801_progressed"
+  ],
+  "payload": {
+    "attempt_id": "attempt_source_identity_boundary_20260801",
+    "case_ids": [
+      "case_c339b5c65f7696d6f1105a7b"
+    ],
+    "evidence": "R2 at git:6e5be65a0267bbc345658267684f15ec728cf34b implements IMPL-3 from accepted candidate 29fd0574efa0dc0f4a4c6df45a16c62ab2ab482c, freshly cherry-picked before A. Targeted ingress/CLI suite: 133 tests in 44.241s, OK; public Git-boundary helper suite: 16 tests in 4.237s, OK; independent physical-clone handoff accepted. Repository/component identity is now mandatory independently of verify_source_head, while the flag skips only live checkout head/tree/content comparison. Round full gate: 1009 tests in 404.043s, OK; branch coverage 79.4%; Ruff format/check, Node 69 tests, ShellCheck, and installer 36 links passed. Mypy reports only the pre-existing baseline lineage/artifact_binding.py:263 arg-type error. Sidecar status and graph lint were complete; the only lint warning is the deliberately unadmitted Plan 1 findings. ROUTE CHANGE from recorded hypothesis: none.",
+    "evidence_digest": "sha256:c9f90179eedb7f8cbe3d2ec7089448b137fe7ce7e2bd3957ccc5b90fdbc11713",
+    "evidence_state": "unverified",
+    "result_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:1d77291964131356ddc9aa5b09c6fe89cc63c2b591f0c53e6ef1025e40d1259a",
+        "head": "git:6e5be65a0267bbc345658267684f15ec728cf34b",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:1c7e6e518ac93ab492f0b55fefdf8967801266f1"
+      }
+    ],
+    "work_state": "implemented"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T09:12:31Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
