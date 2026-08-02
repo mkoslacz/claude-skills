@@ -511,16 +511,51 @@ class RepeatableArtifactTests(unittest.TestCase):
                 self.assertIn(stamp, text)
                 self.assertIn("previous attempt's exact path", text)
 
+    def tracked_instruction_markdown(self) -> list[Path]:
+        """Every tracked Markdown file that carries active instructions.
+
+        Tracked-only, and read as NUL records for the reason CLAUDE.md documents:
+        line splitting mangles paths holding a space or a non-ASCII character, and
+        here that decides whether a file is inspected at all. A filesystem walk
+        would also reach ignored agent worktrees under `.claude/`, whose stale
+        copies of these same skills still carry the old names.
+
+        `docs/` holds committed artifacts that legitimately name the old paths,
+        `tests/` holds the patterns below as fixture constants, and the lineage
+        archive is inert history. Nothing else is exempt: if a future CHANGELOG
+        entry needs to mention a fixed name, quote it differently rather than
+        adding an exemption here.
+        """
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if listed.returncode:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        excluded = ("docs/", "tests/", ".review-lineage-archive/")
+        return [
+            ROOT / record
+            for record in listed.stdout.split("\0")
+            if record and not record.startswith(excluded) and (ROOT / record).is_file()
+        ]
+
     def test_no_active_instruction_names_a_fixed_output_path(self) -> None:
         fixed_names = ("-impl-guide.md", "-impl-report.md", "-verify-report.md")
-        for path in (
-            *(ROOT / s / "SKILL.md" for s in TEMPLATE_SKILLS),
-            ROOT / "README.md",
-        ):
+        paths = self.tracked_instruction_markdown()
+        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        for path in paths:
             text = path.read_text(encoding="utf-8")
+            relative = path.relative_to(ROOT).as_posix()
             for name in fixed_names:
-                with self.subTest(file=path.name, name=name):
-                    self.assertNotIn(name, text)
+                with self.subTest(file=relative, name=name):
+                    self.assertNotIn(
+                        name,
+                        text,
+                        f"{relative} names the fixed output path {name!r}; "
+                        "repeatable artifacts are minute-stamped",
+                    )
 
 
 class RuntimeExecutionContractTests(unittest.TestCase):
