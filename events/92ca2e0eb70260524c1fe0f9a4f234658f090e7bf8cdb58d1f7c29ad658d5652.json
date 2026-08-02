@@ -1,0 +1,52 @@
+{
+  "event_digest": "sha256:92ca2e0eb70260524c1fe0f9a4f234658f090e7bf8cdb58d1f7c29ad658d5652",
+  "event_id": "evt_3804b627dd97404ea0357a83",
+  "event_type": "artifact_registered",
+  "expected_graph_heads": [
+    "evt_243daf81804a4a7488772f33"
+  ],
+  "parents": [
+    "evt_243daf81804a4a7488772f33"
+  ],
+  "payload": {
+    "artifact_id": "art_pointer_contracts_verify_20260802",
+    "artifact_type": "verification_report",
+    "based_on": [
+      "art_pointer_hygiene_contract_plan_20260801",
+      "art_pointer_hygiene_contract_impl_20260802"
+    ],
+    "content_digest": "sha256:7023be2fd2654904afba91677429c8802e1e3b5bb4ce32d4ab71f1c6a29e6227",
+    "document_ref": "repo:github.com/mkoslacz/claude-skills@git:6e8da97b801dfe099f822e50de8d2ea019aa2151:docs/impl-guides/pointer-contracts-verify-art_pointer_contracts_verify_20260802.md",
+    "document_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:8a30b5f76ed8e9f62cc3fe0bab214eb682edc26af1ff96203e10adbc0e2486c8",
+        "head": "git:6e8da97b801dfe099f822e50de8d2ea019aa2151",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:c0c708bf8d20e83912ba5610c246e9ff62118c81"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+        "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+      }
+    ],
+    "run_id": "run_pointer_contracts_verify_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T10:14:57Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}

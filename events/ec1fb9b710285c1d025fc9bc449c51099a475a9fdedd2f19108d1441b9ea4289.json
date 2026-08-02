@@ -1,0 +1,58 @@
+{
+  "event_digest": "sha256:ec1fb9b710285c1d025fc9bc449c51099a475a9fdedd2f19108d1441b9ea4289",
+  "event_id": "evt_1ff5e65ee784498380b84b73",
+  "event_type": "verification_recorded",
+  "expected_graph_heads": [
+    "evt_2ac6561524ea457c90fc2282"
+  ],
+  "parents": [
+    "evt_2ac6561524ea457c90fc2282"
+  ],
+  "payload": {
+    "attempt_ids": [
+      "attempt_pointer_contract_parity_20260801",
+      "attempt_source_identity_boundary_20260801"
+    ],
+    "case_results": [
+      {
+        "case_id": "case_8dceb37a99a0ca0cbbf053c4",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_8717d74767f7bff7eba04967",
+        "result": "resolved"
+      },
+      {
+        "case_id": "case_c339b5c65f7696d6f1105a7b",
+        "result": "resolved"
+      }
+    ],
+    "emitted_by": "impl-verify",
+    "guide_artifact_id": "art_pointer_hygiene_contract_plan_20260801",
+    "outcome": "passed",
+    "verification_run_id": "run_pointer_contracts_verify_20260802",
+    "verified_ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:140f03b5fb32a854f0d3fb4dd5a666584ab4d9a1f4bfb40223d2502bbf7c0427",
+        "head": "git:61c354f4e7c986bee3e93e44614221f32b479650",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:6ebbbf55f5cecb5731942902a2cc05dd8d70e8eb"
+      }
+    ],
+    "verify_artifact_digest": "sha256:7023be2fd2654904afba91677429c8802e1e3b5bb4ce32d4ab71f1c6a29e6227",
+    "verify_artifact_id": "art_pointer_contracts_verify_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T10:14:57Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
