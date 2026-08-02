@@ -1,0 +1,184 @@
+{
+  "event_digest": "sha256:723b2b1152bdafe9c098fc35438c418e35303ee1cbab8d3b35bed0840ca746f1",
+  "event_id": "evt_79342f0153bfebd404b1e23f",
+  "event_type": "findings_observed",
+  "expected_graph_heads": [
+    "evt_pointer_hygiene_contract_impl_settlement_20260802"
+  ],
+  "parents": [
+    "evt_pointer_hygiene_contract_impl_settlement_20260802"
+  ],
+  "payload": {
+    "artifact_digest": "sha256:5acdd30cece6af5fc102ce6c83064b1fddd868796ad525fe79dc401151978851",
+    "artifact_id": "art_sidecar_completion_impl_20260802",
+    "case_operations": [
+      {
+        "case": {
+          "case_id": "case_7314841a8ccbb5429f8eafe5",
+          "fingerprint": "sha256:c123125393b93a4e0ee244ce31181055c63268ed9148184820baaecd8506e5cd",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Immutable `impl-save` tags are not visible to `lint` or `project-cases`, so recovery provenance is outside the normal case projection."
+        },
+        "case_id": "case_7314841a8ccbb5429f8eafe5",
+        "fingerprint": "sha256:c123125393b93a4e0ee244ce31181055c63268ed9148184820baaecd8506e5cd",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_impl_20260802",
+          "case_id": "case_7314841a8ccbb5429f8eafe5",
+          "observation_id": "obs_90f2ae93c5efce213a8ea315",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+              "head": "git:6459df144727e88c0a343db079b9856743baa220",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+            }
+          ],
+          "run_id": "run_sidecar_completion_impl_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_impl_20260802:finding-1"
+      },
+      {
+        "case": {
+          "case_id": "case_d0c9661dec52ec0ec78b1dce",
+          "fingerprint": "sha256:2c548b876e8e93400eeaf3d02a959e4e5c0ffd5b2a0342b2db594ebd1327e042",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "There is no dedicated DoD marker for an action that requires operator authority."
+        },
+        "case_id": "case_d0c9661dec52ec0ec78b1dce",
+        "fingerprint": "sha256:2c548b876e8e93400eeaf3d02a959e4e5c0ffd5b2a0342b2db594ebd1327e042",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_impl_20260802",
+          "case_id": "case_d0c9661dec52ec0ec78b1dce",
+          "observation_id": "obs_0c190d7703dd9d213829d7e5",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+              "head": "git:6459df144727e88c0a343db079b9856743baa220",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+            }
+          ],
+          "run_id": "run_sidecar_completion_impl_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_impl_20260802:finding-2"
+      },
+      {
+        "case": {
+          "case_id": "case_b0ae99569cf62e1455a162b1",
+          "fingerprint": "sha256:39888d08d5aedacbf402c821961fa1aea7282b71fc110c4c52427288ea006117",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "The handoff should declare all required permissions up front, rather than discovering them after dispatch."
+        },
+        "case_id": "case_b0ae99569cf62e1455a162b1",
+        "fingerprint": "sha256:39888d08d5aedacbf402c821961fa1aea7282b71fc110c4c52427288ea006117",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_impl_20260802",
+          "case_id": "case_b0ae99569cf62e1455a162b1",
+          "observation_id": "obs_f6ea9cf73a2fec578e57d17f",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+              "head": "git:6459df144727e88c0a343db079b9856743baa220",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+            }
+          ],
+          "run_id": "run_sidecar_completion_impl_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_impl_20260802:finding-3"
+      },
+      {
+        "case": {
+          "case_id": "case_b5811d509639ad5c576cae17",
+          "fingerprint": "sha256:ea1ab9de31d0ae0f8aac5995c931ff73cf74635c9f03d8125c9c048e0b313bef",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "Environment policy can block a valid implementation slice; the boundary needs a routable transfer to another authorized environment."
+        },
+        "case_id": "case_b5811d509639ad5c576cae17",
+        "fingerprint": "sha256:ea1ab9de31d0ae0f8aac5995c931ff73cf74635c9f03d8125c9c048e0b313bef",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_impl_20260802",
+          "case_id": "case_b5811d509639ad5c576cae17",
+          "observation_id": "obs_891fa5793d656c609e11fc8b",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+              "head": "git:6459df144727e88c0a343db079b9856743baa220",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+            }
+          ],
+          "run_id": "run_sidecar_completion_impl_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_impl_20260802:finding-4"
+      },
+      {
+        "case": {
+          "case_id": "case_099077345d180e4aacad77d8",
+          "fingerprint": "sha256:f1d7b7d50ed6abc6f2bf2caff2eb98586d7ffcfc575778ca39819d5b7d582c18",
+          "history_incomplete": false,
+          "kind": "defect",
+          "title": "A/C integrated without the complete repository gate; targeted green output was insufficient."
+        },
+        "case_id": "case_099077345d180e4aacad77d8",
+        "fingerprint": "sha256:f1d7b7d50ed6abc6f2bf2caff2eb98586d7ffcfc575778ca39819d5b7d582c18",
+        "match": "new",
+        "observation": {
+          "artifact_id": "art_sidecar_completion_impl_20260802",
+          "case_id": "case_099077345d180e4aacad77d8",
+          "observation_id": "obs_edd94226ec895e59f6bd33aa",
+          "ref_set": [
+            {
+              "component": "toolkit",
+              "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+              "head": "git:6459df144727e88c0a343db079b9856743baa220",
+              "repo_id": "repo_claude_skills",
+              "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+            }
+          ],
+          "run_id": "run_sidecar_completion_impl_20260802",
+          "status": "open"
+        },
+        "producer_key": "art_sidecar_completion_impl_20260802:finding-5"
+      }
+    ],
+    "ref_set": [
+      {
+        "component": "toolkit",
+        "content_digest": "sha256:ecd1779fa66e23a370d32e8e19eafbcb766e0b0b0840f86ccb7e3559023e36da",
+        "head": "git:6459df144727e88c0a343db079b9856743baa220",
+        "repo_id": "repo_claude_skills",
+        "tree": "git-tree:dfc5192168e715e9bdbee6ab2f29b8382b339bc7"
+      }
+    ],
+    "run_id": "run_sidecar_completion_impl_20260802"
+  },
+  "project": {
+    "project_id": "project_claude_skills",
+    "project_key": "github.com/mkoslacz/claude-skills"
+  },
+  "recorded_at": "2026-08-02T09:33:13Z",
+  "schema": "review-lineage/v4",
+  "scope": [
+    {
+      "component": "toolkit",
+      "repo_id": "repo_claude_skills"
+    }
+  ]
+}
