@@ -1,5 +1,0 @@
-{
-  "scenario": "missing-ref",
-  "event_trace": ["artifact-with-missing-based-on"],
-  "expected": {"lint_status": "invalid", "error": "MISSING_REF:artifact:artifact-absent"}
-}

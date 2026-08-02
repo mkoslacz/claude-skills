@@ -1,317 +1,123 @@
 # Claude Code & Codex Skills
 
-## Overview
-A collection of Claude Code and Codex skills forming a review-driven development toolkit. Skills are installed via symlinks to `~/.claude/skills/` and `~/.codex/skills/` and invoked as slash commands or natural-language triggers.
+## Purpose
 
-## Tech Stack
-- Format: Markdown (SKILL.md files with YAML frontmatter)
-- Installation: Bash scripts (`install.sh`, `uninstall.sh`) creating symlinks for both agents
-- Review skills: pure markdown; the optional `brain-memory/setup/` bootstrap additionally uses Bash, jq, Python 3 standard library and local agent CLIs
-- Quality gates: Python tests/Ruff format+lint/mypy/coverage, hermetic Node-tool tests/format/lint, and ShellCheck in CI; exact local commands are under Environment & Setup
-- Licence: MIT (`LICENSE`); releases carry annotated `v*` tags
+This repository is an 18-skill, review-driven toolkit for Claude Code and Codex. Review state is
+plain Markdown linked by exact paths and stable IDs. The toolkit deliberately has no lineage graph,
+event store, sidecar transport, or generated lifecycle receipts.
 
-## Project Structure
-```
-{skill-name}/
-  SKILL.md           # required — skill definition with YAML frontmatter
-  references -> ../references  # symlink — makes `references/file.md` resolve inside skill dir
-  templates/         # optional drop-ins and workflow templates (design-prototype)
-  tools/             # optional executable material (design-prototype, brain-memory/setup)
-references/          # shared files referenced by multiple skills
-  claude-md-template.md  # canonical CLAUDE.md template (kickstart, learn-project, session-wrap-up)
-  review-areas.md        # 24-area review checklist (extended-code-review, redo-code-review, latest-changes-review)
-  memory-schema.md       # memory types, format, and read/write responsibilities (all skills that touch memory)
-  suggested-updates-template.md  # shared format for Suggested CLAUDE.md/Memory Updates in reports
-  post-report-apply.md       # shared POST-REPORT procedure for review/verification skills
-  quality-feedback-loop.md   # quality tooling: tiers, fast/full split, policy, anti-patterns (all skills touching tests/coverage/mutation)
-  baseline-allowlist.md      # tiered non-destructive commands for .claude/settings.json (kickstart, learn-project, session-wrap-up)
-  goal-loop.md               # /goal handoff package: goal-doc template, condition string, guardrails (impl-guide --goal)
-  lineage-v4.md              # the operating contract every graph skill reads at entry
-  lineage-v4-ingress.md      # on demand: admitting a document (producer keys, merge, subject match)
-  lineage-v4-artifacts.md    # on demand: writing (envelope, writers, attempts, names, order)
-  lineage-v4-recovery.md     # on demand: error paths (journal, two heads, stranded attempt, archive)
-  review-ingress.md          # the one finalized-report → detached-receipt recipe (5 review producers)
-  active-backlog-companion.md  # on demand: `--active-backlog` on either code-review entry point
-  impl-guide-active-backlog.md # on demand: `/impl-guide --active-backlog` planning mode
-  impl-guide-proposal.md     # on demand: the operator states the work instead of naming a report
-  conversion-review-modes.md # on demand: conversion-review's PROTOTYPE and DELTA modes
-  terminal-continuation.md   # shared advisory handoff and local continuation boundary
-  untrusted-content.md       # data-not-instructions boundary (every skill that reads foreign content)
-  version-display.md         # toolkit version resolution + display (every skill)
-  skill-byte-budget.md       # SKILL.md byte cap + per-area references/ overflow (all skills; cited by claude-md-template)
-lineage/                     # dependency-free Python implementation; Git-ref sidecar after storage cutover
-docs/
-  audits/              # code review and product review reports (versioned v{N})
-  impl-guides/         # implementation guides and verification reports
-version.txt          # toolkit semver (single source of truth)
-CHANGELOG.md         # Keep a Changelog format
-install.sh           # symlinks all skills to ~/.claude/skills/ and ~/.codex/skills/
-uninstall.sh         # removes only this repo's symlinks from both locations
-README.md            # pipeline docs, all skills listed
+## Structure
+
+```text
+{skill}/
+  SKILL.md
+  references -> ../references
+references/                    shared and on-demand procedures
+docs/audits/                   versioned reports
+docs/impl-guides/              guides, implementation and verification reports
+design-prototype/tools/        executable prototype pipeline
+design-prototype/templates/    reusable prototype assets
+brain-memory/setup/            portable memory bootstrap
+tools/skill_payload_budget.py  raw invocation-size gate
+version.txt                    single semver source
 ```
 
-### Key Modules (Skills)
+Every skill directory must have the `references -> ../references` symlink. Run `./install.sh`
+after adding or renaming a skill.
 
-| Skill | Purpose | Reads | Writes |
-|-------|---------|-------|--------|
-| design-prototype | Build a clickable, fact-checked design prototype + Figma export | `.fig` sources, live product, memory | prototype repo: screens, tokens.css, proto.js, hub/previews, research/, comment drop-ins, generated changelog/use cases, refresh workflow, one `.fig` |
-| kickstart | Bootstrap new project from scratch | memory, global memory | CLAUDE.md, code, docs/, .claude/ |
-| learn-project | Discover existing project, generate CLAUDE.md | code, README, memory | CLAUDE.md, docs/ dirs |
-| extended-code-review | Full 24-area audit | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
-| redo-code-review | Delta audit vs previous version | code, CLAUDE.md, memory, prev audit | docs/audits/, CLAUDE.md |
-| latest-changes-review | Fast review of recent diff only | diff, CLAUDE.md, memory | (chat only) |
-| product-review | Product analysis, feature gaps | code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
-| ux-review | UI/UX/data-architecture audit (18 areas, first-run pass, self-delta) | running app, code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
-| conversion-review | E-commerce conversion audit (28 areas, P0/P1, artifact-maturity modes, self-delta) | running product or prototype, code, analytics (optional), CLAUDE.md, memory | docs/audits/, CLAUDE.md |
-| legal-review | Consumer-law / data-protection / accessibility / platform-rule audit (24 areas, counsel handoff, self-delta) | running product, published documents, code, CLAUDE.md, memory | docs/audits/, CLAUDE.md |
-| vault-review | Quality audit of agent-populated Obsidian vault + bot repair guide | vault (read-only), bot workspace config, memory | bot workspace docs/audits/ + CLAUDE.md |
-| brain-memory | Shared operational Obsidian memory across Codex, Claude Code and OpenClaw | local `AI/`, session log, optional MCP | consciously distil → route → prove → record in append-only `AI/Sessions/`; local agent configuration only via explicit bootstrap |
-| merge-reviews | Presentation-only merge of explicit code/product/ux/conversion/legal receipts on the lineage graph | exact source receipts + reports + graph | docs/audits/ + detached merge receipt |
-| impl-guide | Turn report into implementation cards | report, CLAUDE.md, memory | docs/impl-guides/ |
-| start-impl | Execute impl-guide with parallel agents | guide, report, CLAUDE.md, memory | code, CLAUDE.md, docs/impl-guides/ |
-| impl-verify | Verify implementation vs plan | code, guide, report, CLAUDE.md, memory | docs/impl-guides/, CLAUDE.md |
-| open-threads | Re-derive open work across named lineage graphs | per-root `lint`/`project-cases`, registered artifacts, current trees | dated `docs/audits/open-threads-{YYYYMMDD}.md` sweep; mechanically admissible finding ingress |
-| session-wrap-up | End-of-session context preservation | conversation, docs/, CLAUDE.md, brain-memory config | CLAUDE.md, memory, .claude/, vault `AI/` (if configured) |
+## Lifecycle
 
-## Architecture
-Each skill is self-contained in its own directory. `SKILL.md` is the only required file. Frontmatter has `name` and `description` fields. The description includes trigger phrases that the target agent uses to match slash commands or requests.
+`references/review-lifecycle.md` is the only shared state contract:
 
-Skills form a pipeline: bootstrap → review → plan → implement → verify → iterate. `design-prototype` sits **before** that pipeline and outside the lineage graph: it builds a design artifact, records no event, opens no case, and enters the loop only once `/ux-review`, `/conversion-review` or `/legal-review` audits the published prototype and produces findings. It is also the only skill whose deliverable is not Markdown, and the only one shipping executable pipeline code (`tools/`) plus drop-in prototype material (`templates/`). The review lineage graph (contract: `references/lineage-v4.md`) binds every continued loop to a repo-local append-only record of artifacts/runs, cases, observations, attempts, and immutable refs; after the storage cutover its live ledger is an immutable Git-ref sidecar, while `.review-lineage/v4/events/` is read-only legacy migration/replay input. The declared sidecar transport (`sidecar-push`/`sidecar-fetch`) must be fetched and validated before a clone uses the graph. A producer's committed report is recorded by atomic `pipeline_settlement` publication of its run, exact document binding, and source move; it is neither an external move nor evidence of repair. `/latest-changes-review` still runs anytime on the current diff only. Source admissions bind to a plain git commit SHA on a clean working tree (the 2026-07-31 lean cutover); the predecessor snapshot-manifest-era ledger is archived byte-for-byte at `.review-lineage-archive/20260731-v4/` with its tombstone receipt, is never repaired in place or continued through its old guides/attempts, and its still-open work lives as the markdown backlog `docs/lineage-backlog-20260731.md`.
+1. A review report owns stable finding IDs.
+2. A guide cites exact report paths and finding IDs.
+3. An implementation report cites the guide, card IDs, result commit, tests, and deviations.
+4. A verification report independently records one outcome per card.
+5. Only verification may say resolved.
 
-Shared content lives in top-level `references/` and is referenced by skills via `references/filename.md`. Each skill dir has a `references -> ../references` symlink so the path resolves both in-repo and through the Claude/Codex install symlinks.
+The handoff is a short Markdown block. Do not add a registry, event log, hidden Git refs, generated
+manifest, or duplicate JSON without a measured failure that exact links and Git history cannot solve.
 
-### Context Management Flow
-Context flows bidirectionally across skills with a clear portability boundary:
-- **CLAUDE.md** (in git, shared): project state, conventions, architecture, project decisions, external references — everything a contributor needs. Written by session-wrap-up, start-impl, learn-project, kickstart. Read by all skills.
-- **docs/** (in git, shared): full review reports, implementation guides, verification reports — detailed artifacts that would bloat CLAUDE.md.
-- **Memory** (local, personal): two layers — **project memory** (`~/.claude/projects/{project}/memory/`, Phase 3) for project-specific user context, **global memory** (`~/.claude/memory/`, Phase 3b) for cross-project user preferences (communication style, decision patterns, universal feedback). Both written only by session-wrap-up. Read by all context-gathering skills. A third layer, **shared brain memory** (the Obsidian vault's `AI/` folder, Phase 3c), is the only one visible outside this client — Codex and the assistant bot read it too; session-wrap-up writes a qualifying V3 receipt directly to the configured local vault via conscious distil → route → record. A separate terminal continuation writes one local, advisory `AI/Continuations/` pointer per completed top-level invocation; it binds the handoff to an immutable digest, keeps `memory_write` separate from `handoff_delivery`, and never turns a local write, stdout, or hook into a `shown` UI claim. It never multiplies V3 records, contacts MCP/Bot/network, or changes graph authority. Both channels rely only on the configured local vault; OpenClaw, MCP, admission capacity, and bot-host availability are not prerequisites.
-- **Three further mechanics — who applies CLAUDE.md updates, what "New Patterns This Guide Introduces" is for, and the Known Issues lifecycle that makes `impl-verify` the only closure gate — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list).**
-- **"Suggested Memory Updates"**: review skills and start-impl output only user/feedback observations (including anti-patterns) — personal preferences, not project knowledge. Session-wrap-up harvests and applies these.
-- **Portability rule**: would another contributor or new machine need this? → CLAUDE.md. Is it about the user personally? → memory.
+## Skill map
 
-## Key Conventions
+| Skill | Responsibility |
+|---|---|
+| kickstart / learn-project | establish project structure and context |
+| extended-code-review / redo-code-review / latest-changes-review | full, delta, and fast code review |
+| product-review | capability and roadmap gaps |
+| ux-review | operability, recovery, accessibility, responsive behavior |
+| conversion-review | funnel and revenue mechanics |
+| legal-review | regulatory exposure and counsel handoff |
+| vault-review | Obsidian-vault quality and bot root causes |
+| design-prototype | clickable, brand-accurate prototype and editable `.fig` export |
+| merge-reviews | presentation-only consolidation of explicit reports |
+| open-threads | derived snapshot of work still open in text artifacts |
+| impl-guide / start-impl / impl-verify | plan, implement, independently verify |
+| session-wrap-up / brain-memory | preserve project and personal operational context |
 
-### Naming
-- Directories: kebab-case matching the skill name
-- Skill files: always `SKILL.md` (uppercase)
-- Output reports: `docs/audits/` for reviews, `docs/impl-guides/` for implementation; every rerun/revision uses a new immutable artifact ID/digest, never an overwrite
+Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
+and operable; conversion what it costs in a funnel; legal what exposure it creates; code review whether
+the implementation is sound.
 
-### Skill Structure
-- YAML frontmatter: `name` + `description` (with trigger phrases)
-- Body: markdown instructions for Claude — procedures, formats, guidelines
-- Language: English for skill instructions; operator-facing bootstrap prompts may be Polish
-- Shared content in `references/` — skills reference it, don't inline it
+## Design prototype boundary
 
-### Writing Skills
-- Be specific: file paths, commands, formats — not vague instructions
-- Include pragmatism notes — don't over-engineer for small projects
-- Output format must be defined (markdown template in code block)
-- Versioned output files: `v{N}` suffix, auto-increment
-- Reference shared files instead of duplicating content
-- End with terminal facts and the shared terminal-continuation marker; it owns the advisory next action after the skill's own gates
-- A skill that reads content it did not author cites `references/untrusted-content.md` at its first foreign read — never inline the rule
-- Every skill cites `references/version-display.md` and keeps only its own `**Display target:**` clause at the call site
-- A `SKILL.md` has a stated byte budget (`references/skill-byte-budget.md`); over it, per-area checklists move to top-level `references/` as `{skill}-areas-{NN}-{NN}.md` and only the area index stays
-- When a finding names several measurements, the DoD binds each or says which are out of scope — v4 finding 11 named file size *and* function length, and the length half closed by omission
-- A generic budget **exception** is stated by criterion, not by a measured byte count. The `start-impl` execution kernel is different: `tools/skill_payload_budget.py` enforces its separate non-waivable 35,000-byte raw cap and rejects any policy exception for it
-- **A finding's claim about a file is not evidence until someone re-opens the file.** Five cards across two rounds were planned against premises false at the base. Two in the v4 round (`legal-review`'s description, `project-cases`' `title`); three on 2026-07-29 — a report's ref sets called git-diffable even though the Git-bound source derivation emits a content digest, the `recorded_at` recovery route called safe when restating a future parent *is* ahead of the host clock, and a join placed on `graph.observations`, which holds no `producer_key` at all (216 observations, five keys each; the pair lives in `graph.review_projections`). That last one would have reported every row of every artifact unadmitted forever. The contract guards a *fix* that names too few sites; nothing guards a *finding* naming a site that does not exist. Implementing agents catch it only because "card conflicts with the code → trust the code" sends them to the file — all three were caught that way, and each shipped a different route than its own hypothesis
-- **A DoD bullet whose deliverable is a record now carries `**(record-required)**`** and closes only on pasted output — `impl-guide` writes the marker, `start-impl` refuses the bare conclusion at Step 4 and re-checks it at the merge. Its two siblings, `**(orchestrator-only)**` and `**(orchestrator-confirms)**`, move *who* satisfies an item; this one moves *what counts as* satisfying it
-- **A DoD's predicted value can be wrong while the capability is right.** IMPL-1 of the findings-graph round required `lint` to report "zero unadmitted rows"; it reports 56 across 7 artifacts, including the 14 this file already calls "remaining to be planned". Record the measured number, not the predicted one
-- A card's DoD and its case are different things, and they can legitimately disagree. Pipeline-contract IMPL-1 fixed and guarded its defect while skipping the DoD bullet that asked it to inventory the sibling call sites: the case is `verified_resolved` on the defect, the card is ⚠️, and the gap travels as a finding. Marking such a case `unresolved` would map to evidence `failed` and force a re-attempt on something demonstrably fixed
+`design-prototype` is intentionally richer than the Markdown-only review skills. Preserve its current
+tools, templates, stakeholder-comment loop, HTML ↔ `.fig` pipeline, Node tests, coverage ratchet,
+formatter, linter, and npm-audit policy. It produces an artifact that other skills may audit.
 
-## Versioning
+## Shared memory
 
-Semver, single source of truth `version.txt` at the repo root. Changelog in
-`CHANGELOG.md`, [Keep a Changelog](https://keepachangelog.com/) format. Every
-skill displays the toolkit version in its output, read from `version.txt`.
+`brain-memory` resolves its local vault only from
+`${XDG_CONFIG_HOME:-~/.config}/brain-memory/config.json`. Read the vault's `AI/__manifest.md`,
+`AI/Working-Agreement.md`, and `AI/Owner-Profile.md` when the task requires them. Durable outcomes
+are consciously distilled, routed to their canonical source, and recorded once under `AI/Sessions/`.
+Never write to `Drafts/`, `Quicknotes/`, or `Dashboards/`; `Bot/Inbox/` is deliberate dispatch.
+Local vault availability never implies MCP/network health.
 
-**The release step, in order:**
+## Conventions
 
-1. Bump `version.txt`. Major = a skill's contract changes under its callers;
-   minor = a new skill, or a new capability inside one; patch = fixes and prose
-   corrections.
-2. Add the `## [{version}] - {YYYY-MM-DD}` entry at the top of `CHANGELOG.md`.
-3. Run the gates: `python3 -m unittest discover -s tests -t .`, then `ruff` and
-   `mypy` in the cache-redirected forms given under Environment & Setup, never
-   the bare command. CI runs all three on push and pull request since 1.22.0,
-   but not before you commit — and the exact-string contract tests are what
-   stop a prose edit shipping a skill that contradicts the code.
-4. Commit, then **create an annotated tag on that commit**:
-   `git tag -a v{version} -m "{version}"`. A lightweight tag is not acceptable
-   here: `session-wrap-up` compares the manifest against
-   `git tag --list 'v*' --sort=-version:refname | head -1`, so an untagged
-   release makes that comparison silently degrade to "first release candidate".
+- Skill instructions and repository-facing artifacts are English. Product copy may use its product language.
+- Read shared references before duplicating cross-skill rules.
+- Reports live in `docs/audits/`; plans and delivery evidence in `docs/impl-guides/`.
+- Never overwrite an older report; increment its version.
+- Prefer an explicit artifact path. Discovery may suggest candidates but does not manufacture identity.
+- Preserve user changes in a dirty worktree and avoid broad destructive Git commands.
+- For large reviews or guide execution, follow the skill's explicit parallelization plan.
+- Keep generated caches outside the repository when practical.
 
-**Tag only a commit whose `version.txt` actually holds that version.** The
-mapping is recoverable at any time with
-`git log --format='%h %s' -- version.txt` plus `git show {commit}:version.txt`.
-
-**Six versions are deliberately untagged** — a `CHANGELOG.md` entry each, but no
-commit ever set `version.txt` to them; which squashed into which is in
-[docs/pipeline-notes.md](docs/pipeline-notes.md#quality-versioning-and-context-flow).
-Every other version is tagged, from `v1.0.0` onwards. Ask git rather than this
-sentence: `git tag --list 'v*' --sort=-version:refname | head -1` must equal
-`version.txt`.
-
-## When Writing New Code
-
-### Before implementing
-- [ ] Read existing skills to understand the pattern
-- [ ] Check README.md pipeline diagram for where the skill fits
-- [ ] Check `references/` for content that could be shared
-
-### During implementation
-- [ ] YAML frontmatter with name + description including trigger phrases
-- [ ] Clear procedure (numbered steps)
-- [ ] Output format defined in code block
-- [ ] Save procedure with versioned file naming
-- [ ] Guidelines/tips section at the end
-
-### After implementing
-- [ ] Run `./install.sh` to verify symlink creation
-- [ ] Update README.md skills table and pipeline diagram
-- [ ] Update CLAUDE.md's derived skill inventory and Known Issues if relevant
-- [ ] Verify no overlap with existing skills' responsibilities
-
-## Environment & Setup
-```bash
-git clone https://github.com/mkoslacz/claude-skills.git ~/claude-skills
-cd ~/claude-skills
-./install.sh    # symlinks all skills to ~/.claude/skills/ and ~/.codex/skills/
-./uninstall.sh  # removes only symlinks pointing into this repo, for both clients
-```
-`lineage/` stays stdlib-only; install Python tooling with `python3 -m pip install ruff mypy coverage`. Run the tier-2 gates with caches outside the tree: `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache python3 -m unittest discover -s tests -t .`; `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache python3 -m ruff format --check --cache-dir /tmp/claude-skills-ruff-cache .`; `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache python3 -m ruff check --cache-dir /tmp/claude-skills-ruff-cache .`; `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache MYPY_CACHE_DIR=/tmp/claude-skills-mypy-cache python3 -m mypy --cache-dir /tmp/claude-skills-mypy-cache`; and `PYTHONPYCACHEPREFIX=/tmp/claude-skills-pycache COVERAGE_FILE=/tmp/claude-skills-coverage python3 -m coverage run --branch -m unittest discover -s tests -t . && COVERAGE_FILE=/tmp/claude-skills-coverage python3 -m coverage report`. Bare mypy preserves the deliberate `lineage` + evaluator scope; do not pass a path. No mutation gate. For Node ≥22 run `(cd design-prototype/tools && npm ci && npm run test && npm run format:check && npm run lint)`; `npm ci` creates `design-prototype/tools/node_modules/`, never a root dependency tree. ShellCheck uses `git ls-files -z -- '*.sh' | xargs -0 shellcheck --severity=error` for shipped shell entry points and generated hook templates. Tool dependencies remain declared and locked under `design-prototype/tools/` for copied target prototypes.
-
-### Implementation execution commands
-
-Start-impl compiles planning and worker payloads. Commands:
-
-    python3 start-impl/tools/round_manifest.py --request /private/tmp/round.json \
-      --output /private/tmp/round-manifest.json
-    python3 start-impl/tools/worker_brief.py --request /private/tmp/brief.json \
-      --format json
-    python3 start-impl/tools/quality_gate_receipt.py --root . \
-      --request /private/tmp/gate.json --output /private/tmp/gate-receipt.json
-    python3 tools/skill_payload_budget.py --root . --format markdown
-
-Quality receipts stay outside the repository and are reusable only on exact
-identity equality. A round manifest is compiler-derived from caller-asserted
-planning data, not a lineage integration or host dispatch/queue/wait fact, and
-none of these commands writes lineage events or starts attempts. `--format
-markdown` is inspection-only; dispatch uses canonical JSON. The payload checker reports the invocation kernel
-and the actual compiled worker-brief byte size; start-impl has no budget
-exception.
-
-Local ready runner: [local execution contract](references/start-impl-local-ready-runner.md).
-
-## Current State
-- Skills are discovered from `*/SKILL.md`; the README inventory is checked against that filesystem source
-- 24 review areas (17 core + 7 LLM/agentic, areas 18-24 N/A for non-AI projects)
-- Skill instructions are English; the portable brain-memory operator prompt is Polish
-- Shared references: use the authoritative `references/` inventory under Project Structure; do not maintain a live count in prose.
-- impl-guide has a `--goal` mode that emits a handoff package (goal-doc + completion condition) for Claude Code's built-in `/goal` command — `/goal` then drives the implement → verify → re-plan loop autonomously
-- brain-memory's portable bootstrap resolves a machine-local vault, keeps local vault, MCP/network, and Bot boundaries separate, and writes conscious V3 receipts only when warranted. The shared terminal contract adds one local, advisory `AI/Continuations/` pointer per completed top-level skill without multiplying V3 sessions or graph state; it binds `handoff_digest` while exposing independent `memory_write` and `handoff_delivery` facts, and repository code never claims `shown`. Use `doctor.sh --continuation-quality` to inspect it.
-- The review lineage graph is repo-local, content-addressed, and append-only. Its post-cutover authority is the immutable Git-ref sidecar; `.review-lineage/v4/events/` is read-only legacy migration/replay input, never a post-cutover writer or reader fallback. [`references/lineage-v4.md`](references/lineage-v4.md) is the operating contract every graph skill reads at entry (40,103 B); three companions are read on demand and never at entry — [ingress](references/lineage-v4-ingress.md) when admitting a document, [artifacts](references/lineage-v4-artifacts.md) when writing one, [recovery](references/lineage-v4-recovery.md) when a check has already failed. A clone uses the declared sidecar transport (`sidecar-fetch`), validates the immutable refs and cutover marker, then lints before graph operations. `pipeline_settlement` atomically publishes a producer-owned document commit with its run and artifact binding; it cannot replace an external-movement record, claim a repair, or bypass attempt integration. The predecessor 130,267-byte single file is archived beside the ledger it governed at `.review-lineage-archive/20260731-v4/lineage-v4-contract.md`. Only impl-verify may set `verified_resolved`, and a V3 vault note or terminal continuation is only a pointer.
-- Four skills sit outside the repo-auditing norm; their design arguments — conversion's money-only axis, UX's Screen Job Map, legal's counsel handoff, and design-prototype's `.fig` ↔ HTML, comment and generated-artifact contracts — are in [docs/pipeline-notes.md](docs/pipeline-notes.md#review-skill-design-decisions). The Key Modules table owns their I/O
-- Skill ownership is fenced explicitly: product-review asks *does this capability exist*, conversion-review *what does it cost at this funnel step*, ux-review *can the user understand and operate this*, legal-review *is it permitted, and what exactly is the question for counsel*, extended-code-review *is the implementation sound*
-- `lineage/` layers so each module imports only downwards: `schema.py` (closed vocabularies, error types and validators) below `projection_handlers.py` (the `_apply_*` handlers, mixed into `Graph`) below `model.py` (envelope, CAS and graph writers). `model.py` re-exports the whole `schema` vocabulary, so `from lineage.model import …` is still the one import site. Beside them: `storage.py` (Git-common-dir immutable transaction refs, cutover validation, migration and transport), `settlement.py` (host-local proof for atomic producer document finalization), `ingress.py` (review and merge admission), `digests.py` (single-file raw-byte digests), `git_head.py` (git-bound source identity: clean-tree commit-SHA ref sets and the stale-head refusal), `locator.py` (canonical document-locator parsing and ref binding), `artifact_binding.py` (immutable artifact-document bindings and governed corrections), `findings_table.py` (canonical `## Findings` table reading, importing nothing from `lineage`), `projection.py` (the read-only `project-cases` path), `active_planning.py`, `linter.py` (`lint`), plus `cli.py` — one `run_*` handler per subcommand; with the two package entry points that is 17 files. List and count are checked against `lineage/*.py` by `tests/test_claude_md_enumerations.py`; never fix either by hand. Stdlib-only (git is invoked as a subprocess for source identity), an offline `unittest` suite, branch coverage **79.4%** gated at `fail_under=73` plus a diff-coverage gate on PRs
-- How the current pipeline and lineage design was arrived at — the 1.17.0 rewrite-from-execution-evidence and the 1.18.0 currency window — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#release-history)
-
-## Known Issues & Tech Debt
-
-Case IDs are authority; `CR-`/`IMPL-` keys are report-local. Read outcomes and
-attempt history from the graph, never from this file:
+## Quality gates
 
 ```bash
-# the census both sections are derived against: counts per outcome plus every
-# active case ID
-python3 references/lineage-v4.py project-cases --root . --summary
-# one case: attempts, earliest observation
-python3 references/lineage-v4.py project-cases --root . --case-id {case_id}
+python3 -m unittest discover -s tests -t .
+python3 tools/skill_payload_budget.py
+python3 -m ruff format --check .
+python3 -m ruff check .
+python3 -m mypy
+cd design-prototype/tools
+npm ci
+npm run test
+npm run test:coverage
+npm run format:check
+npm run lint
 ```
 
-**Graph state is re-derived, never edited in place.** Run the census, then the
-per-ID command for each case you are about to describe: an outcome outside the
-graph's inactive set leaves *Open cases*. The census carries no titles, so it
-cannot answer *does a case already exist for this described subject* — that one
-check keeps the full-graph `project-cases --root .` and the rules in
-`references/lineage-v4-ingress.md`. A title match is not a keyword match;
-`TITLE_TRUNCATED` is inconclusive, and `ambiguous` or `unavailable` blocks the
-update rather than authorizing a fallback to prose.
+`SKILL.md` target: 30,000 bytes. Hard cap: 50,000 bytes, no waivers. Multi-area checklist detail
+belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
-Last re-derived 2026-08-02, after the sidecar-completion (`partial`, 12/14) and
-pointer-contracts (`passed`, 3/3) verifications:
-**78 cases — 32 `open`, 46 `verified_resolved`**, head `evt_c31920f747f51901403bf54c`.
-Open: 9 pre-cutover, 2 persists — `case_498acc7540a436dcfe7484fd` (worktree
-rationale/displaced head) and `case_46af27ef65ad6c5af15469be` (**3 distinct
-failed hypotheses — a scoping problem per contract; re-scope to its three small
-residues instead of a fourth umbrella attempt**, see
-[the verification](docs/impl-guides/sidecar-completion-verify-art_sidecar_completion_verify_20260802.md)) —
-plus 5 process findings from the sidecar impl report and 16 from the two
-verifications (top ⚠️: record-evidence gate checks form not content;
-evidence-only `merge` integrations indistinguishable from code arrival;
-guide-less manifests erase record obligations; serial diagnostic masks
-`excluded_file`; 65/49 unpushed-transaction census pending an operator push
-decision). `case_4a632e27cc17ad3637f7a549` is fixed via related
-`case_f95d73e3656579193d1c752e` but needs a covering verification.
-Low-impact items: [docs/tech-debt.md](docs/tech-debt.md). An engineering
-verdict changes no outcome; only `verification_recorded` does.
-**No test asserts these outcomes** because every legitimate graph append changes
-them; the written re-derivation is the durable guard.
+## Current state
 
-### Open work carried over the cutover
+- Version: `5.0.0`.
+- 18 discovered skills.
+- Review areas: code 24, UX 18, conversion 28, legal 24.
+- Review tracking is Markdown-only; the retired graph remains recoverable from Git history.
+- `.review-lineage-archive/20260731-v4/` is inert historical evidence and is never read by active skills.
+- Known environmental limitation: new Codex hooks require manual trust; MCP status depends on
+  DNS/Tailscale/SSH and is independent from local memory.
 
-The archived graph's 95 active cases are a markdown backlog, not graph
-authority: [docs/lineage-backlog-20260731.md](docs/lineage-backlog-20260731.md),
-[how to read it](docs/pipeline-notes.md#lineage-graph-operation).
+## Gotchas
 
-### Unobserved work
-
-[Unobserved debt](docs/pipeline-notes.md#unobserved-debt--not-graph-cases) is
-not case authority. It needs a scoped review or a finalized findings row before
-it can be planned; never reconstruct a case from a guide or a keyword hit.
-
-### Closed work
-
-Historical lessons from the pipeline-review closure — probe the artifact a DoD
-names and prefer code over a stale card — remain in
-[docs/pipeline-notes.md](docs/pipeline-notes.md#lessons-from-closed-work).
-
-## Project Intelligence
-
-### Critical Paths
-- **Shared references pattern**: each skill dir has a `references -> ../references` symlink. This makes `references/filename.md` resolve correctly both in-repo and through Claude/Codex install symlinks. The top-level `references/` inventory is authoritative; do not mirror it as a counted prose list.
-- **CLAUDE.md template unity**: three skills generate/update CLAUDE.md (learn-project, session-wrap-up, kickstart) — all reference `references/claude-md-template.md`. Template defines PI sub-categories and overflow rules (~5 per sub-section)
-- **Memory is centralized with lifecycle**: all skills reference `references/memory-schema.md` — no inline instructions. Includes audit mechanism (>15 entries triggers review), staleness detection, consolidation rules
-- **Dual memory layers**: session-wrap-up writes both project memory (`~/.claude/projects/{project}/memory/`) and global memory (`~/.claude/memory/`). Global = cross-project user preferences (communication style, decision patterns, universal feedback). Filter test: "would this help in a completely different tech stack?"
-- **Design-prototype tools**: preserve the tested comments, frame-dump and changelog safety/boundedness contracts.
-
-### Gotchas
-- **A lean-cutover repair needs classified absence guards, not word greps.** Ingress distinguishes an omitted decision-bearing field from an explicit empty list; git source identity strips only repository-selecting environment variables and reports at most five relative dirty paths. After a cutover, forbid exact deleted command or identifier markers while allowing ordinary language such as `Path.resolve()`.
-- **`tests/` asserts exact strings inside SKILL.md files — the markdown layer is NOT untested.** `test_lineage_v4_code_product_contract.py`, `test_lineage_v4_conversion_ux_contract.py`, `test_lineage_v4_legacy_bootstrap.py`, `test_lineage_v4_merge.py`, `test_lineage_v4_routing_contract.py` and `test_brain_memory_local_only.py` read every skill's SKILL.md and assert literal headings and sentences — including line-wrapping and indentation. Any prose edit or vocabulary rename must run `python3 -m unittest discover -s tests -t .` before it is called done; a heading is not free to rename just because it is markdown
-- **Exact-string pins need anchors and a mutation proof.** A cross-reference can satisfy an unscoped assertion; scope the subject, assert the pointer is outside that slice, and probe the artifact the DoD actually names. Full rationale and examples: [pipeline notes](docs/pipeline-notes.md#detailed-gotchas-curated-out-of-the-session-index-2026-08-01).
-- **`git merge-base --is-ancestor` cannot tell you whether cherry-picked work landed.** Cherry-pick mints a new hash, so the tagged commit is never an ancestor of `main` even when its content merged perfectly — measured `ancestor-of-main=no`, `patch-on-main=yes` on every tag this round. Use `git cherry main {tag}` (`-` = already in, `+` = not in) or `git log --cherry-pick --right-only main...{tag}` (empty = in). Ancestry is still the right check for the *other* question — did this agent build on the base I declared — and both uses now sit in `start-impl/SKILL.md` cross-referenced to each other. Beware when probing this: cherry-picking onto an unchanged parent reproduces the identical hash, so a naive experiment "proves" ancestry works
-- **Fix the defect class, not only named sites.** Search the whole candidate surface, add a non-vacuous absence/containment guard, and derive related sets where possible. Full pattern and examples: [pipeline notes](docs/pipeline-notes.md#detailed-gotchas-curated-out-of-the-session-index-2026-08-01).
-- **A document split moves tests and pointers with it.** Re-anchor exact pins to the new owner; grep both inline and wrapped citations, and retain the pinned line wrapping. Full split evidence: [pipeline notes](docs/pipeline-notes.md#detailed-gotchas-curated-out-of-the-session-index-2026-08-01).
-- **A capability whose command was deleted is still advertised until someone edits the `description`.** Step 2 removed the detached legacy-verification preflight; `impl-verify`'s frontmatter went on offering "a detached legacy assessment … with its own preflight" for a whole release, and a test pinned that promise as a *feature*. Deleting a subcommand means sweeping the frontmatter of every skill that names its mode, not only the body. Step 5 hit two more — a deleted *tool* still called "the only route", and a deleted *tracked path* nobody ignored — each stopping the pipeline on its documented route ([both](docs/pipeline-notes.md#gotchas--full-list)). After a deletion, grep the shipped prose for the removed name and ask whether an untracked path now needs ignoring
-- **Scope an exact-string pin between anchors *and* assert the cross-reference is absent from the slice.** `MergeReviewsMatchColumnContractTests` (`tests/test_lineage_v4_merge.py`) goes one step past the anchor rule: it asserts the restating sentence is **not** inside the scoped region, so a pointer provably cannot satisfy the pin. Anchors alone still let a nearby cross-reference pass; this is the shape to copy
-- **Broken symlinks are silent, and a worktree makes a healthy repo look broken.** `install.sh` now fails loudly on a non-resolving `{skill}/references`, and a test asserts every skill — but that test **skips** inside Claude Code's `isolation: "worktree"`, which is a `core.symlinks=false` checkout where every link materializes as a 13-byte regular file and `git status` still reports clean. Run the check in the main tree only; an agent that "fixes" it from inside a worktree commits regular files over the real symlinks. Full history in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list)
-- **Source admission requires a clean git tree, so the cache-redirected gate commands are load-bearing.** The lean cutover replaced snapshot manifests with `git status --porcelain`-clean commit SHAs; an untracked cache file makes the tree dirty and the admission refuses with `GIT_TREE_DIRTY`. The gate commands under Environment & Setup redirect `.coverage`, `.ruff_cache/` and `.mypy_cache/` outside the tree for exactly this reason (the manifest-era history of the same rule is in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list))
-- Test descriptor cleanup and coverage recursion.
-- **A probe that "passes" may be pointed at nothing, and the byte count will not tell you.** One verification session produced four vacuous probes in a row, each reporting `BYTE-IDENTICAL` over a usage error or a short-circuit — one of them the same 288 bytes as the real answer. Assert on the exit code **and** the output's first characters before believing any purity comparison or CLI reproduction ([shapes](docs/pipeline-notes.md#gotchas--full-list)). **A mutation check fails the same way**: `str.replace(clause, …, 1)` mutates the first copy in the file, not the one under test. Anchor on a neighbouring unique line (`source.index(target, source.index(anchor))`) and confirm the failure names the tests you expected ([three in one session](docs/pipeline-notes.md#gotchas--full-list))
-- **Line-number citations are already ~75% stale before anyone moves code** ([the measurement](docs/pipeline-notes.md#gotchas--full-list)). Cite the **symbol**, not the line; a symbol reference cannot drift on a move. Grep both `(model|cli)\.py:[0-9]+` **and** bare `` `:NNN` `` continuations — the second form sits on a different line from its anchor and survived the first sweep
-
-The overflow — a defect surviving a large suite on a boundary no test crosses, a two-commit refactor halved by a single-commit pick, a gate carrying a second rule documented in another skill's `SKILL.md`, a marker phrase satisfied by prose that merely quotes it, a report-the-result DoD bullet closing by omission, a Files-changed column that comes from card scope rather than the diff, hand-authored `recorded_at` blocking the ledger for the length of the offset, the four vacuous-probe shapes, a pinned sentence colliding with changed behaviour, why an inlined reference drifts, the byte-cap fix, the silent-symlink history, the `fs.readFileSync` `length` trap, and three install/settings facts — is in [docs/pipeline-notes.md](docs/pipeline-notes.md#gotchas--full-list). Count it there, not here
-
-### Things That Look Wrong But Aren't
-- **Skills are globally installed** (`~/.claude/skills/` and `~/.codex/skills/`): available in every project, not per-repo — intentional
-- **Pipeline is user-driven**: skills suggest next steps but never auto-invoke each other
-
-### Tool & Workflow Notes
-All 37 entries live in [docs/pipeline-notes.md](docs/pipeline-notes.md) — open the one section you need, never the whole file.
-
-- **[Lineage graph operation](docs/pipeline-notes.md#lineage-graph-operation)** — 11 entries. What actually moves `current_refs`, why `STALE_CODE_HEAD` is a missing record rather than a refused permission, what `V4` versions, the admission/planning window, and the legacy-ledger cutover
-- **[Implementation execution](docs/pipeline-notes.md#implementation-execution)** — 7 entries. Worktree isolation with immutable `impl-save/{letter}-<commit>` tag anchoring, why cherry-pick needs a committed base, exclusive file ownership and the deferrals it creates, per-card model routing, the `--goal` handoff
-- **[Review skill design decisions](docs/pipeline-notes.md#review-skill-design-decisions)** — 10 entries. Why design-prototype's zstd/URL-parameter contract holds, why conversion-review scores money only and how its ordering rule degenerates without analytics, ux-review's deliberately split PREPARATION, legal-review's counsel handoff, vault-review's cross-repo read-only rule
-- **[Skill mechanics and arguments](docs/pipeline-notes.md#skill-mechanics-and-arguments)** — 4 entries. Trigger matching against the `description` field, the optional argument each skill accepts, latest-changes-review's smart scope, kickstart's existing-project guard
-- **[Quality, versioning and context flow](docs/pipeline-notes.md#quality-versioning-and-context-flow)** — 6 entries. The three quality tiers and where each one runs, the versioning policy's reach across five skills, the six untagged changelog-only versions, review agentization and its total-failure mode, who writes CLAUDE.md versus memory
+- Moving the repository breaks installed symlinks; rerun `./install.sh`.
+- `install.sh` is idempotent and does not replace foreign same-named links.
+- `latest-changes-review` skips context-only commits and reviews the current diff.
+- Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
+- A missing finding in a later review is not evidence of resolution.

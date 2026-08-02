@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-08-02
+
+### Changed
+
+- Replaced the executable review-lineage graph with one Markdown lifecycle contract based on exact
+  report paths, stable finding/card IDs, Git commits, and a compact handoff block.
+- Restored the review → plan → implementation → verification skills to their pre-graph procedures,
+  then retained only the lightweight text handoff needed between them.
+- Reduced conversion, UX, legal, merge, and open-thread skill bodies; detailed area checklists load
+  on demand.
+- Simplified the skill byte gate to raw invocation bytes: 30 KB target, 50 KB hard cap, no waivers.
+- Replaced graph-specific CI and tests with active-skill integrity, reference, size, memory, and
+  design-prototype gates.
+
+### Removed
+
+- The active `lineage/` runtime, sidecar commands, ingress/settlement contracts, start-impl graph
+  orchestration utilities, terminal-continuation requirement, fixtures, and graph-specific tests.
+
+### Preserved
+
+- The current `design-prototype` feature set, templates, import/export tools, stakeholder-comment
+  loop, Node tests, coverage, lint, formatting, and dependency-audit policy.
+- The pre-graph portable `brain-memory` bootstrap and conscious V2 session-memory behavior.
+- `.review-lineage-archive/20260731-v4/` as inert, Git-tracked recovery history; active skills and
+  CI never read it.
+
 ## [4.1.0] - 2026-07-31
 
 Lineage diet Step 5 (docs/impl-guides/lineage-diet-plan-20260731.md): the

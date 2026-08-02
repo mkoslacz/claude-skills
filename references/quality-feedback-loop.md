@@ -76,9 +76,8 @@ evidence. Start-impl and impl-verify use this one ladder:
 
 Coverage replaces an otherwise identical normal test command; do not run both
 just to report two green lines. A workstream must not copy a global suite into
-every card prompt. Record reusable gate evidence through
-references/quality-gate-receipt.md; exact identity equality is required before
-reuse, and a receipt never starts an attempt or writes a lineage event.
+every card prompt. Record the exact command and result once in the implementation
+report; reuse it only when code, dependencies, configuration, and environment are unchanged.
 
 ---
 
@@ -156,9 +155,7 @@ Check `package.json` scripts, `Makefile`, `pyproject.toml`, `build.gradle`, `Car
 
 ## Keep Generated Caches Outside the Audited Tree
 
-If the project sits on this toolkit's review-lineage graph (`references/lineage-v4.md`), source admission requires `git status --porcelain` to be clean. Git honors `.gitignore`, but a lint cache, type-checker cache, or coverage data file with no matching ignore rule makes that admission refuse; redirect each tool's generated output outside the working tree — a cache-directory flag, an output-path environment variable, whatever that tool provides — rather than relying on cleanup or every repository maintaining a complete ignore list.
-
-This placement rule is universal to every project on the graph. The specific flag and path are not: they depend on the tool and the project, and belong in that project's own setup docs, not here.
+Redirect lint, type-checker, coverage, and profiler caches outside the repository when practical. This keeps review diffs and `git status` clean. The exact flag and path depend on the project's tools and belong in that project's setup docs.
 
 ---
 

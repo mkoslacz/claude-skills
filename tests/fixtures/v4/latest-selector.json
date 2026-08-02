@@ -1,5 +1,0 @@
-{
-  "scenario": "latest-selector",
-  "event_trace": ["resolve-request-with-latest"],
-  "expected": {"resolver_status": "invalid", "error_prefix": "DYNAMIC_REF:"}
-}

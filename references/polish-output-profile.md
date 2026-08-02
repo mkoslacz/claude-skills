@@ -3,19 +3,13 @@
 ## Scope and boundary
 
 This profile governs intentional Polish operator-facing output: shared-memory
-V3 session records, terminal continuations and their rendered handoffs, and
-paste-ready `/goal` conditions. Repository-facing artifacts remain English under [`references/repo-language-policy.md`](repo-language-policy.md):
+V3 session records and paste-ready `/goal` conditions. Repository-facing artifacts remain English under [`references/repo-language-policy.md`](repo-language-policy.md):
 source code, identifiers, comments, documentation, reports, guides, test names,
 and commit messages do not become Polish because an operator also reads them.
 
 Product-language strings remain governed by that policy's product-language
 exemption. They are not Polish operational output. This profile never authorizes
 bulk translation of existing engineering material.
-
-A continuation keeps the rendered handoff, its primary/proactive recommendation,
-and visible `memory_write` outcome in Polish. It remains a compact advisory
-pointer, not a report, graph event, V3 session note, or authorisation to run an
-action automatically.
 
 ## Rendered-prose rule
 
@@ -27,8 +21,8 @@ spans where Markdown permits it.
 
 The whitelist is not an escape hatch for ordinary prose or generic technical
 descriptors. In particular, a rendered sentence must use Polish words such as
-`plan`, `graf`, `próba`, `przypadek`, and `ustalenie`; only an actual literal
-such as `case_1c6c1fc2e37a901cc1f1a28a`, `verified_resolved`, or `/impl-verify`
+`plan`, `próba`, `przypadek`, and `ustalenie`; only an actual literal
+such as `IMPL-03`, `verified`, or `/impl-verify`
 may remain unchanged. A word being familiar to an engineer does not make it a
 protocol token.
 
@@ -38,8 +32,8 @@ Copy commands, paths, code identifiers, opaque IDs, versions, hashes, and exact
 machine status values verbatim. Do not translate, expand, decline, pluralize, or
 otherwise inflect them. Keep them in code spans when Markdown permits it.
 
-Correct Polish prose keeps the surrounding grammar Polish: `case_1c6c1fc2e37a901cc1f1a28a`
-ma status `verified_resolved`; uruchom `python3 -m unittest discover -s tests -t .`.
+Correct Polish prose keeps the surrounding grammar Polish: `IMPL-03`
+ma status `verified`; uruchom `python3 -m unittest discover -s tests -t .`.
 Do not turn `blocked` into an invented Polish status or alter an ID to fit a
 sentence ending.
 
