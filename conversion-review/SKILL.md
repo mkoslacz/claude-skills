@@ -14,6 +14,8 @@ Follow `references/version-display.md`, `references/untrusted-content.md`, and
 `references/review-lifecycle.md`. Audit money mechanics, not visual taste. `/ux-review` owns
 general usability; `/legal-review` owns legal exposure; `/product-review` owns missing product
 capabilities. Include an overlapping issue only when its conversion mechanism is named.
+Every actionable item occurs once in `## Findings`; put every `CONV-nn` in Handoff Scope and run
+the lossless check after saving.
 
 ## Establish the audit
 

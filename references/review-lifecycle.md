@@ -1,56 +1,117 @@
-# Lightweight review lifecycle
+# Lossless lightweight review lifecycle
 
-This is the only shared state contract for review → plan → implementation → verification.
-It uses Markdown files and Git history. There is no event log, registry, sidecar, receipt,
-central case database, or mandatory preflight command.
+This is the shared contract for review → plan → implementation → verification. Markdown and Git
+remain authoritative. A small checker derives a graph in memory; the repository stores no graph,
+event log, registry, sidecar, receipt, generated manifest, or duplicate state.
 
-## Authority
+## Guarantee and boundary
 
-- A report is identified by its exact repository-relative path and Git commit when committed.
-- A finding is identified by `{report path}#{finding ID}`. IDs are stable inside that report
-  (`CR-01`, `UX-03`, `CONV-02`, `LEG-04`, and so on).
-- A guide names every source report and finding ID it covers. A card keeps its own stable
-  `IMPL-nn` ID and lists the source finding IDs.
-- An implementation report names the exact guide path, implemented card IDs, result commit,
-  tests run, deviations, and skipped cards.
-- A verification report names the exact guide and implementation report, then records one
-  outcome per card: `verified`, `partial`, `failed`, or `not checked` with evidence.
-- Only independent verification may call work resolved. A later review that does not observe
-  a symptom records `not observed at this ref`; it does not prove resolution.
+Once an actionable finding is committed in a report with a complete `## Handoff`, it must never
+disappear silently:
 
-Git history makes these text artifacts immutable enough for the workflow: do not overwrite an
-old report to change its meaning. Write the next version and link the previous one.
+- its identity is `{report path}#{stable ID}`;
+- an omitted finding remains open rather than becoming resolved;
+- every plan, attempt, and verification uses exact references;
+- only an independent `verified` outcome closes it;
+- a committed lifecycle artifact is immutable — corrections create a new linked file.
 
-## Minimal handoff block
+This guarantees retention and routing of emitted findings. It cannot guarantee that a reviewer
+detects every defect in the first place.
 
-Every saved report, guide, implementation report, and verification report ends with:
+## Canonical rows
+
+Every actionable source item occurs exactly once in one `## Findings` table. The first cell is a
+stable ID: `CR-nn`, `LCR-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`, or
+`OP-nn`. Details may follow elsewhere, but only this table creates finding identity.
+
+Every implementation card starts with `### IMPL-nn:` and contains one or more exact sources:
+
+```markdown
+**Source:** `docs/audits/report.md#CR-01`
+```
+
+An implementation report contains one compact row per attempted card:
+
+```markdown
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | implemented | commit + test |
+```
+
+Allowed implementation outcomes: `implemented`, `failed`, `skipped`, `blocked`.
+
+An independent verification report contains one row for every card in the guide:
+
+```markdown
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | commit + independent test |
+```
+
+Allowed verification outcomes: `verified`, `partial`, `failed`, `not checked`, `blocked`. Only
+`verified` closes the linked finding at the evidenced ref. A later review saying `not observed at
+this ref` does not close it.
+
+A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
+original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
+
+## Handoff
+
+Every saved report, guide, implementation report, and verification report ends with exactly these
+five fields:
 
 ```markdown
 ## Handoff
-- Source: `docs/.../file.md` or `operator request`
-- Scope: `CR-01, UX-03` or `IMPL-01, IMPL-02`
+- Source: `operator request` or exact input paths
+- Scope: exact IDs for a source report; exact `path#ID` refs for every downstream artifact
 - State: `reviewed | planned | implemented | verified | partial | blocked`
-- Evidence: exact commit and the strongest test/report reference, or `uncommitted`
+- Evidence: exact commit and strongest test/report reference, or `uncommitted`
 - Next: one concrete next action, or `none`
 ```
 
-Do not add hashes of report bytes, generated manifests, duplicate JSON, graph terminology, or
-machine-local absolute paths. The handoff is for a human or the next agent, not another database.
+For a verification report that also emits `IV-nn` findings, Scope contains both exact card refs and
+the bare `IV-nn` IDs. Scope must be complete; a severity filter changes what is planned, never what
+exists in the source report.
 
-## Selection and open work
+To avoid repeating a long path, Scope may group IDs as
+`` `docs/audits/report.md#{CR-01,CR-02,CR-07}` ``. The checker expands this only in memory.
 
-- Prefer an explicit path from the user. If none was supplied, list plausible candidates and
-  choose only when one is unambiguous from Git time, document metadata, and current branch.
-- Never treat a filename containing `latest` as authority.
-- Open work is derived when needed by following report → guide → implementation → verification
-  links. An optional dated `docs/audits/open-threads-YYYYMMDD.md` is a disposable snapshot, not
-  workflow state.
-- Missing or contradictory links are reported as uncertainty. Do not manufacture history.
+## Mandatory lossless check
 
-## Cost boundary
+Resolve `references/finding_guard.py` relative to the active skill. After writing an artifact and
+before delivering or committing it, run from the target repository:
 
-The lifecycle adds one short handoff block and exact IDs already useful in the documents. It
-must not introduce a runtime package, repository-local state directory, Git ref namespace,
-mandatory generated artifact, or test suite dedicated to lifecycle storage. If a future need
-cannot be met by exact paths, stable IDs, Git history, and one independent verification report,
-measure the failure first before adding machinery.
+```bash
+python3 "<skill-dir>/references/finding_guard.py" check --root . --base HEAD
+```
+
+The dependency-free checker fails on incomplete scope, duplicate IDs, dangling references,
+missing card outcomes, new lifecycle rows without Handoff, or edits/deletions of an already
+committed lifecycle artifact. Fix the document; never bypass the failure.
+
+After a successful check, stage only the new lifecycle artifacts and commit them before declaring
+the handoff durable. Several artifacts created in one operation may share one commit. Do not push,
+merge, tag, or stage unrelated work unless the user asked. If the user explicitly forbids commits,
+report that the result is saved but not covered by the no-loss guarantee.
+
+To derive all still-open work without writing state:
+
+```bash
+python3 "<skill-dir>/references/finding_guard.py" open --root .
+```
+
+The command scans only active Markdown artifacts under `docs/audits/` and `docs/impl-guides/`.
+Legacy documents without the five-field Handoff remain readable but are outside automatic state;
+when needed, import their actionable rows into a new `OP-nn` Findings report first.
+
+## Selection and cost boundary
+
+- Prefer an explicit path. Automatic selection considers only complete five-field artifacts and
+  only when one candidate is unambiguous. `latest` and file time are never authority.
+- Merge reports and open-thread snapshots are presentation only. Cards reference original finding
+  identities, not presentation row numbers.
+- Do not persist the derived graph. Do not add a daemon, package dependency, repository-local state
+  directory, Git ref namespace, transaction protocol, or generated artifact. Add machinery only
+  after measuring a concrete failure this checker cannot expose.

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2026-08-02
+
+### Added
+
+- Added a dependency-free lossless finding check that derives the lifecycle graph from Markdown in
+  memory and rejects incomplete scope, duplicate IDs, dangling references, missing verification
+  rows, and mutation or deletion of committed lifecycle artifacts.
+- Added compact card-result and card-verification tables, plus presentation-only finding projections.
+
+### Changed
+
+- Quick reviews now persist actionable `LCR-nn` findings while clean results remain chat-only.
+- Conversation and legacy inputs are imported into small `OP-nn` source reports before planning.
+- Every workflow producer runs the same check; `open-threads` consumes its complete derived open set.
+- New lifecycle artifacts are committed after validation without staging unrelated work.
+
 ## [5.0.0] - 2026-08-02
 
 ### Changed

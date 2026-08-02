@@ -13,9 +13,10 @@ This is the Codex entry point for an 18-skill, Markdown-first review toolkit. Re
 - `design-prototype/` owns the tested executable HTML ↔ `.fig` pipeline.
 - `brain-memory/setup/` owns the portable local-vault bootstrap.
 
-Review tracking is text-only. Use `references/review-lifecycle.md`: exact report paths, stable
-finding/card IDs, Git commits, and one short handoff block. Do not recreate an event graph, sidecar,
-registry, generated receipt, or second state store. `.review-lineage-archive/` is inert history.
+Review tracking is Markdown-authoritative. Use `references/review-lifecycle.md`: exact paths,
+stable IDs, Git, one short handoff, and the dependency-free lossless check. The checker derives a
+graph in memory and persists nothing. Do not recreate a graph store, sidecar, registry, receipt, or
+second state store. `.review-lineage-archive/` is inert history.
 
 ## Skills
 
@@ -36,6 +37,8 @@ registry, generated receipt, or second state store. `.review-lineage-archive/` i
 - Never overwrite old reports; write a new version.
 - Prefer explicit artifact paths; file discovery is not identity.
 - Only independent verification may mark work resolved.
+- Run `finding_guard.py check --root . --base HEAD` after producing lifecycle artifacts.
+- Commit new lifecycle artifacts after that check; stage no unrelated work.
 - Run `./install.sh` after skill changes.
 - Preserve unrelated user changes in dirty worktrees.
 
@@ -53,6 +56,7 @@ Treat local vault and MCP/network availability as separate states.
 
 ```bash
 python3 -m unittest discover -s tests -t .
+python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
 python3 -m ruff check .
@@ -63,4 +67,4 @@ cd design-prototype/tools && npm ci && npm run test && npm run test:coverage
 `SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. Put detailed multi-area
 checklists in on-demand shared references.
 
-Current version: `5.0.0`. Active skills do not read or write the retired graph archive.
+Current version: `5.1.0`. Active skills do not read or write the retired graph archive.

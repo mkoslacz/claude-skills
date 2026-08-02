@@ -13,6 +13,8 @@ Follow `references/version-display.md`, `references/untrusted-content.md`, and
 `references/review-lifecycle.md`. Review whether people can understand, operate, recover, and trust
 the interface. `/conversion-review` owns money impact; `/product-review` owns missing capabilities;
 `/extended-code-review` owns code quality. Source code is evidence here, not the object of style review.
+Every actionable item occurs once in `## Findings`; put every `UX-nn` in Handoff Scope and run the
+lossless check after saving.
 
 ## Preparation
 

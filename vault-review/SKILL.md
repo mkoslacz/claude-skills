@@ -16,7 +16,8 @@ description: >
 
 # Vault Review
 
-Follow `references/review-lifecycle.md`; use stable `VAULT-nn` finding IDs and append its minimal `## Handoff` block to the report.
+Follow `references/review-lifecycle.md`. Put every actionable item exactly once in `## Findings`,
+use stable `VAULT-nn` IDs, include every ID in Handoff Scope, and run the lossless check after saving.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
 
@@ -351,11 +352,11 @@ If the governing config file cannot be identified, write `root cause: unknown �
 
 ## Findings (sorted by severity)
 
-| # | Area | Severity | Class | Location | Problem | Root Cause | Recommendation |
-|---|------|----------|-------|----------|---------|------------|----------------|
-| 1 | ...  | critical | [BOT] | Memory/Facts/commitments/ | ... | workspace/instructions/... | ... |
-| 2 | ...  | medium   | [MIXED] | People_profiles/ | ... | ... | ... |
-| 3 | ...  | low      | [CONTENT] | Projects/foo.md | ... | — | ... |
+| ID | Area | Severity | Class | Location | Problem | Root Cause | Recommendation |
+|----|------|----------|-------|----------|---------|------------|----------------|
+| VAULT-01 | ... | critical | [BOT] | Memory/Facts/commitments/ | ... | workspace/instructions/... | ... |
+| VAULT-02 | ... | medium | [MIXED] | People_profiles/ | ... | ... | ... |
+| VAULT-03 | ... | low | [CONTENT] | Projects/foo.md | ... | — | ... |
 
 Severity levels:
 - **critical** — data loss or corruption, sensitive-data exposure, the bot actively destroying or duplicating knowledge, trust-breaking wrong facts
@@ -375,7 +376,7 @@ Root-cause fixes grouped by config file, referencing finding IDs. Include the bo
 
 | Config file | Findings | Change | Expected effect |
 |-------------|----------|--------|-----------------|
-| workspace/instructions/... | #1, #4 | ... | ... |
+| workspace/instructions/... | VAULT-01, VAULT-04 | ... | ... |
 
 ## Cleanup Plan
 
@@ -383,7 +384,7 @@ One-off operations on existing content. Every operation names its backup prerequ
 
 | # | Operation | Scope | Findings | Safety notes |
 |---|-----------|-------|----------|--------------|
-| 1 | ...       | ~N files | #2 | backup {folder} first; vault watchers will fire |
+| 1 | ...       | ~N files | VAULT-02 | backup {folder} first; vault watchers will fire |
 
 ## Bot Development Proposals (impact × effort)
 
@@ -442,7 +443,6 @@ If the bot workspace has no CLAUDE.md, skip the apply step — leave the suggest
 ## TIPS FOR THE REVIEWER
 
 - **Numbers from scans, never impressions.** "43% of 29,626 wikilinks broken" is a finding; "many links seem broken" is not.
-- **The vault is the bot's memory.** Bad facts compound into bad briefings and bad decisions — weight fact-integrity and contradiction findings above cosmetic ones.
 - **One finding per defect class.** Count instances, list 2-3 example paths, name the root cause once.
 - **Check the bot's own quality logs against your findings.** If the bot already flags an issue daily and nothing changes, the finding is the broken feedback loop — not the issue itself.
 - **Future dates are not always errors.** A future-dated note may be a pre-meeting artifact. Verify against the bot's conventions before flagging.

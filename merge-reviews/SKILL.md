@@ -11,6 +11,7 @@ description: >
 Follow `references/version-display.md`, `references/untrusted-content.md`, and
 `references/review-lifecycle.md`. This skill reorganizes existing findings; it does not review the
 product, invent evidence, change a finding's meaning, or resolve disagreements.
+Run the lossless check on all active sources and again after saving the merge.
 
 ## Input
 
@@ -25,8 +26,8 @@ Supported sources and tags: code `[CR]`, product `[PR]`, UX `[UX]`, conversion `
 
 1. Read every selected report in full. Reject an unreadable or obviously draft source instead of
    silently omitting it.
-2. Collect only actionable rows with stable source IDs. For an older code/product report without
-   IDs, assign presentation IDs scoped to its path (`CR-old-01`) and state that they are merge-only.
+2. Collect only actionable rows with exact stable source refs. Import selected legacy rows into an
+   `OP-nn` Findings report first; never invent merge-only identity.
 3. Preserve source severity. Normalize only when a source has no severity:
    product P0 → medium, P1/P2 → low. Never derive conversion severity from its P0/P1 tier.
 4. De-duplicate only when rows address the same behavior/root cause and remediation. Preserve all
@@ -49,20 +50,23 @@ Supported sources and tags: code `[CR]`, product `[PR]`, UX `[UX]`, conversion `
 
 ## Summary
 ## Legal stop-lines
-## Unified findings
-| # | Source | Source IDs | Area | Severity | Location | Problem/evidence | Recommendation |
-|---|---|---|---|---|---|---|---|
+## Finding projection
+| Source finding | Area | Severity | Location | Problem/evidence | Recommendation |
+|---|---|---|---|---|---|
+| `docs/audits/source.md#CR-01` | ... | ... | ... | ... | ... |
 ## Quick wins
 ## Strategic recommendations
 ## Invariants to protect
 ## Merge notes
 ## Handoff
 - Source: exact selected report paths
-- Scope: all source IDs represented above
+- Scope: every exact source `path#finding-ID` represented above
 - State: reviewed
 - Evidence: current Git commit plus source refs/builds
 - Next: `/impl-guide <this exact path>`
 ```
 
 The merged file is a convenience for planning. The original reports remain the evidence. Every
-source finding must occur exactly once in the merge, either alone or in one grouped row.
+source finding must occur exactly once in the projection. When several findings share one
+presentation row, put every exact ref in its first cell. `/impl-guide` binds cards to those original
+refs, never to a merge row number.

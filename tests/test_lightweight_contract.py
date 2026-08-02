@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_SKILLS = {
     "extended-code-review",
     "redo-code-review",
+    "latest-changes-review",
     "product-review",
     "ux-review",
     "conversion-review",
@@ -61,8 +62,27 @@ class LightweightContractTests(unittest.TestCase):
         lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("There is no event log, registry, sidecar", lifecycle)
-        self.assertIn("## Minimal handoff block", lifecycle)
+        self.assertIn("## Mandatory lossless check", lifecycle)
+        self.assertIn("stores no graph", lifecycle)
+        self.assertTrue((ROOT / "references" / "finding_guard.py").is_file())
+
+    def test_finding_producers_use_stable_rows_and_lossless_check(self) -> None:
+        expectations = {
+            "extended-code-review": "CR-nn",
+            "redo-code-review": "CR-nn",
+            "latest-changes-review": "LCR-nn",
+            "product-review": "PR-nn",
+            "ux-review": "UX-nn",
+            "conversion-review": "CONV-nn",
+            "legal-review": "LEG-nn",
+            "vault-review": "VAULT-nn",
+            "impl-verify": "IV-nn",
+        }
+        for name, prefix in expectations.items():
+            with self.subTest(skill=name):
+                text = (ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn(prefix, text)
+                self.assertIn("lossless check", text)
 
     def test_all_literal_markdown_references_exist(self) -> None:
         for skill_file in self.skill_files():
@@ -70,6 +90,12 @@ class LightweightContractTests(unittest.TestCase):
             for reference in REFERENCE_PATTERN.findall(text):
                 with self.subTest(skill=skill_file.parent.name, reference=reference):
                     self.assertTrue((ROOT / "references" / reference).is_file())
+
+    def test_ci_runs_the_lossless_guard(self) -> None:
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "references/finding_guard.py check --root . --base HEAD^", workflow
+        )
 
 
 if __name__ == "__main__":

@@ -14,6 +14,9 @@ description: >
 
 # Latest Changes Review
 
+Follow `references/review-lifecycle.md`. A clean quick review may remain chat-only. If it emits one
+or more actionable findings, persist them before answering so they cannot disappear with the chat.
+
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
 
 Fast review of ONLY the latest code changes. Not a full project audit — that's `/extended-code-review`. This skill checks what you just wrote.
@@ -109,28 +112,34 @@ Beyond the area checklist, specifically look for:
 
 ### Step 6: Output
 
-Display findings inline — no file saved (this is a quick check, not an audit).
+If there are no findings, display the clean result inline and save nothing. Otherwise:
+
+1. Allocate stable `LCR-nn` IDs and save the same output to
+   `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md`.
+2. Append the five-field Handoff with every `LCR-nn` in Scope.
+3. Run the lossless check from `references/review-lifecycle.md`.
+4. Display the report and its exact path.
 
 ---
 
 ## RESPONSE FORMAT
 
 ```
-## Latest Changes Review — {scope description}
+# Latest Changes Review — {scope description}
 
 **Scope:** {uncommitted + commit abc1234 "feat: add auth" | last 5 code commits | staged only | ...}
 **Diff size:** {N files changed, +X/-Y lines}
 **Areas reviewed:** {list of relevant area numbers}
 
-### Findings
+## Findings
 
-| # | Severity | File:Line | Problem | Fix |
-|---|----------|-----------|---------|-----|
-| 1 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query | Use parameterized query |
-| 2 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error | Log error with context |
-| 3 | 💡 | src/utils.ts:8 | Magic number 86400 | Extract to SECONDS_PER_DAY constant |
+| ID | Severity | File:Line | Problem | Fix |
+|----|----------|-----------|---------|-----|
+| LCR-01 | ❌ | src/api/users.ts:42 | SQL injection — user input in raw query | Use parameterized query |
+| LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error | Log error with context |
+| LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400 | Extract to SECONDS_PER_DAY constant |
 
-### Pattern Deviations (if CLAUDE.md exists)
+## Pattern Deviations (if CLAUDE.md exists)
 
 | # | CLAUDE.md Section | Documented Convention | Actual Code | File:Line |
 |---|-------------------|----------------------|-------------|-----------|
@@ -138,7 +147,7 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 
 [Only include if deviations found. Omit section entirely if code follows all documented conventions.]
 
-### Summary
+## Summary
 {1-3 sentences: is this change safe to commit/merge, or does it need fixes first}
 
 [One of:]
@@ -155,7 +164,7 @@ Display findings inline — no file saved (this is a quick check, not an audit).
 - **Only review changed code.** Don't flag pre-existing issues in unchanged parts of the file unless the change makes them worse.
 - **Be actionable.** Every finding must say exactly what to fix and where.
 - **Don't nitpick.** Style preferences that aren't in the project's linter config are not findings.
-- **No file output.** Print to chat only — this is ephemeral feedback, not an audit record.
+- **No throwaway findings.** Save only when actionable rows exist; a clean result stays chat-only.
 
 ## NEXT STEP
 

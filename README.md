@@ -3,8 +3,9 @@
 A lightweight, Markdown-first toolkit for reviewing projects, turning findings into plans,
 implementing them, and independently verifying the result.
 
-The workflow keeps its state in ordinary versioned documents. There is no issue graph, event
-ledger, sidecar, generated receipt, or runtime dependency for review tracking.
+The workflow keeps its state in ordinary versioned documents. A dependency-free checker derives
+the finding graph in memory and rejects lost rows or broken links; no graph, ledger, sidecar, or
+generated receipt is persisted.
 
 ## Skills
 
@@ -34,12 +35,15 @@ independent verification report
 ```
 
 The complete shared rule is [references/review-lifecycle.md](references/review-lifecycle.md).
-Its cost is one short `## Handoff` block per artifact. Git history and exact Markdown links are
-the audit trail.
+Its cost is one short `## Handoff` block per artifact plus a local check. Git history and exact
+Markdown links are the audit trail.
 
 - Reports are versioned and never overwritten.
-- Findings use stable IDs inside their source report.
+- New lifecycle artifacts are committed after the check; unrelated work is never staged with them.
+- Every emitted finding has a stable ID and remains open until exact independent verification.
 - Guides point to exact source paths and IDs.
+- `finding_guard.py` rejects incomplete scope, dangling references, missing outcomes, and mutation
+  of committed lifecycle artifacts.
 - Only independent verification may call work resolved.
 - `open-threads` derives a disposable operational snapshot; it is not another state store.
 
@@ -54,7 +58,7 @@ Typical cycle:
 ```
 
 Use `/merge-reviews` only when several explicitly selected reports should feed one plan.
-`/latest-changes-review` remains a fast chat-only check.
+`/latest-changes-review` stays chat-only when clean and saves a small report when it finds work.
 
 ## Installation
 
@@ -78,6 +82,7 @@ owned links.
 {skill}/SKILL.md
 {skill}/references -> ../references
 references/                  shared and on-demand instructions
+references/finding_guard.py  derived lossless lifecycle check
 docs/audits/                 versioned reviews
 docs/impl-guides/            plans, implementation and verification reports
 design-prototype/tools/      tested prototype import/export/build tooling
@@ -118,6 +123,7 @@ host identity and Tailscale endpoint are independently verified.
 
 ```bash
 python3 -m unittest discover -s tests -t .
+python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
 python3 -m ruff check .

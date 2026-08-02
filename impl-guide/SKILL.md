@@ -17,7 +17,9 @@ description: >
 
 # Implementation Guide Generator
 
-Follow `references/review-lifecycle.md`. Bind every `IMPL-nn` card to exact source report paths and finding IDs, then append the minimal `## Handoff` block.
+Follow `references/review-lifecycle.md`. Bind every `IMPL-nn` card to one or more exact source
+`path#finding-ID` references, include those exact refs in Handoff Scope, and run the lossless check
+after saving.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the guide metadata header. If version.txt is missing, skip silently.
 
@@ -35,7 +37,7 @@ Bad: writing out the full 30-line schema in the card
 Accepts an argument — the path to the source report:
 - `docs/audits/code-review-report-v3.md`
 - `docs/audits/product-review-report-v1.md`
-- Or the word `conversation` — collect findings from the current chat
+- Or the word `conversation` — first persist actionable chat items as an operator findings report
 
 Optional second argument — minimum severity filter:
 - `critical` — only ❌ critical findings become cards
@@ -50,16 +52,24 @@ Optional flag — `--goal` (anywhere in the arguments):
 If no path argument, consider only reports carrying the lightweight `## Handoff` block with all
 five fields: Source, Scope, State, Evidence, and Next. Choose one only when the user's request and
 document metadata make it unambiguous; otherwise list candidates and ask for an exact path.
-Pre-5.0 reports remain valid only when named explicitly.
+Pre-5.0 reports remain readable only when named explicitly. Before planning one, import its selected
+actionable rows into a new operator findings report so the new guide never points at an untracked ID.
 
 ## PROCEDURE
 
 ### Step 1: Parse the source report
 
-1. Read the entire report.
-2. List ALL findings/proposals with ID, severity/priority, area, description.
-3. Discard purely informational findings (OK / no action needed).
-4. If a severity filter was provided — discard findings below the threshold. Note the filter in the guide header (e.g., "Severity filter: medium — 💡 low findings excluded").
+1. For `conversation` or a legacy report, first save
+   `docs/audits/operator-findings-YYYYMMDD-HHMM.md` with one `OP-nn` row per actionable item in a
+   canonical `## Findings` table and a complete Handoff. Run the lossless check, then use that file
+   as the source. Do not silently summarize multiple items into one row.
+2. Read the resulting active source report in full.
+3. List every finding/proposal with ID, severity/priority, area, and description. Discard only
+   informational rows (`OK` / no action needed).
+4. If a severity filter was provided, create cards only above the threshold and record the filter.
+   Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
+5. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
+   presentation-only merge row.
 
 ### Step 2: Understand the project context
 
@@ -93,7 +103,7 @@ Summarize these in the output (format below) so implementing agents know what ar
 1. Create `docs/impl-guides/` if needed.
 2. File name: `{report-name-without-extension}-impl-guide.md`
 3. Include `**Toolkit version:** {version}` in the guide's metadata header (alongside Source, Generated, Severity filter).
-4. Save and display to the user.
+4. Save, run the lossless check, and display to the user.
 
 ### Step 7: Goal handoff package (only with `--goal`)
 
@@ -187,7 +197,7 @@ Follow the pattern in: [existing code that does something similar, if any]
 
 ## Handoff
 - Source: `{exact report path or operator request}`
-- Scope: `{source finding IDs covered by this guide}`
+- Scope: `{every exact source report path#finding-ID covered by this guide}`
 - State: `planned`
 - Evidence: `{guide commit or uncommitted}`
 - Next: `/start-impl {this exact guide path}`

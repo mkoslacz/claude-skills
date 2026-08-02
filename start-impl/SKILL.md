@@ -15,7 +15,9 @@ description: >
 
 # Start Implementation
 
-Follow `references/review-lifecycle.md`. The guide path and card IDs are the scope authority; record the result in a Markdown implementation report with the minimal `## Handoff` block.
+Follow `references/review-lifecycle.md`. The exact guide path and card IDs are scope authority.
+Record every attempted card in `## Card results`, use exact `guide-path#IMPL-nn` refs in Handoff
+Scope, and run the lossless check after saving the implementation report.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the implementation report metadata. If version.txt is missing, skip silently.
 
@@ -28,7 +30,8 @@ Optional argument — path to the impl-guide:
 - If no argument — consider only guides whose `## Handoff` has Source, Scope, State, Evidence,
   and Next; select one only when unambiguous
 - If no guide exists — inform the user and suggest `/impl-guide`
-- Pre-5.0 guides may still be executed, but only when the user names the exact path
+- A pre-5.0 guide must first be reissued by `/impl-guide` from an imported `OP-nn` source report;
+  do not create new lifecycle evidence against untracked legacy IDs
 
 Optional second argument — comma-separated card IDs to implement:
 - `IMPL-1,IMPL-3,IMPL-5` — implement only these cards, skip all others
@@ -363,10 +366,15 @@ Save as `docs/impl-guides/{guide-name}-impl-report.md`:
 - **Total cards:** N | ✅ N | ❌ N | ⏸️ N
 - **Cards merged (shared root cause):** {list of merged groups}
 
-## Results
+## Card results
 
-| IMPL | Title | Status | Root cause | Fix level | Files changed | New tests | Notes |
-|------|-------|--------|------------|-----------|---------------|-----------|-------|
+| Card | Outcome | Evidence |
+|------|---------|----------|
+| `docs/impl-guides/{guide}.md#IMPL-01` | implemented | commit + strongest test |
+| `docs/impl-guides/{guide}.md#IMPL-02` | failed | exact blocker |
+
+Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every requested card
+exactly once. Add detailed per-card notes below this compact table when useful.
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
 
@@ -396,11 +404,14 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 
 ## Handoff
 - Source: `{exact guide path}`
-- Scope: `{implemented IMPL IDs}`
+- Scope: `{every exact guide path#IMPL-ID attempted in Card results}`
 - State: `implemented | partial | blocked`
 - Evidence: `{result commit and strongest test command}`
 - Next: `/impl-verify {exact guide path}`
 ```
+
+Run the lossless check before presenting or committing the report. A failed check is a document
+defect to fix, not a warning to waive.
 
 ### Summary to user
 

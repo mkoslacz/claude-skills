@@ -10,7 +10,10 @@ description: >
 
 # Redo Code Review — Delta Audit
 
-Follow `references/review-lifecycle.md`; preserve prior `CR-nn` identities where the same finding recurs and append its minimal `## Handoff` block.
+Follow `references/review-lifecycle.md`. Put every current actionable item exactly once in
+`## Findings`, preserve matching `CR-nn` labels across audits, include every row ID in Handoff
+Scope, and run the lossless check after saving. The prior audit remains immutable and independently
+open until exact verification closes its findings.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
 
@@ -81,6 +84,10 @@ For each finding in the new audit, determine its status using the **full taxonom
 - **VERIFIED RESOLVED** — use only when an independent verification report linked to the exact
   finding/card proves the result at the audited ref
 
+These three states belong in the comparison/status sections with the original exact finding ref.
+Do not copy them into the new `## Findings` table: the original finding remains authoritative, and
+the derived graph already knows whether exact verification closed it.
+
 **Findings that were independently VERIFIED RESOLVED but came back:**
 - **REGRESSION** — a finding backed by an earlier verification report has reappeared. This is
   distinct from WORSENED, which means an open finding got worse.
@@ -132,13 +139,13 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 |-----------------------|-------|-----------------------------------|
 | Verified resolved     | N     | CR-01 (linked verification), ... |
 | Not observed at ref   | N     | CR-05 (no closure claim), ...    |
-| Improved              | N     | #9: medium->low (desc), ...      |
-| Persists              | N     | #3 (desc), #7 (desc), ...        |
-| Worsened              | N     | #4: low->medium (desc), ...      |
+| Improved              | N     | CR-09: medium->low (desc), ...   |
+| Persists              | N     | CR-03 (desc), CR-07 (desc), ...  |
+| Worsened              | N     | CR-04: low->medium (desc), ...   |
 | Regression            | N     | CR-X was verified resolved, came back |
-| New (in new code)     | N     | #12 (desc) — in code changed since v{N-1} |
-| New (in old code)     | N     | #14 (desc) — deeper audit found in unchanged code |
-| Removed w/code        | N     | #6 (file deleted), ...           |
+| New (in new code)     | N     | CR-12 (desc) — in code changed since v{N-1} |
+| New (in old code)     | N     | CR-14 (desc) — deeper audit found in unchanged code |
+| Removed w/code        | N     | CR-06 (file deleted), ...        |
 
 ### Additional metrics
 
@@ -163,11 +170,13 @@ Save as `docs/audits/code-review-report-v{N+1}.md` and display to the user.
 
 ## Findings (sorted by severity)
 
+Only current actionable rows: Improved but still open, Persists, Worsened, Regression, and New.
+
 | ID | Area | Severity | Status | Location | Problem | Recommendation |
 |----|------|----------|--------|----------|---------|----------------|
 | CR-01 | ... | Critical | {status from taxonomy} | file:line | ... | ... |
 
-Status values: Verified resolved, Not observed at ref, Improved, Persists, Worsened, Regression, New (new code), New (old code), Removed w/code, Adopted
+Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
 
 ## Independently verified since v{N-1}
 

@@ -11,7 +11,9 @@ description: >
 
 # Product Review
 
-Follow `references/review-lifecycle.md`; use stable `PR-nn` finding IDs and append its minimal `## Handoff` block to the saved report.
+Follow `references/review-lifecycle.md`. Put every actionable proposal or gap exactly once in one
+`## Findings` table, use stable `PR-nn` IDs, include every ID in Handoff Scope, and run the
+lossless check after saving.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
 
@@ -162,25 +164,18 @@ Does the project build value over time (data, config, history)? Can the user exp
 |---|---------|--------|--------------|-------------|-------|
 | 1 | ...     | complete/partial/stub | 90%/50%/0% | file/command | ... |
 
-## Development proposals (sorted by impact x effort)
+## Findings
 
-| ID | Feature | Impact | Effort | Priority | Description | Rationale |
-|----|---------|--------|--------|----------|-------------|-----------|
-| PR-01 | ... | high | low | P0 — quick win | ... | ... |
-| PR-02 | ... | high | high | P1 — strategic | ... | ... |
-| PR-03 | ... | medium | low | P1 — easy win | ... | ... |
+| ID | Kind | Feature | Impact/severity | Effort | Priority | Gap/proposal | Evidence | Recommendation |
+|----|------|---------|-----------------|--------|----------|--------------|----------|----------------|
+| PR-01 | proposal | ... | high | low | P0 — quick win | ... | ... | ... |
+| PR-02 | existing gap | ... | medium | medium | P1 | ... | ... | ... |
 
 Impact: high (core value) | medium (quality of life) | low (polish)
 Effort: high (>1 week) | medium (1-3 days) | low (<1 day)
 
-## Gaps in existing features
-
-| ID | Feature | What is missing | Severity | Recommendation |
-|----|---------|-----------------|----------|----------------|
-| PR-04 | ... | ... | ... | ... |
-
 ## Product quick wins
-3-5 improvements delivering immediate user value with minimal effort.
+3-5 improvements delivering immediate user value with minimal effort; reference `PR-nn` IDs.
 
 ## Roadmap proposal
 

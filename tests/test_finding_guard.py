@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_guard() -> ModuleType:
+    path = ROOT / "references" / "finding_guard.py"
+    spec = importlib.util.spec_from_file_location("finding_guard", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+GUARD = load_guard()
+
+
+SOURCE = """# Review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+| CR-02 | medium | second |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+GUIDE = """# Guide
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+### IMPL-02: Second
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+IMPLEMENTATION = """# Implementation
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | implemented | abc123 |
+| `docs/impl-guides/guide.md#IMPL-02` | implemented | abc123 |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `implemented`
+- Evidence: `abc123`
+- Next: `/impl-verify docs/impl-guides/guide.md`
+"""
+
+VERIFICATION = """# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | partial | missing edge case |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/impl.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `partial`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/verify.md`
+"""
+
+
+class FindingGuardTests(unittest.TestCase):
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def complete_fixture(self, root: Path) -> None:
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+        self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+
+    def git(self, root: Path, *args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def init_git(self, root: Path) -> None:
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+
+    def test_derives_open_state_without_persisting_a_graph(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                GUARD.open_findings(analysis),
+                [
+                    (
+                        "verification open",
+                        "docs/audits/review.md#CR-02",
+                        "docs/impl-guides/verify.md:partial",
+                    )
+                ],
+            )
+
+    def test_rejects_a_dangling_finding_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            guide = (root / "docs/impl-guides/guide.md").read_text(encoding="utf-8")
+            self.write(
+                root,
+                "docs/impl-guides/guide.md",
+                guide.replace("review.md#CR-02", "review.md#CR-99"),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(any("missing source finding" in error for error in errors))
+
+    def test_rejects_a_finding_missing_from_handoff_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                SOURCE.replace("CR-01, CR-02", "CR-01"),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any("Scope finding IDs differ" in error for error in errors)
+            )
+
+    def test_verification_must_cover_every_guide_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            verification = (root / "docs/impl-guides/verify.md").read_text(
+                encoding="utf-8"
+            )
+            partial = verification.replace(
+                "| `docs/impl-guides/guide.md#IMPL-02` | partial | missing edge case |\n",
+                "",
+            ).replace("#{IMPL-01,IMPL-02}", "#IMPL-01")
+            self.write(root, "docs/impl-guides/verify.md", partial)
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(any("must cover every card" in error for error in errors))
+
+    def test_rejects_mutation_of_a_committed_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(any("immutable" in error for error in errors))
+
+    def test_rejects_new_finding_rows_without_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(
+                root,
+                "docs/audits/review.md",
+                "## Findings\n| ID | Problem |\n|---|---|\n| CR-01 | lost |\n",
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(any("complete Handoff" in error for error in errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

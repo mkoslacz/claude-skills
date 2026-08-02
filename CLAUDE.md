@@ -3,8 +3,8 @@
 ## Purpose
 
 This repository is an 18-skill, review-driven toolkit for Claude Code and Codex. Review state is
-plain Markdown linked by exact paths and stable IDs. The toolkit deliberately has no lineage graph,
-event store, sidecar transport, or generated lifecycle receipts.
+plain Markdown linked by exact paths and stable IDs. A dependency-free checker derives the graph
+in memory and rejects silent loss; there is no persisted graph, event store, sidecar, or receipt.
 
 ## Structure
 
@@ -13,6 +13,7 @@ event store, sidecar transport, or generated lifecycle receipts.
   SKILL.md
   references -> ../references
 references/                    shared and on-demand procedures
+references/finding_guard.py    in-memory lifecycle derivation and integrity gate
 docs/audits/                   versioned reports
 docs/impl-guides/              guides, implementation and verification reports
 design-prototype/tools/        executable prototype pipeline
@@ -35,8 +36,10 @@ after adding or renaming a skill.
 4. A verification report independently records one outcome per card.
 5. Only verification may say resolved.
 
-The handoff is a short Markdown block. Do not add a registry, event log, hidden Git refs, generated
-manifest, or duplicate JSON without a measured failure that exact links and Git history cannot solve.
+`finding_guard.py` checks that every emitted finding remains addressable, every downstream ref
+resolves, every verification covers its guide, and committed artifacts are not rewritten. It builds
+an in-memory graph and writes no state. Do not add a registry, event log, hidden Git refs, generated
+manifest, or duplicate JSON without a measured failure this check cannot expose.
 
 ## Skill map
 
@@ -80,6 +83,7 @@ Local vault availability never implies MCP/network health.
 - Read shared references before duplicating cross-skill rules.
 - Reports live in `docs/audits/`; plans and delivery evidence in `docs/impl-guides/`.
 - Never overwrite an older report; increment its version.
+- Commit new lifecycle artifacts after the lossless check, staging no unrelated work.
 - Prefer an explicit artifact path. Discovery may suggest candidates but does not manufacture identity.
 - Preserve user changes in a dirty worktree and avoid broad destructive Git commands.
 - For large reviews or guide execution, follow the skill's explicit parallelization plan.
@@ -89,6 +93,7 @@ Local vault availability never implies MCP/network health.
 
 ```bash
 python3 -m unittest discover -s tests -t .
+python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
 python3 -m ruff check .
@@ -106,10 +111,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.0.0`.
+- Version: `5.1.0`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
-- Review tracking is Markdown-only; the retired graph remains recoverable from Git history.
+- Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
+  graph remains recoverable from Git history.
 - `.review-lineage-archive/20260731-v4/` is inert historical evidence and is never read by active skills.
 - Known environmental limitation: new Codex hooks require manual trust; MCP status depends on
   DNS/Tailscale/SSH and is independent from local memory.
@@ -121,3 +127,4 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
 - A missing finding in a later review is not evidence of resolution.
+- A quick review with actionable findings must save them; clean quick reviews stay chat-only.

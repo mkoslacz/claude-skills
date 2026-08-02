@@ -12,7 +12,9 @@ description: >
 
 # Session Wrap-Up
 
-When this session produced review-pipeline artifacts, preserve their exact paths, stable IDs, commits, and verification boundary according to `references/review-lifecycle.md`.
+When this session produced review-pipeline artifacts, preserve their exact paths, stable IDs,
+commits, and verification boundary according to `references/review-lifecycle.md`; run its lossless
+check before committing the wrap-up.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
 

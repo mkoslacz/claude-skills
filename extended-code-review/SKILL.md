@@ -14,7 +14,8 @@ description: >
 
 # Extended Code Review
 
-Follow `references/review-lifecycle.md`; use stable `CR-nn` finding IDs and append its minimal `## Handoff` block to the saved report.
+Follow `references/review-lifecycle.md`. Put every actionable item exactly once in `## Findings`,
+use stable `CR-nn` IDs, include every ID in Handoff Scope, and run the lossless check after saving.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
 

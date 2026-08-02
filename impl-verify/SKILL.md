@@ -14,7 +14,9 @@ description: >
 
 # Implementation Verification
 
-Follow `references/review-lifecycle.md`. Verify the exact guide/card scope independently and append the minimal `## Handoff` block to the verification report.
+Follow `references/review-lifecycle.md`. Verify every card independently, write the compact
+`## Card verification` table plus any new `IV-nn` rows, include all exact card refs and new finding
+IDs in Handoff Scope, and run the lossless check after saving.
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
 
@@ -55,6 +57,9 @@ For EVERY IMPL-{N} card from the guide, perform verification:
 - ❌ **Not implemented** — no code or implementation doesn't match the card
 - 🔀 **Implemented differently** — solution differs from the card, but the goal is achieved (evaluate whether this is acceptable)
 - 🗑️ **No longer needed** — the finding from the source report is no longer relevant (e.g. code was removed)
+
+In the compact table, map `No longer needed` to `verified` only when independent evidence proves
+the relevant code/path is gone; otherwise use `partial` or `not checked`. Silence never closes it.
 
 #### 2b. DoD checklist
 For each point in the Definition of Done:
@@ -169,6 +174,18 @@ Calculate: (implemented * 1.0 + partial * 0.5) / (total - no_longer_needed) * 10
 
 ---
 
+## Card verification
+
+| Card | Outcome | Evidence |
+|------|---------|----------|
+| `docs/impl-guides/{guide}.md#IMPL-01` | verified | exact commit + independent test |
+| `docs/impl-guides/{guide}.md#IMPL-02` | partial | missing criterion + evidence |
+
+Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `failed`,
+`not checked`, `blocked`. Detailed sections below explain the rows; they do not replace them.
+
+---
+
 ## Per-card verification
 
 ### IMPL-1: {title} — ✅/⚠️/❌/🔀/🗑️
@@ -263,11 +280,14 @@ To generate a fix plan from these findings, run:
 
 ## Handoff
 - Source: `{exact guide and implementation-report paths}`
-- Scope: `{all verified IMPL IDs}`
+- Scope: `{every exact guide path#IMPL-ID plus every new IV-nn finding ID}`
 - State: `verified | partial | blocked`
 - Evidence: `{verified commit and strongest independent test command}`
 - Next: `none` or `/impl-guide {this exact report path}`
 ```
+
+Run the lossless check before presenting the report. It must prove that every guide card has one
+verification row and every `IV-nn` appears in Findings and Handoff Scope.
 
 ---
 
