@@ -302,7 +302,7 @@ class LineageV4SidecarIntegrationTests(unittest.TestCase):
         frontier = graph_heads(self.root)
 
         # Row: local append — tree stays clean, frontier advances, lint complete.
-        appended = append_lifecycle_event(
+        append_lifecycle_event(
             self.root,
             self.run_event(
                 event_id="evt-circuit-append", run_id="run-circuit-append", refs=refs
