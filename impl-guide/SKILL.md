@@ -70,6 +70,8 @@ actionable rows into a new operator findings report so the new guide never point
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
 5. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
+6. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
+   for every open recurrence (`finding_guard.py open` lists them) — skip ones closed by verification.
 
 ### Step 2: Understand the project context
 
