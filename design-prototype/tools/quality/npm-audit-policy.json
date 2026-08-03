@@ -1,14 +1,4 @@
 {
   "schema": "design-prototype/npm-audit-policy/v1",
-  "exceptions": [
-    {
-      "expires": "2026-09-30",
-      "id": "1119441",
-      "owner": "Mateusz Koślacz",
-      "package": "uuid",
-      "path": "node_modules/uuid",
-      "reason": "uuid@9.0.1 is reachable only as a firebase-admin@13.10.0 transitive dependency (gaxios/google-gax/teeny-request chains); the only npm-offered fix is the semver-major firebase-admin@14 bump, which the deliberate-pin boundary reserves for the owner — bump or renew consciously before expiry.",
-      "reviewed_at": "2026-08-03"
-    }
-  ]
+  "exceptions": []
 }

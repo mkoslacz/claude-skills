@@ -9,7 +9,7 @@
     "document. These are therefore the current releases as resolved from the registry on",
     "2026-07-27, pinned to their major so a breaking bump cannot arrive silently.",
     "kiwi-schema matters most: it is a 0.x package, so the caret pins the minor as well,",
-    "which is what this pipeline wants — a change in what the encoder emits shows up as",
+    "which is what this pipeline wants \u2014 a change in what the encoder emits shows up as",
     "Figma hanging at '0 of 1 files' with no error message.",
     "The Node floor is >=22: the shipped generator needs zlib.zstdCompressSync and",
     "the executable-quality gate uses Node's native --experimental-test-coverage.",
@@ -26,7 +26,7 @@
     "format:check": "prettier --check \"*.js\" \"*.cjs\" \"test/**/*.js\" \"*.json\""
   },
   "dependencies": {
-    "firebase-admin": "^13.10.0",
+    "firebase-admin": "^14.2.0",
     "kiwi-schema": "^0.5.0",
     "pako": "^3.0.1",
     "puppeteer-core": "^25.4.0"
@@ -34,5 +34,9 @@
   "devDependencies": {
     "eslint": "10.8.0",
     "prettier": "3.9.6"
-  }
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
+  },
+  "//overrides": "uuid override: advisory 1119441 (buffer bounds in v3/v5/v6) reaches us only through @google-cloud/* transitive deps of firebase-admin@14, which still resolve uuid<11.1.1. Remove the override once `npm ls uuid` shows every path at >=11.1.1 without it."
 }

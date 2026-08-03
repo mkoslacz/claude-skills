@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.1] - 2026-08-03
+
+### Changed
+
+- `firebase-admin` bumped to `^14.2.0` with an `overrides: {uuid: "^11.1.1"}` — the bump alone did
+  not clear advisory 1119441 because Google's transitive deps still resolve an old `uuid`; the
+  override closes it at the source. `npm audit` is fully clean (0 vulnerabilities) and the
+  audit-policy exception list is empty again; all 69 Node tests, coverage ratchet, formatter, and
+  linter pass against the new majors [owner decision, closes the 1119441 exception early].
+- The advisory calibration table gained a within-row tiebreaker: the first-listed model×effort
+  combination is the default; the alternative requires a named, recorded reason (latency/base-model
+  judgment for `Opus 5 medium`, cost near the economy boundary for `Luna xhigh`).
+
 ## [5.5.0] - 2026-08-03
 
 ### Added

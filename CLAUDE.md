@@ -122,7 +122,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.5.0`.
+- Version: `5.5.1`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
@@ -130,9 +130,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `.review-lineage-archive/20260731-v4/` is inert historical evidence and is never read by active skills.
 - Known environmental limitation: new Codex hooks require manual trust; MCP status depends on
   DNS/Tailscale/SSH and is independent from local memory.
-- The npm-audit policy carries one reviewed exception (advisory 1119441, `uuid` via the pinned
-  `firebase-admin@13`) that **expires 2026-09-30** — before then either bump firebase-admin to 14
-  deliberately or renew the exception, otherwise CI's audit gate goes red again.
+- `design-prototype/tools` pins `firebase-admin@^14` with an `overrides: {uuid: "^11.1.1"}` —
+  the Google transitive deps still resolve a vulnerable `uuid` on their own (advisory 1119441),
+  and npm audit's "fix: downgrade to 10.3.0" suggestion is an artifact, not a fix. Remove the
+  override only when `npm ls uuid` is clean without it; the audit-policy exception list is empty
+  again and must stay empty absent a reviewed entry.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
 

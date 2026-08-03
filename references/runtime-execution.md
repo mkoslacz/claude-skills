@@ -71,6 +71,13 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
   of the cost — that, not Terra, is the economical implement-tier pick.
 - A runtime exposing neither family follows the generic rule unchanged: strongest available option,
   degradation recorded.
+- **Within a row, the first-listed combination is the default.** Both options are usually available
+  in the same session, so availability alone does not decide. Pick the alternative only for a named
+  reason, and record that reason with the resolved combination in the implementation report:
+  `Opus 5 medium` over `Sonnet 5 xhigh` when the workstream is short and latency-sensitive or
+  leans on base-model judgment across modules rather than reasoning volume; `Luna xhigh` over
+  `Sol high` when the card sits near the `economy` boundary and cost dominates. No named reason →
+  first-listed.
 
 ## Step 3 — choose the workspace mode
 
