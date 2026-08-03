@@ -13,6 +13,8 @@ from pathlib import Path
 
 
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
+DECISION_WORDS = {"rejected"}
+DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
 FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP)-\d+"
 CARD_TOKEN = r"IMPL-\d+"
 FINDING_ID = re.compile(rf"^{FINDING_TOKEN}$")
@@ -45,6 +47,7 @@ class Artifact:
     finding_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
+    decisions: list[str] = field(default_factory=list)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -75,6 +78,15 @@ class Analysis:
             for artifact in self.artifacts
             if artifact.active
             for card in artifact.cards
+        }
+
+    @property
+    def decided(self) -> set[str]:
+        return {
+            ref
+            for artifact in self.artifacts
+            if artifact.active
+            for ref in artifact.decisions
         }
 
 
@@ -293,6 +305,83 @@ def _parse_projection(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"duplicate projection refs: {', '.join(duplicates)}")
 
 
+def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
+    """Collect operator-confirmed rejections: the only closure outside `verified`.
+
+    A row closes a finding, so every cell that keeps the closure auditable is
+    mandatory — the exact `path#ID` ref, the single word `rejected`, who
+    confirmed it, the reason, and the fact that reopens it. Identity comes from
+    the first cell, as everywhere else here: a first cell naming no ID at all is
+    a header, a separator, or prose, creates nothing, and leaves the finding
+    open, which is the safe direction. A bare ID there is refused rather than
+    ignored, because `CR-27` names a row in every report that ever emitted one
+    and a silent no-op would read as a closure to whoever wrote it. One ref per
+    row: a group would spread a single reason and revisit trigger over several
+    findings, and the per-finding reasoning is the entire reason this row
+    exists. `Revisit when` is checked for presence and never for shape — a
+    trigger reopens on reality while a date forces re-litigation on a schedule,
+    but no regex separates "when a third party runs the workflow" from "in Q3",
+    so the contract states that rule and this parser only refuses an empty
+    cell. The vocabulary stays at one word; `duplicate`, `obsolete`, `deferred`,
+    and any severity-based auto-close each need their own measured failure
+    first. A malformed row records no decision, so a refusal never doubles as a
+    closure. Duplicates are counted per artifact like every other row inventory
+    in this module: the same finding decided twice across two reports closes it
+    once and loses nothing, while twice in one table is an unreviewed copy.
+    """
+    for line in _section(lines, "## Finding decisions"):
+        cells = _cells(line)
+        if not cells:
+            continue
+        refs = _extract_refs(cells[0])
+        bare = _bare_ids(cells[0])
+        if not refs and not bare:
+            continue
+        row = line.strip()
+        if bare:
+            artifact.errors.append(
+                "## Finding decisions: a bare ID collides across reports; "
+                f"name an exact path#ID ref in row: {row}"
+            )
+            continue
+        if len(refs) > 1:
+            artifact.errors.append(
+                "## Finding decisions: one decision per row, each with its own "
+                f"reason and revisit trigger; row names {', '.join(refs)}"
+            )
+            continue
+        ref = refs[0]
+        if len(cells) < 5:
+            artifact.errors.append(
+                f"## Finding decisions: {ref} row needs five cells "
+                "(ref, decision, confirmed by, reason, revisit when)"
+            )
+            continue
+        decision = cells[1].strip("` ").lower()
+        if decision not in DECISION_WORDS:
+            artifact.errors.append(
+                f"## Finding decisions: invalid decision {decision!r} for {ref}"
+            )
+            continue
+        empty = [
+            name
+            for name, cell in zip(DECISION_FIELDS, cells[2:5], strict=True)
+            if not cell.strip("` ")
+        ]
+        if empty:
+            artifact.errors.append(
+                f"## Finding decisions: {ref} row has an empty "
+                f"{' and '.join(empty)} field"
+            )
+            continue
+        artifact.decisions.append(ref)
+    duplicates = sorted(
+        ref for ref in set(artifact.decisions) if artifact.decisions.count(ref) > 1
+    )
+    if duplicates:
+        artifact.errors.append(f"duplicate decision rows: {', '.join(duplicates)}")
+
+
 def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> Artifact:
     relative = path.relative_to(root).as_posix()
     artifact = Artifact(relative)
@@ -310,6 +399,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
     _parse_projection(lines, artifact)
+    _parse_decisions(lines, artifact)
     artifact.results = _parse_outcomes(
         lines,
         artifact,
@@ -359,8 +449,8 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     """Validate the Handoff Scope against finding and card inventories.
 
     The precedence chain `card_sources or card_results or card_verifications or
-    projections` picks the first non-empty of the four roles and uses it as the
-    expected Scope — an implicit assumption that an artifact holds one role,
+    projections or decisions` picks the first non-empty of the five roles and uses
+    it as the expected Scope — an implicit assumption that an artifact holds one role,
     never more than one. An artifact mixing two roles (e.g., source findings and
     results in the same document) would have its later tables exempt from Scope
     validation. No such artifact has been measured in the wild, and all templates
@@ -377,7 +467,11 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     card_results = set(artifact.results)
     card_verifications = set(artifact.verifications)
     expected_refs = (
-        card_sources or card_results or card_verifications or set(artifact.projections)
+        card_sources
+        or card_results
+        or card_verifications
+        or set(artifact.projections)
+        or set(artifact.decisions)
     )
     if bare != finding_ids:
         errors.append(
@@ -411,6 +505,10 @@ def analyze(root: Path) -> Analysis:
         for finding in artifact.findings
     }
     cards = {card.key: card for artifact in active for card in artifact.cards}
+    planned: dict[str, list[str]] = defaultdict(list)
+    for card in cards.values():
+        for source in card.sources:
+            planned[source].append(card.key)
     for artifact in active:
         errors.extend(
             f"{artifact.path}: {error}" for error in _validate_scope(artifact)
@@ -430,6 +528,21 @@ def analyze(root: Path) -> Analysis:
             f"{artifact.path}: missing projected finding {finding_ref}"
             for finding_ref in artifact.projections
             if finding_ref not in finding_keys
+        )
+        errors.extend(
+            f"{artifact.path}: missing decided finding {finding_ref}"
+            for finding_ref in artifact.decisions
+            if finding_ref not in finding_keys
+        )
+        # A rejection closes unplanned work. Letting one override a live card
+        # would make it a silent way to drop planned work, which is the loss the
+        # lifecycle exists to prevent, so the conflict is an error on both sides.
+        errors.extend(
+            f"{artifact.path}: decision on {finding_ref} conflicts with "
+            f"{', '.join(sorted(planned[finding_ref]))}; a rejection closes only "
+            "work no active guide plans"
+            for finding_ref in artifact.decisions
+            if finding_ref in planned
         )
         verification_guides = {
             card_ref.rsplit("#", 1)[0] for card_ref in artifact.verifications
@@ -654,6 +767,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
                 artifact.findings
                 or artifact.cards
                 or artifact.projections
+                or artifact.decisions
                 or artifact.results
                 or artifact.verifications
             )
@@ -683,7 +797,10 @@ def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
             verifications[card_ref].add(outcome)
             verification_evidence[card_ref].append(f"{artifact.path}:{outcome}")
     rows: list[tuple[str, str, str]] = []
+    decided = analysis.decided
     for finding in sorted(analysis.findings):
+        if finding in decided:
+            continue
         groups = by_finding.get(finding, {})
         if not groups:
             rows.append(("unplanned", finding, "no guide"))

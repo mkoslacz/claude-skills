@@ -253,6 +253,124 @@ VENDOR_MODEL_NAMES = (
 )
 STALE_BASE_COMMIT = "8c86eae"
 
+# --- execution-plan tier notation ---------------------------------------------------
+#
+# OP-01 (1413, superseding 1410): a bare tier range in an agent line —
+# `reasoning: economy → high` — is not a resolvable instruction. The adapter maps one
+# tier to one runtime setting, so the executor silently uplifts every cheaper card in the
+# bundle. The check is derived from the notation rather than from a list of known guides:
+# an agent entry is a `- **Agent …` bullet plus the lines wrapped under it, and its
+# `reasoning:` field must name exactly one tier outside parentheses. A parenthetical is
+# where a knowingly-kept bundle states its resolved tier, and a rationale paragraph that
+# names two tiers in prose is not an agent line at all. An entry with no `reasoning:`
+# field is a different rule (a card with no tier defaults to `high`) and is not read here.
+#
+# Committed guides are immutable, so this can never sweep `docs/impl-guides/`: it reads
+# the shipped template and the fixtures below, both of which a future edit can still fix.
+TIER_WORDS = ("economy", "standard", "high")
+AGENT_ENTRY = re.compile(r"^- \*\*Agent\b")
+PARENTHETICAL = re.compile(r"\([^()]*\)")
+REASONING_FIELD = re.compile(r"reasoning:\s*(.*)$", re.IGNORECASE)
+
+PLAN_WITH_TIER_RANGE = """## Execution plan
+
+### Round 1 (parallel)
+- **Agent 1 — Workstream A: Guard** — IMPL-1, IMPL-4 — files: `src/guard/*` —
+  complexity: M — reasoning: economy → high
+- **Agent 2 — Workstream B: API** — IMPL-2 — files: `src/api/*` — complexity: S —
+  reasoning: standard
+"""
+
+# Shaped after the worked example IMPL-25 names: tier-first rounds, a wrapped agent
+# entry, a knowingly-kept bundle whose resolved tier is stated with the mixture in a
+# parenthetical, and a rationale paragraph naming two tiers in prose.
+PLAN_TIER_FIRST = """## Execution plan
+
+### Round 1 — `economy` (2 agents, parallel)
+- **Agent 1 — Workstream A: Guard** — IMPL-1, IMPL-4 — files: `src/guard/*` —
+  complexity: S — reasoning: economy
+- **Agent 2 — Workstream B: API** — IMPL-2 — files: `src/api/*` — complexity: S —
+  reasoning: economy
+
+### Round 2 — `standard` (1 agent; after Round 1)
+- **Agent 3 — Workstream C: Reports** — IMPL-3, IMPL-6 — requires: Workstream A —
+  files: `src/reports/*`, `tests/test_reports.py` — complexity: M —
+  reasoning: standard (resolved from economy+standard; IMPL-3 pays the uplift, and
+  splitting it out would have cost one more round boundary)
+
+Agent 3 is `standard` and not `high` under the file-count rule: the third file is
+propagation, not cross-module reasoning.
+
+| Round | Agents | Cards | Complexity | Reasoning | Dependencies |
+|-------|--------|-------|------------|-----------|--------------|
+| 1 | 2 parallel | 3 | S | economy | none |
+| 2 | 1 | 2 | M | standard | Round 1 |
+"""
+
+
+def tracked_markdown_records() -> list[str] | None:
+    """Tracked `*.md` paths as NUL records, or None when there is no Git work tree.
+
+    Read as `-z` records for the reason CLAUDE.md documents: line splitting mangles
+    paths holding a space or a non-ASCII character, and here that decides whether a
+    file is inspected at all. A filesystem walk would also reach ignored agent
+    worktrees under `.claude/`, whose stale copies of these same skills still carry
+    retired wording.
+    """
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode:
+        return None
+    return [record for record in listed.stdout.split("\0") if record]
+
+
+def active_instruction_markdown(records: list[str]) -> list[Path]:
+    """The tracked Markdown that carries active instructions.
+
+    `docs/` holds committed artifacts that legitimately name retired paths and quote
+    replaced wording, `tests/` holds those patterns as fixture constants, and the
+    lineage archive is inert history. Nothing else is exempt.
+    """
+    excluded = ("docs/", "tests/", ".review-lineage-archive/")
+    return [
+        ROOT / record
+        for record in records
+        if not record.startswith(excluded) and (ROOT / record).is_file()
+    ]
+
+
+def agent_entries(plan: str) -> list[str]:
+    """Each `- **Agent …` bullet joined with the lines wrapped under it."""
+    entries: list[str] = []
+    collecting = False
+    for line in plan.splitlines():
+        if AGENT_ENTRY.match(line):
+            entries.append(line.strip())
+            collecting = True
+        elif collecting and line.startswith(" ") and line.strip():
+            entries[-1] += " " + line.strip()
+        else:
+            collecting = False
+    return entries
+
+
+def bare_tier_ranges(plan: str) -> list[str]:
+    """Agent entries whose `reasoning:` field does not resolve to a single tier."""
+    defects = []
+    for entry in agent_entries(plan):
+        field = REASONING_FIELD.search(entry)
+        if field is None:
+            continue
+        stated = PARENTHETICAL.sub(" ", field.group(1))
+        named = [word for word in TIER_WORDS if re.search(rf"\b{word}\b", stated)]
+        if len(named) != 1:
+            defects.append(entry)
+    return defects
+
 
 def section_body(text: str, heading: str) -> str:
     lines = text.splitlines()
@@ -554,32 +672,15 @@ class RepeatableArtifactTests(unittest.TestCase):
     def tracked_instruction_markdown(self) -> list[Path]:
         """Every tracked Markdown file that carries active instructions.
 
-        Tracked-only, and read as NUL records for the reason CLAUDE.md documents:
-        line splitting mangles paths holding a space or a non-ASCII character, and
-        here that decides whether a file is inspected at all. A filesystem walk
-        would also reach ignored agent worktrees under `.claude/`, whose stale
-        copies of these same skills still carry the old names.
-
-        `docs/` holds committed artifacts that legitimately name the old paths,
-        `tests/` holds the patterns below as fixture constants, and the lineage
-        archive is inert history. Nothing else is exempt: if a future CHANGELOG
-        entry needs to mention a fixed name, quote it differently rather than
-        adding an exemption here.
+        Nothing outside the three exclusions is exempt: if a future CHANGELOG entry
+        needs to mention a fixed name, quote it differently rather than adding an
+        exemption. See the module-level helpers for why the sweep is tracked-only
+        and read as NUL records.
         """
-        listed = subprocess.run(
-            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if listed.returncode:
+        records = tracked_markdown_records()
+        if records is None:
             self.skipTest("no Git work tree; cannot enumerate tracked instructions")
-        excluded = ("docs/", "tests/", ".review-lineage-archive/")
-        return [
-            ROOT / record
-            for record in listed.stdout.split("\0")
-            if record and not record.startswith(excluded) and (ROOT / record).is_file()
-        ]
+        return active_instruction_markdown(records)
 
     def test_no_active_instruction_names_a_fixed_output_path(self) -> None:
         fixed_names = ("-impl-guide.md", "-impl-report.md", "-verify-report.md")
@@ -701,6 +802,16 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("at least as strong as the tier", verifier)
         self.assertIn("never `economy`", verifier)
 
+    def test_the_adapter_states_the_verification_tier_floor(self) -> None:
+        # OP-02: the citation in impl-verify/SKILL.md must resolve to real text here,
+        # not just to the file that owns tier resolution in general.
+        reference = self.runtime_reference()
+        self.assertIn(
+            "A verification card resolves at a tier at least as strong as the tier the "
+            "card it verifies was implemented at",
+            reference,
+        )
+
     def test_cards_and_execution_plans_carry_no_vendor_model_name(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
         for vendor_name in VENDOR_MODEL_NAMES:
@@ -726,6 +837,91 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("rev-parse HEAD", precondition)
         # The incident that made this mandatory rather than advisory.
         self.assertIn(STALE_BASE_COMMIT, precondition)
+
+
+class ExecutionPlanTierTests(unittest.TestCase):
+    """Tier assigns rounds, an agent line resolves to one tier, and the rule that
+    resolves a knowingly-kept mixture lives in exactly one place."""
+
+    def planner(self) -> str:
+        return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+
+    def execution_plan_template(self) -> str:
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "impl-guide" / "SKILL.md")
+            if TEMPLATE_MARKERS["execution-plan"] in block
+        ]
+        self.assertEqual(len(blocks), 1, "one execution-plan template, no more")
+        return blocks[0]
+
+    def test_a_bare_tier_range_in_an_agent_line_is_a_plan_defect(self) -> None:
+        defects = bare_tier_ranges(PLAN_WITH_TIER_RANGE)
+        self.assertEqual(len(defects), 1, defects)
+        self.assertIn("Workstream A", defects[0])
+
+    def test_a_tier_first_plan_carries_no_bare_range(self) -> None:
+        # Non-vacuity: the fixture must actually contain agent lines, or "no
+        # defects" would be true of any text at all.
+        self.assertEqual(len(agent_entries(PLAN_TIER_FIRST)), 3)
+        self.assertEqual(bare_tier_ranges(PLAN_TIER_FIRST), [])
+
+    def test_the_shipped_plan_template_resolves_one_tier_per_agent(self) -> None:
+        template = self.execution_plan_template()
+        self.assertTrue(agent_entries(template), "the template shows no agent line")
+        self.assertEqual(bare_tier_ranges(template), [])
+        # Tier-first means the template demonstrates the ordering, not just the absence
+        # of a range: a reader copies this block.
+        for tier in TIER_WORDS:
+            with self.subTest(tier=tier):
+                self.assertIn(f"reasoning: {tier}", template)
+
+    def test_the_planner_composes_rounds_by_tier_then_by_ownership(self) -> None:
+        planner = " ".join(self.planner().split())
+        self.assertIn("Tier is a **round-assignment key**", planner)
+        self.assertIn("one tier per round, cheapest first", planner)
+        self.assertIn("A bare tier range in an agent line is a plan defect", planner)
+
+    def test_the_planner_costs_a_kept_bundle_in_round_boundaries(self) -> None:
+        planner = " ".join(self.planner().split())
+        self.assertIn("extra round boundary", planner)
+        self.assertIn("names the cards paying the uplift", planner)
+        # The escape clause OP-01 (1413) removed: ownership never forces the mixture.
+        self.assertIn("may **not** cite file ownership as the reason", planner)
+
+    def test_the_uplift_rule_has_exactly_one_home(self) -> None:
+        # Planner, adapter and executor must agree with one statement and two
+        # citations. Derived from the invariant, so a fourth home anywhere in the
+        # active instructions reddens this — not only in the three files the cards
+        # happened to touch.
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        paths = active_instruction_markdown(records)
+        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        wording = re.compile(r"max\(\)|take the highest", re.IGNORECASE)
+        homes = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in paths
+            if wording.search(path.read_text(encoding="utf-8"))
+        )
+        self.assertEqual(homes, ["references/runtime-execution.md"])
+
+    def test_the_adapter_owns_the_kept_bundle_resolution(self) -> None:
+        reference = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
+        self.assertIn("runs at the strongest tier among its cards", reference)
+        self.assertIn("the round boundary the split would have cost", reference)
+
+    def test_planner_and_executor_cite_the_adapter_for_a_kept_bundle(self) -> None:
+        # The two citations. Each must reach the section that carries the statement,
+        # not just the file that owns tier resolution in general.
+        for skill in ("impl-guide", "start-impl"):
+            with self.subTest(skill=skill):
+                text = " ".join(
+                    (ROOT / skill / "SKILL.md").read_text(encoding="utf-8").split()
+                )
+                self.assertIn("mixed bundle", text)
+                self.assertIn("`references/runtime-execution.md` Step 2", text)
 
 
 if __name__ == "__main__":

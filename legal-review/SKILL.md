@@ -9,12 +9,13 @@ description: >
 
 # Legal Review
 
-Follow `references/version-display.md`, `references/untrusted-content.md`, and
-`references/review-lifecycle.md`. This is issue spotting and evidence preparation, not legal advice.
-Use current primary sources for the relevant jurisdiction and state the retrieval date. Flag legal
-interpretation for qualified counsel instead of presenting certainty.
-Every actionable item occurs once in `## Findings`; put every `LEG-nn` in Handoff Scope and run the
-lossless check after saving.
+Follow `references/untrusted-content.md` and `references/review-lifecycle.md`. This is issue
+spotting and evidence preparation, not legal advice. Use current primary sources for the relevant
+jurisdiction and state the retrieval date. Flag legal interpretation for qualified counsel instead
+of presenting certainty. Every actionable item occurs once in `## Findings`; put every `LEG-nn` in
+Handoff Scope and run the lossless check after saving.
+
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in `## Scope, entities, markets, evidence mode`.
 
 ## Establish scope
 

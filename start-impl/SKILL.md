@@ -53,23 +53,36 @@ Optional second argument — comma-separated card IDs to implement:
 **Follow the execution plan from the impl-guide.** If it says Round 1 has 3 parallel workstreams — launch 3 agents in parallel.
 
 **Resolve the runtime first.** Follow `references/runtime-execution.md` (relative to this skill)
-before launching anything: detect the active runtime, map each workstream's `Reasoning tier` onto the
-options this session actually exposes, and pick the workspace mode — isolated workspace, shared
+before launching anything: detect the active runtime and every call it offers that launches a
+sub-agent, map each workstream's `Reasoning tier` onto the options the call you choose actually
+exposes, and pick the workspace mode — isolated workspace, shared
 working directory, or single-agent sequential. After enumerating the runtime's accepted values,
-consult that reference's dated advisory calibration table for the concrete model×effort pick,
-record the resolved combination per workstream in the implementation report's tier field, and never
-send `effort` to a model that rejects it. That reference owns the isolated merge and recovery
+consult that reference's dated advisory calibration table for the concrete model×effort pick, and
+never send `effort` to a model that rejects it. That reference owns the isolated merge and recovery
 protocol, the shared-directory ownership rules, the mandatory HEAD precondition, and what the
 implementation report must record about all three. Never tell an agent it is isolated when the
 runtime does not isolate.
+
+**State your own resolved model and effort before launching**, beside the runtime and the workspace
+mode. A call that accepts a per-agent effort resolves it from each card's tier, exactly as it
+resolves the model. A call that does not makes your session's effort the effort half of every agent
+you launch — a decision you own, not a loss you absorb — so run at the effort the strongest tier in
+the plan requires, record that value by name ("inherited" alone is not a record), and confirm before
+launching that the one value can express every tier in the round. When it cannot, say which cards
+resolve off-table and to what instead of launching silently.
 
 ### How to launch a round
 
 For each round in the execution plan:
 
 1. Identify the workstreams in that round.
-2. **Launch one agent per workstream**, at the resolved tier (mixed cards take the highest; a card
-   with no tier defaults to `high`) and in the resolved workspace mode. Each agent gets:
+2. **Launch one agent per workstream**, at the tier the plan states for that workstream and in the
+   resolved workspace mode. One agent line resolves to one tier; a card with no tier defaults to
+   `high`. A bare tier range is a plan defect (`impl-guide/SKILL.md` Step 4) — resolve it with the
+   planner rather than reading it as an instruction. A mixed bundle the plan knowingly kept resolves
+   per `references/runtime-execution.md` Step 2, and the `Reasoning tier applied` field must then
+   name the uplifted cards and the round boundary the split would have cost: the uplift is recorded,
+   never free. Each agent gets:
    - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
    - The exact list of files it owns, and the instruction to create or modify nothing else
    - Path to the impl-guide file
@@ -291,8 +304,8 @@ collide and fail closed on the immutability guard; write the second in the next 
 - **Source report:** {path}
 - **Result commit:** {SHA, or `uncommitted` with reason}
 - **Toolkit version:** {version from version.txt}
-- **Runtime and workspace mode:** {detected runtime; isolated workspace | shared working directory | single-agent sequential}
-- **Reasoning tier applied:** {per workstream, plus any tier that degraded and to what}
+- **Runtime and workspace mode:** {detected runtime; which sub-agent launch call was used and why, when the session offered more than one; isolated workspace | shared working directory | single-agent sequential}
+- **Reasoning tier applied:** {per workstream: the tier, the model and effort it resolved to — both named, never the word "inherited" on its own — and whether that effort was per-agent or came from the orchestrating session; plus any tier that degraded and to what, any cards uplifted by a knowingly-kept mixed bundle, and any card that resolved off-table}
 - **Agent bases:** {the HEAD each agent reported, and how any mismatch was resolved}
 - **Baseline tests:** {count before}
 - **Final tests:** {count after} ({+N new})

@@ -407,6 +407,82 @@ A wrapped prose line that happens to start with backtick run followed by more wo
 """
 
 
+# OP-01 fixtures: a source whose findings no guide plans, so a decision row has
+# something to close. `GUIDE` plans CR-01 and CR-02 out of this same path, which
+# is what makes the planned/unplanned halves of the rule testable in one tree.
+DECIDABLE_SOURCE = """# Review holding unplanned findings
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+| CR-02 | low | second |
+| CR-03 | low | third |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-02, CR-03`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+DECISION_ROW = (
+    "| `docs/audits/review.md#CR-02` | rejected | operator, session 2026-08-03 | "
+    "no third party runs this workflow | a third-party action enters the workflow |"
+)
+
+ONE_DECISION = """# Operator decision
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+{row}
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+TWO_DECISIONS = """# Operator decisions
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+| `docs/audits/review.md#CR-02` | rejected | operator, session 2026-08-03 | no third party runs this workflow | a third-party action enters the workflow |
+| `docs/audits/review.md#CR-03` | rejected | operator, session 2026-08-03 | the corpus is repository-local | an untrusted party can supply the corpus |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-02,CR-03}`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+QUOTED_DECISION = """# Decision quote
+
+The template below is documentation, not state:
+
+```markdown
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+| `docs/audits/review.md#CR-02` | rejected | quoted | quoted | quoted |
+```
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+
 class FindingGuardTests(unittest.TestCase):
     def write(self, root: Path, relative: str, content: str) -> None:
         path = root / relative
@@ -1508,6 +1584,289 @@ class FindingGuardTests(unittest.TestCase):
 
             # The timeout error should be in the errors list
             self.assertTrue(any("timed out" in error for error in errors), errors)
+
+    def open_refs(self, analysis: object) -> list[str]:
+        return [finding for _, finding, _ in GUARD.open_findings(analysis)]
+
+    def test_each_confirmed_rejection_closes_exactly_one_finding(self) -> None:
+        """Two rows drop the open count by two and touch nothing else.
+
+        The finding inventory is unchanged — a rejection closes a finding, it
+        does not delete it — so the derivation still reports three findings.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            before = GUARD.open_findings(GUARD.analyze(root))
+            self.write(root, "docs/audits/decisions.md", TWO_DECISIONS)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(len(before), 3)
+            self.assertEqual(
+                GUARD.open_findings(analysis),
+                [("unplanned", "docs/audits/review.md#CR-01", "no guide")],
+            )
+            self.assertEqual(len(analysis.findings), 3)
+            result = self.run_guard(root, "open")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("open findings: 1 / 3", result.stdout)
+
+    def test_rejects_a_bare_id_in_a_decision_row(self) -> None:
+        """A bare ID names a row in every report that emitted one.
+
+        The second assertion is the half that matters: the refused row closes
+        nothing, so a silent no-op cannot read as a closure to its author.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace("`docs/audits/review.md#CR-02`", "CR-02")
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "bare ID collides across reports" in error and "CR-02" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_rejects_a_decision_row_missing_an_attributed_field(self) -> None:
+        """Confirmed by, reason, and revisit when are each mandatory."""
+        cases = {
+            "confirmed by": "operator, session 2026-08-03",
+            "reason": "no third party runs this workflow",
+            "revisit when": "a third-party action enters the workflow",
+        }
+        for name, value in cases.items():
+            with (
+                self.subTest(field=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+                self.write(
+                    root,
+                    "docs/audits/decisions.md",
+                    ONE_DECISION.format(row=DECISION_ROW.replace(f" {value} ", "  ")),
+                )
+                analysis = GUARD.analyze(root)
+
+                self.assertTrue(
+                    any(
+                        f"empty {name} field" in error
+                        and "docs/audits/review.md#CR-02" in error
+                        for error in analysis.errors
+                    ),
+                    analysis.errors,
+                )
+                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_rejects_a_decision_row_with_fewer_than_five_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row="| `docs/audits/review.md#CR-02` | rejected | operator |"
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any("needs five cells" in error for error in analysis.errors),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_rejection_is_only_valid_for_work_no_guide_plans(self) -> None:
+        """Both halves of the planned/unplanned rule, in one tree.
+
+        `GUIDE` plans CR-01 and CR-02, leaving CR-03 unplanned. Rejecting CR-03
+        is clean; rejecting CR-02 is refused, because a rejection overriding a
+        live card would be a silent way to drop planned work.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(row=DECISION_ROW).replace("CR-02", "CR-03"),
+            )
+            unplanned = GUARD.analyze(root)
+
+            self.assertEqual(unplanned.errors, [])
+            self.assertEqual(
+                self.open_refs(unplanned),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+            )
+
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(row=DECISION_ROW),
+            )
+            planned = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: decision on docs/audits/review.md#CR-02 "
+                "conflicts with docs/impl-guides/guide.md#IMPL-02; a rejection "
+                "closes only work no active guide plans",
+                planned.errors,
+            )
+
+    def test_rejects_a_decision_naming_a_finding_no_report_emits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(row=DECISION_ROW).replace("CR-02", "CR-99"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: missing decided finding "
+                "docs/audits/review.md#CR-99",
+                analysis.errors,
+            )
+
+    def test_rejects_duplicate_decision_rows_for_one_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(row=f"{DECISION_ROW}\n{DECISION_ROW}"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: duplicate decision rows: "
+                "docs/audits/review.md#CR-02",
+                analysis.errors,
+            )
+
+    def test_rejects_a_decision_word_outside_the_one_word_vocabulary(self) -> None:
+        """`deferred` closes nothing; each new word needs its own measured failure."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace("| rejected |", "| deferred |")
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "invalid decision 'deferred' for docs/audits/review.md#CR-02"
+                    in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_rejects_two_findings_sharing_one_decision_row(self) -> None:
+        """A grouped ref would spread one reason and trigger over two findings."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace(
+                        "`docs/audits/review.md#CR-02`",
+                        "`docs/audits/review.md#{CR-02,CR-03}`",
+                    )
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any("one decision per row" in error for error in analysis.errors),
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
+
+    def test_a_quoted_decision_row_closes_nothing(self) -> None:
+        """The fence rule holds for this section too: quoted rows create no state."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(root, "docs/audits/quoted.md", QUOTED_DECISION)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.decided, set())
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_rejects_new_decision_rows_without_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(row=DECISION_ROW).split("## Handoff")[0],
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertIn(
+                "docs/audits/decisions.md: lifecycle rows require a complete Handoff",
+                errors,
+            )
+
+    def test_a_decision_report_scope_lists_every_decided_ref(self) -> None:
+        """The decided refs are what Scope is compared against, not the empty set.
+
+        The expected side of the message is the assertion: an unparsed decision
+        table also produces a Scope error, but one that expects `[]` and so
+        proves nothing about the decisions being the artifact's role.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                TWO_DECISIONS.replace("#{CR-02,CR-03}", "#CR-02"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: Handoff Scope exact refs differ: "
+                "expected ['docs/audits/review.md#CR-02', "
+                "'docs/audits/review.md#CR-03'], got "
+                "['docs/audits/review.md#CR-02']",
+                analysis.errors,
+            )
 
 
 if __name__ == "__main__":

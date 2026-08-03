@@ -10,10 +10,14 @@ below, which says when it was measured and never overrides what the runtime enum
 
 Inspect what this session actually exposes, in this order:
 
-1. **The agent API.** Is there a call that launches a sub-agent at all? Read its parameter list.
-   Two questions decide everything below: does it accept a **workspace-isolation** parameter, and
-   does it accept a **model or reasoning-effort** selector — and which values does that selector
-   accept right now?
+1. **Every call that launches a sub-agent** — not "the agent API": a session may expose several,
+   with different parameter sets. Enumerate them and record, per call, whether it accepts a
+   **workspace-isolation** parameter, a **per-agent model** selector, and a **per-agent
+   reasoning-effort** selector, plus the values each accepts right now. The choice of call is itself
+   a tier-resolution lever: the weaker call silently drops a coordinate from every tier in the
+   round, and a finer one may charge for the control it adds — an explicit user opt-in, a different
+   execution model, a different failure mode — a cost to state and weigh, never to avoid silently.
+   One call is the common case and answers all of this in a line.
 2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
    Corroborating evidence only; a symlinked skill can be read from either.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
@@ -25,14 +29,18 @@ already written to the wrong place.
 
 ## Step 2 — map the reasoning tier
 
-Cards carry `**Reasoning tier:** high | standard | economy`, never a model name. Resolve the tier
-against the options the runtime offers **in this session**:
+Cards carry `**Reasoning tier:** high | standard | economy`, never a model name. A tier resolves to
+**two coordinates — a model and an effort — and both resolve per card**, because the calibration
+table below specifies combinations, not models. Resolve them against the options the launch call
+chosen in Step 1 offers **in this session**:
 
-| Runtime | Where the tier is applied | If no selector exists |
-|---|---|---|
-| Claude Code | the sub-agent launch call's model / reasoning parameter, using the values that call accepts right now | run at the session's own setting and record it |
-| Codex | the collaboration or agent API's reasoning-effort selector, using the values it accepts right now | run at the session's own setting and record it |
-| any other | the equivalent selector on its agent API | run at the session's own setting and record it |
+| Runtime | Where both coordinates are applied |
+|---|---|
+| Claude Code | the chosen launch call's per-agent model and reasoning-effort parameters, using the values that call accepts right now |
+| Codex | the collaboration or agent API's per-agent model and reasoning-effort selectors, using the values they accept right now |
+| any other | the equivalent per-agent selectors on its agent API |
+
+A coordinate the chosen call cannot carry falls to the rules below, never to silence.
 
 Rules:
 
@@ -42,8 +50,26 @@ Rules:
   work — exact DoD, ≤3 files, revert-checkable tests — where the guide's precision and independent
   verification carry the quality burden. Never use it for planning or verification cards; when
   uncertain, keep `standard`.
-- A verification card resolves at a tier at least as strong as the tier the card it verifies was
-  implemented at, and never at `economy`.
+- A verification card resolves at a tier at least as strong as the tier the card it verifies was implemented at,
+  and never at `economy`. (`impl-verify/SKILL.md` cites this line; keep the sentence unbroken.)
+- A **mixed-tier agent** is a plan defect the planner is required not to emit (`impl-guide/SKILL.md`
+  Step 4). A bundle a plan knowingly kept and said so runs at the strongest tier among its cards —
+  the `max()` a bare tier range hides — and the implementation report names the cards that were
+  uplifted and the round boundary the split would have cost. This is the only home of that rule;
+  planner and executor cite it.
+- **A call that accepts a per-agent effort resolves the effort from the card's tier, exactly as it
+  resolves the model.** Never a model picked per card against an effort picked per round.
+- **An inherited effort is a resolution decision, not a degradation.** Where the chosen call carries
+  no effort parameter, the orchestrating session's own effort *becomes* the effort half of every
+  agent it launches, and the orchestrator picks that session's effort. Run it at the effort the
+  strongest tier in the plan requires; otherwise every agent at or above that tier resolves one
+  coordinate below its calibrated combination while the report still lists a compliant-looking
+  model. It applies only to models that accept an effort — one that rejects `effort` never acquires
+  an implied value from this rule.
+- **One session-wide effort is a constraint to check, not a default to accept.** Before launching,
+  confirm its single value can express every tier in the round; a single-tier round needs no check.
+  When it cannot, name which cards resolve off-table and to what — running off-table is an outcome
+  the orchestrator states, not a failure that stops the round.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the round.
 - Where a mapping is genuinely unknown, resolve it at run time or ask. Do not invent a capability
@@ -83,11 +109,9 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
   leans on base-model judgment across modules rather than reasoning volume; `Luna xhigh` over
   `Sol high` when the card sits near the `economy` boundary and cost dominates. No named reason →
   first-listed.
-- **A runtime with a model selector but no effort selector** (e.g. an agent API whose launch call
-  accepts only a model name) collapses each combination to its model: the effort half degrades to
-  the session's own setting and is recorded as degradation (the existing rule), and the model
-  choice becomes the only lever — the within-row default still applies, so the cheaper first-listed
-  model wins unless a named reason escalates.
+- **A launch call with a model selector but no effort selector** collapses each combination to its
+  model. Step 2 governs the effort half; here only the within-row default applies, so the cheaper
+  first-listed model wins unless a named reason escalates.
 
 ## Step 3 — choose the workspace mode
 
@@ -176,6 +200,10 @@ notice afterwards; the check costs one command.
 ## What the implementation report must record
 
 - the detected runtime, and how it was detected (or that the user was asked);
+- which sub-agent launch call was used, and why, when the session offered more than one;
 - the workspace mode actually used;
-- the tier applied per workstream and any degradation;
+- the tier applied per workstream, resolved to a **named model and a named effort**, and whether
+  that effort was per-agent or inherited — never the word "inherited" alone;
+- any tier that degraded, any card that resolved off-table, and the cards uplifted by a
+  knowingly-kept mixed bundle, each with what it resolved to;
 - the HEAD each agent reported, and any mismatch and its resolution.

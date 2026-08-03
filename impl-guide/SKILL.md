@@ -88,12 +88,35 @@ For each finding, create a card (format below). Proportionality matters:
 - **Small fix** = 3-5 lines of description. Context + what to do + DoD.
 - **Large feature** = more context, scope breakdown, architecture notes. But still direction, not dictation.
 
-### Step 4: Group into workstreams
+### Step 4: Compose rounds by tier, then split by file ownership
 
-A workstream = cards that touch the same files/modules OR depend on each other.
-Cards in DIFFERENT workstreams must be fully independent — parallel execution without merge conflicts.
-List the files each workstream owns; those lists must be disjoint. That ownership is what lets a
-runtime without workspace isolation run the round safely (`references/runtime-execution.md`).
+Tier is a **round-assignment key**, not an agent-composition detail. File ownership constrains which
+cards may share a *round*; it never forces two tiers into one *agent*, because a card can always move
+to another round. Compose in this order:
+
+1. **Group the cards by `Reasoning tier`, one tier per round, cheapest first** — `economy`, then
+   `standard`, then `high`.
+2. **Split each round by file ownership.** A workstream = cards in that round that touch the same
+   files/modules OR depend on each other. Cards in DIFFERENT workstreams of the same round must be
+   fully independent — parallel execution without merge conflicts. List the files each workstream
+   owns; those lists must be disjoint. That ownership is what lets a runtime without workspace
+   isolation run the round safely (`references/runtime-execution.md`).
+3. **Re-check the dependency graph.** A blocker must never sit in a later round than the card it
+   blocks; move it up when it does.
+
+**A bare tier range in an agent line is a plan defect, not a notation.** `reasoning: economy → high`
+and `reasoning: standard (IMPL-6, IMPL-8), economy (IMPL-7)` are both defects: one agent line
+resolves to one tier. A plan that knowingly keeps a mixed bundle writes the **resolved** tier and
+explains the mixture beside it — `reasoning: high (resolved from economy+high; IMPL-2 pays the
+uplift)` — so the cost is visible at plan time instead of emergent at run time. How such a bundle
+resolves at execution is the adapter's rule (`references/runtime-execution.md` Step 2).
+
+**Cost accounting for a kept bundle.** The only argument against splitting a tier out is the **extra
+round boundary** — one more serialization point and one more orchestrator gate pass. A plan keeping a
+mixed bundle states that boundary cost and names the cards paying the uplift. It may **not** cite
+file ownership as the reason; the files never force the mixture. Duplicated context is a weak
+counter-argument too: a card split out of an expensive agent re-reads its context at the *cheap*
+tier's input rate.
 
 ### Step 5: Identify new patterns this guide will introduce
 
@@ -194,23 +217,31 @@ Follow the pattern in: [existing code that does something similar, if any]
 ## Execution plan
 
 Runtime and workspace mode: resolved at execution time per `references/runtime-execution.md`.
-Each agent below owns exactly the files listed for it; no path is owned by two agents.
+Rounds are composed by tier — one tier per round, cheapest first — then split by file ownership
+inside each round. Each agent below owns exactly the files listed for it; no path is owned by two
+agents, and no agent line carries a tier range.
 
-### Round 1 (parallel)
-- **Agent 1 — Workstream A: {name}** — IMPL-1, IMPL-4, IMPL-7 — files: `src/auth/*` — complexity: M — reasoning: high
-- **Agent 2 — Workstream B: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — reasoning: standard
+### Round 1 — `economy` (parallel)
+- **Agent 1 — Workstream A: {name}** — IMPL-2, IMPL-5 — files: `src/api/*` — complexity: S — reasoning: economy
 
-### Round 2 (after Round 1)
-- **Agent 3 — Workstream C: {name}** — IMPL-3, IMPL-6 — requires: Workstream A — complexity: S — reasoning: standard
+### Round 2 — `standard` (parallel; after Round 1)
+- **Agent 2 — Workstream B: {name}** — IMPL-3, IMPL-6 — files: `src/reports/*` — complexity: S — reasoning: standard
 
-### Round 3 (sequential) — Integration
+### Round 3 — `high` (after Round 2)
+- **Agent 3 — Workstream C: {name}** — IMPL-1, IMPL-4, IMPL-7 — requires: Workstream A — files: `src/auth/*` — complexity: M — reasoning: high
+
+### Round 4 (sequential) — Integration
 - Verify all changes together, integration + e2e tests, resolve conflicts
+
+Add one line per round that knowingly keeps a mixed bundle: the resolved tier, the cards paying the
+uplift, and the round boundary the split would have cost. Omit it when every round is single-tier.
 
 | Round | Agents | Cards | Complexity | Reasoning | Dependencies |
 |-------|--------|-------|------------|-----------|--------------|
-| 1     | 2 parallel | 5 | M | high, standard | none |
+| 1     | 1 | 2 | S | economy | none |
 | 2     | 1 | 2 | S | standard | Round 1 |
-| 3     | 1 sequential | integration | S | high | Round 2 |
+| 3     | 1 | 3 | M | high | Round 2 |
+| 4     | 1 sequential | integration | S | high | Round 3 |
 
 ## Handoff
 - Source: `{exact report path or operator request}`

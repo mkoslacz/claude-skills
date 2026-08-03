@@ -1,6 +1,6 @@
 """Behavioural evaluation tier for the installed skills.
 
-The contract tests prove parser mechanics and literal wiring. This module measures four
+The contract tests prove parser mechanics and literal wiring. This module measures five
 *objective* properties of what the skills would actually do when invoked, across the five
 skill families named in `docs/audits/latest-changes-review-20260802-2226.md#LCR-03`:
 review, delivery, experience (UX/product/legal/conversion), design, and memory.
@@ -13,6 +13,8 @@ review, delivery, experience (UX/product/legal/conversion), design, and memory.
    `SKILL.md` plus every reference it names on the mandatory path?
 4. **Omission** — does every source finding survive the hop from review report to guide to
    implementation report to verification, and does dropping one show up as still open?
+5. **Shared-rule wiring** — does every skill cite the shared version-display rule exactly
+   once and name its own display target on that citation, as the rule itself requires?
 
 Boundary — read this before quoting the tier as evidence
 --------------------------------------------------------
@@ -994,6 +996,177 @@ class OmissionTests(unittest.TestCase):
             path.write_text(
                 "\n".join(kept).replace(f",{card}}}", "}") + "\n", encoding="utf-8"
             )
+
+
+# --- Property 5: shared-rule wiring -------------------------------------------------
+# One self-contained block — constants, helpers, tests — for the version-display rule.
+
+VERSION_DISPLAY_REF = re.compile(r"references/version-display\.md")
+DISPLAY_TARGET = re.compile(r"display target\s*:\**\s*\S", re.IGNORECASE)
+TARGET_LABEL = re.compile(r"display target\s*:.*", re.IGNORECASE)
+
+
+def skill_texts(root: Path = ROOT) -> dict[str, str]:
+    """Every `*/SKILL.md` under `root`, keyed by skill name — discovered, never listed."""
+    return {path.parent.name: read(path) for path in sorted(root.glob("*/SKILL.md"))}
+
+
+def citation_paragraphs(
+    text: str, reference: re.Pattern[str]
+) -> list[tuple[int, str, str]]:
+    """(1-based line number, citing line, whole paragraph) for each line naming `reference`.
+
+    The window is the Markdown paragraph holding the citing line rather than the raw
+    line, because a soft wrap renders as one line: where an author breaks a citation
+    must not decide whether the rule holds. `design-prototype` writes its target on the
+    source line under the citation and is the measured case for that.
+    """
+    lines = text.splitlines()
+    found: list[tuple[int, str, str]] = []
+    for index, line in enumerate(lines):
+        if not reference.search(line):
+            continue
+        start, end = index, index
+        while start > 0 and lines[start - 1].strip():
+            start -= 1
+        while end + 1 < len(lines) and lines[end + 1].strip():
+            end += 1
+        found.append((index + 1, line.strip(), "\n".join(lines[start : end + 1])))
+    return found
+
+
+def version_display_defects(skills: dict[str, str]) -> dict[str, str]:
+    """One message per skill whose version-display wiring the shared rule would reject.
+
+    Derived from the citation, never from a list of today's skills: the sweep judges
+    whatever `skill_texts` discovers, so a skill added tomorrow is covered the moment it
+    exists. `references/version-display.md` calls itself a "Shared procedure for every
+    skill" and requires each one to name "its own target on the line that cites this
+    file", so both halves are checked — exactly one citation, and a target on it.
+    """
+    defects: dict[str, str] = {}
+    for skill, text in sorted(skills.items()):
+        citations = citation_paragraphs(text, VERSION_DISPLAY_REF)
+        if len(citations) != 1:
+            defects[skill] = (
+                f"{skill}/SKILL.md cites references/version-display.md "
+                f"{len(citations)} time(s); the shared rule needs exactly one citation "
+                "per skill so it keeps one home"
+            )
+            continue
+        number, line, paragraph = citations[0]
+        if not DISPLAY_TARGET.search(paragraph):
+            defects[skill] = (
+                f"{skill}/SKILL.md:{number} cites references/version-display.md "
+                f"without naming a display target: {line!r}. "
+                "version-display.md:14-15 requires each skill to name its own target "
+                "on the line that cites the file"
+            )
+    return defects
+
+
+class SharedRuleWiringTests(unittest.TestCase):
+    """Property 5 — every skill wires the shared version-display rule as the rule demands.
+
+    `CR-06` found one runtime rule living in three diverging forms; `IV-01` measured the
+    four skills that cited the extracted reference while naming no display target, which
+    left the rule under-specified for them at run time. Nothing here enumerates skills:
+    the sweep starts from the citation and reads whatever the glob finds, because the
+    failure mode this repository keeps paying for is a guard narrower than its invariant.
+    """
+
+    def test_every_skill_cites_the_version_display_rule_exactly_once(self) -> None:
+        texts = skill_texts()
+        self.assertTrue(texts, "no SKILL.md discovered; the sweep would be vacuous")
+        for skill, text in sorted(texts.items()):
+            with self.subTest(skill=skill):
+                citations = citation_paragraphs(text, VERSION_DISPLAY_REF)
+                self.assertEqual(
+                    len(citations),
+                    1,
+                    f"{skill}/SKILL.md names references/version-display.md on "
+                    f"{[number for number, _, _ in citations]}; the shared procedure "
+                    "belongs to every skill exactly once",
+                )
+
+    def test_every_version_display_citation_names_a_display_target(self) -> None:
+        defects = version_display_defects(skill_texts())
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_dropping_any_one_target_reddens_the_sweep(self) -> None:
+        """Non-vacuity, once per skill: every citation carries the rule, not just one.
+
+        Probing a single skill would prove only that one line is load-bearing — the
+        narrow-guard shape twice recorded in this repository's Gotchas. The four skills
+        `IV-01` named are covered here by construction, along with the other fourteen.
+        """
+        texts = skill_texts()
+        for skill in sorted(texts):
+            with self.subTest(skill=skill):
+                probed = dict(texts)
+                probed[skill] = TARGET_LABEL.sub("", texts[skill])
+                self.assertEqual(
+                    set(version_display_defects(probed)),
+                    {skill},
+                    f"removing the display target from {skill} left the sweep quiet, "
+                    "or moved another skill with it",
+                )
+
+    def test_a_skill_that_skips_or_repeats_the_citation_is_flagged(self) -> None:
+        """The other half of the rule: one home per skill, never zero and never two."""
+        cases = {
+            "silent": "# Probe\n\nDisplay the toolkit version somewhere.\n",
+            "twice": (
+                "# Probe\n\n"
+                "**Version display:** follow `references/version-display.md`; "
+                "display target: `**Toolkit version:**` in the report metadata.\n\n"
+                "Also follow `references/version-display.md`; "
+                "display target: `**Toolkit version:**` at the start of output.\n"
+            ),
+        }
+        for skill, text in cases.items():
+            with self.subTest(skill=skill):
+                defect = version_display_defects({skill: text}).get(skill, "")
+                self.assertIn("exactly one citation", defect)
+
+    def test_a_target_written_above_the_citation_still_counts(self) -> None:
+        """The window is the paragraph, so the author's line breaks stay cosmetic."""
+        text = (
+            "# Probe\n\n"
+            "**Display target:** `**Toolkit version:**` in the report metadata.\n"
+            "**Version display:** follow `references/version-display.md`.\n"
+        )
+        self.assertEqual(version_display_defects({"probe": text}), {})
+
+    def test_a_new_skill_citing_the_rule_without_a_target_reddens_the_sweep(
+        self,
+    ) -> None:
+        """The DoD's non-vacuity case, run through discovery rather than a written list:
+        a nineteenth skill dropped next to the real ones must be caught unaided."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for skill, text in skill_texts().items():
+                (root / skill).mkdir()
+                (root / skill / "SKILL.md").write_text(text, encoding="utf-8")
+            scratch = root / "scratch-review"
+            scratch.mkdir()
+            (scratch / "SKILL.md").write_text(
+                "---\n"
+                "name: scratch-review\n"
+                "description: probe\n"
+                "---\n"
+                "\n"
+                "# Scratch Review\n"
+                "\n"
+                "Follow `references/version-display.md` and "
+                "`references/review-lifecycle.md`.\n",
+                encoding="utf-8",
+            )
+
+            defects = version_display_defects(skill_texts(root))
+
+            self.assertEqual(set(defects), {"scratch-review"})
+            self.assertIn("scratch-review/SKILL.md:8", defects["scratch-review"])
 
 
 if __name__ == "__main__":

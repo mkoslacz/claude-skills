@@ -146,5 +146,7 @@ npm run format:check
 npm run lint
 ```
 
-The skill-body target is 30,000 bytes and the hard cap is 50,000 bytes. The budget is deliberately
-simple and waiver-free; inspect real worker prompts or loaded references when their cost matters.
+The skill-body target is 30,000 bytes and the hard cap is 50,000 bytes. The hard cap is
+waiver-free; the target carries a single reviewed exemption (`design-prototype`), recorded with
+its measurement in `tools/skill_payload_budget.py`, and the tool fails when a recorded exemption
+goes stale. Inspect real worker prompts or loaded references when their cost matters.

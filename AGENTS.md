@@ -74,8 +74,9 @@ npm run format:check
 npm run lint
 ```
 
-`SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. Put detailed multi-area
-checklists in on-demand shared references.
+`SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. The target's one reviewed
+exemption (`design-prototype`) is recorded in `tools/skill_payload_budget.py`. Put detailed
+multi-area checklists in on-demand shared references.
 
 Current version: see `version.txt` — this file never repeats the number. Active skills do not
 read or write the retired graph archive.

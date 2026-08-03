@@ -8,10 +8,12 @@ description: >
 
 # Merge Reviews
 
-Follow `references/version-display.md`, `references/untrusted-content.md`, and
-`references/review-lifecycle.md`. This skill reorganizes existing findings; it does not review the
-product, invent evidence, change a finding's meaning, or resolve disagreements.
-Run the lossless check on all active sources and again after saving the merge.
+Follow `references/untrusted-content.md` and `references/review-lifecycle.md`. This skill
+reorganizes existing findings; it does not review the product, invent evidence, change a finding's
+meaning, or resolve disagreements. Run the lossless check on all active sources and again after
+saving the merge.
+
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the merged report's `## Metadata`.
 
 ## Input
 

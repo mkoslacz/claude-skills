@@ -88,8 +88,10 @@ Local vault availability never implies MCP/network health.
 
 - Skill instructions and repository-facing artifacts are English. Product copy may use its product language.
 - Read shared references before duplicating cross-skill rules.
-- A skill citing `references/version-display.md` must name its display target on the citing line —
-  the reference itself requires it. Four skills still cite it target-less; do not copy that form.
+- A skill citing `references/version-display.md` must name its display target on that citation —
+  the reference requires it, and a Markdown soft wrap counts as one line. All 18 now do;
+  `tests/test_skill_behaviour.py` sweeps every `SKILL.md` that cites the reference, so a skill
+  added later is covered the moment it exists.
 - Reports live in `docs/audits/`; plans and delivery evidence in `docs/impl-guides/`.
 - Never overwrite an older report; increment its version.
 - Commit new lifecycle artifacts after the lossless check, staging no unrelated work.
@@ -126,7 +128,12 @@ npm run format:check
 npm run lint
 ```
 
-`SKILL.md` target: 30,000 bytes. Hard cap: 50,000 bytes, no waivers. Multi-area checklist detail
+`SKILL.md` target: 30,000 bytes. Hard cap: 50,000 bytes, no waivers. The target carries one
+reviewed exemption, recorded with its measurement and reason in `tools/skill_payload_budget.py`
+(`TARGET_EXEMPTIONS`): `design-prototype/SKILL.md` (39,579 B), whose scaffold/complete routes,
+stakeholder loop, refresh workflow and use-case sections are pinned inside named phase sections
+by two phase-scoped contract-test suites, so the over-target mass cannot move to on-demand
+references. The tool fails when a recorded exemption goes stale. Multi-area checklist detail
 belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state

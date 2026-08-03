@@ -5,11 +5,32 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 TARGET_BYTES = 30_000
 HARD_CAP_BYTES = 50_000
+
+# The target's one waiver mechanism (OP-03). A skill named here may sit over the
+# 30,000 B target, never over the hard cap, and only while its recorded
+# measurement still holds: `stale_exemptions` fails the run once the skill drops
+# back under the target, so a dead waiver cannot linger. The hard cap has no
+# waivers. An entry states the measurement and the reason the mandatory path
+# cannot shrink; add one only with a review, mirroring the npm-audit policy.
+TARGET_EXEMPTIONS: dict[str, str] = {
+    "design-prototype": (
+        "39,579 B measured 2026-08-03 (OP-03): the toolkit's one build skill "
+        "carries its whole build spine in SKILL.md, and two contract-test "
+        "suites (tests/test_design_prototype_scaffold_contract.py, "
+        "tests/test_design_prototype_stakeholder_loop.py) pin 9,255 B of "
+        "scaffold/complete routes, stakeholder-loop privacy and lineage "
+        "boundaries, refresh-workflow guards and the use-case layer inside "
+        "named phase sections of that file, so the material cannot move to "
+        "on-demand references; the unpinned remainder (~3.3 kB of gotchas "
+        "and workshop rules) cannot reach the target alone"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -32,11 +53,19 @@ def measure(path: Path) -> Measurement:
     status = (
         "over-cap"
         if size > HARD_CAP_BYTES
-        else "over-target"
-        if size > TARGET_BYTES
         else "ok"
+        if size <= TARGET_BYTES
+        else "exempt-over-target"
+        if path.parent.name in TARGET_EXEMPTIONS
+        else "over-target"
     )
     return Measurement(path.parent.name, size, status)
+
+
+def stale_exemptions(measurements: list[Measurement]) -> list[str]:
+    """Exemption entries the current measurements no longer justify."""
+    over_target = {item.skill for item in measurements if item.bytes > TARGET_BYTES}
+    return sorted(set(TARGET_EXEMPTIONS) - over_target)
 
 
 def main() -> int:
@@ -57,8 +86,18 @@ def main() -> int:
         if largest:
             print(f"largest: {largest.skill} ({largest.bytes} B)")
         print(f"target: {TARGET_BYTES} B | hard cap: {HARD_CAP_BYTES} B")
+        for skill in sorted(TARGET_EXEMPTIONS):
+            print(f"exempt over target: {skill} — {TARGET_EXEMPTIONS[skill]}")
 
-    return 1 if any(item.status == "over-cap" for item in measurements) else 0
+    stale = stale_exemptions(measurements)
+    for skill in stale:
+        print(
+            f"stale exemption: {skill} no longer measures over the target; "
+            "remove its TARGET_EXEMPTIONS entry",
+            file=sys.stderr,
+        )
+    over_cap = any(item.status == "over-cap" for item in measurements)
+    return 1 if over_cap or stale else 0
 
 
 if __name__ == "__main__":

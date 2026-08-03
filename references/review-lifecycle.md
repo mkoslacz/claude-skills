@@ -12,7 +12,8 @@ disappear silently:
 - its identity is `{report path}#{stable ID}`;
 - an omitted finding remains open rather than becoming resolved;
 - every plan, attempt, and verification uses exact references;
-- only an independent `verified` outcome closes it;
+- only an independent `verified` outcome closes it, or an operator-confirmed `rejected` decision
+  row (see `## Finding decisions`);
 - a committed lifecycle artifact is immutable — corrections create a new linked file.
 
 This guarantees retention and routing of emitted findings. It cannot guarantee that a reviewer
@@ -66,6 +67,37 @@ downgrade.
 
 A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
+
+## Finding decisions
+
+A finding the operator decided against is closed by a decision row — the only closure outside an
+independent `verified` outcome. Rows live under exactly this heading in a report under
+`docs/audits/`, and Handoff Scope lists every ref they decide:
+
+```markdown
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+| `docs/audits/review.md#CR-27` | rejected | operator, session 2026-08-03 | no third party runs the workflow | a third-party action enters the workflow |
+```
+
+- `rejected` is the whole vocabulary. `duplicate`, `obsolete`, `deferred`, and severity-based
+  auto-closes each need their own measured failure first.
+- All five cells are mandatory, one decision per row, and the first cell is an exact `path#ID` ref —
+  a bare ID collides across reports.
+- `Confirmed by` names the operator and the conversation. A skill proposes rejections and never
+  writes one itself; an unconfirmed rejection stays open and is reported as open.
+- `Revisit when` is the **fact** that reopens the finding, never a date: a trigger reopens on
+  reality, an expiry forces re-litigation on a schedule. No checker separates them, so that rule is
+  yours — it only enforces that the cell is filled.
+- A rejection closes only work no active guide plans. Overriding a live card would turn the escape
+  hatch into a silent way to drop planned work, so such a row is an error.
+- A committed decision is never edited. Reopening mints a new finding identity in a later report,
+  like any other correction.
+
+`open` stops listing a decided finding; the finding count is unchanged, because a rejection closes
+a finding rather than deleting it. The checker enforces every rule above, plus the duplicate,
+dangling-ref, and Handoff rules every other lifecycle row already obeys.
 
 ## Handoff
 
