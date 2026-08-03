@@ -44,8 +44,9 @@ manifest, or duplicate JSON without a measured failure this check cannot expose.
 
 Closure is an optimistic union: `verified` closes a card even when another report assigns a worse
 outcome, because the union has no ordering. Git supplies the missing temporal order, so a changed
-report that downgrades a card an unchanged committed report marked `verified` must emit at least one
-`IV-nn` finding — that row, not a mutated outcome, carries the regression forward as open work.
+report that downgrades a card an unchanged committed report marked `verified` must emit an `IV-nn`
+finding row naming each downgraded card — that row, not a mutated outcome, carries the regression
+forward as open work.
 
 ## Skill map
 
