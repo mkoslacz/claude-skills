@@ -61,7 +61,7 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 
 | Tier | Claude family ($/MTok in/out) | GPT-5.6 family ($/MTok in/out) |
 |---|---|---|
-| `high` | Fable 5 at `xhigh`/`high` ($10/$50) or Opus 5 at `xhigh` ($5/$25) | Sol at `xhigh`/`max` ($5/$30) |
+| `high` | Opus 5 at `xhigh` ($5/$25) or Fable 5 at `xhigh`/`high` ($10/$50) | Sol at `xhigh`/`max` ($5/$30) |
 | `standard` | Sonnet 5 at `xhigh` ($3/$15) or Opus 5 at `medium` | Sol at `high` or Luna at `xhigh` ($1/$6) |
 | `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at `xhigh`/`medium` |
 
@@ -74,10 +74,18 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
 - **Within a row, the first-listed combination is the default.** Both options are usually available
   in the same session, so availability alone does not decide. Pick the alternative only for a named
   reason, and record that reason with the resolved combination in the implementation report:
-  `Opus 5 medium` over `Sonnet 5 xhigh` when the workstream is short and latency-sensitive or
+  `Fable 5 xhigh/high` over `Opus 5 xhigh` only when the card creates a pattern other cards depend
+  on, redesigns a guard or lifecycle contract (the twice-burned narrow-guard class), resolves
+  genuine design ambiguity the guide left to the executor, or adversarially verifies `high`-tier
+  work; `Opus 5 medium` over `Sonnet 5 xhigh` when the workstream is short and latency-sensitive or
   leans on base-model judgment across modules rather than reasoning volume; `Luna xhigh` over
   `Sol high` when the card sits near the `economy` boundary and cost dominates. No named reason →
   first-listed.
+- **A runtime with a model selector but no effort selector** (e.g. an agent API whose launch call
+  accepts only a model name) collapses each combination to its model: the effort half degrades to
+  the session's own setting and is recorded as degradation (the existing rule), and the model
+  choice becomes the only lever — the within-row default still applies, so the cheaper first-listed
+  model wins unless a named reason escalates.
 
 ## Step 3 — choose the workspace mode
 
