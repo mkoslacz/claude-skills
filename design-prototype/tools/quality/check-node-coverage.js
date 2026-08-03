@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { isPlainObject } = require('./evidence-utils.js');
 
 class ExecutableQualityError extends Error {
   constructor(code, message) {
@@ -93,7 +94,7 @@ function parseCoverageReport(output) {
 }
 
 function requireObject(value, label) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new ExecutableQualityError('BASELINE_INVALID', `${label} must be an object`);
   }
   return value;

@@ -1,8 +1,10 @@
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const evidence = require('./evidence-utils.js');
+
+const { digest, inside, isPlainObject } = evidence;
 
 const EVIDENCE_SCHEMA = 'design-prototype/npm-audit-evidence/v1';
 const POLICY_SCHEMA = 'design-prototype/npm-audit-policy/v1';
@@ -16,36 +18,13 @@ class NpmAuditPolicyError extends Error {
   }
 }
 
-function digest(buffer) {
-  return `sha256:${crypto.createHash('sha256').update(buffer).digest('hex')}`;
-}
-
-function inside(directory, candidate) {
-  const relative = path.relative(directory, candidate);
-  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-}
-
+// This checker's binding of the shared path helpers to its own error taxonomy.
 function realDirectory(directory, label) {
-  try {
-    const resolved = fs.realpathSync(directory);
-    if (!fs.statSync(resolved).isDirectory()) {
-      throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', `${label} is not a directory`);
-    }
-    return resolved;
-  } catch (error) {
-    if (error instanceof NpmAuditPolicyError) throw error;
-    throw new NpmAuditPolicyError('NORMALIZED_OUTPUT_INVALID', `${label} is unavailable`);
-  }
+  return evidence.realDirectory(directory, label, NpmAuditPolicyError, 'NORMALIZED_OUTPUT_INVALID');
 }
 
 function repositoryRoot(root) {
-  let candidate = realDirectory(root, 'checker root');
-  while (true) {
-    if (fs.existsSync(path.join(candidate, '.git'))) return candidate;
-    const parent = path.dirname(candidate);
-    if (parent === candidate) return realDirectory(root, 'checker root');
-    candidate = parent;
-  }
+  return evidence.repositoryRoot(root, 'checker root', NpmAuditPolicyError, 'NORMALIZED_OUTPUT_INVALID');
 }
 
 function assertFreshOutput(file) {
@@ -104,7 +83,7 @@ function persistNormalizedEvidence(output, evidence) {
 }
 
 function requireObject(value, label, code = 'AUDIT_UNAVAILABLE') {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new NpmAuditPolicyError(code, label);
+  if (!isPlainObject(value)) throw new NpmAuditPolicyError(code, label);
   return value;
 }
 

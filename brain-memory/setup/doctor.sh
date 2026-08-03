@@ -2,14 +2,18 @@
 # Read-only health check for a portable brain-memory installation.
 set -euo pipefail
 
+SETUP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+[ -r "$SETUP_DIR/lib.sh" ] || {
+  echo "Błąd: brak $SETUP_DIR/lib.sh. Katalog brain-memory/setup musi pozostać kompletny." >&2
+  exit 1
+}
+# shellcheck source=lib.sh
+. "$SETUP_DIR/lib.sh"
+
 TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 CHECK_NETWORK=false
 CHECK_SESSION_QUALITY=false
 QUALITY_SINCE=""
-MCP_NAME="openclaw_memory"
-MCP_HOST="macbook-bot-mateusz"
-MCP_USER="botmateusz"
-MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=executor /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
 
 usage() {
   cat <<'EOF'
@@ -49,11 +53,7 @@ warn() { printf 'WARN %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; ok=false; }
 command -v jq >/dev/null 2>&1 || { fail "brak jq"; exit 1; }
 
-if [ "$TARGET_HOME" = "$HOME" ]; then
-  CONFIG_BASE="${XDG_CONFIG_HOME:-$TARGET_HOME/.config}"
-else
-  CONFIG_BASE="$TARGET_HOME/.config"
-fi
+CONFIG_BASE="$(config_base_for_home "$TARGET_HOME")"
 CONFIG="$CONFIG_BASE/brain-memory/config.json"
 if [ ! -f "$CONFIG" ]; then
   fail "brak $CONFIG"
@@ -97,9 +97,7 @@ if has_agent codex; then
   check_marker "$TARGET_HOME/.codex/AGENTS.md" "Codex"
   check_script "$CODEX_SCRIPT" "skrypt hooka Codexa"
   CODEX_HOOKS="$TARGET_HOME/.codex/hooks.json"
-  if [ -f "$CODEX_HOOKS" ] && jq -e --arg script "$CODEX_SCRIPT" '
-    any(.hooks.SessionStart[]?; any(.hooks[]?; .type == "command" and .command == $script))
-  ' "$CODEX_HOOKS" >/dev/null 2>&1; then
+  if [ -f "$CODEX_HOOKS" ] && session_hook_is_present "$CODEX_HOOKS" "$CODEX_SCRIPT" >/dev/null 2>&1; then
     pass "handler SessionStart Codexa"
     warn "zaufanie hooka Codexa: sprawdź ręcznie przez /hooks (doctor nie odczytuje tego stanu)"
   else
@@ -111,9 +109,7 @@ if has_agent claude; then
   check_marker "$TARGET_HOME/.claude/CLAUDE.md" "Claude"
   check_script "$CLAUDE_SCRIPT" "skrypt hooka startu Claude'a"
   CLAUDE_SETTINGS="$TARGET_HOME/.claude/settings.json"
-  if [ -f "$CLAUDE_SETTINGS" ] && jq -e --arg start "$CLAUDE_SCRIPT" '
-    any(.hooks.SessionStart[]?; any(.hooks[]?; .type == "command" and .command == $start))
-  ' "$CLAUDE_SETTINGS" >/dev/null 2>&1; then
+  if [ -f "$CLAUDE_SETTINGS" ] && session_hook_is_present "$CLAUDE_SETTINGS" "$CLAUDE_SCRIPT" >/dev/null 2>&1; then
     pass "hook startu Claude'a"
   else
     fail "hook startu Claude'a: brak lub niepoprawny"
@@ -296,16 +292,6 @@ check_session_quality() {
 
 [ "$CHECK_SESSION_QUALITY" = true ] && check_session_quality
 
-codex_binary() {
-  if [ -n "${BRAIN_MEMORY_CODEX_BIN:-}" ]; then
-    printf '%s' "$BRAIN_MEMORY_CODEX_BIN"
-  elif [ -x /Applications/ChatGPT.app/Contents/Resources/codex ]; then
-    printf '%s' /Applications/ChatGPT.app/Contents/Resources/codex
-  elif command -v codex >/dev/null 2>&1; then
-    command -v codex
-  fi
-}
-
 check_codex_mcp() {
   local bin output
   if [ "$TARGET_HOME" != "$HOME" ]; then
@@ -315,12 +301,7 @@ check_codex_mcp() {
   bin="$(codex_binary)"
   [ -n "$bin" ] || { fail "MCP Codexa: brak binarki Codexa"; return; }
   output="$($bin mcp get "$MCP_NAME" 2>&1 || true)"
-  if printf '%s' "$output" | grep -Fq 'command: ssh' &&
-    printf '%s' "$output" | grep -Fq 'BatchMode=yes' &&
-    printf '%s' "$output" | grep -Fq 'StrictHostKeyChecking=yes' &&
-    printf '%s' "$output" | grep -Fq 'ConnectTimeout=10' &&
-    printf '%s' "$output" | grep -Fq "$MCP_USER@$MCP_HOST" &&
-    printf '%s' "$output" | grep -Fq "$MCP_REMOTE_COMMAND"; then
+  if codex_mcp_output_is_expected "$output"; then
     pass "MCP Codexa: konfiguracja"
   else
     fail "MCP Codexa: brak albo inna konfiguracja $MCP_NAME"
@@ -333,19 +314,7 @@ check_claude_mcp() {
     fail "MCP Claude'a: brak $file"
     return
   fi
-  if jq -e --arg host "$MCP_USER@$MCP_HOST" --arg remote "$MCP_REMOTE_COMMAND" '
-    .mcpServers.openclaw_memory? as $m |
-    ($m | type == "object") and
-    $m.type == "stdio" and
-    $m.command == "ssh" and
-    ($m.args == [
-      "-o", "BatchMode=yes",
-      "-o", "StrictHostKeyChecking=yes",
-      "-o", "ConnectTimeout=10",
-      $host,
-      $remote
-    ])
-  ' "$file" >/dev/null 2>&1; then
+  if claude_mcp_config_is_expected "$file"; then
     pass "MCP Claude'a: konfiguracja"
   else
     fail "MCP Claude'a: brak albo inna konfiguracja $MCP_NAME"

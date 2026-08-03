@@ -357,6 +357,8 @@ node tools/generate-fig.js prototype.json out.fig       # one importable file
 - **Rows are the story**: main flow (source language), main flow (EN), states, archive, mobile flow, mobile states. Frame names are what the designer sees — name them for a human, not for a file.
 - **The data chunk must be zstd.** With deflate, Figma accepts the file and hangs forever at "0 of 1 files" with no error. The schema chunk stays deflate-raw, copied byte-for-byte from a real export.
 - **Import:** drag the `.fig` onto the Figma home screen. If the first open sticks on the loading bar, reload once.
+- **"Opens in real Figma" is a manual acceptance step — no test can stand in for it.** Figma's importer accepts only Figma's own schema, so the hop needs a donor taken from a real export (`unzip -o -j <file>.fig canvas.fig -d tools/.schema/`) and a human dragging the result onto the Figma home screen. Do it once per round, before the handoff, and say in the handoff that it was done.
+- **What CI proves instead:** `tools/test/export/fig-export-round-trip.test.js` runs the export end to end against a committed *synthetic* donor (`fixtures/synthetic-donor.fig.base64`, schema-only, regenerable from the `.kiwi` source beside it). That covers the container path — donor validation, schema compile, zstd data chunk, zip, and recovery through `decode.js`/`inspect.js` — and nothing about Figma's importer. A green suite is not an imported file.
 - Ship **one** current `.fig` and say plainly which earlier files it supersedes. Three stale drafts in someone's Drafts folder is how the wrong version gets built.
 
 Full pipeline reference, including reading `.fig` files: `tools/README.md`.

@@ -3,19 +3,20 @@
 # Default is a read-only plan. Writes require --apply.
 set -euo pipefail
 
-SETUP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SETUP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+[ -r "$SETUP_DIR/lib.sh" ] || {
+  echo "Błąd: brak $SETUP_DIR/lib.sh. Katalog brain-memory/setup musi pozostać kompletny." >&2
+  exit 1
+}
+# shellcheck source=lib.sh
+. "$SETUP_DIR/lib.sh"
+
 APPLY=false
 SKIP_MCP=false
 VAULT=""
 AGENTS="codex,claude"
 TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 STAMP="$(date '+%Y%m%d-%H%M%S')"
-
-MCP_NAME="openclaw_memory"
-MCP_HOST="macbook-bot-mateusz"
-MCP_USER="botmateusz"
-MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=executor /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
-MCP_REMOTE_SCRIPT="/Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
 
 usage() {
   cat <<'EOF'
@@ -81,11 +82,7 @@ done
 MCP_CONFIGURED=true
 [ "$SKIP_MCP" = true ] && MCP_CONFIGURED=false
 
-if [ "$TARGET_HOME" = "$HOME" ]; then
-  CONFIG_BASE="${XDG_CONFIG_HOME:-$TARGET_HOME/.config}"
-else
-  CONFIG_BASE="$TARGET_HOME/.config"
-fi
+CONFIG_BASE="$(config_base_for_home "$TARGET_HOME")"
 CONFIG_DIR="$CONFIG_BASE/brain-memory"
 CONFIG_FILE="$CONFIG_DIR/config.json"
 CODEX_DIR="$TARGET_HOME/.codex"
@@ -285,21 +282,12 @@ merge_codex_hooks() {
   temp_near "$CODEX_DIR"
   tmp="$TEMP_PATH"
   if [ -e "$CODEX_HOOKS_FILE" ]; then
-    jq -e 'type == "object" and ((.hooks // {}) | type == "object") and ((.hooks.SessionStart? // []) | type == "array")' "$CODEX_HOOKS_FILE" >/dev/null || die "Niepoprawny $CODEX_HOOKS_FILE. Nie zmieniam go."
-    jq --slurpfile own "$desired" --arg script_path "$CODEX_HOOK_SCRIPT" '
-      def without_own_handler:
-        .hooks = [.hooks[]? | select(.type != "command" or .command != $script_path)];
-      .hooks = ((.hooks // {}) |
-        .SessionStart = (((.SessionStart // []) |
-          map(without_own_handler) |
-          map(select((.hooks | length) > 0))) + $own[0].hooks.SessionStart))
-    ' "$CODEX_HOOKS_FILE" > "$tmp"
+    session_hooks_shape_is_valid "$CODEX_HOOKS_FILE" || die "Niepoprawny $CODEX_HOOKS_FILE. Nie zmieniam go."
+    merge_session_handler "$CODEX_HOOKS_FILE" "$CODEX_HOOK_SCRIPT" "$desired" > "$tmp"
   else
     cp "$desired" "$tmp"
   fi
-  jq -e --arg script_path "$CODEX_HOOK_SCRIPT" '
-    any(.hooks.SessionStart[]?; any(.hooks[]?; .type == "command" and .command == $script_path))
-  ' "$tmp" >/dev/null || die "Nie udało się zbudować hooka Codexa."
+  session_hook_is_present "$tmp" "$CODEX_HOOK_SCRIPT" >/dev/null || die "Nie udało się zbudować hooka Codexa."
   if [ -e "$CODEX_HOOKS_FILE" ] && cmp -s "$CODEX_HOOKS_FILE" "$tmp"; then
     rm -f -- "$tmp"
     return
@@ -331,19 +319,12 @@ merge_claude_settings() {
   temp_near "$CLAUDE_DIR"
   tmp="$TEMP_PATH"
   if [ -e "$CLAUDE_SETTINGS" ]; then
-    jq -e 'type == "object" and ((.hooks // {}) | type == "object") and ((.hooks.SessionStart? // []) | type == "array")' "$CLAUDE_SETTINGS" >/dev/null || die "Niepoprawny $CLAUDE_SETTINGS. Nie zmieniam go."
-    jq --slurpfile own "$desired" --arg start "$CLAUDE_START_SCRIPT" '
-      def without_handler($path):
-        .hooks = [.hooks[]? | select(.type != "command" or .command != $path)];
-      .hooks = ((.hooks // {}) |
-        .SessionStart = (((.SessionStart // []) | map(without_handler($start)) | map(select((.hooks | length) > 0))) + $own[0].hooks.SessionStart))
-    ' "$CLAUDE_SETTINGS" > "$tmp"
+    session_hooks_shape_is_valid "$CLAUDE_SETTINGS" || die "Niepoprawny $CLAUDE_SETTINGS. Nie zmieniam go."
+    merge_session_handler "$CLAUDE_SETTINGS" "$CLAUDE_START_SCRIPT" "$desired" > "$tmp"
   else
     cp "$desired" "$tmp"
   fi
-  jq -e --arg start "$CLAUDE_START_SCRIPT" '
-    any(.hooks.SessionStart[]?; any(.hooks[]?; .type == "command" and .command == $start))
-  ' "$tmp" >/dev/null || die "Nie udało się zbudować hooków Claude'a."
+  session_hook_is_present "$tmp" "$CLAUDE_START_SCRIPT" >/dev/null || die "Nie udało się zbudować hooków Claude'a."
   if [ -e "$CLAUDE_SETTINGS" ] && cmp -s "$CLAUDE_SETTINGS" "$tmp"; then
     rm -f -- "$tmp"
     return
@@ -354,25 +335,10 @@ merge_claude_settings() {
   note "Scalono hooki Claude'a: $CLAUDE_SETTINGS"
 }
 
-codex_binary() {
-  if [ -n "${BRAIN_MEMORY_CODEX_BIN:-}" ]; then
-    printf '%s' "$BRAIN_MEMORY_CODEX_BIN"
-  elif [ -x /Applications/ChatGPT.app/Contents/Resources/codex ]; then
-    printf '%s' /Applications/ChatGPT.app/Contents/Resources/codex
-  elif command -v codex >/dev/null 2>&1; then
-    command -v codex
-  fi
-}
-
 existing_codex_mcp_is_expected() {
   local bin="$1" output
   output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
-  printf '%s' "$output" | grep -Fq 'command: ssh' &&
-    printf '%s' "$output" | grep -Fq 'BatchMode=yes' &&
-    printf '%s' "$output" | grep -Fq 'StrictHostKeyChecking=yes' &&
-    printf '%s' "$output" | grep -Fq 'ConnectTimeout=10' &&
-    printf '%s' "$output" | grep -Fq "$MCP_USER@$MCP_HOST" &&
-    printf '%s' "$output" | grep -Fq "$MCP_REMOTE_COMMAND"
+  codex_mcp_output_is_expected "$output"
 }
 
 install_codex_mcp() {
@@ -397,30 +363,12 @@ install_codex_mcp() {
   note "Dodano MCP Codexa: $MCP_NAME"
 }
 
-existing_claude_mcp_is_expected() {
-  local file="$TARGET_HOME/.claude.json"
-  [ -f "$file" ] || return 1
-  jq -e --arg host "$MCP_USER@$MCP_HOST" --arg remote "$MCP_REMOTE_COMMAND" '
-    .mcpServers.openclaw_memory? as $m |
-    ($m | type == "object") and
-    $m.type == "stdio" and
-    $m.command == "ssh" and
-    ($m.args == [
-      "-o", "BatchMode=yes",
-      "-o", "StrictHostKeyChecking=yes",
-      "-o", "ConnectTimeout=10",
-      $host,
-      $remote
-    ])
-  ' "$file" >/dev/null 2>&1
-}
-
 install_claude_mcp() {
   [ "$SKIP_MCP" = true ] && { note "Pomijam MCP Claude'a (--skip-mcp)."; return; }
   command -v claude >/dev/null 2>&1 || die "Nie znaleziono Claude Code."
   local file="$TARGET_HOME/.claude.json"
   if [ -f "$file" ] && jq -e '.mcpServers.openclaw_memory? != null' "$file" >/dev/null 2>&1; then
-    existing_claude_mcp_is_expected || die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
+    claude_mcp_config_is_expected "$file" || die "Claude ma istniejący, inny MCP '$MCP_NAME'. Nie zastępuję go automatycznie."
     note "MCP Claude'a '$MCP_NAME' już jest zgodny."
     return
   fi
@@ -432,7 +380,7 @@ install_claude_mcp() {
   claude mcp add --scope user "$MCP_NAME" -- \
     ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
     "$MCP_USER@$MCP_HOST" "$MCP_REMOTE_COMMAND" || die "Nie udało się dodać MCP Claude'a. Przywróć backup konfiguracji wskazany wyżej."
-  existing_claude_mcp_is_expected || die "MCP Claude'a nie przeszedł walidacji po dodaniu."
+  claude_mcp_config_is_expected "$file" || die "MCP Claude'a nie przeszedł walidacji po dodaniu."
   note "Dodano MCP Claude'a: $MCP_NAME"
 }
 

@@ -2,12 +2,19 @@
 # Remove only files and handlers owned by brain-memory. Default is a dry run.
 set -euo pipefail
 
+SETUP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+[ -r "$SETUP_DIR/lib.sh" ] || {
+  echo "Błąd: brak $SETUP_DIR/lib.sh. Katalog brain-memory/setup musi pozostać kompletny." >&2
+  exit 1
+}
+# shellcheck source=lib.sh
+. "$SETUP_DIR/lib.sh"
+
 APPLY=false
 REMOVE_CONFIG=false
 AGENTS="codex,claude"
 TARGET_HOME="${BRAIN_MEMORY_TARGET_HOME:-$HOME}"
 STAMP="$(date '+%Y%m%d-%H%M%S')"
-MCP_NAME="openclaw_memory"
 
 usage() {
   cat <<'EOF'
@@ -44,11 +51,7 @@ for agent in "${REQUESTED_AGENTS[@]}"; do
   case "$agent" in codex) HAS_CODEX=true ;; claude) HAS_CLAUDE=true ;; *) die "Nieznany agent '$agent'." ;; esac
 done
 
-if [ "$TARGET_HOME" = "$HOME" ]; then
-  CONFIG_BASE="${XDG_CONFIG_HOME:-$TARGET_HOME/.config}"
-else
-  CONFIG_BASE="$TARGET_HOME/.config"
-fi
+CONFIG_BASE="$(config_base_for_home "$TARGET_HOME")"
 CONFIG_FILE="$CONFIG_BASE/brain-memory/config.json"
 CODEX_DIR="$TARGET_HOME/.codex"
 CODEX_HOOKS_FILE="$CODEX_DIR/hooks.json"
@@ -126,15 +129,11 @@ remove_pointer_block() {
 remove_codex_handler() {
   [ -e "$CODEX_HOOKS_FILE" ] || return 0
   if [ "$APPLY" = false ]; then plan "usunięcie tylko handlera brain-memory z $CODEX_HOOKS_FILE"; return; fi
-  jq -e 'type == "object" and ((.hooks // {}) | type == "object") and ((.hooks.SessionStart? // []) | type == "array")' "$CODEX_HOOKS_FILE" >/dev/null || die "Niepoprawny $CODEX_HOOKS_FILE."
+  session_hooks_shape_is_valid "$CODEX_HOOKS_FILE" || die "Niepoprawny $CODEX_HOOKS_FILE."
   local tmp
   temp_near "$CODEX_DIR"
   tmp="$TEMP_PATH"
-  jq --arg script_path "$CODEX_HOOK_SCRIPT" '
-    def without_own_handler:
-      .hooks = [.hooks[]? | select(.type != "command" or .command != $script_path)];
-    .hooks = ((.hooks // {}) | .SessionStart = ((.SessionStart // []) | map(without_own_handler) | map(select((.hooks | length) > 0))))
-  ' "$CODEX_HOOKS_FILE" > "$tmp"
+  strip_session_handler "$CODEX_HOOKS_FILE" "$CODEX_HOOK_SCRIPT" > "$tmp"
   if cmp -s "$CODEX_HOOKS_FILE" "$tmp"; then rm -f -- "$tmp"; return; fi
   backup_once "$CODEX_HOOKS_FILE"
   chmod 600 "$tmp"
@@ -145,15 +144,11 @@ remove_codex_handler() {
 remove_claude_handlers() {
   [ -e "$CLAUDE_SETTINGS" ] || return 0
   if [ "$APPLY" = false ]; then plan "usunięcie tylko hooka brain-memory z $CLAUDE_SETTINGS"; return; fi
-  jq -e 'type == "object" and ((.hooks // {}) | type == "object") and ((.hooks.SessionStart? // []) | type == "array")' "$CLAUDE_SETTINGS" >/dev/null || die "Niepoprawny $CLAUDE_SETTINGS."
+  session_hooks_shape_is_valid "$CLAUDE_SETTINGS" || die "Niepoprawny $CLAUDE_SETTINGS."
   local tmp
   temp_near "$CLAUDE_DIR"
   tmp="$TEMP_PATH"
-  jq --arg start "$CLAUDE_START_SCRIPT" '
-    def without_handler($path): .hooks = [.hooks[]? | select(.type != "command" or .command != $path)];
-    .hooks = ((.hooks // {}) |
-      .SessionStart = ((.SessionStart // []) | map(without_handler($start)) | map(select((.hooks | length) > 0))))
-  ' "$CLAUDE_SETTINGS" > "$tmp"
+  strip_session_handler "$CLAUDE_SETTINGS" "$CLAUDE_START_SCRIPT" > "$tmp"
   if cmp -s "$CLAUDE_SETTINGS" "$tmp"; then rm -f -- "$tmp"; return; fi
   backup_once "$CLAUDE_SETTINGS"
   chmod 600 "$tmp"

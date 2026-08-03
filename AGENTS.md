@@ -55,19 +55,30 @@ Treat local vault and MCP/network availability as separate states.
 ## Quality gates
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3 -m coverage run -m unittest discover -s tests -t .
+python3 -m coverage report --include='references/finding_guard.py' --fail-under=85
+python3 -m coverage report --include='tools/*' --fail-under=54
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
 python3 -m ruff check .
 python3 -m mypy
-cd design-prototype/tools && npm ci && npm run test && npm run test:coverage
+git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
+cd design-prototype/tools
+npm ci
+npm audit --json > /tmp/npm-audit.json || true
+node quality/check-npm-audit.js /tmp/npm-audit.json
+npm run test
+npm run test:coverage
+npm run format:check
+npm run lint
 ```
 
 `SKILL.md` target: 30,000 bytes; hard cap: 50,000 bytes with no waivers. Put detailed multi-area
 checklists in on-demand shared references.
 
-Current version: `5.3.0`. Active skills do not read or write the retired graph archive.
+Current version: see `version.txt` — this file never repeats the number. Active skills do not
+read or write the retired graph archive.
 
 Execution is runtime-neutral: cards state a reasoning tier and a capability requirement, never a
 vendor model name. `references/runtime-execution.md` maps that tier to the active runtime, defines

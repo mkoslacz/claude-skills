@@ -1,0 +1,138 @@
+// Source of truth for the synthetic schema donor committed beside this file as
+// synthetic-donor.fig.base64.
+//
+// WHAT THIS IS
+// generate-fig.js refuses to run without a schema donor: it reads `schemaFrom`,
+// requires the eight-byte `fig-kiwi` magic (otherwise it unzips canvas.fig out of
+// a .fig archive), then reads a uint32 version word, a uint32 chunk length, and
+// inflate-raws that chunk into a kiwi binary schema it compiles. Nothing else in
+// the donor is inspected, and the compressed schema bytes are copied verbatim into
+// the generated file. That is the entire donor contract, so a donor needs no
+// design content and no Figma-exported bytes — only a kiwi schema that can encode
+// the message generate-fig builds.
+//
+// This schema is written from scratch to cover exactly the NodeChange fields the
+// generator emits for a box/text prototype. kiwi's compiled encoder walks the
+// fields the schema declares and ignores every other property on the JavaScript
+// object, so the omitted node properties (strokeWeight, strokeAlign, strokeJoin,
+// effects, corner radii, image paints, …) are dropped silently rather than
+// rejected. Message fields are all optional; struct fields are all required, so
+// only always-present shapes are modelled as structs.
+//
+// WHAT IT DOES NOT PROVE
+// These are NOT Figma's own type ids, field numbers, or enum values. Figma's
+// importer accepts only Figma's own schema, so a file produced from this donor
+// round-trips through decode.js/inspect.js but will not open in Figma. Importing
+// into real Figma stays a manual acceptance step — see design-prototype/SKILL.md.
+//
+// The version word is 1 rather than a real export's value, deliberately: a file
+// built from this donor can never be mistaken for a Figma-compatible artifact.
+//
+// REGENERATING synthetic-donor.fig.base64 (run from design-prototype/tools):
+//
+//   node -e '
+//   const fs = require("fs"), pako = require("pako");
+//   const { parseSchema, encodeBinarySchema } = require("kiwi-schema");
+//   const dir = "test/export/fixtures";
+//   const schema = Buffer.from(encodeBinarySchema(parseSchema(fs.readFileSync(dir + "/synthetic-donor.kiwi", "utf8"))));
+//   const chunk = Buffer.from(pako.deflateRaw(schema));
+//   const head = Buffer.alloc(16);
+//   head.write("fig-kiwi", 0, "latin1");
+//   head.writeUInt32LE(1, 8);
+//   head.writeUInt32LE(chunk.length, 12);
+//   fs.writeFileSync(dir + "/synthetic-donor.fig.base64", Buffer.concat([head, chunk]).toString("base64") + "\n");
+//   '
+//
+// fig-export-round-trip.test.js runs that same construction and asserts the
+// committed fixture carries exactly this schema, so the two cannot drift apart.
+
+enum MessageType {
+  NODE_CHANGES = 0;
+}
+
+enum NodePhase {
+  CREATED = 0;
+}
+
+enum NodeType {
+  DOCUMENT = 0;
+  CANVAS = 1;
+  FRAME = 2;
+  TEXT = 3;
+  ROUNDED_RECTANGLE = 4;
+}
+
+enum PaintType {
+  SOLID = 0;
+}
+
+struct GUID {
+  uint sessionID;
+  uint localID;
+}
+
+struct ParentIndex {
+  GUID guid;
+  string position;
+}
+
+struct Vector {
+  float x;
+  float y;
+}
+
+struct Matrix {
+  float m00;
+  float m01;
+  float m02;
+  float m10;
+  float m11;
+  float m12;
+}
+
+struct Color {
+  float r;
+  float g;
+  float b;
+  float a;
+}
+
+struct FontName {
+  string family;
+  string style;
+  string postscript;
+}
+
+message Paint {
+  PaintType type = 1;
+  Color color = 2;
+  float opacity = 3;
+  bool visible = 4;
+}
+
+message TextData {
+  string characters = 1;
+}
+
+message NodeChange {
+  GUID guid = 1;
+  NodePhase phase = 2;
+  ParentIndex parentIndex = 3;
+  NodeType type = 4;
+  string name = 5;
+  bool visible = 6;
+  float opacity = 7;
+  Matrix transform = 8;
+  Vector size = 9;
+  Paint[] fillPaints = 10;
+  FontName fontName = 11;
+  TextData textData = 12;
+  float fontSize = 13;
+}
+
+message Message {
+  MessageType type = 1;
+  uint sessionID = 2;
+  uint ackID = 3;
+  NodeChange[] nodeChanges = 4;
+}

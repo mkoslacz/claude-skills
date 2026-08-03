@@ -127,13 +127,23 @@ host identity and Tailscale endpoint are independently verified.
 ## Development
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3 -m coverage run -m unittest discover -s tests -t .
+python3 -m coverage report --include='references/finding_guard.py' --fail-under=85
+python3 -m coverage report --include='tools/*' --fail-under=54
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
 python3 -m ruff check .
 python3 -m mypy
-cd design-prototype/tools && npm ci && npm run test && npm run test:coverage
+git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
+cd design-prototype/tools
+npm ci
+npm audit --json > /tmp/npm-audit.json || true
+node quality/check-npm-audit.js /tmp/npm-audit.json
+npm run test
+npm run test:coverage
+npm run format:check
+npm run lint
 ```
 
 The skill-body target is 30,000 bytes and the hard cap is 50,000 bytes. The budget is deliberately

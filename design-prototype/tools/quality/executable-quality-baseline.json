@@ -20,8 +20,8 @@
       },
       "check-npm-audit.js": {
         "lines": 82.89,
-        "branches": 69.42,
-        "functions": 90.32
+        "branches": 69.09,
+        "functions": 89.66
       },
       "comments.js": {
         "lines": 68.5,
@@ -47,6 +47,11 @@
         "lines": 88.2,
         "branches": 71.43,
         "functions": 82.61
+      },
+      "evidence-utils.js": {
+        "lines": 91.53,
+        "branches": 80,
+        "functions": 100
       },
       "generate-fig.js": {
         "lines": 58.6,
@@ -75,7 +80,7 @@
       },
       "run-node-coverage.js": {
         "lines": 80.63,
-        "branches": 66.67,
+        "branches": 65.12,
         "functions": 100
       }
     }

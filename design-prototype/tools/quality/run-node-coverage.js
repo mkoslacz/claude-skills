@@ -1,6 +1,5 @@
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -11,6 +10,9 @@ const {
   listExecutableInventory,
   parseCoverageReport,
 } = require('./check-node-coverage.js');
+const evidence = require('./evidence-utils.js');
+
+const { digest, inside } = evidence;
 
 const FAILURE_TAIL_BYTES = 2048;
 
@@ -27,36 +29,13 @@ function toBuffer(value) {
   return Buffer.isBuffer(value) ? value : Buffer.from(String(value));
 }
 
-function digest(buffer) {
-  return `sha256:${crypto.createHash('sha256').update(buffer).digest('hex')}`;
-}
-
-function inside(directory, candidate) {
-  const relative = path.relative(directory, candidate);
-  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-}
-
+// This runner's binding of the shared path helpers to its own error taxonomy.
 function realDirectory(directory, label) {
-  try {
-    const resolved = fs.realpathSync(directory);
-    if (!fs.statSync(resolved).isDirectory()) {
-      throw new NodeCoverageEvidenceError('EVIDENCE_PATH_INVALID', `${label} is not a directory`);
-    }
-    return resolved;
-  } catch (error) {
-    if (error instanceof NodeCoverageEvidenceError) throw error;
-    throw new NodeCoverageEvidenceError('EVIDENCE_PATH_INVALID', `${label} is unavailable`);
-  }
+  return evidence.realDirectory(directory, label, NodeCoverageEvidenceError, 'EVIDENCE_PATH_INVALID');
 }
 
 function repositoryRoot(root) {
-  let candidate = realDirectory(root, 'coverage root');
-  while (true) {
-    if (fs.existsSync(path.join(candidate, '.git'))) return candidate;
-    const parent = path.dirname(candidate);
-    if (parent === candidate) return realDirectory(root, 'coverage root');
-    candidate = parent;
-  }
+  return evidence.repositoryRoot(root, 'coverage root', NodeCoverageEvidenceError, 'EVIDENCE_PATH_INVALID');
 }
 
 function externalEvidencePath(root, requested) {
