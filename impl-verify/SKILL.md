@@ -16,7 +16,9 @@ description: >
 
 Follow `references/review-lifecycle.md`. Verify every card independently, write the compact
 `## Card verification` table plus any new `IV-nn` rows, include all exact card refs and new finding
-IDs in Handoff Scope, and run the lossless check after saving.
+IDs in Handoff Scope, and run the lossless check after saving. Verification runs at a reasoning
+tier at least as strong as the tier the card was implemented at — never `economy`
+(`references/runtime-execution.md`).
 
 **Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
 

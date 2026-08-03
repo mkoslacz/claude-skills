@@ -673,9 +673,12 @@ def main() -> int:
     if args.command == "open":
         _print_open(analysis)
     else:
+        # The open count rides on the one command every lifecycle step already
+        # runs, so open work stays visible without a separate checkpoint. The
+        # analysis is already built; `open` remains the detailed listing.
         print(
             f"finding guard: ok ({len(analysis.findings)} findings, "
-            f"{len(analysis.cards)} cards)"
+            f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"
         )
     return 0
 

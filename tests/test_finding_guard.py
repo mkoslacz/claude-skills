@@ -729,6 +729,38 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("guards were skipped", result.stderr)
 
+    def test_check_success_line_reports_the_open_count(self) -> None:
+        """OP-01: every save runs `check`, so its success line carries the count.
+
+        Open-work visibility must not depend on a human remembering `open` or
+        a wrap-up. This fixture also exercises the no-HEAD warning path — the
+        success line still carries the count outside a Git work tree.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "finding guard: ok (2 findings, 2 cards, 1 open)", result.stdout
+            )
+
+    def test_check_success_line_reports_zero_open(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(
+                "finding guard: ok (2 findings, 2 cards, 0 open)", result.stdout
+            )
+
     def test_open_without_a_base_stays_a_pure_derivation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

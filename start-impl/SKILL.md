@@ -55,7 +55,10 @@ Optional second argument — comma-separated card IDs to implement:
 **Resolve the runtime first.** Follow `references/runtime-execution.md` (relative to this skill)
 before launching anything: detect the active runtime, map each workstream's `Reasoning tier` onto the
 options this session actually exposes, and pick the workspace mode — isolated workspace, shared
-working directory, or single-agent sequential. That reference owns the isolated merge and recovery
+working directory, or single-agent sequential. After enumerating the runtime's accepted values,
+consult that reference's dated advisory calibration table for the concrete model×effort pick,
+record the resolved combination per workstream in the implementation report's tier field, and never
+send `effort` to a model that rejects it. That reference owns the isolated merge and recovery
 protocol, the shared-directory ownership rules, the mandatory HEAD precondition, and what the
 implementation report must record about all three. Never tell an agent it is isolated when the
 runtime does not isolate.

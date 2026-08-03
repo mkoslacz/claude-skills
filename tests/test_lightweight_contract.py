@@ -239,7 +239,18 @@ RUNTIME_REFERENCE_SECTIONS = (
     "## Single-agent sequential fallback",
     "## Mandatory HEAD precondition",
 )
-VENDOR_MODEL_NAMES = ("opus", "sonnet", "haiku", "gpt-", "o3", "gemini")
+# "sol" is deliberately absent: as a bare substring it matches "resolve".
+VENDOR_MODEL_NAMES = (
+    "opus",
+    "sonnet",
+    "haiku",
+    "fable",
+    "gpt-",
+    "luna",
+    "terra",
+    "o3",
+    "gemini",
+)
 STALE_BASE_COMMIT = "8c86eae"
 
 
@@ -633,14 +644,62 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             with self.subTest(section=required):
                 self.assertIn(required, headings)
 
+    def advisory_heading(self, reference: str) -> str | None:
+        return next(
+            (
+                line
+                for line in reference.splitlines()
+                if line.startswith("## Advisory calibration (measured ")
+            ),
+            None,
+        )
+
     def test_the_adapter_resolves_tiers_against_the_live_environment(self) -> None:
         reference = self.runtime_reference()
-        # A hardcoded model list is exactly what LCR-01 was about; the adapter must
-        # enumerate what the session exposes instead.
+        # A hardcoded model list is exactly what LCR-01 was about; the mapping
+        # rules must enumerate what the session exposes. The dated advisory
+        # calibration table is the one deliberate, self-declared exception
+        # (OP-02) — vendor names may appear there and nowhere else.
+        heading = self.advisory_heading(reference)
+        outside = (
+            reference
+            if heading is None
+            else reference.replace(section_body(reference, heading), "")
+        )
         for vendor_name in VENDOR_MODEL_NAMES:
             with self.subTest(term=vendor_name):
-                self.assertNotIn(vendor_name, reference.lower())
+                self.assertNotIn(vendor_name, outside.lower())
         self.assertIn("run time", reference)
+
+    def test_the_adapter_calibrates_three_tiers_with_a_dated_table(self) -> None:
+        # OP-02: the vocabulary gains `economy`, and the calibration is dated
+        # advisory that never overrides what the runtime enumerates.
+        reference = self.runtime_reference()
+        self.assertIn("high | standard | economy", reference)
+        heading = self.advisory_heading(reference)
+        self.assertIsNotNone(heading, "dated advisory calibration section missing")
+        body = section_body(reference, str(heading))
+        self.assertIn("Claude family", body)
+        self.assertIn("GPT-5.6 family", body)
+        self.assertIn("no `effort` parameter; sending one errors", body)
+        self.assertIn("Pareto frontier", body)
+        self.assertIn("enumerated", body)
+        self.assertIn("always win", body)
+
+    def test_delivery_skills_speak_the_three_tier_vocabulary(self) -> None:
+        # OP-02: cards are authored, executed, and verified by three skills;
+        # any one of them missing the vocabulary makes the tier dead text.
+        planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Reasoning tier:** {high OR standard OR economy}", planner)
+        self.assertIn("Assign `economy` only when ALL", planner)
+        executor = (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("advisory calibration", executor)
+        self.assertIn(
+            "never send `effort` to a model that rejects it", " ".join(executor.split())
+        )
+        verifier = (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("at least as strong as the tier", verifier)
+        self.assertIn("never `economy`", verifier)
 
     def test_cards_and_execution_plans_carry_no_vendor_model_name(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")

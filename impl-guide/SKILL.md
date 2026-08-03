@@ -137,7 +137,7 @@ Inside the loop, impl-guide runs in **normal mode** (no flag) on verify-reports 
 **Source:** {exact report path}#{stable finding ID}
 **Severity/Priority:** {from report}
 **Workstream:** {letter} — {workstream name}
-**Reasoning tier:** {high OR standard}
+**Reasoning tier:** {high OR standard OR economy}
 **Requires:** {capability the work needs, e.g. isolated workspace — omit the line if none}
 
 #### Context
@@ -238,7 +238,14 @@ whatever the active runtime exposes — see `references/runtime-execution.md`.
 - Card creates a pattern others depend on (listed in "New Patterns This Guide Introduces")
 - Cross-cutting concern (auth, error handling, middleware) affecting multiple layers
 
-**Default: `high`** — when uncertain, prefer the stronger tier. The cost difference is worth it for correctness.
+**Assign `economy` only when ALL of these are true:**
+- The card is well-specified mechanical work: exact DoD, ≤3 files, revert-checkable tests
+- The guide's precision and independent verification carry the quality burden — the card leaves no
+  design decisions to the executor
+- The card is not planning- or verification-related; those never go below `standard`
+
+**Default: `high`** — when uncertain, prefer the stronger tier; when torn between `economy` and
+`standard`, keep `standard`. The cost difference is worth it for correctness.
 
 **`Requires:`** names a capability the card cannot run without — most often `isolated workspace`,
 when two parallel agents would otherwise write the same file. Add the line only when it is true; an

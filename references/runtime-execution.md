@@ -2,8 +2,9 @@
 
 Read this when a guide is about to be executed by more than one agent, or when a card declares a
 capability requirement. A card states what the work *needs*; this file decides how the active runtime
-*provides* it. Nothing here names a vendor model — model names age, and a stale list silently
-downgrades work.
+*provides* it. The mapping rules here name no vendor model — model names age, and a stale list
+silently downgrades work. The one deliberate exception is the dated advisory calibration table
+below, which says when it was measured and never overrides what the runtime enumerates.
 
 ## Step 1 — detect the runtime
 
@@ -24,8 +25,8 @@ already written to the wrong place.
 
 ## Step 2 — map the reasoning tier
 
-Cards carry `**Reasoning tier:** high | standard`, never a model name. Resolve the tier against the
-options the runtime offers **in this session**:
+Cards carry `**Reasoning tier:** high | standard | economy`, never a model name. Resolve the tier
+against the options the runtime offers **in this session**:
 
 | Runtime | Where the tier is applied | If no selector exists |
 |---|---|---|
@@ -37,6 +38,10 @@ Rules:
 
 - Enumerate the accepted values at run time; do not carry a list in this file.
 - `high` maps to the strongest generally available option, `standard` to the default one.
+- `economy` maps to a cheap-but-capable option and exists only for well-specified, tightly scoped
+  work — exact DoD, ≤3 files, revert-checkable tests — where the guide's precision and independent
+  verification carry the quality burden. Never use it for planning or verification cards; when
+  uncertain, keep `standard`.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the round.
 - Where a mapping is genuinely unknown, resolve it at run time or ask. Do not invent a capability
@@ -45,6 +50,27 @@ Rules:
 Capability requirements work the same way. `**Requires:** isolated workspace` means the card's files
 would otherwise be written by two agents at once; if the runtime cannot provide isolation, satisfy the
 requirement with the shared-directory path below or move the card into its own round — do not ignore it.
+
+## Advisory calibration (measured 2026-08-03)
+
+The mapping rules above stay model-name-free; this table is the one deliberate exception — dated
+advisory calibration for the two families this toolkit runs on today. The runtime's enumerated
+values always win: consult the table only after Step 2 has listed what the session actually
+accepts, pick the strongest available match, and record any degradation in the implementation
+report (the existing rule). Revisit the table when either vendor ships a new family.
+
+| Tier | Claude family ($/MTok in/out) | GPT-5.6 family ($/MTok in/out) |
+|---|---|---|
+| `high` | Fable 5 at `xhigh`/`high` ($10/$50) or Opus 5 at `xhigh` ($5/$25) | Sol at `xhigh`/`max` ($5/$30) |
+| `standard` | Sonnet 5 at `xhigh` ($3/$15) or Opus 5 at `medium` | Sol at `high` or Luna at `xhigh` ($1/$6) |
+| `economy` | Haiku 4.5 ($1/$5) — **no `effort` parameter; sending one errors** — or Sonnet 5 at `low` | Luna at `xhigh`/`medium` |
+
+- Terra ($2.50/$15) is deliberately skipped: Luna and Sol sit on the Pareto frontier ahead of it,
+  so every Terra configuration has an equal-or-better Luna or Sol setting.
+- Luna at `xhigh` beats Opus 4.8 on the Artificial Analysis Coding Agent Index at roughly a quarter
+  of the cost — that, not Terra, is the economical implement-tier pick.
+- A runtime exposing neither family follows the generic rule unchanged: strongest available option,
+  degradation recorded.
 
 ## Step 3 — choose the workspace mode
 
