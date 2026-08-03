@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "measured_at_commit": "98c4f3f",
+  "matcher": "Inverse-description-frequency token overlap over the description: frontmatter of every installed skill. Defined in full in the module docstring of tests/test_skill_behaviour.py; it is deterministic and uses no model.",
+  "claim_threshold": 0.5,
+  "false_positive_ceiling": 0,
+  "measured": {
+    "briefs": 15,
+    "single_owner_briefs": 14,
+    "omissions": 0,
+    "false_claims": 0,
+    "strongest_competitor_ratio": 0.377,
+    "note": "Measured at 98c4f3f: every declared owner ranks first, and the strongest forbidden competitor reaches 0.377 of the winner's score — well under the 0.5 claim threshold. The margin is the useful signal: a description edit that made a sibling nearly as attractive would close it long before routing actually broke."
+  },
+  "briefs": [
+    {
+      "family": "review",
+      "brief": "Do a full code review of the whole project and save the audit report",
+      "expected": ["extended-code-review"],
+      "forbidden": ["latest-changes-review", "product-review", "impl-verify"]
+    },
+    {
+      "family": "review",
+      "brief": "Quick check of the changes I just wrote, only the current diff",
+      "expected": ["latest-changes-review"],
+      "forbidden": ["extended-code-review", "redo-code-review"]
+    },
+    {
+      "family": "review",
+      "brief": "Re-audit the codebase and compare it with the previous audit iteration",
+      "expected": ["redo-code-review"],
+      "forbidden": ["extended-code-review", "latest-changes-review"]
+    },
+    {
+      "family": "delivery",
+      "brief": "Turn this review report into an implementation plan with parallel agent workstreams",
+      "expected": ["impl-guide"],
+      "forbidden": ["start-impl", "impl-verify"]
+    },
+    {
+      "family": "delivery",
+      "brief": "Pick up the plan and start coding the cards it lists",
+      "expected": ["start-impl"],
+      "forbidden": ["impl-guide", "impl-verify"]
+    },
+    {
+      "family": "delivery",
+      "brief": "Check whether every card in the guide was implemented according to its DoD",
+      "expected": ["impl-verify"],
+      "forbidden": ["start-impl", "impl-guide"]
+    },
+    {
+      "family": "experience",
+      "brief": "Audit the running app for accessibility, usability and responsive behaviour",
+      "expected": ["ux-review"],
+      "forbidden": ["conversion-review", "design-prototype"]
+    },
+    {
+      "family": "experience",
+      "brief": "Where does the checkout funnel leak purchases and what does it cost us",
+      "expected": ["conversion-review"],
+      "forbidden": ["ux-review", "product-review"]
+    },
+    {
+      "family": "experience",
+      "brief": "Which features are missing and what should we build next, sorted by impact",
+      "expected": ["product-review"],
+      "forbidden": ["ux-review", "conversion-review"]
+    },
+    {
+      "family": "experience",
+      "brief": "Check our GDPR and consumer-law exposure in every market before launch",
+      "expected": ["legal-review"],
+      "forbidden": ["ux-review", "conversion-review"]
+    },
+    {
+      "family": "design",
+      "brief": "Build a clickable prototype of the redesigned booking screens and export it to Figma",
+      "expected": ["design-prototype"],
+      "forbidden": ["ux-review", "product-review"]
+    },
+    {
+      "family": "memory",
+      "brief": "Zapisz sesję do pamięci i zapamiętaj tę preferencję",
+      "expected": ["brain-memory"],
+      "forbidden": ["session-wrap-up", "vault-review"],
+      "note": "Polish brief: the matcher tokenizes Unicode word runs, so a non-English task must route on the same evidence as an English one."
+    },
+    {
+      "family": "memory",
+      "brief": "We are done for today, wrap up the session and update CLAUDE.md for the next one",
+      "expected": ["session-wrap-up"],
+      "forbidden": ["brain-memory", "learn-project"]
+    },
+    {
+      "family": "memory",
+      "brief": "Audit the quality of the notes the bot wrote into my Obsidian vault",
+      "expected": ["vault-review"],
+      "forbidden": ["brain-memory", "product-review"]
+    },
+    {
+      "family": "memory",
+      "brief": "Save what we decided in this session",
+      "expected": ["brain-memory", "session-wrap-up"],
+      "forbidden": ["vault-review", "learn-project"],
+      "note": "The one genuinely ambiguous brief in the set, kept deliberately: both skills persist what a session decided, and the toolkit routes it by which store the user means. Measured 1.143 against 0.976 — a real tie, encoded as an allowed set for this brief instead of weakening the assertion for all of them."
+    }
+  ]
+}

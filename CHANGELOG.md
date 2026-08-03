@@ -5,6 +5,164 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.0] - 2026-08-03
+
+### Added
+
+- `session-wrap-up` derives the open review set before closing a session: in a repository carrying
+  lifecycle artifacts it runs `finding_guard.py open --root .` and records the open count plus every
+  exact `path#ID` ref in the wrap-up summary and saved session context, pointing to `/open-threads`
+  when non-zero [IMPL-1, source OP-01].
+- `open-threads` sweeps unmerged branches: a read-only enumeration of local branches not merged into
+  the checked-out commit whose commits touch `docs/audits/` or `docs/impl-guides/`, rendered as a
+  visibility-only `## Unmerged lifecycle branches` section in the snapshot [IMPL-2, source OP-02].
+
+## [5.3.2] - 2026-08-03
+
+### Fixed
+
+- Downgrade coverage now comes only from identity-creating finding rows: `_parse_findings` collects
+  mentions solely from rows whose first cell is a valid finding ID (any column of those rows), so a
+  prose-only mention inside `## Findings` no longer lifts the downgrade guard while creating no
+  `IV-nn` identity. Contract docs state the row-only rule [IMPL-1, source IV-01].
+
+## [5.3.1] - 2026-08-03
+
+### Fixed
+
+- `_silent_downgrades` now checks coverage per card: a report that downgrades a committed-`verified`
+  card must name that card inside its `## Findings` section (exact `path#IMPL-nn` ref or bare ID) —
+  previously any finding row of any kind lifted the guard, so downgrading two cards while naming one
+  closed the second regression silently. Mentions outside `## Findings` do not count; `not checked`
+  remains exempt. `references/review-lifecycle.md` and CLAUDE.md state the per-card rule [IMPL-1].
+
+## [5.3.0] - 2026-08-02
+
+### Added
+
+- `references/runtime-execution.md` — the on-demand runtime adapter. Cards now state a neutral
+  reasoning tier and an explicit capability requirement instead of a vendor model name, and
+  `start-impl` maps that tier against what the active runtime actually exposes. The
+  shared-directory path (disjoint file ownership, orchestrator-only commits, serial integration)
+  is first-class, not a degraded fallback, and an agent is never told it has isolation the runtime
+  does not provide [IMPL-1].
+- A mandatory HEAD precondition: every agent reports the commit it started from and the
+  orchestrator compares it with the expected base before work begins. The previous round lost time
+  to worktrees silently provisioned at `8c86eae`, a commit predating this pipeline [IMPL-1].
+- `tests/test_skill_behaviour.py` — a small behavioural evaluation tier measuring routing
+  (omission and false claims over a fixture of task briefs), required evidence (report templates
+  parsed and fed through the guard), per-invocation context cost against per-family ceilings, and
+  finding survival across a real six-file lifecycle chain. It cannot judge whether a review finds
+  the right defects; that needs a model in the loop, and the module says so [IMPL-3].
+- `tests/test_brain_memory_contract.py` and a fixture vault covering a historical v2 note, a valid
+  post-cutover v3 note, and five distinct invalid post-cutover notes [IMPL-4].
+- A contract test that materializes the documented report templates and runs them through
+  `finding_guard.analyze()`, so a template can no longer drift away from the parser silently
+  [IMPL-8].
+
+### Changed
+
+- `brain-memory/setup/doctor.sh` negotiates the session contract from the vault's
+  `AI/Sessions/__manifest.md` instead of hardcoding a version: it reads the declared contract and
+  cutover, validates new notes against them, never fails pre-cutover notes, and warns and skips
+  when the vault declares a contract this repository does not implement. v3 frontmatter, the
+  mandatory `## Routing pamięci` table, `## Stan wykonania i provenance`, `## Co powstało`, and the
+  manifest's `record_type`/`delivery_state` pairing are enforced for post-cutover notes [IMPL-4].
+- Guides, implementation reports, and verification reports are minute-stamped, and each names its
+  exact predecessor in `Source:`. A retry is a new linked file, never an edit of a committed one —
+  the deadlock fixed for `open-threads` in 5.2.0 was a workflow-wide naming class [IMPL-2].
+- `partial` joins `failed` and `blocked` as a downgrade that must carry an `IV-nn` row. An
+  independent verifier stating a DoD is unmet is the same contradiction as a failure, and it
+  previously vanished into the unordered union. `not checked` is deliberately excluded: abstaining
+  from a check contradicts nothing [IMPL-5].
+- `impl-verify`'s per-card heading is colon-free, so it is no longer parsed as a card definition.
+  A verification report written to the documented template now passes the check that same skill
+  mandates; the template's Handoff Scope line was wrapping card refs and IV IDs in one backtick
+  pair, which matched no ref pattern at all [IMPL-8].
+- `ux-review` and `legal-review` instruct marking a preserved ID as persisting, so the
+  consumer-side rule added in 5.2.0 has something to trigger on [IMPL-7].
+
+### Fixed
+
+- The `-z` flag on the `git diff` side of the change scan now has a regression test. Removing it
+  previously left the whole suite green while `guard_changes` silently returned no errors for a
+  rewritten committed artifact at a non-ASCII path [IMPL-6].
+
+## [5.2.0] - 2026-08-02
+
+### Added
+
+- The lossless check rejects a verification report that downgrades a card an unchanged committed
+  report marked `verified` unless it emits at least one `IV-nn` finding, so a regression found in a
+  later round reopens as tracked work instead of disappearing into an unordered outcome union
+  [IMPL-1].
+- Test coverage for `## Finding projection` parsing — duplicate and dangling projection refs — and
+  for the `unplanned` and `not attempted` open states [IMPL-7].
+
+### Changed
+
+- `check` defaults `--base` to `HEAD` inside a Git work tree, so a bare run no longer skips the
+  immutability and Handoff guards and prints a hollow `ok`; outside a work tree it warns on stderr
+  and exits 0. `open` still takes no default base and stays a pure derivation [IMPL-4].
+- Open-thread snapshots are minute-stamped (`open-threads-YYYYMMDD-HHMM.md`), so a second run on the
+  same day no longer rewrites a committed artifact and deadlocks against the immutability guard
+  [IMPL-3].
+- A card addressing a persisting finding must cite every still-open recurrence as an additional
+  `**Source:**` ref, so older identities stop accumulating as `unplanned` duplicates per re-audit
+  round [IMPL-6].
+
+### Fixed
+
+- Git status and diff paths are read as `-z` NUL records, so renames and paths containing spaces or
+  non-ASCII characters are guarded instead of silently missing every lookup. A `git mv` of a
+  committed lifecycle artifact previously exited 0 with `ok` [IMPL-5].
+- CI computes the guard base from `github.event.before` on push events under a full-depth checkout,
+  so a multi-commit push is guarded across its whole range rather than only its last commit; branch
+  creation and force pushes fall back to `HEAD^` [IMPL-2].
+
+## [5.1.0] - 2026-08-02
+
+### Added
+
+- Added a dependency-free lossless finding check that derives the lifecycle graph from Markdown in
+  memory and rejects incomplete scope, duplicate IDs, dangling references, missing verification
+  rows, and mutation or deletion of committed lifecycle artifacts.
+- Added compact card-result and card-verification tables, plus presentation-only finding projections.
+
+### Changed
+
+- Quick reviews now persist actionable `LCR-nn` findings while clean results remain chat-only.
+- Conversation and legacy inputs are imported into small `OP-nn` source reports before planning.
+- Every workflow producer runs the same check; `open-threads` consumes its complete derived open set.
+- New lifecycle artifacts are committed after validation without staging unrelated work.
+
+## [5.0.0] - 2026-08-02
+
+### Changed
+
+- Replaced the executable review-lineage graph with one Markdown lifecycle contract based on exact
+  report paths, stable finding/card IDs, Git commits, and a compact handoff block.
+- Restored the review → plan → implementation → verification skills to their pre-graph procedures,
+  then retained only the lightweight text handoff needed between them.
+- Reduced conversion, UX, legal, merge, and open-thread skill bodies; detailed area checklists load
+  on demand.
+- Simplified the skill byte gate to raw invocation bytes: 30 KB target, 50 KB hard cap, no waivers.
+- Replaced graph-specific CI and tests with active-skill integrity, reference, size, memory, and
+  design-prototype gates.
+
+### Removed
+
+- The active `lineage/` runtime, sidecar commands, ingress/settlement contracts, start-impl graph
+  orchestration utilities, terminal-continuation requirement, fixtures, and graph-specific tests.
+
+### Preserved
+
+- The current `design-prototype` feature set, templates, import/export tools, stakeholder-comment
+  loop, Node tests, coverage, lint, formatting, and dependency-audit policy.
+- The pre-graph portable `brain-memory` bootstrap and conscious V2 session-memory behavior.
+- `.review-lineage-archive/20260731-v4/` as inert, Git-tracked recovery history; active skills and
+  CI never read it.
+
 ## [4.1.0] - 2026-07-31
 
 Lineage diet Step 5 (docs/impl-guides/lineage-diet-plan-20260731.md): the

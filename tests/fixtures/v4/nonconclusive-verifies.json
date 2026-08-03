@@ -1,5 +1,0 @@
-{
-  "scenario": "nonconclusive-verifies",
-  "event_trace": ["flaky", "environmental", "inconclusive"],
-  "expected": {"outcome": "open", "evidence_states": ["flaky", "environmental", "inconclusive"]}
-}

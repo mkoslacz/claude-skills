@@ -1,5 +1,0 @@
-{
-  "scenario": "case-outcomes",
-  "event_trace": ["accepted-risk", "deferred", "regressed"],
-  "expected": {"accepted": "accepted-risk", "deferred": "deferred", "regressed": "regressed", "regressed_evidence": "failed"}
-}

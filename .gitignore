@@ -2,15 +2,6 @@
 .DS_Store
 __pycache__/
 
-# V4 graph locks are host-local coordination state, never history.
-.review-lineage/**/.append.lock
-
-# Caller-written ingress staging, never ledger state (references/lineage-v4.md).
-# The lean admission derives its ref set from the checkout and refuses a dirty
-# tree, so an untracked request file here would block the very ingress that
-# `references/review-ingress.md` tells every producer to stage there.
-.review-lineage/pending/
-
 # Claude Code agent worktrees are ephemeral harness state, never history.
 .claude/worktrees/
 

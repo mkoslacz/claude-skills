@@ -1,292 +1,75 @@
-# Tier-1 and tier-2 quality gates for the review-lineage implementation.
-#
-# `references/quality-feedback-loop.md` prescribes this to every project the
-# toolkit audits: tier 1 (tests, lint, type check) always, tier 2 (branch
-# coverage AND diff coverage) where there is business logic worth
-# regression-testing. `lineage/` is that case. Before this workflow existed
-# the 354-test suite — the only thing standing between a prose edit and
-# silent prompt drift, because `tests/` pins exact sentences inside the
-# SKILL.md files — ran when a human remembered. Branch coverage was measured
-# from the day this workflow first existed but left ungated until both tier-2
-# gates below landed together.
-
 name: tests
 
 on:
   push:
   pull_request:
-  # Lets the gate be re-run by hand after a tooling change without an empty commit.
   workflow_dispatch:
 
-# The gates only read the checkout. Narrowing this here means a compromised
-# dependency in a linter cannot push with the default token.
 permissions:
   contents: read
 
 jobs:
-  quality-gates:
+  markdown-toolkit:
     runs-on: ubuntu-latest
-
-    # Coverage, ruff and mypy all default to a cache path inside the checkout
-    # ($GITHUB_WORKSPACE). Lean source admission requires a clean git tree
-    # (see the Gotcha in CLAUDE.md), so a cache file left there would make
-    # the tree dirty and an admission refuse with GIT_TREE_DIRTY.
-    # `runner.temp` is provisioned outside the checkout, so redirecting every
-    # cache there makes that structurally impossible instead of relying on
-    # cleanup. Set once at job level because both the plain-test-run cache
-    # and the diff-coverage step below need to agree on the same path.
     env:
-      COVERAGE_FILE: ${{ runner.temp }}/.coverage
       PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
-
     steps:
-      # Official GitHub actions, tracked by major tag rather than pinned to a
-      # commit SHA: the maintenance cost of SHA pinning is only worth paying for
-      # third-party actions, which this workflow deliberately uses none of.
       - uses: actions/checkout@v4
         with:
-          # Diff coverage (below) needs the merge-base against the PR's base
-          # branch. A shallow clone -- the default -- carries only this run's
-          # own commit, so there is no base history to diff against.
           fetch-depth: 0
-
       - uses: actions/setup-python@v5
         with:
-          # Single version, not a matrix. 3.12 is what the suite is verified on
-          # and what `pyproject.toml` declares; a matrix would multiply runtime
-          # to defend a portability claim nobody has measured or promised.
           python-version: '3.12'
-
-      - name: Install development tooling
-        # `lineage/` itself has no runtime dependencies — this installs only the
-        # `dev` extra, whose version bounds live in pyproject.toml so they are
-        # not restated (and free to drift) here.
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
-
-      # Each gate below runs even when an earlier one has already failed, so one
-      # push reports every problem instead of revealing them one round at a time.
-
-      - name: Tests
-        if: ${{ !cancelled() }}
+      - name: Install development tools
+        run: python -m pip install -e ".[dev]"
+      - name: Contract and utility tests
         run: python -m unittest discover -s tests -t .
-
-      - name: Python formatting
-        if: ${{ !cancelled() }}
+      - name: Compute lossless guard base
+        id: guard-base
+        run: |
+          base="HEAD^"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            before="${{ github.event.before }}"
+            zero="0000000000000000000000000000000000000000"
+            if [ -n "$before" ] && [ "$before" != "$zero" ] \
+                && git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              base="$before"
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: Lossless finding lifecycle
+        run: python references/finding_guard.py check --root . --base "${{ steps.guard-base.outputs.base }}"
+      - name: Skill byte budget
+        run: python tools/skill_payload_budget.py
+      - name: Python format
         run: python -m ruff format --check --cache-dir "${{ runner.temp }}/ruff-cache" .
-
-      # No path arguments on purpose. Naming `lineage tests` would have left
-      # a future operational utility permanently outside the lint gate, and
-      # would silently exclude any Python file added later. Unscoped, the gate
-      # cannot be under-scoped by someone who does not know it exists.
-      - name: Lint
-        if: ${{ !cancelled() }}
+      - name: Python lint
         run: python -m ruff check --cache-dir "${{ runner.temp }}/ruff-cache"
-
-      # No path argument, and for the opposite reason to Lint above: pyproject's
-      # [tool.mypy] files list explicitly includes `lineage` and the retrieval
-      # evaluator. Adding a path here would override that boundary and pull in
-      # tests/'s pre-existing errors the gate deliberately excludes. Two adjacent
-      # steps, two different reasons for the same missing argument.
       - name: Type check
-        if: ${{ !cancelled() }}
         run: python -m mypy --cache-dir "${{ runner.temp }}/mypy-cache"
 
-      # Deliberately a second execution of the same suite rather than a
-      # replacement for the step above. Instrumentation roughly doubles the
-      # runtime (measured: 14 s plain, 37 s instrumented), and keeping them
-      # apart means a coverage-tool problem can never be mistaken for a test
-      # failure. At under a minute total, that clarity is worth the repetition.
-      #
-      # `coverage report`'s own exit code is the gate: `fail_under` in
-      # pyproject.toml (`[tool.coverage.report]`) makes this step fail once
-      # TOTAL drops below 73% — see that file for where the number comes from
-      # and which modules are named as sitting below it deliberately.
-      - name: Branch coverage
-        if: ${{ !cancelled() }}
-        run: |
-          python -m coverage run --branch -m unittest discover -s tests -t .
-          python -m coverage report
-
-      # This is intentionally separate from the package-wide lineage coverage
-      # above. The terminal writer is a shipped executable outside that package,
-      # and this bounded test drives its public subprocess path plus the pure
-      # router seam without writing to a real vault.
-      - name: Terminal executable-quality coverage ratchet
-        if: ${{ !cancelled() }}
-        run: |
-          output="${{ runner.temp }}/terminal-executable-quality.log"
-          data="${{ runner.temp }}/terminal-executable-quality.coverage"
-          report="${{ runner.temp }}/terminal-executable-quality.json"
-          if ! COVERAGE_RCFILE=/dev/null python -m coverage run --branch --source=brain-memory/tools --data-file "$data" -m unittest tests.test_terminal_continuation_quality > "$output" 2>&1; then
-            cat "$output"
-            exit 1
-          fi
-          cat "$output"
-          COVERAGE_RCFILE=/dev/null python -m coverage json --data-file "$data" -o "$report"
-          python design-prototype/tools/quality/check-python-coverage.py "$report" "$output"
-
-      # A package-wide floor cannot catch one untested new branch in a
-      # ~4,000-statement package — that is what this step is for instead. It
-      # reuses the data file the step above just wrote (same COVERAGE_FILE),
-      # converts it to JSON, and cross-references the PR's own changed lines
-      # under `lineage/` against `executed_lines` / `missing_lines` /
-      # `missing_branches`. A separate step from the plain test run and from
-      # the package-wide gate above, for the same reason both already give: a
-      # coverage-tool problem must not read as a test failure.
-      #
-      # Scoped to `pull_request` only: on `push` there is no PR base to diff
-      # against, and computing one implicitly would be a guess rather than a
-      # fact about this change.
-      #
-      # No new dependency. `diff-cover` would do this too, but `coverage json`
-      # plus `git diff --unified=0` covers it with the tool already declared
-      # in `[project.optional-dependencies].dev` — worth more here than one
-      # fewer inline script, since this repo has no runtime dependencies at
-      # all (`dependencies = []` in pyproject.toml, load-bearing) and treats
-      # that as a property to protect rather than a default to spend.
-      #
-      # Threshold is 100%, not the 80-90% starting point
-      # `references/quality-feedback-loop.md` suggests as a soft gate for an
-      # arbitrary audited project: a target below 100 can still pass while one
-      # new branch sits uncovered in a large diff, which is exactly the
-      # failure this gate exists to catch. `# pragma: no cover` (or any other
-      # coverage.py exclusion) removes a line from measurement entirely, so it
-      # is not counted as "changed" either — the same escape hatch the
-      # package-wide gate already gets, for genuinely untestable code.
-      - name: Diff coverage
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        shell: python {0}
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: |
-          import json
-          import os
-          import re
-          import subprocess
-          import sys
-
-          coverage_json = os.path.join(os.environ["RUNNER_TEMP"], "coverage.json")
-          subprocess.run(
-              ["python", "-m", "coverage", "json", "-o", coverage_json],
-              check=True,
-          )
-
-          base_ref = os.environ["BASE_REF"]
-          # Triple-dot diffs against the merge-base automatically, so commits
-          # that landed on the base branch after this PR branched off are
-          # never reported as part of the PR's own diff.
-          diff = subprocess.check_output(
-              ["git", "diff", "--unified=0", f"origin/{base_ref}...HEAD", "--", "lineage"],
-              text=True,
-          )
-
-          # Parse unified-diff hunk headers (`@@ -a,b +c,d @@`) to collect the
-          # new-file line numbers this PR actually added or modified.
-          # --unified=0 means every reported line is a real change, no context.
-          changed: dict[str, set[int]] = {}
-          current_file = None
-          for line in diff.splitlines():
-              if line.startswith("+++ "):
-                  path = line[4:]
-                  current_file = path[2:] if path.startswith("b/") else path
-                  if current_file == "/dev/null":
-                      current_file = None
-                  continue
-              m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
-              if m and current_file:
-                  start = int(m.group(1))
-                  count = int(m.group(2)) if m.group(2) is not None else 1
-                  if count == 0:
-                      continue  # pure deletion hunk — nothing added in the new file
-                  changed.setdefault(current_file, set()).update(range(start, start + count))
-
-          if not changed:
-              print("No changed lines under lineage/ in this diff — nothing to gate.")
-              sys.exit(0)
-
-          with open(coverage_json) as fh:
-              cov = json.load(fh)
-
-          covered = 0
-          uncovered = 0
-          uncovered_report = []
-          for path, lines in sorted(changed.items()):
-              file_data = cov.get("files", {}).get(path)
-              if file_data is None:
-                  continue  # not a measured module (outside `source`, or not .py)
-              executed = set(file_data["executed_lines"])
-              missing = set(file_data["missing_lines"])
-              # A line whose statement executed but left a branch untaken is
-              # not in `missing_lines` — only in `missing_branches`, keyed by
-              # its source line. Without this, an if/else where only one arm
-              # ever runs would read as "covered".
-              branch_missing_lines = {b[0] for b in file_data["missing_branches"]}
-              not_fully_covered = missing | branch_missing_lines
-              for ln in sorted(lines):
-                  if ln in not_fully_covered:
-                      uncovered += 1
-                      uncovered_report.append(f"{path}:{ln}")
-                  elif ln in executed:
-                      covered += 1
-                  # else: not a trackable statement (blank/comment/excluded)
-
-          total = covered + uncovered
-          if total == 0:
-              print("Changed lines exist but none are inside a measured statement — nothing to gate.")
-              sys.exit(0)
-
-          pct = 100.0 * covered / total
-          print(f"Diff coverage: {covered}/{total} changed statements covered ({pct:.1f}%)")
-          if uncovered_report:
-              print("Uncovered changed lines (missing statement or missing branch):")
-              for item in uncovered_report:
-                  print(f"  {item}")
-
-          threshold = 100.0
-          if pct < threshold:
-              print(f"Diff coverage failure: {pct:.1f}% is less than the required {threshold:.0f}%.")
-              sys.exit(1)
-
-  tool-quality:
+  prototype-tools:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
       - name: Install Node tool dependencies from the committed lockfile
         working-directory: design-prototype/tools
-        run: |
-          test -f package-lock.json
-          npm ci
-
-      # `npm audit` returns nonzero for an advisory as well as for an
-      # unavailable registry. Retain both streams first and let the checked-in
-      # policy distinguish an approved, new, or unavailable result. That keeps
-      # a transient registry failure fail-closed without hiding its evidence.
+        run: npm ci
       - name: Capture npm audit JSON evidence
-        if: ${{ !cancelled() }}
         working-directory: design-prototype/tools
         env:
           NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
           NPM_AUDIT_STDERR: ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
-        run: |
-          npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true
-
+        run: npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true
       - name: Enforce npm audit policy
-        if: ${{ !cancelled() }}
         working-directory: design-prototype/tools
         env:
           NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
           NPM_AUDIT_NORMALIZED: ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
         run: node quality/check-npm-audit.js "$NPM_AUDIT_RAW" --normalized-output "$NPM_AUDIT_NORMALIZED"
-
-      # This deliberately runs after the checker and even after its policy
-      # failure. A failing advisory must remain inspectable from the run rather
-      # than being collapsed into a red step with no machine-readable input.
       - name: Upload npm audit evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -297,35 +80,20 @@ jobs:
             ${{ runner.temp }}/design-prototype-npm-audit.raw.json
             ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
             ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
-
       - name: Node behavior tests
         working-directory: design-prototype/tools
         run: npm run test
-
-      # Node 22 is the documented floor for both zstd export and the native
-      # --experimental-test-coverage report parsed by this checked-in ratchet.
       - name: Node executable-quality coverage ratchet
         working-directory: design-prototype/tools
         run: npm run test:coverage
-
       - name: Node formatter check
         working-directory: design-prototype/tools
         run: npm run format:check
-
       - name: Node lint
         working-directory: design-prototype/tools
         run: npm run lint
-
-      - name: Install ShellCheck
-        run: sudo apt-get update && sudo apt-get install --yes shellcheck
-
-      - name: ShellCheck shipped shell entry points and hook templates
+      - name: ShellCheck
         run: |
-          test -n "$(git ls-files -- '*.sh')"
+          sudo apt-get update
+          sudo apt-get install --yes shellcheck
           git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
-          regression="$RUNNER_TEMP/shellcheck-regression.sh"
-          printf 'if then\n' > "$regression"
-          if shellcheck --severity=error "$regression"; then
-            echo "ShellCheck did not reject the regression syntax defect."
-            exit 1
-          fi

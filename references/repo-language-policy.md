@@ -15,8 +15,7 @@ engineering record remains readable to its maintainers in English.
 
 ## Polish operational-output exception
 
-Shared-memory V3 session records, terminal continuations and their rendered
-handoffs, and paste-ready `/goal` conditions are intentional Polish
+Shared-memory V3 session records and paste-ready `/goal` conditions are intentional Polish
 operator-facing output. Follow
 [`references/polish-output-profile.md`](polish-output-profile.md) for that narrow
 exception: it preserves machine tokens verbatim and does not cover source code,
@@ -41,7 +40,7 @@ that explains such text to an engineer.
 | A test asserting a Polish user-visible string | Exempt | The assertion preserves a product-language contract. |
 | A comment explaining a Polish string | English | The comment addresses a repository maintainer. |
 | A CLI parser's error printed to the product user | Exempt | Its reader is the user of the product, even when it originates in code. |
-| A terminal handoff or `memory_write` result for an operator | Polish operational output | It is the bounded operator-facing continuation surface, not engineering prose. |
+| A shared-memory session record for the operator | Polish operational output | It is personal operational memory, not engineering prose. |
 | An implementation report quoting a user string | English around the quote; quoted string exempt | The report is engineering prose while the literal remains product copy. |
 
 ## Diff check and migration boundary

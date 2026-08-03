@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""Validate and derive the review lifecycle from Markdown artifacts."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
+FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP)-\d+"
+CARD_TOKEN = r"IMPL-\d+"
+FINDING_ID = re.compile(rf"^{FINDING_TOKEN}$")
+CARD_ID = re.compile(rf"^{CARD_TOKEN}$")
+ANY_ID = re.compile(rf"\b(?:{FINDING_TOKEN}|{CARD_TOKEN})\b")
+CARD_HEADING = re.compile(rf"^###\s+({CARD_TOKEN}):")
+HANDOFF_ITEM = re.compile(r"^-\s+(Source|Scope|State|Evidence|Next):\s*(.+?)\s*$")
+BACKTICK_REF = re.compile(
+    rf"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})`"
+)
+PLAIN_REF = re.compile(
+    rf"(?P<path>docs/(?:audits|impl-guides)/[^\s,;|)]+\.md)#(?P<id>{FINDING_TOKEN}|{CARD_TOKEN})"
+)
+GROUPED_REF = re.compile(
+    r"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#\{(?P<ids>[^}]+)\}`"
+)
+
+
+@dataclass(frozen=True)
+class Card:
+    key: str
+    sources: tuple[str, ...]
+
+
+@dataclass
+class Artifact:
+    path: str
+    handoff: dict[str, str] = field(default_factory=dict)
+    findings: list[str] = field(default_factory=list)
+    finding_refs: set[str] = field(default_factory=set)
+    cards: list[Card] = field(default_factory=list)
+    projections: list[str] = field(default_factory=list)
+    results: dict[str, str] = field(default_factory=dict)
+    verifications: dict[str, str] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def active(self) -> bool:
+        return set(self.handoff) == HANDOFF_FIELDS
+
+
+@dataclass
+class Analysis:
+    artifacts: list[Artifact]
+    errors: list[str]
+
+    @property
+    def findings(self) -> set[str]:
+        return {
+            f"{artifact.path}#{finding}"
+            for artifact in self.artifacts
+            if artifact.active
+            for finding in artifact.findings
+        }
+
+    @property
+    def cards(self) -> dict[str, Card]:
+        return {
+            card.key: card
+            for artifact in self.artifacts
+            if artifact.active
+            for card in artifact.cards
+        }
+
+
+def _section(lines: list[str], heading: str) -> list[str]:
+    start = next((i for i, line in enumerate(lines) if line == heading), None)
+    if start is None:
+        return []
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    return lines[start + 1 : end]
+
+
+def _finding_sections(lines: list[str]) -> list[str]:
+    collected: list[str] = []
+    for index, line in enumerate(lines):
+        if not re.fullmatch(r"## Findings(?: \(.*\))?", line):
+            continue
+        end = next(
+            (i for i in range(index + 1, len(lines)) if lines[i].startswith("## ")),
+            len(lines),
+        )
+        collected.extend(lines[index + 1 : end])
+    return collected
+
+
+def _cells(line: str) -> list[str]:
+    if not line.lstrip().startswith("|"):
+        return []
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _extract_refs(text: str) -> list[str]:
+    refs: list[str] = []
+    masked = text
+    for match in GROUPED_REF.finditer(text):
+        ids = [item.strip() for item in match.group("ids").split(",")]
+        refs.extend(
+            f"{match.group('path')}#{item}"
+            for item in ids
+            if FINDING_ID.fullmatch(item) or CARD_ID.fullmatch(item)
+        )
+        masked = masked.replace(match.group(0), " ")
+    for match in BACKTICK_REF.finditer(masked):
+        refs.append(f"{match.group('path')}#{match.group('id')}")
+        masked = masked.replace(match.group(0), " ")
+    refs.extend(
+        f"{match.group('path')}#{match.group('id')}"
+        for match in PLAIN_REF.finditer(masked)
+    )
+    return list(dict.fromkeys(refs))
+
+
+def _bare_ids(text: str) -> set[str]:
+    masked = text
+    for match in (
+        *GROUPED_REF.finditer(text),
+        *BACKTICK_REF.finditer(text),
+        *PLAIN_REF.finditer(text),
+    ):
+        masked = masked.replace(match.group(0), " ")
+    return set(ANY_ID.findall(masked))
+
+
+def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
+    indexes = [i for i, line in enumerate(lines) if line == "## Handoff"]
+    if not indexes:
+        return
+    block = lines[indexes[-1] + 1 :]
+    for line in block:
+        if line.startswith("## "):
+            break
+        match = HANDOFF_ITEM.match(line)
+        if match:
+            artifact.handoff[match.group(1)] = match.group(2)
+    if artifact.handoff and set(artifact.handoff) != HANDOFF_FIELDS:
+        missing = ", ".join(sorted(HANDOFF_FIELDS - set(artifact.handoff)))
+        artifact.errors.append(f"incomplete Handoff; missing: {missing}")
+
+
+def _parse_findings(lines: list[str], artifact: Artifact) -> None:
+    """Collect finding rows plus every ref or bare ID those rows mention.
+
+    Only a row whose first cell is a valid finding ID creates identity, so
+    only those rows feed the mention set (`finding_refs`) that
+    `_silent_downgrades` checks — from every column, because committed reports
+    cite cards in Source and Location cells. Prose inside `## Findings`,
+    header and separator lines, and malformed rows create no identity, so a
+    mention there must carry nothing: a downgrade covered by prose alone
+    would leave `open` deriving the regression as closed.
+    """
+    for line in _finding_sections(lines):
+        cells = _cells(line)
+        if not cells or not FINDING_ID.fullmatch(cells[0]):
+            continue
+        artifact.findings.append(cells[0])
+        artifact.finding_refs.update(_extract_refs(line))
+        artifact.finding_refs.update(_bare_ids(line))
+    duplicates = sorted(
+        finding
+        for finding in set(artifact.findings)
+        if artifact.findings.count(finding) > 1
+    )
+    if duplicates:
+        artifact.errors.append(f"duplicate finding rows: {', '.join(duplicates)}")
+
+
+def _parse_cards(lines: list[str], artifact: Artifact) -> None:
+    starts = [i for i, line in enumerate(lines) if CARD_HEADING.match(line)]
+    for start in starts:
+        match = CARD_HEADING.match(lines[start])
+        assert match is not None
+        end = next(
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if lines[i].startswith("## ") or lines[i].startswith("### ")
+            ),
+            len(lines),
+        )
+        segment = "\n".join(lines[start:end])
+        sources = tuple(
+            ref
+            for ref in _extract_refs(segment)
+            if FINDING_ID.fullmatch(ref.rsplit("#", 1)[1])
+        )
+        card_id = match.group(1)
+        if not sources:
+            artifact.errors.append(f"{card_id} has no exact source finding reference")
+        artifact.cards.append(Card(f"{artifact.path}#{card_id}", sources))
+    card_ids = [card.key.rsplit("#", 1)[1] for card in artifact.cards]
+    duplicates = sorted(card for card in set(card_ids) if card_ids.count(card) > 1)
+    if duplicates:
+        artifact.errors.append(f"duplicate card headings: {', '.join(duplicates)}")
+
+
+def _parse_outcomes(
+    lines: list[str], artifact: Artifact, heading: str, allowed: set[str]
+) -> dict[str, str]:
+    outcomes: dict[str, str] = {}
+    for line in _section(lines, heading):
+        cells = _cells(line)
+        if len(cells) < 2:
+            continue
+        refs = [
+            ref
+            for ref in _extract_refs(cells[0])
+            if CARD_ID.fullmatch(ref.rsplit("#", 1)[1])
+        ]
+        if not refs:
+            continue
+        outcome = cells[1].strip("` ").lower()
+        if outcome not in allowed:
+            artifact.errors.append(f"{heading}: invalid outcome {outcome!r}")
+            continue
+        if refs[0] in outcomes:
+            artifact.errors.append(f"{heading}: duplicate row for {refs[0]}")
+        outcomes[refs[0]] = outcome
+    return outcomes
+
+
+def _parse_projection(lines: list[str], artifact: Artifact) -> None:
+    for line in _section(lines, "## Finding projection"):
+        cells = _cells(line)
+        if not cells:
+            continue
+        artifact.projections.extend(
+            ref
+            for ref in _extract_refs(cells[0])
+            if FINDING_ID.fullmatch(ref.rsplit("#", 1)[1])
+        )
+    duplicates = sorted(
+        ref for ref in set(artifact.projections) if artifact.projections.count(ref) > 1
+    )
+    if duplicates:
+        artifact.errors.append(f"duplicate projection refs: {', '.join(duplicates)}")
+
+
+def parse_artifact(root: Path, path: Path) -> Artifact:
+    relative = path.relative_to(root).as_posix()
+    artifact = Artifact(relative)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    _parse_handoff(lines, artifact)
+    _parse_findings(lines, artifact)
+    _parse_cards(lines, artifact)
+    _parse_projection(lines, artifact)
+    artifact.results = _parse_outcomes(
+        lines,
+        artifact,
+        "## Card results",
+        {"implemented", "failed", "skipped", "blocked"},
+    )
+    artifact.verifications = _parse_outcomes(
+        lines,
+        artifact,
+        "## Card verification",
+        {"verified", "partial", "failed", "not checked", "blocked"},
+    )
+    return artifact
+
+
+def _discover(root: Path) -> list[Path]:
+    paths: list[Path] = []
+    for directory in (root / "docs/audits", root / "docs/impl-guides"):
+        if directory.is_dir():
+            paths.extend(
+                path
+                for path in directory.rglob("*.md")
+                if "archive" not in path.relative_to(root).parts
+            )
+    return sorted(paths)
+
+
+def _validate_scope(artifact: Artifact) -> list[str]:
+    scope = artifact.handoff.get("Scope", "")
+    exact_refs = set(_extract_refs(scope))
+    bare = _bare_ids(scope)
+    errors: list[str] = []
+    finding_ids = set(artifact.findings)
+    card_sources = {source for card in artifact.cards for source in card.sources}
+    card_results = set(artifact.results)
+    card_verifications = set(artifact.verifications)
+    expected_refs = (
+        card_sources or card_results or card_verifications or set(artifact.projections)
+    )
+    if bare != finding_ids:
+        errors.append(
+            f"Handoff Scope finding IDs differ: expected {sorted(finding_ids)}, got {sorted(bare)}"
+        )
+    if exact_refs != expected_refs:
+        errors.append(
+            f"Handoff Scope exact refs differ: expected {sorted(expected_refs)}, got {sorted(exact_refs)}"
+        )
+    return errors
+
+
+def analyze(root: Path) -> Analysis:
+    artifacts = [parse_artifact(root, path) for path in _discover(root)]
+    active = [artifact for artifact in artifacts if artifact.active]
+    errors = [
+        f"{artifact.path}: {error}"
+        for artifact in artifacts
+        if artifact.active or artifact.handoff
+        for error in artifact.errors
+    ]
+    finding_keys = {
+        f"{artifact.path}#{finding}"
+        for artifact in active
+        for finding in artifact.findings
+    }
+    cards = {card.key: card for artifact in active for card in artifact.cards}
+    for artifact in active:
+        errors.extend(
+            f"{artifact.path}: {error}" for error in _validate_scope(artifact)
+        )
+        for card in artifact.cards:
+            errors.extend(
+                f"{card.key}: missing source finding {source}"
+                for source in card.sources
+                if source not in finding_keys
+            )
+        errors.extend(
+            f"{artifact.path}: missing source card {card_ref}"
+            for card_ref in (*artifact.results, *artifact.verifications)
+            if card_ref not in cards
+        )
+        errors.extend(
+            f"{artifact.path}: missing projected finding {finding_ref}"
+            for finding_ref in artifact.projections
+            if finding_ref not in finding_keys
+        )
+        verification_guides = {
+            card_ref.rsplit("#", 1)[0] for card_ref in artifact.verifications
+        }
+        for guide in verification_guides:
+            expected = {
+                card_ref for card_ref in cards if card_ref.startswith(f"{guide}#")
+            }
+            actual = {
+                card_ref
+                for card_ref in artifact.verifications
+                if card_ref.startswith(f"{guide}#")
+            }
+            if actual != expected:
+                errors.append(
+                    f"{artifact.path}: Card verification must cover every card in {guide}; "
+                    f"expected {sorted(expected)}, got {sorted(actual)}"
+                )
+    return Analysis(artifacts, errors)
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _default_base(root: Path) -> str | None:
+    """`HEAD` when the root is a Git work tree that already has a commit.
+
+    Every documented flow passes `--base` explicitly, so this only decides what a
+    bare invocation does. Without a resolvable `HEAD` there is nothing to compare
+    against and the caller warns instead of failing.
+    """
+    inside = _git(root, "rev-parse", "--is-inside-work-tree")
+    if inside.returncode or inside.stdout.strip() != "true":
+        return None
+    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD").returncode:
+        return None
+    return "HEAD"
+
+
+def _status_paths(output: str) -> set[str]:
+    """Read `git status --porcelain=v1 -z` records.
+
+    `-z` disables path quoting, so a path holding a space or a non-ASCII
+    character survives verbatim. A rename or copy record is followed by one
+    extra NUL-separated record carrying the original path; both ends are
+    reported — the new file needs the Handoff check, the old one is a
+    disappearing committed artifact.
+    """
+    paths: set[str] = set()
+    records = output.split("\0")
+    index = 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if len(record) < 4:
+            continue
+        paths.add(record[3:])
+        if record[0] in "RC" or record[1] in "RC":
+            if index < len(records) and records[index]:
+                paths.add(records[index])
+            index += 1
+    return paths
+
+
+def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
+    errors: list[str] = []
+    changed = _git(
+        root,
+        "diff",
+        "--name-only",
+        "-z",
+        "--diff-filter=AMDR",
+        base,
+        "--",
+        "docs/audits",
+        "docs/impl-guides",
+    )
+    if changed.returncode:
+        return set(), [f"cannot compare with {base}: {changed.stderr.strip()}"]
+    paths = {record for record in changed.stdout.split("\0") if record}
+    status = _git(
+        root,
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--",
+        "docs/audits",
+        "docs/impl-guides",
+    )
+    if status.returncode:
+        errors.append(f"cannot read Git status: {status.stderr.strip()}")
+    else:
+        paths.update(_status_paths(status.stdout))
+    return paths, errors
+
+
+def _active_at_ref(root: Path, base: str, path: str) -> bool:
+    shown = _git(root, "show", f"{base}:{path}")
+    if shown.returncode:
+        return False
+    artifact = Artifact(path)
+    _parse_handoff(shown.stdout.splitlines(), artifact)
+    return artifact.active
+
+
+def _silent_downgrades(
+    changed: set[str], current: dict[str, Artifact], analysis: Analysis
+) -> list[str]:
+    """Reject a downgrade of a committed-`verified` card no finding row names.
+
+    Closure unions outcomes across reports without ordering, so a later
+    `failed`, `partial`, or `blocked` outcome cannot reopen an already closed
+    finding on its own. The base comparison supplies the order the union
+    lacks: a changed report that downgrades a card an unchanged committed
+    report marked `verified` must carry each regression in a `## Findings`
+    row — an identity-creating row naming the downgraded card in any column,
+    as an exact `path#IMPL-nn` ref or a bare ID, the forms committed reports
+    use. Accepting any finding row at all licensed a second, unnamed
+    regression; accepting prose mentions licensed a report with no `IV-nn`
+    identity at all — both losses are silent because `open` derives closure
+    from rows alone. `not checked` is absent on purpose — abstaining from a
+    check contradicts nothing, and demanding a finding there would punish an
+    honest partial-coverage report. Only changed artifacts are named, so the
+    error is always fixable in the file being written.
+    """
+    closed = {
+        card_ref
+        for artifact in analysis.artifacts
+        if artifact.active and artifact.path not in changed
+        for card_ref, outcome in artifact.verifications.items()
+        if outcome == "verified"
+    }
+    errors: list[str] = []
+    for path in sorted(changed):
+        artifact = current.get(path)
+        if artifact is None or not artifact.active:
+            continue
+        downgraded = sorted(
+            card_ref
+            for card_ref, outcome in artifact.verifications.items()
+            if outcome in {"failed", "partial", "blocked"} and card_ref in closed
+        )
+        errors.extend(
+            f"{path}: downgrades verified {card_ref}; "
+            "reopening a verified card requires an IV finding row naming it"
+            for card_ref in downgraded
+            if card_ref not in artifact.finding_refs
+            and card_ref.rsplit("#", 1)[1] not in artifact.finding_refs
+        )
+    return errors
+
+
+def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
+    changed, errors = _changed_paths(root, base)
+    current = {artifact.path: artifact for artifact in analysis.artifacts}
+    errors.extend(_silent_downgrades(changed, current, analysis))
+    for path in sorted(changed):
+        if _active_at_ref(root, base, path):
+            errors.append(
+                f"{path}: committed lifecycle artifact is immutable; write a new file"
+            )
+        artifact = current.get(path)
+        if (
+            artifact
+            and (
+                artifact.findings
+                or artifact.cards
+                or artifact.projections
+                or artifact.results
+                or artifact.verifications
+            )
+            and not artifact.active
+        ):
+            errors.append(f"{path}: lifecycle rows require a complete Handoff")
+    return errors
+
+
+def open_findings(analysis: Analysis) -> list[tuple[str, str, str]]:
+    by_finding: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    attempts: dict[str, set[str]] = defaultdict(set)
+    verifications: dict[str, set[str]] = defaultdict(set)
+    attempt_evidence: dict[str, list[str]] = defaultdict(list)
+    verification_evidence: dict[str, list[str]] = defaultdict(list)
+    for artifact in analysis.artifacts:
+        if not artifact.active:
+            continue
+        for card in artifact.cards:
+            guide = card.key.rsplit("#", 1)[0]
+            for source in card.sources:
+                by_finding[source][guide].append(card.key)
+        for card_ref, outcome in artifact.results.items():
+            attempts[card_ref].add(outcome)
+            attempt_evidence[card_ref].append(f"{artifact.path}:{outcome}")
+        for card_ref, outcome in artifact.verifications.items():
+            verifications[card_ref].add(outcome)
+            verification_evidence[card_ref].append(f"{artifact.path}:{outcome}")
+    rows: list[tuple[str, str, str]] = []
+    for finding in sorted(analysis.findings):
+        groups = by_finding.get(finding, {})
+        if not groups:
+            rows.append(("unplanned", finding, "no guide"))
+            continue
+        if any(
+            cards
+            and all("verified" in verifications.get(card, set()) for card in cards)
+            for cards in groups.values()
+        ):
+            continue
+        cards = [card for group in groups.values() for card in group]
+        outcomes = {
+            outcome for card in cards for outcome in verifications.get(card, set())
+        }
+        if outcomes & {"failed", "partial", "blocked", "not checked"}:
+            state = "verification open"
+            evidence = sorted(
+                item for card in cards for item in verification_evidence.get(card, [])
+            )
+        elif any(card in attempts for card in cards):
+            state = "not verified"
+            evidence = sorted(
+                item for card in cards for item in attempt_evidence.get(card, [])
+            )
+        else:
+            state = "not attempted"
+            evidence = sorted(cards)
+        rows.append((state, finding, ", ".join(evidence)))
+    return rows
+
+
+def _print_open(analysis: Analysis) -> None:
+    rows = open_findings(analysis)
+    print(f"open findings: {len(rows)} / {len(analysis.findings)}")
+    print("| State | Finding | Evidence |")
+    print("|---|---|---|")
+    for state, finding, evidence in rows:
+        print(f"| {state} | `{finding}` | {evidence} |")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("check", "open"))
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--base",
+        help=(
+            "commit to compare against; also rejects edits/deletions of committed "
+            "artifacts. `check` defaults to HEAD inside a Git work tree"
+        ),
+    )
+    args = parser.parse_args()
+    root = args.root.resolve()
+    analysis = analyze(root)
+    errors = list(analysis.errors)
+    base = args.base
+    if base is None and args.command == "check":
+        base = _default_base(root)
+        if base is None:
+            print(
+                "warning: no Git HEAD to compare with; the immutability and "
+                "Handoff guards were skipped",
+                file=sys.stderr,
+            )
+    if base:
+        errors.extend(guard_changes(root, base, analysis))
+    if errors:
+        for error in sorted(set(errors)):
+            print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    if args.command == "open":
+        _print_open(analysis)
+    else:
+        print(
+            f"finding guard: ok ({len(analysis.findings)} findings, "
+            f"{len(analysis.cards)} cards)"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

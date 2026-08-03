@@ -7,8 +7,7 @@ Shared procedure for every skill. Run it once, at the start of the run.
 1. Read `version.txt` from this skill's repo root — resolve it via this
    file's real path → parent directory → that directory's parent (the repo
    root) → `version.txt`. This file sits inside `references/`, one level
-   below the repo root, so reaching it takes two hops up — the same
-   derivation `references/lineage-v4.py` uses:
+   below the repo root, so reaching it takes two hops up:
    `Path(__file__).resolve().parents[1]`. The skill is reached through a
    symlink, so the real path is what finds the repo; the working directory is
    the *target* project and does not hold it.
@@ -20,5 +19,4 @@ Shared procedure for every skill. Run it once, at the start of the run.
 ## What it is not
 
 That `version.txt` is the **toolkit's** own file. It is never a signal about the
-target project, its maturity, or its graph — the target's version, if it has
-one, lives in the target's own manifest.
+target project or its maturity; the target's version lives in its own manifest.

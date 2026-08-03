@@ -9,9 +9,9 @@ Shared reference for report sections that route findings to CLAUDE.md and memory
 ### Known Issues Updates (shared)
 
 Close the loop on Known Issues & Tech Debt:
-- **RESOLVED:** findings confirmed fixed → remove from Known Issues
+- **RESOLVED:** findings independently verified at an exact commit → remove from Known Issues
 - **ADD:** medium+ severity findings that won't be fixed immediately → add to Known Issues with severity (high/med/low)
-- **Also check** existing Known Issues for items now resolved by recent changes
+- **Also check** existing Known Issues only against linked verification evidence
 
 ### Project Intelligence Additions (shared)
 

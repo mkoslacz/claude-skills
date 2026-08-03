@@ -1,6 +1,0 @@
-{
-  "scenario": "flaky-retry",
-  "event_trace": ["flaky-verification", "same-hypothesis-rejected", "new-rca-attempt"],
-  "case_id": "case-clock-boundary",
-  "expected": {"evidence_state": "flaky", "rejected_error": "BLIND_RETRY_REQUIRES_NEW_HYPOTHESIS", "attempts": 2}
-}

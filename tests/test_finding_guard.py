@@ -1,0 +1,821 @@
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_guard() -> ModuleType:
+    path = ROOT / "references" / "finding_guard.py"
+    spec = importlib.util.spec_from_file_location("finding_guard", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+GUARD = load_guard()
+
+
+SOURCE = """# Review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+| CR-02 | medium | second |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+GUIDE = """# Guide
+
+### IMPL-01: First
+**Source:** `docs/audits/review.md#CR-01`
+
+### IMPL-02: Second
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guide.md`
+"""
+
+IMPLEMENTATION = """# Implementation
+
+## Card results
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | implemented | abc123 |
+| `docs/impl-guides/guide.md#IMPL-02` | implemented | abc123 |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `implemented`
+- Evidence: `abc123`
+- Next: `/impl-verify docs/impl-guides/guide.md`
+"""
+
+VERIFICATION = """# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | partial | missing edge case |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/impl.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `partial`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/verify.md`
+"""
+
+VERIFIED = """# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | verified | test:second |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
+REVERIFIED = """# Re-verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | failed | regression in test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | verified | test:second |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `failed`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
+REGRESSION_ROW = """## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |
+
+## Handoff"""
+
+IV_ROW_FULL_REF = "| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |"
+IV_ROW_BARE_ID = "| IV-02 | medium | IMPL-02 regressed too |"
+IV_ROW_GROUPED = (
+    "| IV-01 | critical | `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}` regressed |"
+)
+
+DOUBLE_DOWNGRADE = """# Re-verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | failed | regression in test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | partial | regression in test:second |
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`, `IV-01`
+- State: `failed`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
+OUTSIDE_MENTION = """## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | the regression is described below |
+
+## Regression detail
+
+IMPL-01 failed again in test:first.
+
+## Handoff"""
+
+ROWLESS_FINDINGS = """## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| regression | critical | `docs/impl-guides/guide.md#IMPL-01` broke |
+
+No new findings beyond the `docs/impl-guides/guide.md#IMPL-01` regression.
+
+## Handoff"""
+
+MERGE = """# Merged review
+
+## Finding projection
+| Source finding | Severity | Problem |
+|---|---|---|
+| `docs/audits/review.md#CR-01` | critical | first |
+| `docs/audits/review.md#CR-02` | medium | second |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#{CR-01,CR-02}`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/merge.md`
+"""
+
+
+class FindingGuardTests(unittest.TestCase):
+    def write(self, root: Path, relative: str, content: str) -> None:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def complete_fixture(self, root: Path) -> None:
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.write(root, "docs/impl-guides/impl.md", IMPLEMENTATION)
+        self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+
+    def git(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def init_git(self, root: Path) -> None:
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+
+    def run_guard(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "references" / "finding_guard.py"),
+                *args,
+                "--root",
+                str(root),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_derives_open_state_without_persisting_a_graph(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                GUARD.open_findings(analysis),
+                [
+                    (
+                        "verification open",
+                        "docs/audits/review.md#CR-02",
+                        "docs/impl-guides/verify.md:partial",
+                    )
+                ],
+            )
+
+    def test_rejects_a_dangling_finding_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            guide = (root / "docs/impl-guides/guide.md").read_text(encoding="utf-8")
+            self.write(
+                root,
+                "docs/impl-guides/guide.md",
+                guide.replace("review.md#CR-02", "review.md#CR-99"),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(any("missing source finding" in error for error in errors))
+
+    def test_rejects_a_finding_missing_from_handoff_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                SOURCE.replace("CR-01, CR-02", "CR-01"),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any("Scope finding IDs differ" in error for error in errors)
+            )
+
+    def test_verification_must_cover_every_guide_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+            verification = (root / "docs/impl-guides/verify.md").read_text(
+                encoding="utf-8"
+            )
+            partial = verification.replace(
+                "| `docs/impl-guides/guide.md#IMPL-02` | partial | missing edge case |\n",
+                "",
+            ).replace("#{IMPL-01,IMPL-02}", "#IMPL-01")
+            self.write(root, "docs/impl-guides/verify.md", partial)
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(any("must cover every card" in error for error in errors))
+
+    def test_accepts_a_projection_of_every_source_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/audits/merge.md", MERGE)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                [
+                    artifact.projections
+                    for artifact in analysis.artifacts
+                    if artifact.projections
+                ],
+                [["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"]],
+            )
+
+    def test_rejects_a_duplicate_projection_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/audits/merge.md",
+                MERGE.replace(
+                    "| `docs/audits/review.md#CR-02` | medium | second |",
+                    "| `docs/audits/review.md#CR-01` | medium | repeated |",
+                ).replace("#{CR-01,CR-02}", "#CR-01"),
+            )
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any("duplicate projection refs" in error for error in errors), errors
+            )
+
+    def test_rejects_a_projection_of_a_missing_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/audits/merge.md", MERGE.replace("CR-02", "CR-99"))
+
+            errors = GUARD.analyze(root).errors
+
+            self.assertTrue(
+                any("missing projected finding" in error for error in errors), errors
+            )
+
+    def test_derives_unplanned_and_not_attempted_open_states(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(
+                root,
+                "docs/impl-guides/guide.md",
+                GUIDE.replace(
+                    "### IMPL-02: Second\n**Source:** `docs/audits/review.md#CR-02`\n\n",
+                    "",
+                ).replace("#{CR-01,CR-02}", "#CR-01"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                GUARD.open_findings(analysis),
+                [
+                    (
+                        "not attempted",
+                        "docs/audits/review.md#CR-01",
+                        "docs/impl-guides/guide.md#IMPL-01",
+                    ),
+                    ("unplanned", "docs/audits/review.md#CR-02", "no guide"),
+                ],
+            )
+
+    def test_rejects_mutation_of_a_committed_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(any("immutable" in error for error in errors))
+
+    def test_rejects_new_finding_rows_without_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(
+                root,
+                "docs/audits/review.md",
+                "## Findings\n| ID | Problem |\n|---|---|\n| CR-01 | lost |\n",
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(any("complete Handoff" in error for error in errors))
+
+    def test_rejects_new_finding_rows_in_a_path_holding_a_space(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(
+                root,
+                "docs/audits/my review.md",
+                "## Findings\n| ID | Problem |\n|---|---|\n| CR-01 | lost |\n",
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(
+                any("complete Handoff" in error for error in errors), errors
+            )
+
+    def test_rejects_a_rename_of_a_committed_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.git(root, "mv", "docs/audits/review.md", "docs/audits/review-v2.md")
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(
+                any(
+                    error.startswith("docs/audits/review.md:") and "immutable" in error
+                    for error in errors
+                ),
+                errors,
+            )
+
+    def test_rejects_a_committed_mutation_at_a_non_ascii_path(self) -> None:
+        """Prove the `-z` on the `git diff` side carries the path on its own.
+
+        Both revisions are committed, so `git status` reports nothing and only
+        `git diff --name-only -z` can produce the path. Without `-z` Git quotes a
+        path holding a space or a non-ASCII character and octal-escapes the
+        non-ASCII bytes, so the record resolves against no file, `git show` fails,
+        and the rewrite of a committed artifact passes unnoticed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            relative = "docs/audits/przegląd raportu.md"
+            self.init_git(root)
+            self.write(root, relative, SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            self.write(root, relative, SOURCE.replace("first", "changed"))
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "rewrite review")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
+
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
+
+            self.assertEqual(
+                errors,
+                [
+                    f"{relative}: committed lifecycle artifact is immutable; "
+                    "write a new file"
+                ],
+            )
+
+    def test_check_without_a_base_guards_against_git_head(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("immutable", result.stderr)
+
+    def test_check_without_a_base_warns_outside_a_git_work_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("guards were skipped", result.stderr)
+            self.assertTrue(result.stdout.startswith("finding guard: ok"))
+
+    def test_check_without_a_base_warns_in_a_repository_without_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("guards were skipped", result.stderr)
+
+    def test_open_without_a_base_stays_a_pure_derivation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+
+            result = self.run_guard(root, "open")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            self.assertIn("open findings: 2 / 2", result.stdout)
+
+    def verified_round(self, root: Path, verification: str) -> None:
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.write(root, "docs/impl-guides/verify.md", verification)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "verified round")
+
+    def test_rejects_a_reopening_verification_that_emits_no_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", REVERIFIED)
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_treats_blocked_as_a_downgrade_of_a_verified_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| blocked |"),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertTrue(
+                any("downgrades verified" in error for error in errors), errors
+            )
+
+    def test_treats_partial_as_a_downgrade_of_a_verified_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| partial |"),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_accepts_a_partial_downgrade_carrying_an_iv_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| partial |")
+                .replace("## Handoff", REGRESSION_ROW)
+                .replace("#{IMPL-01,IMPL-02}`", "#{IMPL-01,IMPL-02}`, `IV-01`"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_treats_not_checked_as_an_abstention_not_a_downgrade(self) -> None:
+        """`not checked` contradicts nothing, so it needs no `IV-nn` row.
+
+        Requiring one would force an honest partial-coverage report to invent a
+        regression it did not observe.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("| failed |", "| not checked |"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_accepts_a_new_verification_repairing_a_committed_partial(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, REVERIFIED.replace("| failed |", "| partial |"))
+            self.write(root, "docs/impl-guides/reverify.md", VERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_accepts_a_reopening_verification_carrying_an_iv_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("## Handoff", REGRESSION_ROW).replace(
+                    "#{IMPL-01,IMPL-02}`", "#{IMPL-01,IMPL-02}`, `IV-01`"
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_rejects_a_downgrade_whose_findings_cover_only_one_card(self) -> None:
+        """A finding row for one regression must not license a second one.
+
+        Lifting the guard whenever any finding row existed was narrower than
+        the invariant: the uncovered card closed silently under the optimistic
+        union. Each downgraded card must be named by the findings section.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", DOUBLE_DOWNGRADE)
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-02; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_accepts_a_downgrade_whose_findings_name_every_card(self) -> None:
+        """One card as a full `path#IMPL-nn` ref, the other as a bare ID."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                DOUBLE_DOWNGRADE.replace(
+                    IV_ROW_FULL_REF, f"{IV_ROW_FULL_REF}\n{IV_ROW_BARE_ID}"
+                ).replace("`IV-01`", "`IV-01`, `IV-02`"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_counts_a_grouped_findings_ref_for_every_listed_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                DOUBLE_DOWNGRADE.replace(IV_ROW_FULL_REF, IV_ROW_GROUPED),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_ignores_a_card_mention_outside_the_findings_section(self) -> None:
+        """Only `## Findings` carries a regression; prose elsewhere does not."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("## Handoff", OUTSIDE_MENTION).replace(
+                    "#{IMPL-01,IMPL-02}`", "#{IMPL-01,IMPL-02}`, `IV-01`"
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_rejects_a_downgrade_named_only_outside_finding_rows(self) -> None:
+        """Prose and malformed rows create no identity, so they carry nothing.
+
+        Under row-blind collection this document passed `check` with zero
+        `IV-nn` rows and `open` derived the regression as closed, while the
+        pre-fix guard rejected it. Only a row whose first cell is a valid
+        finding ID may cover a downgrade.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("## Handoff", ROWLESS_FINDINGS),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_accepts_a_new_verification_repairing_a_committed_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, REVERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", VERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_stays_silent_when_both_verifications_are_uncommitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", REVERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_keeps_an_optimistic_union_closing_a_downgraded_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", REVERIFIED)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.open_findings(analysis), [])
+
+    def test_reads_status_records_without_desynchronizing_on_a_rename(self) -> None:
+        record = (
+            "R  docs/audits/new.md\0docs/audits/old.md\0?? docs/audits/my review.md\0"
+        )
+
+        self.assertEqual(
+            GUARD._status_paths(record),
+            {"docs/audits/new.md", "docs/audits/old.md", "docs/audits/my review.md"},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -23,15 +23,13 @@ description: >
 **Version display:** follow `references/version-display.md` (relative to this skill).
 **Display target:** `**Toolkit version:** {version}` in the handoff summary.
 
-**Routing preflight: not run.** This build skill records neither a lineage event nor a case; a review that audits the prototype is the graph-touching entry point.
-
 Build the artifact that settles a design argument: a prototype a stakeholder can **use**, a designer can **open in Figma and edit**, and a developer can **measure**. One repository, one URL, one `.fig`.
 
 The claim this skill defends:
 
 > A design proposal that cannot be clicked is a picture, and a picture loses every argument to "but what happens when…". Build the flow, wire the state, use real numbers — then export the pictures *from* the working thing.
 
-This is a **build** skill, not a review skill. It writes a design artifact; it does not audit one. It creates no lineage event and opens no case — the prototype it produces is an **input** that `/ux-review`, `/conversion-review` and `/legal-review` then audit as a running artifact.
+This is a **build** skill, not a review skill. It writes a design artifact; it does not audit one. The prototype it produces is an **input** that `/ux-review`, `/conversion-review` and `/legal-review` can audit as a running artifact.
 
 **Repository language:** follow `references/repo-language-policy.md` (relative
 to this skill) for every repository-facing artifact this skill writes. Keep
@@ -622,15 +620,3 @@ Close every run with this, in chat:
 ```
 
 ---
-
-## NEXT STEP FACTS AND CONSTRAINTS
-
-**Terminal facts only.** State this invocation's eligible inputs, explicit exclusions and required evidence. Select nothing: the shared contract below makes the one advisory recommendation.
-
-Terminal facts are the published URL, `docs/usecases.md`, `specs.html`, declared
-states, stakeholder-comment pins, frame IDs, and rejected variants. They are
-handoff inputs only; this section does not select an audit, implementation,
-workshop, or memory action.
-
-<!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.

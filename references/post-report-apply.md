@@ -43,6 +43,5 @@ directory.
 
 A later review may say "not observed at this precise source ref" while retaining
 prior evidence. Do not mark a finding `RESOLVED`, remove it, or write an
-accepted-risk closure: only an exact valid `impl-verify` event may set
-`verified_resolved` and authorize lifecycle cleanup, after which an explicitly
-evidenced update may reflect that outcome.
+accepted-risk closure. Only an independent `impl-verify` report linked to the
+exact finding/card and tested commit can authorize lifecycle cleanup.

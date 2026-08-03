@@ -13,11 +13,7 @@ description: >
 
 # Kickstart — New Project Bootstrap
 
-**Version display:** follow `references/version-display.md` (relative to this skill).
-**Repository language:** Follow `references/repo-language-policy.md` (relative to this skill).
-**Display target:** `*claude-skills v{version}*` at the start of output.
-
-**Routing preflight: not run.** `/kickstart` begins with an empty greenfield repository — `### The one state that cannot be routed` — so no reviewable graph base exists to onboard.
+**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
 
 Set up a new project with foundations for code that passes code review. Establish structure, conventions, CLAUDE.md, and tooling from day zero.
 
@@ -202,15 +198,6 @@ All required env variables with comments and placeholder values.
 #### 4c. .gitignore
 Tailored to the stack — complete from the start.
 
-For every graph-hosting project, add this exact entry before its first ingress:
-
-```text
-.review-lineage/pending/
-```
-
-It applies the [shared graph-hosting staging
-rule](references/lineage-v4.md#consumer-staging).
-
 ### Phase 5: CLAUDE.md
 
 Generate CLAUDE.md using the template from `references/claude-md-template.md` (relative to this skill), filled with the project you just scaffolded.
@@ -267,19 +254,16 @@ Show the user:
  .claude/settings.json
  Initial commit
 ──────────────────────────────────────────
- Terminal handoff facts:
- 1. The initialized project boundary and selected stack
- 2. The first feature module's stated scope
- 3. Any assumptions or unresolved constraints
+ Next steps:
+ 1. Start writing your first feature module
+ 2. /extended-code-review after the first milestone
+ 3. /session-wrap-up at the end of each session
 ══════════════════════════════════════════
 ```
 
-## NEXT STEP FACTS AND CONSTRAINTS
+## NEXT STEP
 
-**Terminal facts only:** Do not select, invoke, or execute a follow-up in this
-section. State the initialized project boundary, first-feature scope, explicit
-assumptions, and unresolved constraints; the shared terminal contract below
-makes the single advisory recommendation after its gates.
+Suggest to the user: **start building the first feature** in this session. Then `/extended-code-review` (new session) after the first milestone, `/session-wrap-up` (this session) when done for the day.
 
 ---
 
@@ -290,6 +274,3 @@ makes the single advisory recommendation after its gates.
 - **Don't add dependencies "just in case".** Every dependency is a maintenance cost.
 - **Don't create generic boilerplate.** Code should be tailored to THIS project, not copy-pasted from a template.
 - **Don't assume scale.** Optimize for readability and correctness, not for 10M requests/s.
-
-<!-- terminal-continuation:v2 -->
-**Terminal continuation:** After this top-level invocation has completed its own gates, run `## Invocation procedure` in [`references/terminal-continuation.md`](references/terminal-continuation.md) once. Advisory; it changes no graph state.
