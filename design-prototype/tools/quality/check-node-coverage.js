@@ -12,10 +12,25 @@ class ExecutableQualityError extends Error {
   }
 }
 
-// The one explicit list of tools-tree paths the executable-coverage inventory
-// deliberately ignores. Entries ending in '/' exclude a whole subtree; other
-// entries name one exact file relative to the tools root. Every addition here
-// widens the ratchet's blind spot and must be a reviewed decision.
+// The inventory root: every repository .js the coverage ratchet must floor,
+// from design-prototype/ down — tools/ and templates/ alike, so a file the
+// ratchet cannot see stays closed as a class rather than one instance at a
+// time. run-node-coverage.js's `run` assembles the same check independently
+// and must resolve to this same directory; a second, narrower root there
+// would silently reopen the gap this constant closes.
+const INVENTORY_ROOT = path.resolve(__dirname, '..', '..');
+
+// The one explicit list of paths the executable-coverage inventory
+// deliberately ignores, matched at any depth under the inventory root: a
+// directory entry excludes its whole subtree wherever it sits, and a file
+// entry excludes every file sharing that exact name. Depth-agnostic matching
+// is what lets these three entries keep meaning the same thing whether they
+// are encountered directly under tools/ (a fixture standing in for the tree
+// on its own) or one level deeper under design-prototype/ (the real,
+// widened root) — the entries never needed to spell out `tools/`, and doing
+// so would have made them mean something narrower than intended. Every
+// addition here widens the ratchet's blind spot and must be a reviewed
+// decision.
 const INVENTORY_EXCLUSIONS = [
   'eslint.config.js', // lint configuration, not pipeline code
   'node_modules/', // third-party dependencies, never ratcheted
@@ -23,8 +38,10 @@ const INVENTORY_EXCLUSIONS = [
 ];
 
 function excludedFromInventory(relative) {
+  const segments = relative.split('/');
+  const name = segments[segments.length - 1];
   return INVENTORY_EXCLUSIONS.some(entry =>
-    entry.endsWith('/') ? relative === entry.slice(0, -1) || relative.startsWith(entry) : relative === entry
+    entry.endsWith('/') ? segments.includes(entry.slice(0, -1)) : name === entry
   );
 }
 
@@ -147,7 +164,7 @@ function main(argv = process.argv.slice(2)) {
   if (!reportPath)
     throw new ExecutableQualityError('USAGE', 'node check-node-coverage.js <coverage-report> [baseline]');
   const baseline = readBaseline(baselinePath);
-  assertInventoryFloored(baseline, listExecutableInventory(path.resolve(__dirname, '..')));
+  assertInventoryFloored(baseline, listExecutableInventory(INVENTORY_ROOT));
   const report = parseCoverageReport(fs.readFileSync(reportPath, 'utf8'));
   assertNodeCoverage(report, baseline);
   console.log(
@@ -167,6 +184,7 @@ if (require.main === module) {
 
 module.exports = {
   ExecutableQualityError,
+  INVENTORY_ROOT,
   assertInventoryFloored,
   assertNodeCoverage,
   listExecutableInventory,

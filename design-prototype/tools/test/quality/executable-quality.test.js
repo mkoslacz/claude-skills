@@ -7,10 +7,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const {
   ExecutableQualityError,
+  INVENTORY_ROOT,
+  assertInventoryFloored,
   assertNodeCoverage,
+  listExecutableInventory,
   parseCoverageReport,
 } = require('../../quality/check-node-coverage.js');
 const { NodeCoverageEvidenceError, run: runNodeCoverage } = require('../../quality/run-node-coverage.js');
@@ -18,6 +22,7 @@ const { NodeCoverageEvidenceError, run: runNodeCoverage } = require('../../quali
 const FIXTURE = path.join(__dirname, 'fixtures', 'node-coverage.txt');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
 const REPOSITORY_ROOT = path.resolve(TOOLS_ROOT, '..', '..');
+const PROTO_TOOLS_PATH = path.join(REPOSITORY_ROOT, 'design-prototype', 'templates', 'proto-tools.js');
 const COVERAGE_INSTRUMENTED =
   process.execArgv.includes('--experimental-test-coverage') || process.env.NODE_V8_COVERAGE !== undefined;
 
@@ -59,6 +64,195 @@ test('the Node executable-quality ratchet rejects missing scope, low coverage, a
     () => assertNodeCoverage({ ...report, files: {} }, baseline()),
     error => error instanceof ExecutableQualityError && error.code === 'COVERAGE_SCOPE_MISSING'
   );
+});
+
+// IMPL-19: the inventory root widened from tools/ to design-prototype/, so a .js under
+// templates/ (proto-tools.js was the live instance CR IV-03 named) no longer escapes the
+// ratchet. The exclusion list itself did not need new tools/-prefixed entries — the match
+// became depth-agnostic instead, which is what keeps it correct for both the real root
+// (design-prototype/) and the flat fixture tree test/refresh/executable-inventory.test.js
+// already builds to stand in for "a tools-shaped root" on its own.
+
+function fixtureToolsTemplatesTree(t, extraFiles = []) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inventory-widen-test-'));
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const write = relative => {
+    const file = path.join(root, ...relative.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "'use strict';\n");
+  };
+  write('tools/build-changelog.js');
+  write('tools/quality/check-node-coverage.js');
+  write('tools/eslint.config.js');
+  write('tools/node_modules/dependency/index.js');
+  write('tools/test/deep/skipped.test.js');
+  extraFiles.forEach(write);
+  return root;
+}
+
+test('the shipped baseline floors every executable file in the live design-prototype tree, tools and templates alike', () => {
+  const inventory = listExecutableInventory(INVENTORY_ROOT);
+  assert.ok(inventory.includes('tools/refresh.js'), 'files under tools/ keep their inventory path');
+  assert.ok(inventory.includes('templates/proto-comments.js'), 'the already-floored templates file stays reachable');
+  assert.ok(inventory.includes('templates/proto-tools.js'), 'the widened root must reach the file IV-03 named');
+  assert.ok(!inventory.some(file => file.endsWith('/eslint.config.js')), 'lint configuration stays excluded');
+  assert.ok(
+    inventory.every(file => !file.startsWith('tools/test/') && !file.startsWith('tools/node_modules/')),
+    'test and dependency trees stay excluded one level deeper too'
+  );
+  const shipped = JSON.parse(
+    fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'executable-quality-baseline.json'), 'utf8')
+  );
+  assertInventoryFloored(shipped, inventory);
+});
+
+test('a scratch .js dropped into a templates-shaped subtree fails with INVENTORY_UNFLOORED', t => {
+  const root = fixtureToolsTemplatesTree(t, ['templates/scratch.js']);
+  const inventory = listExecutableInventory(root);
+  assert.deepEqual(inventory, [
+    'templates/scratch.js',
+    'tools/build-changelog.js',
+    'tools/quality/check-node-coverage.js',
+  ]);
+
+  const floors = { branches: 0, functions: 0, lines: 0 };
+  assert.throws(
+    () =>
+      assertInventoryFloored(
+        {
+          schema: 'design-prototype/executable-quality-baseline/v1',
+          node: { required_files: { 'build-changelog.js': floors, 'check-node-coverage.js': floors } },
+        },
+        inventory
+      ),
+    error =>
+      error instanceof ExecutableQualityError &&
+      error.code === 'INVENTORY_UNFLOORED' &&
+      /templates\/scratch\.js/.test(error.message)
+  );
+});
+
+test('removing a required_files entry for a file still on disk fails with INVENTORY_UNFLOORED', () => {
+  const shipped = JSON.parse(
+    fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'executable-quality-baseline.json'), 'utf8')
+  );
+  const requiredFiles = { ...shipped.node.required_files };
+  delete requiredFiles['render.js'];
+  const mutated = { ...shipped, node: { ...shipped.node, required_files: requiredFiles } };
+
+  assert.throws(
+    () => assertInventoryFloored(mutated, listExecutableInventory(INVENTORY_ROOT)),
+    error =>
+      error instanceof ExecutableQualityError &&
+      error.code === 'INVENTORY_UNFLOORED' &&
+      error.message.includes('tools/render.js')
+  );
+});
+
+test('the disk walk does not cross a symlink even when it points at a directory full of .js files', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inventory-symlink-test-'));
+  t.after(() => fs.rmSync(root, { force: true, recursive: true }));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'inventory-symlink-outside-'));
+  t.after(() => fs.rmSync(outside, { force: true, recursive: true }));
+  fs.writeFileSync(path.join(outside, 'unratcheted.js'), "'use strict';\n");
+  fs.writeFileSync(path.join(root, 'kept.js'), "'use strict';\n");
+  fs.symlinkSync(outside, path.join(root, 'references'), 'dir');
+
+  assert.deepEqual(listExecutableInventory(root), ['kept.js']);
+});
+
+// proto-tools.js is a browser-only panel script (window/document/location at load time),
+// so getting it "measurable" for the widened ratchet needs the same kind of minimal vm
+// harness test/comments/config-contract.test.js already runs for its sibling
+// proto-comments.js — a real `init()` call under a DOM stub too small to build the
+// panel's actual markup, standing in for it just enough that nothing throws.
+function stubElement() {
+  return {
+    className: '',
+    classList: { toggle() {}, contains: () => false },
+    dataset: {},
+    innerHTML: '',
+    appendChild(child) {
+      return child;
+    },
+    querySelector: () => stubElement(),
+    querySelectorAll: () => [],
+    setAttribute() {},
+  };
+}
+
+function loadProtoTools({ search, store = {} }) {
+  const body = stubElement();
+  const document = {
+    body,
+    createElement: () => stubElement(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const localStorage = {
+    getItem: key => (Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null),
+    setItem: (key, value) => {
+      store[key] = value;
+    },
+  };
+  const location = { href: `https://example.test/prototype/index.html${search}`, protocol: 'https:', search };
+  const context = { URLSearchParams, console, document, localStorage, location, window: {} };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(PROTO_TOOLS_PATH, 'utf8'), context, { filename: PROTO_TOOLS_PATH });
+  return { body, protoTools: context.window.protoTools };
+}
+
+test('proto-tools.js applies a URL-overridden switch and export mode without a real DOM', () => {
+  const { body, protoTools } = loadProtoTools({ search: '?density=b&nopanel=1&q=shoes' });
+  protoTools.init({
+    switches: [
+      {
+        key: 'density',
+        label: 'Card view',
+        default: 'a',
+        options: [
+          ['a', 'Detailed'],
+          ['b', 'Compact'],
+        ],
+      },
+    ],
+  });
+
+  assert.equal(body.dataset.density, 'b', 'a URL parameter must win over the switch default');
+  assert.equal(body.dataset.export, '1', '?nopanel=1 must flip export mode on');
+  assert.equal(protoTools.carryQS(['q', 'absent']), '?q=shoes', 'carryQS keeps only present carried keys');
+});
+
+test('proto-tools.js keeps a persisted switch value through a full, non-export panel build', () => {
+  const { body, protoTools } = loadProtoTools({ search: '', store: { 'proto:auth': 'in' } });
+  protoTools.init({
+    title: 'Prototype · settings',
+    switches: [
+      {
+        key: 'auth',
+        label: 'Account',
+        persist: true,
+        default: 'out',
+        options: [
+          ['out', 'Guest'],
+          ['in', 'Member'],
+        ],
+      },
+      {
+        key: 'density',
+        label: 'Card view',
+        default: 'a',
+        options: [
+          ['a', 'Detailed'],
+          ['b', 'Compact'],
+        ],
+      },
+    ],
+  });
+
+  assert.equal(body.dataset.auth, 'in', 'a value already in localStorage must survive over the default');
+  assert.equal(body.dataset.density, 'a', 'a switch without a persisted value falls back to its default');
+  assert.equal(body.dataset.export, undefined, 'a non-export build must not set export mode');
 });
 
 function passingCoverageTranscript() {

@@ -1,15 +1,24 @@
-"""Contract tests for the root install.sh symlink guards.
+"""Contract tests for the root install.sh / uninstall.sh symlink guards.
 
 Each test builds a throwaway fake repository (SKILL.md dirs plus the
-`references -> ../references` contract) with a symlink to the real install.sh,
-and runs it with $HOME pointed at a throwaway fixture home — the operator's
-real home and skill links are never touched.
+`references -> ../references` contract) with symlinks to the real install.sh
+and uninstall.sh, and runs them with $HOME pointed at a throwaway fixture
+home — the operator's real home and skill links are never touched.
 
-What the fixtures pin down: a rerun after the repository moved repairs the now
-dangling links (the documented remedy must actually recover), a dangling link
-is replaceable even when its dead target lies inside the current repository (a
-deleted skill), and a foreign symlink that still resolves stays untouched — as
-does a real directory occupying a skill's slot.
+What the install fixtures pin down: a rerun after the repository moved
+repairs the now dangling links (the documented remedy must actually recover),
+a dangling link is replaceable even when its dead target lies inside the
+current repository (a deleted skill), and a foreign symlink that still
+resolves stays untouched — as does a real directory occupying a skill's slot.
+
+What the uninstall fixtures pin down (OP-01): a rerun after the repository
+moved actually removes the now-stale links instead of silently reporting
+"0 skill(s) unlinked" while they linger, a foreign symlink that still
+resolves is never touched (the same guarantee install.sh gives, mirrored),
+and a dangling symlink whose dead target's name never matched this skill is
+named and left alone rather than guessed at — the one judgment uninstall has
+that install never had to make, because uninstall has no replacement link to
+write back.
 """
 
 from __future__ import annotations
@@ -24,6 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / "install.sh"
+UNINSTALL = ROOT / "uninstall.sh"
 
 SKILLS = ("alpha-skill", "beta-skill")
 
@@ -56,9 +66,10 @@ class InstallContractTests(unittest.TestCase):
             (skill_dir / "references").symlink_to(Path("..") / "references")
         # A symlink, not a copy: the fake repo always runs the real script.
         (repo / "install.sh").symlink_to(INSTALL)
+        (repo / "uninstall.sh").symlink_to(UNINSTALL)
         return repo
 
-    def run_install(self, repo: Path) -> subprocess.CompletedProcess[str]:
+    def _run(self, script: Path) -> subprocess.CompletedProcess[str]:
         env = {
             key: value
             for key, value in os.environ.items()
@@ -67,18 +78,24 @@ class InstallContractTests(unittest.TestCase):
         env["HOME"] = str(self.home)
         env["SKIP_CODEX"] = "1"
         return subprocess.run(
-            ["bash", str(repo / "install.sh")],
+            ["bash", str(script)],
             capture_output=True,
             text=True,
             check=False,
             env=env,
         )
 
+    def run_install(self, repo: Path) -> subprocess.CompletedProcess[str]:
+        return self._run(repo / "install.sh")
+
+    def run_uninstall(self, repo: Path) -> subprocess.CompletedProcess[str]:
+        return self._run(repo / "uninstall.sh")
+
     def assert_ok(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(
             result.returncode,
             0,
-            f"install should succeed; stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+            f"command should succeed; stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
         )
 
     def assert_links_into(self, repo: Path) -> None:
@@ -89,6 +106,14 @@ class InstallContractTests(unittest.TestCase):
                 Path(os.readlink(link)).resolve(),
                 (repo / skill).resolve(),
                 f"{skill} should resolve into {repo}",
+            )
+
+    def assert_fully_unlinked(self) -> None:
+        for skill in SKILLS:
+            link = self.skills_dir / skill
+            self.assertFalse(
+                link.is_symlink() or link.exists(),
+                f"{link} should have been removed by uninstall.sh",
             )
 
     # --- baseline ------------------------------------------------------------
@@ -173,6 +198,105 @@ class InstallContractTests(unittest.TestCase):
         self.assertIn("non-symlink directory exists", result.stdout)
         self.assertFalse(occupied.is_symlink())
         self.assertEqual(marker.read_text(encoding="utf-8"), "mine\n")
+
+    # --- uninstall: baseline --------------------------------------------------
+
+    def test_fresh_uninstall_removes_every_skill(self) -> None:
+        repo = self.make_repo("repo")
+        self.assert_ok(self.run_install(repo))
+        self.assert_links_into(repo)
+
+        result = self.run_uninstall(repo)
+
+        self.assert_ok(result)
+        self.assert_fully_unlinked()
+        self.assertIn(f"{len(SKILLS)} skill(s) unlinked", result.stdout)
+
+    # --- uninstall: moved repository (OP-01) ----------------------------------
+
+    def test_moved_repo_uninstall_removes_the_stale_links(self) -> None:
+        old_repo = self.make_repo("repo-old-location")
+        self.assert_ok(self.run_install(old_repo))
+        new_repo = self.base / "repo-new-location"
+        old_repo.rename(new_repo)
+
+        result = self.run_uninstall(new_repo)
+
+        self.assert_ok(result)
+        self.assert_fully_unlinked()
+        # The historical bug: every stale link fell through a prefix check
+        # against the *current* $REPO_DIR and none matched, so nothing was
+        # ever removed even though 18 dangling links remained in practice.
+        self.assertNotIn("0 skill(s) unlinked", result.stdout)
+        self.assertIn(f"{len(SKILLS)} skill(s) unlinked", result.stdout)
+        # The message says what was removed and why, echoing install's own
+        # wording for the same situation.
+        self.assertIn("dangling", result.stdout)
+        self.assertIn(str(old_repo), result.stdout)
+
+    # --- uninstall: foreign / ambiguous content stays untouched ---------------
+
+    def test_uninstall_leaves_foreign_resolving_symlink_untouched(self) -> None:
+        repo = self.make_repo("repo")
+        foreign_skill = self.base / "another-toolkit" / SKILLS[0]
+        foreign_skill.mkdir(parents=True)
+        (foreign_skill / "SKILL.md").write_text("# not ours\n", encoding="utf-8")
+        link = self.skills_dir / SKILLS[0]
+        link.symlink_to(foreign_skill)
+        # install.sh itself refuses to overwrite a resolving foreign link (see
+        # test_foreign_valid_symlink_stays_untouched), so this reproduces the
+        # state a real operator would have: SKILLS[0] never became ours,
+        # SKILLS[1] did.
+        self.assert_ok(self.run_install(repo))
+
+        result = self.run_uninstall(repo)
+
+        self.assert_ok(result)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(
+            Path(os.readlink(link)).resolve(),
+            foreign_skill.resolve(),
+            "a resolving foreign symlink must never be removed",
+        )
+        other = self.skills_dir / SKILLS[1]
+        self.assertFalse(
+            other.is_symlink() or other.exists(), f"{other} should be removed"
+        )
+        self.assertIn("1 skill(s) unlinked", result.stdout)
+
+    def test_uninstall_leaves_mismatched_dangling_symlink_untouched(self) -> None:
+        """The one judgment install never had to make (OP-01).
+
+        A dangling link whose dead target's basename never matched this
+        skill cannot be tied to this repo's install position the way a
+        matching basename can (`ln -s "$skill" "$target"` always keeps the
+        two basenames equal) — so it is named and left alone rather than
+        removed on a guess.
+        """
+        repo = self.make_repo("repo")
+        self.assert_ok(self.run_install(repo))
+        dead_target = self.base / "another-toolkit" / "unrelated-name"
+        link = self.skills_dir / SKILLS[0]
+        link.unlink()
+        link.symlink_to(dead_target)  # never created -> dangling, name mismatch
+
+        result = self.run_uninstall(repo)
+
+        self.assert_ok(result)
+        self.assertTrue(link.is_symlink(), f"{link} should be left in place")
+        self.assertFalse(link.exists(), "its dead target was never recreated")
+        self.assertEqual(Path(os.readlink(link)).resolve(), dead_target.resolve())
+        # Deliberately not asserting on the "skip: ..." message text here: the
+        # pre-fix script reached the same untouched end state through plain
+        # silence (nothing matched the old prefix-only check either), so this
+        # test pins the invariant itself rather than the new wording, keeping
+        # the revert check narrowed to the one test that exercises genuinely
+        # new behaviour (test_moved_repo_uninstall_removes_the_stale_links).
+        other = self.skills_dir / SKILLS[1]
+        self.assertFalse(
+            other.is_symlink() or other.exists(), f"{other} should be removed"
+        )
+        self.assertIn("1 skill(s) unlinked", result.stdout)
 
 
 if __name__ == "__main__":

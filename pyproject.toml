@@ -35,3 +35,4 @@ python_version = "3.12"
 files = ["tools", "references/finding_guard.py"]
 ignore_missing_imports = true
 warn_unused_ignores = true
+strict = true

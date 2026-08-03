@@ -1,7 +1,7 @@
 {
   "schema": "design-prototype/executable-quality-baseline/v1",
   "node": {
-    "minimum_tests": 83,
+    "minimum_tests": 89,
     "required_files": {
       "build-changelog.js": {
         "lines": 79.31,
@@ -14,7 +14,7 @@
         "functions": 20
       },
       "check-node-coverage.js": {
-        "lines": 79.31,
+        "lines": 81.35,
         "branches": 89.29,
         "functions": 85.71
       },
@@ -67,6 +67,11 @@
         "lines": 43.33,
         "branches": 61.4,
         "functions": 45.35
+      },
+      "proto-tools.js": {
+        "lines": 38.36,
+        "branches": 55.71,
+        "functions": 54.29
       },
       "refresh.js": {
         "lines": 45.63,

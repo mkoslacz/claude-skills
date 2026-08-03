@@ -47,6 +47,18 @@ The routing matcher (deterministic, documented, no model)
   normal topical overlap, not a false positive.
 - A brief may declare several expected owners when the ambiguity is genuine; that is an
   explicit per-brief allowance, never a relaxation of the whole assertion.
+- A brief may instead be marked `paraphrase: true` (CR-38): built deliberately to avoid the
+  expected owner's own description vocabulary rather than echo it, so the suite tests
+  robustness to how a user actually writes, not just description separability. When such a
+  paraphrase is honestly measured to lose the ranking outright, it carries `known_limit`
+  instead of a clean win — the real winner, the expected owner's own score and its ratio to
+  the winner, and a non-empty reason — rather than being reworded until it passes, which
+  would just re-create the self-confirming suite in a new costume. `known_limit` is a
+  recorded, standing failure, not a passing grade: it is re-measured on every run
+  (`test_known_limit_briefs_stay_accurately_measured`), so an improvement or a further
+  regression cannot drift silently under an unreviewed label. `families.json`'s
+  `routing_escalation_trigger` names the concrete condition under which this deterministic
+  matcher stops being sufficient evidence and a model-in-the-loop golden set is justified.
 
 The mandatory-path rule for context cost
 ----------------------------------------
@@ -384,14 +396,110 @@ class RoutingTests(unittest.TestCase):
                 self.assertGreater(len(words), 10, f"{skill} description is too thin")
 
     def test_expected_owner_wins_every_brief(self) -> None:
-        """Omission must be zero: the declared owner ranks first on its own brief."""
+        """Omission must be zero: the declared owner ranks first on its own brief.
+
+        A brief carrying `known_limit` is the deliberate exception: a paraphrase built to
+        avoid the expected owner's own description vocabulary, honestly measured to lose
+        the ranking outright. That is a real finding about the description's routing
+        evidence (CR-38), not a suite defect, so it is excluded from the miss count here
+        and checked instead by `test_known_limit_briefs_stay_accurately_measured`, which
+        fails the moment the recorded loser quietly stops matching live measurement.
+        """
         misses = []
         for case in self.fixture["briefs"]:
+            if case.get("known_limit"):
+                continue
             ranking = rank_skills(case["brief"], self.corpus)
             winner, score = ranking[0]
             if winner not in case["expected"] or score <= 0:
                 misses.append((case["brief"], case["expected"], ranking[:3]))
         self.assertEqual(misses, [], f"routing omissions: {misses}")
+
+    def test_known_limit_briefs_stay_accurately_measured(self) -> None:
+        """A `known_limit` is a recorded, honest routing failure (CR-38's
+        anti-self-confirmation case), not a silent exemption. The winner and the
+        expected owner's own ratio to it are re-measured on every run, so an
+        improvement or a further regression cannot drift silently under an
+        unreviewed label — and the reason it is tolerated must actually be written
+        down, the same rule an `allowances` entry already carries.
+        """
+        for case in self.fixture["briefs"]:
+            known_limit = case.get("known_limit")
+            if not known_limit:
+                continue
+            with self.subTest(brief=case["brief"]):
+                self.assertTrue(
+                    str(known_limit.get("reason", "")).strip(),
+                    f"known_limit on {case['brief']!r} carries no reason",
+                )
+                ranking = rank_skills(case["brief"], self.corpus)
+                winner, top_score = ranking[0]
+                self.assertEqual(
+                    winner,
+                    known_limit["measured_winner"],
+                    "known_limit's recorded winner is stale for "
+                    f"{case['brief']!r} — re-measure, and if the expected owner "
+                    "now wins, promote this brief out of known_limit entirely "
+                    "rather than editing the record to match",
+                )
+                expected_score = max(
+                    (score for skill, score in ranking if skill in case["expected"]),
+                    default=0.0,
+                )
+                ratio = round(expected_score / top_score, 3) if top_score else 0.0
+                self.assertEqual(
+                    ratio,
+                    known_limit["measured_expected_ratio"],
+                    f"known_limit's recorded expected-owner ratio is stale for "
+                    f"{case['brief']!r}: measured {ratio}, recorded "
+                    f"{known_limit['measured_expected_ratio']}",
+                )
+
+    def test_every_family_has_a_paraphrase_brief(self) -> None:
+        """CR-38: at least one brief per family must be deliberately built to avoid
+        the expected owner's own description vocabulary, so the suite tests
+        robustness to real phrasing, not just description separability."""
+        families = load_fixture("families.json")["families"]
+        paraphrased = {
+            case["family"] for case in self.fixture["briefs"] if case.get("paraphrase")
+        }
+        self.assertEqual(
+            paraphrased,
+            set(families),
+            "every family needs at least one brief documented as a paraphrase",
+        )
+
+    def test_the_escalation_trigger_is_a_concrete_condition(self) -> None:
+        """CR-38 names a missing decision record: when does this deterministic
+        matcher stop being sufficient evidence for a model-in-the-loop golden
+        set? The written condition must be concrete, not an intention — this
+        guards against a placeholder or a hedge word quietly replacing it."""
+        trigger = load_fixture("families.json").get("routing_escalation_trigger", "")
+        self.assertIsInstance(trigger, str)
+        self.assertGreater(
+            len(trigger),
+            80,
+            "routing_escalation_trigger reads like a placeholder, not a condition",
+        )
+        lowered = trigger.lower()
+        for hedge in (
+            "when needed",
+            "if necessary",
+            "as appropriate",
+            "tbd",
+            "eventually",
+        ):
+            self.assertNotIn(
+                hedge,
+                lowered,
+                f"routing_escalation_trigger hedges with {hedge!r} instead of "
+                "naming a condition",
+            )
+        self.assertIn(
+            "known_limit",
+            trigger,
+            "routing_escalation_trigger names no checkable mechanism to ground it",
+        )
 
     def test_no_skill_outside_the_expected_set_claims_any_brief(self) -> None:
         """False positives, swept over every skill the brief does not declare.
@@ -402,6 +510,11 @@ class RoutingTests(unittest.TestCase):
         green. The sweep therefore runs over ALL installed skills. An acceptable
         secondary match is a per-brief, named allowance carrying a reason — never
         a global tolerance, which would recreate the curated-list gap.
+
+        A `known_limit` brief's recorded winner is folded into the allowed set the
+        same way, for the same reason: it already carries its own non-empty
+        reason (asserted in `test_known_limit_briefs_stay_accurately_measured`),
+        so this test does not also require a duplicate `allowances` entry for it.
         """
         threshold = self.fixture["claim_threshold"]
         claims = []
@@ -416,7 +529,9 @@ class RoutingTests(unittest.TestCase):
                     str(reason).strip(),
                     f"allowance for {skill} on {case['brief']!r} carries no reason",
                 )
-            allowed = set(case["expected"]) | set(allowances)
+            known_limit = case.get("known_limit")
+            known_winner = {known_limit["measured_winner"]} if known_limit else set()
+            allowed = set(case["expected"]) | set(allowances) | known_winner
             ranking = rank_skills(case["brief"], self.corpus)
             top = ranking[0][1]
             for skill, score in ranking:

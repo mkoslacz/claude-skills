@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const {
+  INVENTORY_ROOT,
   assertInventoryFloored,
   assertNodeCoverage,
   listExecutableInventory,
@@ -172,7 +173,10 @@ function run(argv = process.argv.slice(2), overrides = {}) {
   }
   try {
     const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, 'executable-quality-baseline.json'), 'utf8'));
-    assertInventoryFloored(baseline, listExecutableInventory(path.resolve(__dirname, '..')));
+    // Import the root rather than recomputing it: this call is what `npm run test:coverage`
+    // actually enforces, and a second local computation here silently narrowed it back to
+    // tools/ after IMPL-19 widened the inventory to all of design-prototype/.
+    assertInventoryFloored(baseline, listExecutableInventory(INVENTORY_ROOT));
     const report = assertNodeCoverage(parseCoverageReport(transcript.toString('utf8')), baseline);
     stdout.write(`${successReceipt(report, evidence)}\n`);
     return report;

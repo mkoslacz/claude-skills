@@ -23,6 +23,8 @@ after saving.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the guide metadata header.
 
+**Severity vocabulary:** follow `references/severity-mapping.md` for what the severity filter means against each source skill's own labels.
+
 Take the source report and transform EVERY finding/proposal into an unambiguous implementation card for Claude Code, grouped into workstreams for parallel execution.
 
 ## GOVERNING PRINCIPLE

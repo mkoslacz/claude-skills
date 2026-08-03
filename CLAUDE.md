@@ -101,13 +101,15 @@ Local vault availability never implies MCP/network health.
 - Preserve user changes in a dirty worktree and avoid broad destructive Git commands.
 - For large reviews or guide execution, follow the skill's explicit parallelization plan.
 - Keep generated caches outside the repository when practical.
+- Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
+  keeps granting execution to anything later planted at that path.
 
 ## Quality gates
 
 ```bash
-python3 -m coverage run -m unittest discover -s tests -t .
-python3 -m coverage report --include='references/finding_guard.py' --fail-under=85
-python3 -m coverage report --include='tools/*' --fail-under=54
+python3 -m coverage run --branch -m unittest discover -s tests -t .
+python3 -m coverage report --include='references/finding_guard.py' --fail-under=82
+python3 -m coverage report --include='tools/*' --fail-under=47
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
@@ -161,11 +163,13 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   `{skill}/references` symlink as a 13-byte text file, so the symlink contract test fails 18 times.
   Run that check in the main tree; never "repair" the links from inside a worktree. This is also
   why implementation rounds here run in a shared working directory, not isolated worktrees.
-- Every non-test `.js` on disk under `design-prototype/tools/` needs a floor entry in
+- Every non-test `.js` on disk under `design-prototype/` needs a floor entry in
   `executable-quality-baseline.json` — the coverage checker fails `INVENTORY_UNFLOORED` otherwise.
-  The only exclusions are one named list in `check-node-coverage.js` (config, `test/**`). The rule
-  is rooted at `tools/`, so `design-prototype/templates/*.js` escapes it entirely —
-  `proto-tools.js` is the live unfloored instance.
+  The only exclusions are one named list in `check-node-coverage.js` (config, `node_modules/`,
+  `test/**`), matched at any depth so the same three entries cover `tools/` and `templates/`
+  alike. The root is the exported `INVENTORY_ROOT`; import it rather than recomputing a root
+  locally, which is how `run-node-coverage.js` silently narrowed the sweep back to `tools/`
+  after IMPL-19 widened it.
 - `ruff`'s `extend-exclude` anchors with `./`, not with a leading `/`. A bare `docs` matches any
   directory of that name at any depth; `"/docs"` matches nothing at all and silently un-excludes
   the root, which is the failure mode — the sweep jumps from 97 to 401 files and the immutable

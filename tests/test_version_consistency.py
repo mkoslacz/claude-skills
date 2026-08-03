@@ -1,5 +1,14 @@
 """One home for the toolkit version: version.txt, CHANGELOG.md, and CLAUDE.md must agree,
-and AGENTS.md must never carry its own literal copy of the number (CR-07)."""
+and AGENTS.md must never carry its own literal copy of the number (CR-07).
+
+The same "one fact, several copies" shape covers the quality-gate command block, which is
+duplicated across CLAUDE.md, AGENTS.md, README.md and the CI workflow. IMPL-22 had to move a
+coverage flag and two floors through all four; the card asserted this module already proved
+those copies agree, and it did not — only the semver was covered. That gap is the silent-loss
+class this repository keeps paying for, so the guard below is derived from the invariant
+(every documented copy is the same block, and CI runs those same commands) rather than from
+the copies that happen to match today.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +22,31 @@ ROOT = Path(__file__).resolve().parents[1]
 SEMVER = re.compile(r"\b\d+\.\d+\.\d+\b")
 CHANGELOG_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - ", re.MULTILINE)
 CLAUDE_CURRENT_VERSION = re.compile(r"^- Version: `(\d+\.\d+\.\d+)`\.$", re.MULTILINE)
+
+GATE_DOCS = ("CLAUDE.md", "AGENTS.md", "README.md")
+GATE_ANCHOR = "coverage run"
+BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
+WORKFLOW_RUN = re.compile(r"^\s*run: (python -m coverage .*)$", re.MULTILINE)
+
+
+def read_gate_blocks(root: Path) -> dict[str, str]:
+    """Return {file: the bash fence holding the quality-gate block} for every doc copy.
+
+    Selects the fence by content (the one running coverage), not by position, so a doc
+    growing another bash fence above it does not silently change what is compared.
+    """
+    blocks: dict[str, str] = {}
+    for name in GATE_DOCS:
+        fences = [
+            fence
+            for fence in BASH_FENCE.findall((root / name).read_text(encoding="utf-8"))
+            if GATE_ANCHOR in fence
+        ]
+        assert len(fences) == 1, (
+            f"{name}: expected exactly one gate fence, got {len(fences)}"
+        )
+        blocks[name] = fences[0]
+    return blocks
 
 
 def read_version_sources(root: Path) -> dict[str, str]:
@@ -93,6 +127,52 @@ class VersionConsistencyTests(unittest.TestCase):
                     sources = read_version_sources(root)
                     self.assertGreater(len(set(sources.values())), 1)
                     self.assertEqual(sources[divergent_label], "9.9.9")
+
+    def test_every_documented_gate_block_copy_is_identical(self) -> None:
+        blocks = read_gate_blocks(ROOT)
+        distinct = set(blocks.values())
+        self.assertEqual(
+            len(distinct),
+            1,
+            "quality-gate block copies disagree: "
+            + ", ".join(sorted(blocks))
+            + " are not byte-identical",
+        )
+
+    def test_ci_runs_the_coverage_commands_the_docs_publish(self) -> None:
+        # The workflow is the fourth copy, but it is not byte-identical by construction:
+        # CI calls `python`, the docs call `python3`. The invariant is that the commands
+        # themselves match, so compare after normalising only the interpreter name.
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        ci_commands = WORKFLOW_RUN.findall(workflow)
+        self.assertTrue(ci_commands, "workflow runs no coverage command")
+        documented = read_gate_blocks(ROOT)["CLAUDE.md"]
+        for command in ci_commands:
+            with self.subTest(command=command):
+                self.assertIn(
+                    command.replace("python -m", "python3 -m", 1),
+                    documented,
+                    f"CI runs a coverage command the docs do not publish: {command}",
+                )
+
+    def test_a_drifted_gate_block_copy_is_detected(self) -> None:
+        # Non-vacuity, derived from the rule rather than from today's matching copies:
+        # each doc in turn is given a different floor and must be caught.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            block = (
+                "```bash\npython3 -m coverage run --branch -m unittest discover\n```\n"
+            )
+            for divergent in GATE_DOCS:
+                with self.subTest(divergent=divergent):
+                    for name in GATE_DOCS:
+                        text = (
+                            block
+                            if name != divergent
+                            else block.replace("--branch", "")
+                        )
+                        (root / name).write_text(f"# doc\n\n{text}", encoding="utf-8")
+                    self.assertGreater(len(set(read_gate_blocks(root).values())), 1)
 
     def test_matching_copies_pass_in_a_temp_tree(self) -> None:
         # Non-vacuity in the other direction: the check must not always fail.

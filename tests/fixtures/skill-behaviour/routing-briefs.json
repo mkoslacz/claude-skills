@@ -1,17 +1,20 @@
 {
-  "version": 2,
-  "measured_at_commit": "da1ef69 working tree (workstream C, pre-integration)",
+  "version": 3,
+  "measured_at_commit": "0faf8af working tree (workstream I, pre-integration)",
   "matcher": "Inverse-description-frequency token overlap over the description: frontmatter of every installed skill. Defined in full in the module docstring of tests/test_skill_behaviour.py; it is deterministic and uses no model.",
   "claim_threshold": 0.5,
   "false_positive_rule": "The claim assertion sweeps EVERY skill outside a brief's expected set — never a curated forbidden list, which only catches competitors someone predicted (the measured gap: brain-memory claimed the full-code-review brief at 0.55 while the curated suite stayed green). An acceptable secondary match is declared per brief in 'allowances' as {skill: reason}; an empty reason is rejected. No global tolerance exists.",
+  "known_limit_rule": "CR-38: a brief may carry `paraphrase: true` — deliberately built to avoid the expected owner's own description vocabulary rather than echo it, so the suite tests robustness to real phrasing, not just description separability. When such a paraphrase is honestly measured to lose the ranking outright, it carries `known_limit` instead of a clean win: the actual winner, the expected owner's own score and its ratio to the winner, and a non-empty reason. This is never resolved by rewording the brief, lowering claim_threshold, or adding a global tolerance — `test_known_limit_briefs_stay_accurately_measured` re-measures every one on each run, so an improvement or a further regression cannot drift silently under an unreviewed label. `measured_winner` doubles as that brief's sole allowance for the false-positive sweep. See `routing_escalation_trigger` in families.json for when this stops being tolerable.",
   "measured": {
-    "briefs": 20,
-    "single_owner_briefs": 19,
+    "briefs": 25,
+    "single_owner_briefs": 24,
     "polish_briefs": 6,
+    "paraphrase_briefs": 5,
+    "known_limits": 2,
     "omissions": 0,
     "false_claims": 0,
     "strongest_competitor_ratio": 0.428,
-    "note": "Measured on the da1ef69 working tree after the CR-12 bilingual trigger round: every declared owner ranks first, and the strongest non-expected skill on any brief reaches 0.428 of the winner's score (session-wrap-up on the full-code-review brief, via the accidental save/code token overlap) — under the 0.5 claim threshold. Before this round brain-memory claimed that same brief at 0.550 through its 'whole vault' token; the description now says 'entire vault' and the sweep watches every skill, so the next accidental-token drift fails loudly instead of hiding outside a curated list."
+    "note": "Measured on the da1ef69 working tree after the CR-12 bilingual trigger round: every declared owner ranks first, and the strongest non-expected skill on any brief reaches 0.428 of the winner's score (session-wrap-up on the full-code-review brief, via the accidental save/code token overlap) — under the 0.5 claim threshold. Before this round brain-memory claimed that same brief at 0.550 through its 'whole vault' token; the description now says 'entire vault' and the sweep watches every skill, so the next accidental-token drift fails loudly instead of hiding outside a curated list. CR-38 round (0faf8af, workstream I): added one paraphrase brief per family (`paraphrase: true`), deliberately avoiding each target's own description vocabulary instead of echoing it. Three route cleanly (review 0.323, design 0.345, memory 0.385 — all comfortably under threshold). Two do not: the `delivery` and `experience` paraphrases lose their ranking outright to an unrelated skill through accidental rare-token overlap having nothing to do with topic, recorded as `known_limit` rather than reworded to pass (four honestly-worded attempts each; see the reason on each). `omissions` and `false_claims` stay 0 because both tests explicitly carve the two known_limit cases out rather than silently accepting them; `known_limits` makes that carve-out visible instead of implied."
   },
   "briefs": [
     {
@@ -120,6 +123,55 @@
       "brief": "Save what we decided in this session",
       "expected": ["brain-memory", "session-wrap-up"],
       "note": "The one genuinely ambiguous brief in the set, kept deliberately: both skills persist what a session decided, and the toolkit routes it by which store the user means. Encoded as an allowed owner set for this brief instead of weakening the assertion for all of them."
+    },
+    {
+      "family": "review",
+      "brief": "Look over this software from top to bottom for security holes, performance problems, and messy error handling, then note everything wrong in a document.",
+      "expected": ["extended-code-review"],
+      "paraphrase": true,
+      "note": "CR-38 paraphrase: avoids extended-code-review's own description tokens and exact trigger phrases (audit, code, review, project, whole, entire, full, quality, extended, saved, skill, separated, 'full audit', 'project audit') and keeps only the ordinary domain words a real user would say (security, performance, error handling — which happen to also be the plain-English names of three of the skill's own 24 areas, not lifted from its trigger list). Measured: extended-code-review still wins clearly (score 3.571); the next-closest is vault-review at 0.323 of that — comfortably under the 0.5 claim threshold."
+    },
+    {
+      "family": "delivery",
+      "brief": "I have a bunch of problems to fix, put together a clear roadmap of attack so a few people each own a piece and start right away.",
+      "expected": ["impl-guide"],
+      "paraphrase": true,
+      "known_limit": {
+        "measured_winner": "latest-changes-review",
+        "measured_winner_score": 1.0,
+        "measured_expected_score": 0.0,
+        "measured_expected_ratio": 0.0,
+        "reason": "CR-38 paraphrase: deliberately avoids impl-guide's own description tokens (guide, plan, cards, workstreams, tasks, findings, agents, parallel, turn, break, implement, actionable) — but those are also the plain-English words for what impl-guide actually does, so a genuine paraphrase has almost nothing left that overlaps with its description: impl-guide scores exactly 0 on this brief. latest-changes-review wins outright (score 1.0) purely on accidental overlap with generic delegation words ('problems', 'fix', 'right away'), not on any real topical match — every other non-expected skill stays at or below 0.405. Four honestly-worded attempts at this brief (increasingly informed by the corpus's own rare-word landmines) all failed the same way, so this is recorded as a real, standing finding about the description's routing evidence rather than reworded until it passed, per IMPL-20's edge case."
+      },
+      "note": "Known limit — see `known_limit`. Do not lower claim_threshold or reword this brief to force a pass; see `routing_escalation_trigger` in families.json for the condition that would justify a model-in-the-loop golden set instead."
+    },
+    {
+      "family": "experience",
+      "brief": "Is this actually usable and accessible for people with disabilities, and does it hold up responsively on a phone?",
+      "expected": ["ux-review"],
+      "paraphrase": true,
+      "known_limit": {
+        "measured_winner": "learn-project",
+        "measured_winner_score": 1.4405,
+        "measured_expected_score": 0.1548,
+        "measured_expected_ratio": 0.107,
+        "reason": "CR-38 paraphrase: uses 'usable'/'accessible'/'responsively' — natural inflections of ux-review's own 'usability'/'accessibility'/'responsiveness' — but the matcher does no stemming, so a different literal word contributes nothing to ux-review's score no matter how close the meaning is; ux-review reaches only 0.1548 (0.107 of the winner). learn-project wins (score 1.4405) on accidental overlap with ordinary connective words ('does', 'this', 'actually' style phrasing), not on topic. Four honestly-worded attempts, including two that reused the same root words in a different grammatical form specifically to test this, all failed to route to ux-review; recorded as a real, structural limit of a no-stemming deterministic matcher rather than a fixable brief."
+      },
+      "note": "Known limit — see `known_limit`. Same disposition as the delivery paraphrase above: not reworded, not tolerated by a lowered threshold."
+    },
+    {
+      "family": "design",
+      "brief": "Build a few tappable screens for the new onboarding flow, then export the file so our designer finishes it by hand.",
+      "expected": ["design-prototype"],
+      "paraphrase": true,
+      "note": "CR-38 paraphrase: avoids design-prototype's most literal trigger words (clickable, prototype, figma, mockup, mobile, desktop, brand, stylesheet, token, panel, booking) in favor of plainer synonyms (tappable, screens, flow, export, file) plus a clause the description itself never makes — handing the export to a human designer to finish by hand. Measured: design-prototype still wins clearly (score 3.360); the next-closest is kickstart at 0.345 of that."
+    },
+    {
+      "family": "memory",
+      "brief": "Review the quality of what our note-taking assistant has been recording in my personal knowledge folder, and figure out the root cause of its mistakes.",
+      "expected": ["vault-review"],
+      "paraphrase": true,
+      "note": "CR-38 paraphrase: avoids vault-review's exact vocabulary (vault, notes, audit, obsidian, bot, agent, artifacts, intelligence, workspace, directory) in favor of a generic 'note-taking assistant' and 'personal knowledge folder', while still naming 'quality' and 'root cause' — the two concepts genuinely central to the task and not sensibly replaceable without becoming content-free (an all-avoidance draft of this brief scored exactly 0 for every skill on the routing corpus). Measured: vault-review still wins clearly (score 4.715); the next-closest is brain-memory at 0.385 of that — the two memory-family skills are the nearest neighbors, as expected."
     }
   ]
 }

@@ -590,10 +590,17 @@ def _silent_downgrades(
     use. Accepting any finding row at all licensed a second, unnamed
     regression; accepting prose mentions licensed a report with no `IV-nn`
     identity at all — both losses are silent because `open` derives closure
-    from rows alone. `not checked` is absent on purpose — abstaining from a
-    check contradicts nothing, and demanding a finding there would punish an
-    honest partial-coverage report. Only changed artifacts are named, so the
-    error is always fixable in the file being written.
+    from rows alone. A card ID is unique only within its own guide, so a bare
+    ID stops naming anything once a report's downgrades span more than one
+    guide: a single bare `IMPL-1` row would license `guideA#IMPL-1` and
+    `guideB#IMPL-1` together, one of the two always unnamed. The bare form is
+    therefore accepted only for the single-guide case, which is what
+    committed reports use today; a report downgrading cards across more than
+    one guide must name each by its exact `path#IMPL-nn` ref. `not checked`
+    is absent on purpose — abstaining from a check contradicts nothing, and
+    demanding a finding there would punish an honest partial-coverage report.
+    Only changed artifacts are named, so the error is always fixable in the
+    file being written.
     """
     closed = {
         card_ref
@@ -612,13 +619,22 @@ def _silent_downgrades(
             for card_ref, outcome in artifact.verifications.items()
             if outcome in {"failed", "partial", "blocked"} and card_ref in closed
         )
-        errors.extend(
-            f"{path}: downgrades verified {card_ref}; "
-            "reopening a verified card requires an IV finding row naming it"
-            for card_ref in downgraded
-            if card_ref not in artifact.finding_refs
-            and card_ref.rsplit("#", 1)[1] not in artifact.finding_refs
-        )
+        multi_guide = len({card_ref.rsplit("#", 1)[0] for card_ref in downgraded}) > 1
+        for card_ref in downgraded:
+            if card_ref in artifact.finding_refs:
+                continue
+            if not multi_guide and card_ref.rsplit("#", 1)[1] in artifact.finding_refs:
+                continue
+            suffix = (
+                " by exact ref — a bare ID collides across the guides this "
+                "report downgrades"
+                if multi_guide
+                else ""
+            )
+            errors.append(
+                f"{path}: downgrades verified {card_ref}; reopening a "
+                f"verified card requires an IV finding row naming it{suffix}"
+            )
     return errors
 
 

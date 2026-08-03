@@ -42,6 +42,8 @@ Rules:
   work — exact DoD, ≤3 files, revert-checkable tests — where the guide's precision and independent
   verification carry the quality burden. Never use it for planning or verification cards; when
   uncertain, keep `standard`.
+- A verification card resolves at a tier at least as strong as the tier the card it verifies was
+  implemented at, and never at `economy`.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the round.
 - Where a mapping is genuinely unknown, resolve it at run time or ask. Do not invent a capability

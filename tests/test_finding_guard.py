@@ -176,6 +176,115 @@ No new findings beyond the `docs/impl-guides/guide.md#IMPL-01` regression.
 
 ## Handoff"""
 
+# CR-32 fixtures: two guides, each with its own card named `IMPL-01`. Card IDs
+# are unique only within a guide, so this pair is the minimal reproduction of
+# the cross-guide bare-ID collision the finding describes.
+GUIDE_A = """# Guide A
+
+### IMPL-01: First guide's only card
+**Source:** `docs/audits/review.md#CR-01`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guideA.md`
+"""
+
+GUIDE_B = """# Guide B
+
+### IMPL-01: Second guide's only card, same bare ID as Guide A
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/guideB.md`
+"""
+
+VERIFIED_TWO_GUIDES = """# Verification across two guides
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guideA.md#IMPL-01` | verified | test:a |
+| `docs/impl-guides/guideB.md#IMPL-01` | verified | test:b |
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`
+- Scope: `docs/impl-guides/guideA.md#IMPL-01`, `docs/impl-guides/guideB.md#IMPL-01`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
+CROSS_GUIDE_REVERIFIED_BARE = """# Re-verification across two guides
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guideA.md#IMPL-01` | failed | regression in test:a |
+| `docs/impl-guides/guideB.md#IMPL-01` | failed | regression in test:b |
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | IMPL-01 regressed across guides |
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guideA.md#IMPL-01`, `docs/impl-guides/guideB.md#IMPL-01`, `IV-01`
+- State: `failed`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
+CROSS_GUIDE_REVERIFIED_EXACT = """# Re-verification across two guides
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guideA.md#IMPL-01` | failed | regression in test:a |
+| `docs/impl-guides/guideB.md#IMPL-01` | failed | regression in test:b |
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guideA.md#IMPL-01` regressed |
+| IV-02 | critical | `docs/impl-guides/guideB.md#IMPL-01` regressed |
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guideA.md#IMPL-01`, `docs/impl-guides/guideB.md#IMPL-01`, `IV-01`, `IV-02`
+- State: `failed`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
+MIXED_GUIDE_SINGLE_DOWNGRADE = """# Re-verification, only one guide regresses
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guideA.md#IMPL-01` | failed | regression in test:a |
+| `docs/impl-guides/guideB.md#IMPL-01` | verified | test:b |
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | IMPL-01 regressed |
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guideA.md#IMPL-01`, `docs/impl-guides/guideB.md#IMPL-01`, `IV-01`
+- State: `partial`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
 MERGE = """# Merged review
 
 ## Finding projection
@@ -943,6 +1052,20 @@ class FindingGuardTests(unittest.TestCase):
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "verified round")
 
+    def two_guide_verified_round(self, root: Path) -> None:
+        """Two guides, each with its own card named `IMPL-01`, both verified.
+
+        Card IDs are unique only within a guide, so this pair is the minimal
+        fixture that can reproduce CR-32's cross-guide bare-ID collision.
+        """
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guideA.md", GUIDE_A)
+        self.write(root, "docs/impl-guides/guideB.md", GUIDE_B)
+        self.write(root, "docs/impl-guides/verify.md", VERIFIED_TWO_GUIDES)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "verified round across two guides")
+
     def test_rejects_a_reopening_verification_that_emits_no_finding(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1096,6 +1219,73 @@ class FindingGuardTests(unittest.TestCase):
                 DOUBLE_DOWNGRADE.replace(
                     IV_ROW_FULL_REF, f"{IV_ROW_FULL_REF}\n{IV_ROW_BARE_ID}"
                 ).replace("`IV-01`", "`IV-01`, `IV-02`"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_rejects_a_bare_id_downgrade_spanning_two_guides(self) -> None:
+        """CR-32: a bare `IMPL-01` row must not license two guides' cards at once.
+
+        `guideA.md#IMPL-01` and `guideB.md#IMPL-01` are different cards that
+        share a card ID unique only within its own guide. A single bare-ID
+        finding row cannot name one without silently also covering the
+        other's regression — both must be flagged.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.two_guide_verified_round(root)
+            self.write(
+                root, "docs/impl-guides/reverify.md", CROSS_GUIDE_REVERIFIED_BARE
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guideA.md#IMPL-01; reopening a verified "
+                    "card requires an IV finding row naming it by exact ref — a "
+                    "bare ID collides across the guides this report downgrades",
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guideB.md#IMPL-01; reopening a verified "
+                    "card requires an IV finding row naming it by exact ref — a "
+                    "bare ID collides across the guides this report downgrades",
+                ],
+            )
+
+    def test_accepts_a_multi_guide_downgrade_named_by_exact_refs(self) -> None:
+        """The same cross-guide downgrade passes once each card has its own exact ref."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.two_guide_verified_round(root)
+            self.write(
+                root, "docs/impl-guides/reverify.md", CROSS_GUIDE_REVERIFIED_EXACT
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_accepts_a_single_guide_downgrade_via_bare_id_beside_another_guide(
+        self,
+    ) -> None:
+        """A bare ID still covers a downgrade confined to a single guide.
+
+        `guideB.md#IMPL-01` is reaffirmed `verified`, not downgraded, in the
+        same report, so the downgraded set stays single-guide and the bare
+        `IMPL-01` row keeps working — the new rule keys off which cards are
+        actually downgraded, not every guide the report happens to mention.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.two_guide_verified_round(root)
+            self.write(
+                root, "docs/impl-guides/reverify.md", MIXED_GUIDE_SINGLE_DOWNGRADE
             )
             analysis = GUARD.analyze(root)
 
