@@ -122,7 +122,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.4.0`.
+- Version: `5.4.1`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
@@ -167,3 +167,9 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
+- `finding_guard` ignores fenced blocks — quoted lifecycle tables create no identity. A fence
+  opener is the marker plus at most one info token: wrapped prose that happens to start a line
+  with backticks does not open a fence (a looser rule swallowed a real guide's Handoff).
+- The npm-audit policy CLI tests use a temp empty-policy fixture, never the live
+  `npm-audit-policy.json` — a real reviewed exception is UNMATCHED against fixture audits, so
+  coupling the tests to the live file reddens the suite exactly when the policy is doing its job.

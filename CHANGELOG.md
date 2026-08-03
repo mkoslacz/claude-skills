@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.1] - 2026-08-03
+
+### Fixed
+
+- The immutability guard enumerates both ends of committed renames (`--no-renames`): a committed
+  `git mv` of a committed lifecycle artifact no longer bypasses `check` [IMPL-1, source CR-01].
+- Fenced code blocks no longer parse as lifecycle state: a quoted `## Card verification`,
+  `## Findings`, or `## Handoff` inside ``` / ~~~ fences creates no identity, closes nothing, and
+  activates nothing; a fence opener is the marker plus at most one info token, so wrapped prose
+  starting with backticks does not open a fence [IMPL-2, source CR-02].
+- npm-audit policy carries one reviewed, expiring exception for advisory 1119441 (`uuid` <11.1.1,
+  transitive via the deliberately pinned `firebase-admin@13`), unblocking the CI audit gate; the
+  policy CLI tests now run against a temp empty-policy fixture instead of the live policy file, so
+  a legitimate exception no longer reddens the suite [IMPL-3, source CR-03].
+
 ## [5.4.0] - 2026-08-03
 
 ### Added
