@@ -127,7 +127,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.5.1`.
+- Version: `5.6.0`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
@@ -145,8 +145,9 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Gotchas
 
-- Moving the repository breaks installed symlinks; rerun `./install.sh`.
-- `install.sh` is idempotent and does not replace foreign same-named links.
+- Moving the repository leaves installed symlinks dangling; rerun `./install.sh` — it replaces
+  dangling links regardless of origin and still refuses foreign links that resolve.
+- `install.sh` is idempotent and does not replace foreign same-named links that resolve.
 - `check` defaults `--base` to `HEAD` inside a Git work tree, so a bare run enforces the immutability
   and Handoff guards instead of printing a hollow `ok`. Outside a work tree, or before the first
   commit, it warns on stderr and still exits 0. `open` never defaults a base — it stays a pure
@@ -156,7 +157,14 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   Polish report filename was the measured case, and the miss is silent, not an error.
 - A worktree makes a healthy repo look broken: checkouts with `core.symlinks=false` materialize every
   `{skill}/references` symlink as a 13-byte text file, so the symlink contract test fails 18 times.
-  Run that check in the main tree; never "repair" the links from inside a worktree.
+  Run that check in the main tree; never "repair" the links from inside a worktree. This is also
+  why implementation rounds here run in a shared working directory, not isolated worktrees.
+- Every non-test `.js` on disk under `design-prototype/tools/` needs a floor entry in
+  `executable-quality-baseline.json` — the coverage checker fails `INVENTORY_UNFLOORED` otherwise.
+  The only exclusions are one named list in `check-node-coverage.js` (config, `test/**`).
+- The npm `lint`/`format:check` globs cover `*.js` and `test/**` but not `quality/*.js` — that
+  directory is lint/format-blind in the shipped gates; run `npx eslint`/`npx prettier` on it
+  directly when touching it.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
 - A missing finding in a later review is not evidence of resolution.

@@ -5,6 +5,78 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.6.0] - 2026-08-03
+
+### Added
+
+- Python coverage measurement in CI: the unittest step runs under `coverage`, with recorded floors
+  of 85% for `references/finding_guard.py` and 54% for `tools/` [IMPL-15, source CR-17].
+- Full-inventory Node coverage ratchet: the checker derives the executable inventory from disk and
+  fails `INVENTORY_UNFLOORED` when any non-test `.js` lacks a baseline entry; refresh.js gained a
+  seam test and every report file a measured floor [IMPL-14, source CR-16].
+- Contract tests for the mutating setup paths (fresh/marked/foreign/inconsistent fixture homes:
+  idempotence, backups, refusals, marker-merge preservation) and for install.sh recovery
+  [IMPL-17, IMPL-18, sources CR-18, CR-21].
+- `tests/test_version_consistency.py`: version.txt, the newest CHANGELOG entry, and CLAUDE.md must
+  agree, and AGENTS.md may carry no literal semver [IMPL-4, source CR-07].
+- An executable verification path for the `.fig` export: a 417-byte synthetic schema-only donor
+  (base64 text fixture, regenerable from a committed `.kiwi` source) drives a generate-fig →
+  decode/inspect round-trip test; the real-Figma import hop is documented as a manual acceptance
+  step [IMPL-20, source CR-23].
+- A canonical review-cluster split (1-4 / 5-8 / 9-13 / 14-17 / 18-24) lives once in
+  `references/review-areas.md`, cited by the three review skills and pinned by a tiling test that
+  restores area 24 to redo and latest-changes flows [IMPL-5, source CR-09].
+- Polish routing triggers for six skills and an all-skills false-positive sweep with per-brief
+  named allowances; every family now carries a Polish brief [IMPL-13, source CR-12].
+- Release tagging: both bump procedures now create `git tag v{version}` after the bump commit,
+  `v5.5.1` was tagged retroactively at its bump commit, the 59 stale `impl-save/*` tags were
+  swept with per-tag classification evidence, and the merge procedure blesses a start-of-round
+  sweep of leftovers [IMPL-10, source CR-08].
+
+### Changed
+
+- One home per duplicated rule: the 12 inline version-display paraphrases (with their off-by-one
+  path) are replaced by citations of `references/version-display.md` with per-skill display
+  targets, and open-threads now displays the toolkit version too [IMPL-3, source CR-06].
+- Entry-point docs stopped duplicating facts: AGENTS.md points at version.txt instead of a
+  hardcoded number, and all three quality-gate lists match what CI actually runs
+  [IMPL-4, source CR-07].
+- The untrusted-content boundary is cited by its two highest-exposure readers (vault-review
+  PREPARATION, brain-memory RECALL) and conditionally by open-threads for foreign repositories
+  [IMPL-11, source CR-10].
+- The Polish output profile is wired into brain-memory SAVE, session-wrap-up Phase 3c, and
+  goal-loop's condition template, whose prose tokens are now idiomatic Polish
+  [IMPL-12, source CR-11].
+- The context-budget classifier strips emphasis before sentence-splitting and counts imperative
+  reads, so bold sentence boundaries can no longer hide mandatory references; family figures were
+  re-recorded honestly (latest-changes-review 20,828 → 34,537 B) [IMPL-9, source CR-05].
+- Sync-coupled sibling logic has one definition point: `brain-memory/setup/lib.sh` (endpoint
+  constants, config predicates, XDG resolution, jq handler filters) sourced by setup/doctor/
+  uninstall, and `quality/evidence-utils.js` for the duplicated digest/path helpers — proven
+  behavior-preserving by a 60-invocation byte-identical doctor probe [IMPL-21, source CR-24].
+- The `high` reasoning tier is calibrated Opus 5-first; Fable 5 requires a named, recorded
+  escalation reason, and a runtime exposing only a model selector collapses each combination to
+  its cheaper first-listed model [operator decision during this round].
+- `ruff format` no longer covers the immutable `docs/` and `.review-lineage-archive/` trees,
+  removing the latent gate deadlock with the immutability guard [IMPL-1, source CR-14].
+- `HAND-nn` handoff-gap identities are explicitly documented as outside the automated no-loss
+  guarantee, with a named escalation trigger [IMPL-8, source CR-13].
+
+### Fixed
+
+- Committed file→symlink typechanges no longer bypass the immutability guard (`AMDRT`), and
+  symlinked artifacts are rejected at discovery [IMPL-6, source CR-04].
+- `finding_guard` fails fast on a nonexistent or file `--root` instead of printing a hollow `ok`
+  [IMPL-7, source CR-20].
+- A fully successful claude-only `setup.sh --apply` exits 0 [IMPL-16, source CR-19].
+- Rerunning `./install.sh` after moving the repository actually recovers: dangling symlinks are
+  replaced regardless of ownership prefix; foreign links that resolve stay refused
+  [IMPL-18, source CR-21].
+- `render.js` resolves the images symlink target absolutely, so the documented relative-directory
+  invocation no longer produces broken images [IMPL-19, source CR-22].
+- The dead Python-coverage checker cluster (146-line script, `terminal_python` baseline section,
+  orphaned fixtures) is deleted [IMPL-2, source CR-15].
+
 ## [5.5.1] - 2026-08-03
 
 ### Changed
