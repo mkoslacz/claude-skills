@@ -147,9 +147,11 @@ reviewed exemption, recorded with its measurement and reason in `tools/skill_pay
 (`TARGET_EXEMPTIONS`): `design-prototype/SKILL.md` (39,579 B), whose scaffold/complete routes,
 stakeholder loop, refresh workflow and use-case sections are pinned inside named phase sections
 by two phase-scoped contract-test suites, so the over-target mass cannot move to on-demand
-references. The tool fails when a recorded exemption goes stale. `vault-review/SKILL.md` sits 21 B
-under target — the next editorial touch there needs a reviewed exemption or a shrink. Multi-area
-checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
+references. The tool fails when a recorded exemption goes stale. `vault-review/SKILL.md` took the
+shrink rather than a second exemption when `## Expected effects` landed (29,979 → 29,554 B): its
+`## TIPS FOR THE REVIEWER` section was a third restatement of rules that survive at their canonical
+homes, so cutting it bought 446 B of headroom without losing a rule. Multi-area checklist detail
+belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
@@ -169,6 +171,16 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 - A finding the operator decided against is closed by a `## Finding decisions` row, the only
   closure outside an independent `verified` outcome. `references/review-lifecycle.md` owns the
   contract; a skill proposes rejections and never writes one itself.
+- Every emitted finding carries an expected effect: the observable, how to read it, and its value
+  at emission (`references/review-lifecycle.md` `## Expected effects`). The guard enforces the
+  shape **only where the section is present** — presence-gating is deliberate and load-bearing,
+  because every committed report predates the obligation and the immutability guard forbids
+  repairing them; an unconditional rule deadlocks with no legal repair. The forcing function for
+  new reports is the templates (all ten emitting skills carry the section) plus the Property 6
+  sweep, not the parser.
+- `outcome-review` measures those observables against the current artifact and emits `EFF-nn`
+  rows. It closes nothing, reopens nothing, and mutates no earlier outcome — an unmet effect
+  travels forward as a new finding, the same mechanic as the `IV-nn` downgrade rule.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
 
@@ -220,12 +232,19 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
 - Derive a regression guard from the invariant, not from the files that happen to be correct when
-  you write it. Three times now an adversarial verification found a fix whose guard could not fail —
+  you write it. Four times now an adversarial verification found a fix whose guard could not fail —
   an untested half of a two-sided fix, a sweep listing only already-clean files, then a fixture
   merely *shaped* like the failure: an anchored `^…$` pattern makes a list item, an indented line or
   a backticked mention a non-match, so `- outcome: done — …` exercised neither the old rule nor the
-  new one. All three were silent: reverting the fix left the suite green. Check a fixture against
+  new one. All were silent: reverting the fix left the suite green. Check a fixture against
   the pattern, and settle it with the revert probe — nothing else proves a guard can fail.
+  The fourth instance is the same shape relocated into a **constant**: IMPL-7's substance pin
+  iterated `MEASURED_CASES`, so emptying that dict left it reporting nothing and passing with zero
+  subjects — "a sweep listing only already-clean files" wearing a different hat. A guard that
+  iterates a constant must also assert that constant against something derived from the artifact;
+  the fix compares `set(detection_classes(text))` to `set(MEASURED_CASES)` both ways, so trimming a
+  class fails and adding one without recording its measured case fails too. Probe the constants,
+  not just the files.
   The third instance is now closed, and its probe has a **two-test blast radius on purpose**:
   reverting `doctor.sh`'s two `frontmatter_block | grep` call sites reddens both
   `test_required_field_in_body_but_not_frontmatter_fails` and
@@ -234,6 +253,26 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   test to relax down to a count of one. The probe belongs to whoever *integrates* the round, not to
   whoever writes the fixture — the vacuous guard shipped because the bullet was checked off by the
   author instead of executed.
+- The context budget's binding family is `review`, not `design`. `design-prototype` never names
+  `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
+  move `design` at all — its 4,810 B of headroom is irrelevant to that file. Size an addition to
+  `review-lifecycle.md` against `review`'s headroom (2,801 B at `4e1ab9b`), the tightest of the
+  four families the file actually reaches. The 1741 guide's own edge case named `design` here and
+  was wrong; measure with `invocation_bytes()` rather than trusting a recorded rationale.
+- The routing sweep thresholds on a **ratio** to the winner, so a new skill's description can push
+  unrelated skills over 0.5 without any of their scores changing. A description that legitimately
+  reuses one real token doubles that token's document frequency, halving every contribution from
+  it; when the token was carrying the top scorer, the winner collapses and every runner-up's ratio
+  rises on arithmetic alone. `outcome-review` keeping "fix" compressed the delivery roadmap brief
+  from 1.0 to 0.567 and pulled four score-unchanged skills over threshold. The fix is a named
+  `allowances` entry per skill, never a threshold change — and check whether a new claim is a real
+  overlap or just this compression before rewording anything.
+- A documented template that self-references its own report path needs a `TEMPLATE_SUBSTITUTIONS`
+  entry in `tests/test_lightweight_contract.py`, or `DocumentedTemplateTests` materializes it to a
+  fixed fixture path and every row reads as an effect claimed for another report's finding. The
+  template must also carry one `## Expected effects` row per documented finding — `impl-verify`
+  shipped three findings against one row and taught exactly the half-filled table the check exists
+  to catch.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
