@@ -33,6 +33,19 @@ Get the code safe first.
 3. Push to remote. If no upstream, ask the user.
 4. Mention any open PRs as a reminder.
 
+## Phase 1b: Derive Open Review Work (lifecycle repos only)
+
+Skip this phase silently unless `docs/audits/` or `docs/impl-guides/` exists in the working repository.
+
+1. Resolve `references/finding_guard.py` relative to this skill (this file's real path → skill dir → `references/`) and derive the open set. Never pass `--base` — `open` is a pure derivation that also works in a dirty tree or outside Git:
+
+```bash
+python3 "<skill-dir>/references/finding_guard.py" open --root .
+```
+
+2. Include the derived open count and every exact `path#ID` ref in the Phase 4 summary and in the saved session context (Session Handoff / Next Steps), so the next session starts knowing what remains open.
+3. If the count is non-zero, point the user to `/open-threads` for the full prioritized snapshot.
+
 ## Phase 2: Update CLAUDE.md
 
 **This phase UPDATES the existing CLAUDE.md — it does not recreate it from scratch.** Preserve the existing structure and weave new knowledge into existing content. If no CLAUDE.md exists, run the First Run discovery process (see below) to create one.
@@ -260,6 +273,7 @@ Session wrap-up complete:
   Brain memory: [routed to N canonical files + 1 session note / nothing durable / not configured]
   Allowlist: [N new patterns / no changes]
   Version: [bumped to X.Y.Z / no bump needed / no versioning policy]
+  Open review work: [N open — exact path#ID refs / none / not applicable]
   Task handoff: [yes — brief description / none]
   Working tree clean
 ```

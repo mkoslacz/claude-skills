@@ -332,6 +332,35 @@ class LightweightContractTests(unittest.TestCase):
                 self.assertIn(prefix, text)
                 self.assertIn("lossless check", text)
 
+    def test_session_wrap_up_derives_the_open_set_before_closing(self) -> None:
+        # OP-01: the wrap-up is the mandated checkpoint that keeps open findings
+        # visible; a session in a lifecycle repository must not end without
+        # deriving them and handing the refs to the next session.
+        text = (ROOT / "session-wrap-up" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`docs/audits/` or `docs/impl-guides/`", text)
+        self.assertIn("references/finding_guard.py", text)
+        self.assertIn("open --root .", text)
+        # `open` never defaults a base; the step must not smuggle one in.
+        self.assertIn("Never pass `--base`", text)
+        self.assertIn("path#ID", text)
+        self.assertIn("/open-threads", text)
+
+    def test_open_threads_sweeps_unmerged_lifecycle_branches(self) -> None:
+        # OP-02: lifecycle artifacts that exist only on unmerged branches must
+        # surface in the snapshot instead of vanishing from every derivation.
+        text = (ROOT / "open-threads" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("git branch --no-merged HEAD", text)
+        self.assertIn("rev-list --count", text)
+        self.assertIn("-- docs/audits docs/impl-guides", text)
+        self.assertIn("never check anything out", text)
+        self.assertIn("## Unmerged lifecycle branches", text)
+        self.assertIn(
+            "| Branch | Commits ahead | Lifecycle commits | Newest lifecycle commit |",
+            text,
+        )
+        self.assertIn("visibility only", text)
+        self.assertIn("write `none` in place of", text)
+
     def test_all_literal_markdown_references_exist(self) -> None:
         for skill_file in self.skill_files():
             text = skill_file.read_text(encoding="utf-8")

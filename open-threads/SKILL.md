@@ -26,12 +26,19 @@ For each root:
    the exact broken artifact; do not guess missing identity.
 3. Run `open --root <root>`. Its output is the complete unresolved set:
    `unplanned`, `not attempted`, `not verified`, or `verification open`.
-4. Read only the source rows needed to copy their original severity/priority, add a short impact
+4. Sweep unmerged branches, read-only — never check anything out. Enumerate candidates with
+   `git branch --no-merged HEAD --format='%(refname:short)'`; for each, count commits ahead with
+   `git rev-list --count HEAD..<branch>` and list lifecycle commits with
+   `git log --oneline HEAD..<branch> -- docs/audits docs/impl-guides`. Compare against `HEAD`,
+   never a branch name, so the sweep also works under detached HEAD. Every branch whose lifecycle
+   log is non-empty gets a row in `## Unmerged lifecycle branches`; where paths are parsed
+   programmatically, read them as NUL (`-z`) records.
+5. Read only the source rows needed to copy their original severity/priority, add a short impact
    note, and choose a concrete next action. Do not invent one combined score. Keep exact
    `{source path}#{ID}` identity. Similar wording is not identity.
-5. Save `docs/audits/open-threads-YYYYMMDD-HHMM.md`. Rebuild it from current evidence; it is a
+6. Save `docs/audits/open-threads-YYYYMMDD-HHMM.md`. Rebuild it from current evidence; it is a
    disposable projection and never an `/impl-guide` source.
-6. Run the lossless check again after saving.
+7. Run the lossless check again after saving.
 
 ## Output
 
@@ -51,6 +58,12 @@ For each root:
 |---|---|---|---|---|---|
 | `docs/audits/report.md#CR-01` | unplanned | critical | blocks checkout | exact source | create guide |
 
+## Unmerged lifecycle branches
+- Boundary: visibility only — no finding identity created, no workflow state changed
+| Branch | Commits ahead | Lifecycle commits | Newest lifecycle commit |
+|---|---:|---:|---|
+| `codex/example` | 12 | 2 | docs: audit report v3 |
+
 ## Handoff
 - Source: explicit repository set
 - Scope: every exact finding ref in the projection
@@ -61,3 +74,7 @@ For each root:
 
 Sort by severity/impact, then dependency order. The checker's set is authoritative for
 completeness; narrative enrichment may not add, remove, merge, or close rows.
+
+Always render `## Unmerged lifecycle branches`; when no branch qualifies, write `none` in place of
+rows so the section's absence is never ambiguous. Branch rows carry no finding identity and never
+enter the Finding projection.
