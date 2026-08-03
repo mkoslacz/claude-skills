@@ -133,8 +133,9 @@ reviewed exemption, recorded with its measurement and reason in `tools/skill_pay
 (`TARGET_EXEMPTIONS`): `design-prototype/SKILL.md` (39,579 B), whose scaffold/complete routes,
 stakeholder loop, refresh workflow and use-case sections are pinned inside named phase sections
 by two phase-scoped contract-test suites, so the over-target mass cannot move to on-demand
-references. The tool fails when a recorded exemption goes stale. Multi-area checklist detail
-belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
+references. The tool fails when a recorded exemption goes stale. `vault-review/SKILL.md` sits 21 B
+under target — the next editorial touch there needs a reviewed exemption or a shrink. Multi-area
+checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
@@ -200,9 +201,12 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
 - Derive a regression guard from the invariant, not from the files that happen to be correct when
-  you write it. Twice now an adversarial verification found a fix whose guard was narrower than the
-  rule it protected — an untested half of a two-sided fix, then a sweep listing only already-clean
-  files. Both were silent: reverting the fix left the suite green.
+  you write it. Three times now an adversarial verification found a fix whose guard could not fail —
+  an untested half of a two-sided fix, a sweep listing only already-clean files, then a fixture
+  merely *shaped* like the failure: an anchored `^…$` pattern makes a list item, an indented line or
+  a backticked mention a non-match, so `- outcome: done — …` exercised neither the old rule nor the
+  new one. All three were silent: reverting the fix left the suite green. Check a fixture against
+  the pattern, and settle it with the revert probe — nothing else proves a guard can fail.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
