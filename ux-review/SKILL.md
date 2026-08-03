@@ -81,6 +81,16 @@ Save the full report and show the decision-useful summary:
 ## UX invariants to protect
 ## Findings
 | ID | Job/screen/state | Severity | Evidence | User consequence | Target behavior | Acceptance checks |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/ux-review-report-v{N}.md#UX-01` | double-submit guard on the checkout "Place order" button | click "Place order" twice quickly and count `POST /orders` calls in the network tab | 2 calls fire, no guard |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Area verdicts
 ## Non-ideal-state matrix
 ## Accessibility and responsive checks

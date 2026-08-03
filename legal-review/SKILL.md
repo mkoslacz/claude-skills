@@ -86,6 +86,16 @@ Save the report and show the executive summary:
 ## Journey and data-flow inventory
 ## Findings
 | ID | Market/step | Exposure | Rule/source | Product evidence | Confidence | Remediation/proof | Counsel question |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/legal-review-report-v{N}.md#LEG-01` | clicks to reject all non-essential cookies vs. accept all, on first visit in the relevant market | counsel or engineer opens the site in a fresh session for that market and counts clicks on each path | reject-all 3 clicks, accept-all 1 click |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Area verdicts
 ## Immediate stop-lines
 ## NOT CHECKED and evidence requests

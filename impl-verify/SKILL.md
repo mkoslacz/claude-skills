@@ -259,6 +259,20 @@ Findings ready to be passed to `/impl-guide` as input for the next iteration.
 | IV-02 | Missing test | ⚠️ med. | IMPL-1 | tests/ | Missing error path test | Add test for 4xx |
 | IV-03 | Regression | ❌ crit. | holistic | src/auth.ts | Existing test fails | Fix auth middleware |
 
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-01` | `tests/users.validation.test.ts` rejecting an unparseable body | revert the fix and confirm the test fails | no such test exists |
+| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-02` | `tests/users.errors.test.ts` asserting the 4xx path | revert the fix and confirm the test fails | no such test exists |
+| `docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md#IV-03` | `tests/auth.test.ts` auth-middleware regression test | `npm test -- tests/auth.test.ts` | 1 failing (auth bypass reproduced) |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
+Here the Observable is the regression's own symptom — what the `IV-nn` row reports broke — not the
+originating card's Definition of Done, which `## Card verification` already covers.
+
 ## Recommendation
 
 [One of:]

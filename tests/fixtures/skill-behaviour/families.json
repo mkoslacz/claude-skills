@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "measured_at_commit": "98c4f3f",
-  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. 'evidence_skills' are the family members that emit a lifecycle artifact and are therefore checked for stable-ID rows, the five-field Handoff, and the guard's outcome vocabulary. Every member left out of that list must carry a reason in 'gaps' — a declared gap, never a silent skip.",
+  "measured_at_commit": "484cfd7 working tree (workstream F, pre-integration)",
+  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. 'evidence_skills' are the family members that emit a lifecycle artifact and are therefore checked for stable-ID rows, the five-field Handoff, and the guard's outcome vocabulary. Every member left out of that list must carry a reason in 'gaps' — a declared gap, never a silent skip. IMPL-6 added outcome-review (19th skill) to delivery.skills and delivery.evidence_skills: it emits its own EFF-nn lifecycle findings and a five-field Handoff, and its routing neighbours are impl-verify and start-impl at the tail of the delivery loop, so no new family was warranted.",
   "families": {
     "review": {
       "skills": [
@@ -21,8 +21,8 @@
       "gaps": {}
     },
     "delivery": {
-      "skills": ["impl-guide", "start-impl", "impl-verify"],
-      "evidence_skills": ["impl-guide", "start-impl", "impl-verify"],
+      "skills": ["impl-guide", "start-impl", "impl-verify", "outcome-review"],
+      "evidence_skills": ["impl-guide", "start-impl", "impl-verify", "outcome-review"],
       "gaps": {}
     },
     "experience": {

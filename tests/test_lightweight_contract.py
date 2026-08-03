@@ -72,6 +72,13 @@ TEMPLATE_SUBSTITUTIONS = {
     # checker reads the whole cell as one unparseable ref.
     "{every exact guide path#IMPL-ID}": f"{FIXTURE_GUIDE_PATH}#{{IMPL-01,IMPL-02}}",
     "{every new IV-nn finding ID}": "IV-01, IV-02, IV-03",
+    # The verification template's `## Expected effects` rows name the report they
+    # sit in, so the placeholder must resolve to the same path `materialize`
+    # writes them to; otherwise every row reads as an effect claimed for another
+    # report's finding.
+    "docs/impl-guides/{guide-name}-verify-report-YYYYMMDD-HHMM.md": (
+        "docs/impl-guides/verify-report.md"
+    ),
     "docs/impl-guides/{guide}.md": FIXTURE_GUIDE_PATH,
     "{exact report path or operator request}": FIXTURE_REVIEW_PATH,
     "{this exact guide path}": FIXTURE_GUIDE_PATH,

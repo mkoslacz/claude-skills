@@ -175,6 +175,7 @@ Does anything ever get closed, archived, or superseded?
 - Superseded notes still looking authoritative: hand-era tables frozen months ago with no superseded marker, next to the ledger that replaced them.
 - Stale manifests and how-to docs contradicting current reality.
 - Archival policy: does one exist, is it applied, do "archive" sections actually receive items?
+- Future-dated notes are not automatically stale — verify against the bot's scheduling conventions before flagging.
 
 #### 10. Contradictions & Single Source of Truth
 
@@ -366,6 +367,15 @@ Severity levels:
 - **medium** — degrades daily usefulness: noise in briefings, dead queues, broken links in active areas, stale intelligence
 - **low** — polish, cosmetic inconsistency, improvement opportunity
 
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/vault-review-report-v1.md#VAULT-01` | YAML quote-escalation matches in fact ledgers | `rg -l "'''" --glob '*.md'` | 3 files |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Details per Area
 
 ### 1. Folder Taxonomy & Routing Adherence — OK / needs improvement / problem
@@ -442,15 +452,6 @@ Snapshot metrics for the next audit to diff against:
 If the bot workspace has no CLAUDE.md, skip the apply step — leave the suggestions in the report and recommend running `/learn-project` in the bot workspace first.
 
 ---
-
-## TIPS FOR THE REVIEWER
-
-- **Numbers from scans, never impressions.** "43% of 29,626 wikilinks broken" is a finding; "many links seem broken" is not.
-- **One finding per defect class.** Count instances, list 2-3 example paths, name the root cause once.
-- **Check the bot's own quality logs against your findings.** If the bot already flags an issue daily and nothing changes, the finding is the broken feedback loop — not the issue itself.
-- **Future dates are not always errors.** A future-dated note may be a pre-meeting artifact. Verify against the bot's conventions before flagging.
-- **Generated files regenerate.** Recommending an edit to a dashboard that rebuilds every 15 minutes is a wasted finding — point at the builder or its source data.
-- **Protect the owner.** Sensitive data findings are described by class and path only. The report travels further than the vault does.
 
 ## NEXT STEP
 

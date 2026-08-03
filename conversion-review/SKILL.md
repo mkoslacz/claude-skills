@@ -90,6 +90,16 @@ Save `docs/audits/conversion-review-report-v{N}.md` and show the decision-useful
 ## Funnel invariants to protect
 ## Findings
 | ID | Step | KPI mechanism | Evidence | Reach/confidence | Effort | Recommendation | Validation |
+
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/conversion-review-report-v{N}.md#CONV-01` | shipping-info → payment step completion rate | analytics funnel exploration, Shipping → Payment step | 38% |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Area verdicts
 ## Price-tracking table
 ## Measurement-readiness gaps and NOT CHECKED

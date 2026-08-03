@@ -176,6 +176,15 @@ Does the project build value over time (data, config, history)? Can the user exp
 Impact: high (core value) | medium (quality of life) | low (polish)
 Effort: high (>1 week) | medium (1-3 days) | low (<1 day)
 
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/product-review-report-v{N}.md#PR-01` | an `import` command alongside the existing `export` command | run the CLI's `--help` and check the command list | absent — only `export` listed |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Product quick wins
 3-5 improvements delivering immediate user value with minimal effort; reference `PR-nn` IDs.
 

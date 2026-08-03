@@ -1,11 +1,11 @@
 ---
 name: outcome-review
 description: >
-  Measures whether a closed finding actually achieved its effect. Takes the source report whose
-  findings closed and the report that closed them, re-reads each finding's expected effect against
+  Measures whether a closed finding achieved its effect. Takes the source report whose
+  findings closed and the report that closed them, re-reads every finding's expected effect against
   the current artifact, and records the ones where the work conformed but the observable never
-  moved. Trigger when the user says: "outcome review", "effect review", "did the fix actually
-  work", "did it achieve anything", "measure the effect", "was the goal reached", "closed but did
+  moved. Trigger when the user says: "outcome review", "effect review", "did the fix work",
+  "did it achieve anything", "measure the effect", "was the goal reached", "closed but did
   it help", "przegląd efektów", "audyt efektów", "czy to faktycznie zadziałało",
   "czy osiągnęliśmy cel", "zmierz efekt", "czy naprawa coś dała".
   Arguments: two explicit paths — the source report, and the report that closed its findings.

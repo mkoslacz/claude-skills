@@ -141,6 +141,18 @@ If there are no findings, display the clean result inline and save nothing. Othe
 | LCR-02 | ⚠️ | src/auth.ts:15 | Empty catch block swallows error | Log error with context |
 | LCR-03 | 💡 | src/utils.ts:8 | Magic number 86400 | Extract to SECONDS_PER_DAY constant |
 
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md#LCR-03` | occurrences of the magic number `86400` in `src/utils.ts` | `grep -c 86400 src/utils.ts` | 1 |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
+[This section is present only on the saved-report path (Step 6, actionable case) — a clean
+chat-only result emits no findings and owes no expected effects.]
+
 ## Pattern Deviations (if CLAUDE.md exists)
 
 | # | CLAUDE.md Section | Documented Convention | Actual Code | File:Line |

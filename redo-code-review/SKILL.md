@@ -180,6 +180,15 @@ Only current actionable rows: Improved but still open, Persists, Worsened, Regre
 
 Status values: Improved, Persists, Worsened, Regression, New (new code), New (old code), Adopted
 
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/code-review-report-v{N}.md#CR-01` | count of `TODO` comments in `src/payments/refund.ts` | `grep -c "TODO" src/payments/refund.ts` | 4 |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Independently verified since v{N-1}
 
 | ID | Area | Verification report | Evidence |

@@ -89,6 +89,15 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 | CR-02 | ... | ⚠️ med. | file:line | ... | ... |
 | CR-03 | ... | 💡 low | file:line | ... | ... |
 
+## Expected effects
+
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/code-review-report-v{N}.md#CR-01` | count of `console.log(` calls in `src/payments/checkout.ts` | `grep -c "console.log(" src/payments/checkout.ts` | 2 |
+
+A finding with no admissible expected effect is a defect of the finding, per
+`references/review-lifecycle.md`.
+
 ## Details per Area
 
 ### 1. Code Quality & Clean Code — ✅/⚠️/❌
