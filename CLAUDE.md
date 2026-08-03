@@ -147,7 +147,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 
 ## Current state
 
-- Version: `5.7.0`.
+- Version: `5.7.1`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted

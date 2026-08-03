@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.7.1] - 2026-08-03
+
+### Added
+
+- In-process CLI harness in `tests/test_finding_guard.py` — `run_guard_in_process` drives `main()`
+  under a patched `subprocess.run` so an exit code enters the test contract, with `wedged_git`
+  timing out only named git subcommands. `run_guard` shells out and can never see such a patch, so
+  both shapes stay [IMPL-2, IMPL-3, source verify-report-20260803-1721 IV-02, IV-03].
+- An explicit positive-direction test for the frontmatter-boundary rule: a note carrying `outcome:`
+  inside its frontmatter is asserted to carry it there *and* to draw no linter output, instead of
+  the direction being inherited from a general "this valid note passes" assertion
+  [IMPL-1, source verify-report-20260803-1721 IV-01].
+
+### Fixed
+
+- The frontmatter-boundary regression guard was vacuous. Its fixture's body line was a Markdown
+  list item, which the anchored `^outcome: (done|partial|abandoned)$` pattern matched in neither the
+  pre-fix whole-file grep nor the post-fix frontmatter-scoped one, so the note failed in both worlds
+  and reverting `doctor.sh` left the suite green. The body line is now a column-0 `outcome: done`;
+  the revert probe reddens exactly two tests. `brain-memory/setup/doctor.sh` is unchanged — the
+  production behaviour was already correct [IMPL-1, source code-review-report-v10 CR-33 and
+  verify-report-20260803-1721 IV-01].
+- A wedged git no longer passes a bare `finding_guard.py check`. `_default_base` collapsed a `_git`
+  timeout string into the same `None` it returns for "not a Git work tree", so the run printed
+  `warning: no Git HEAD to compare with` and exited 0 with the immutability and Handoff guards
+  silently skipped. It now returns `(base, errors)` and `main` prints
+  `ERROR: git rev-parse timed out (60s)` and exits 1. Both `_git` call sites are covered; a genuinely
+  absent HEAD still warns and exits 0 [IMPL-2, source verify-report-20260803-1721 IV-02].
+- `test_handles_git_subprocess_timeout` asserted only `"timed out"`, so the message could lose the
+  subcommand name — the entire reason a timeout travels as a string rather than being raised — and
+  stay green. It now asserts `git diff timed out`, and the exit code is asserted at the CLI level
+  for both invocation shapes [IMPL-3, source verify-report-20260803-1721 IV-03].
+
 ## [5.7.0] - 2026-08-03
 
 ### Added
