@@ -1,29 +1,18 @@
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import patch
+
+from tests.support import load_guard
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
-
-def load_guard() -> ModuleType:
-    path = ROOT / "references" / "finding_guard.py"
-    spec = importlib.util.spec_from_file_location("finding_guard", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-GUARD = load_guard()
+GUARD = load_guard("finding_guard")
 
 
 SOURCE = """# Review

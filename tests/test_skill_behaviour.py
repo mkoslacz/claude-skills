@@ -87,15 +87,14 @@ the named, directly-cited mandatory path; the fixture records when it was measur
 from __future__ import annotations
 
 import ast
-import importlib.util
 import json
 import re
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import ModuleType
 from typing import Any
+
+from tests.support import load_guard
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,17 +130,7 @@ CONDITION_MARKERS = frozenset(
 )
 
 
-def load_guard() -> ModuleType:
-    path = REFERENCES / "finding_guard.py"
-    spec = importlib.util.spec_from_file_location("finding_guard_behaviour", path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-GUARD = load_guard()
+GUARD = load_guard("finding_guard_behaviour")
 
 
 def load_fixture(name: str) -> dict:

@@ -70,9 +70,19 @@ actionable rows into a new operator findings report so the new guide never point
    informational rows (`OK` / no action needed).
 4. If a severity filter was provided, create cards only above the threshold and record the filter.
    Lower rows remain open in their source report; never remove them from source or its Handoff Scope.
-5. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
+5. **Triage each finding that clears the severity filter above: a card, or a proposed rejection —
+   never silent prose.** A finding you judge not worth doing is proposed to the operator, in this
+   conversation, with its reason and its `Revisit when` trigger. `impl-guide` never writes a
+   `## Finding decisions` row itself — write one, in the shape `references/review-lifecycle.md`
+   already defines and this file does not restate, only for what the operator explicitly confirms
+   right here. Save confirmed rows in a new `docs/audits/operator-decisions-YYYYMMDD-HHMM.md`
+   report with a complete Handoff, and cite that report's path from the guide's own triage notes.
+   An unconfirmed proposal gets no row and no card: it stays open and the guide reports it as open,
+   same as a finding nobody triaged. This is a merit judgment on rows the filter above already let
+   through, not a second filter — rows the filter itself excludes stay open and unproposed.
+6. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
-6. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
+7. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
    for every open recurrence (`finding_guard.py open` lists them) — skip ones closed by verification.
 
 ### Step 2: Understand the project context
@@ -84,7 +94,8 @@ actionable rows into a new operator findings report so the new guide never point
 
 ### Step 3: Generate implementation cards
 
-For each finding, create a card (format below). Proportionality matters:
+For each finding that is not a confirmed rejection (Step 1), create a card (format below).
+Proportionality matters:
 - **Small fix** = 3-5 lines of description. Context + what to do + DoD.
 - **Large feature** = more context, scope breakdown, architecture notes. But still direction, not dictation.
 
