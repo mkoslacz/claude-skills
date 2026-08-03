@@ -1,6 +1,6 @@
 # Codex Skills
 
-This is the Codex entry point for an 18-skill, Markdown-first review toolkit. Read
+This is the Codex entry point for a 19-skill, Markdown-first review toolkit. Read
 [`CLAUDE.md`](CLAUDE.md) for full project intelligence.
 
 ## Architecture

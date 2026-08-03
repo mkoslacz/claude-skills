@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This repository is an 18-skill, review-driven toolkit for Claude Code and Codex. Review state is
+This repository is a 19-skill, review-driven toolkit for Claude Code and Codex. Review state is
 plain Markdown linked by exact paths and stable IDs. A dependency-free checker derives the graph
 in memory and rejects silent loss; there is no persisted graph, event store, sidecar, or receipt.
 
@@ -48,6 +48,11 @@ report that downgrades a card an unchanged committed report marked `verified` mu
 finding row naming each downgraded card — that row, not a mutated outcome, carries the regression
 forward as open work.
 
+Every emitted finding carries an expected effect (`references/review-lifecycle.md`): the observable,
+how to read it, and its value at emission. An inadmissible expected effect is a defect of the
+finding, not the implementation, and `outcome-review` measures it without closing or mutating any
+prior outcome.
+
 ## Skill map
 
 | Skill | Responsibility |
@@ -63,6 +68,7 @@ forward as open work.
 | merge-reviews | presentation-only consolidation of explicit reports |
 | open-threads | derived snapshot of work still open in text artifacts |
 | impl-guide / start-impl / impl-verify | plan, implement, independently verify |
+| outcome-review | verify that a closed finding's expected effect actually landed |
 | session-wrap-up / brain-memory | preserve project and personal operational context |
 
 Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
@@ -89,7 +95,7 @@ Local vault availability never implies MCP/network health.
 - Skill instructions and repository-facing artifacts are English. Product copy may use its product language.
 - Read shared references before duplicating cross-skill rules.
 - A skill citing `references/version-display.md` must name its display target on that citation —
-  the reference requires it, and a Markdown soft wrap counts as one line. All 18 now do;
+  the reference requires it, and a Markdown soft wrap counts as one line. All 19 now do;
   `tests/test_skill_behaviour.py` sweeps every `SKILL.md` that cites the reference, so a skill
   added later is covered the moment it exists.
 - Reports live in `docs/audits/`; plans and delivery evidence in `docs/impl-guides/`.
@@ -148,7 +154,7 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
 ## Current state
 
 - Version: `5.7.1`.
-- 18 discovered skills.
+- 19 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
   graph remains recoverable from Git history.

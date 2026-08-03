@@ -16,7 +16,7 @@ generated receipt is persisted.
 | Product review | `product-review`, `ux-review`, `conversion-review`, `legal-review`, `vault-review` |
 | Design | `design-prototype` |
 | Consolidation | `merge-reviews`, `open-threads` |
-| Delivery | `impl-guide`, `start-impl`, `impl-verify` |
+| Delivery | `impl-guide`, `start-impl`, `impl-verify`, `outcome-review` |
 | Context | `session-wrap-up`, `brain-memory` |
 
 `design-prototype` is a build skill with its own tested HTML ↔ editable `.fig` tooling. The
