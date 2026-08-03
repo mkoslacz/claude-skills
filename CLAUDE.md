@@ -88,6 +88,8 @@ Local vault availability never implies MCP/network health.
 
 - Skill instructions and repository-facing artifacts are English. Product copy may use its product language.
 - Read shared references before duplicating cross-skill rules.
+- A skill citing `references/version-display.md` must name its display target on the citing line —
+  the reference itself requires it. Four skills still cite it target-less; do not copy that form.
 - Reports live in `docs/audits/`; plans and delivery evidence in `docs/impl-guides/`.
 - Never overwrite an older report; increment its version.
 - Commit new lifecycle artifacts after the lossless check, staging no unrelated work.
@@ -161,9 +163,12 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   why implementation rounds here run in a shared working directory, not isolated worktrees.
 - Every non-test `.js` on disk under `design-prototype/tools/` needs a floor entry in
   `executable-quality-baseline.json` — the coverage checker fails `INVENTORY_UNFLOORED` otherwise.
-  The only exclusions are one named list in `check-node-coverage.js` (config, `test/**`).
+  The only exclusions are one named list in `check-node-coverage.js` (config, `test/**`). The rule
+  is rooted at `tools/`, so `design-prototype/templates/*.js` escapes it entirely —
+  `proto-tools.js` is the live unfloored instance.
 - The npm `lint`/`format:check` globs cover `*.js` and `test/**` but not `quality/*.js` — that
-  directory is lint/format-blind in the shipped gates; run `npx eslint`/`npx prettier` on it
+  directory is lint/format-blind in the shipped gates and now holds shared code
+  (`evidence-utils.js`, required by three checkers); run `npx eslint`/`npx prettier` on it
   directly when touching it.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
