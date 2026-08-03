@@ -42,6 +42,7 @@ class Artifact:
     path: str
     handoff: dict[str, str] = field(default_factory=dict)
     findings: list[str] = field(default_factory=list)
+    finding_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
     results: dict[str, str] = field(default_factory=dict)
@@ -156,7 +157,15 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
 
 
 def _parse_findings(lines: list[str], artifact: Artifact) -> None:
+    """Collect finding rows plus every ref or bare ID the section mentions.
+
+    The mention set (`finding_refs`) feeds `_silent_downgrades`: a report that
+    downgrades a committed-`verified` card must name that card inside
+    `## Findings`, so a mention elsewhere in the document must not count.
+    """
     for line in _finding_sections(lines):
+        artifact.finding_refs.update(_extract_refs(line))
+        artifact.finding_refs.update(_bare_ids(line))
         cells = _cells(line)
         if cells and FINDING_ID.fullmatch(cells[0]):
             artifact.findings.append(cells[0])
@@ -447,17 +456,21 @@ def _active_at_ref(root: Path, base: str, path: str) -> bool:
 def _silent_downgrades(
     changed: set[str], current: dict[str, Artifact], analysis: Analysis
 ) -> list[str]:
-    """Reject a re-verification that reopens a card while emitting no finding.
+    """Reject a downgrade of a committed-`verified` card no finding names.
 
-    Closure unions outcomes across reports without ordering, so a later `failed`,
-    `partial`, or `blocked` outcome cannot reopen an already closed finding on
-    its own. The base comparison supplies the order the union lacks: a changed
-    report that downgrades a card an unchanged committed report marked `verified`
-    must carry the regression as at least one finding row. `not checked` is
-    absent on purpose — abstaining from a check contradicts nothing, and
-    demanding a finding there would punish an honest partial-coverage report.
-    Only changed artifacts are named, so the error is always fixable in the file
-    being written.
+    Closure unions outcomes across reports without ordering, so a later
+    `failed`, `partial`, or `blocked` outcome cannot reopen an already closed
+    finding on its own. The base comparison supplies the order the union
+    lacks: a changed report that downgrades a card an unchanged committed
+    report marked `verified` must carry each regression in its `## Findings`
+    section — the downgraded card named there as an exact `path#IMPL-nn` ref
+    or a bare ID, the two forms committed reports use. Accepting any finding
+    row at all would leave the guard narrower than that invariant: a report
+    downgrading two cards while naming one would close the other silently.
+    `not checked` is absent on purpose — abstaining from a check contradicts
+    nothing, and demanding a finding there would punish an honest
+    partial-coverage report. Only changed artifacts are named, so the error
+    is always fixable in the file being written.
     """
     closed = {
         card_ref
@@ -469,18 +482,20 @@ def _silent_downgrades(
     errors: list[str] = []
     for path in sorted(changed):
         artifact = current.get(path)
-        if artifact is None or not artifact.active or artifact.findings:
+        if artifact is None or not artifact.active:
             continue
         downgraded = sorted(
             card_ref
             for card_ref, outcome in artifact.verifications.items()
             if outcome in {"failed", "partial", "blocked"} and card_ref in closed
         )
-        if downgraded:
-            errors.append(
-                f"{path}: downgrades verified {', '.join(downgraded)}; "
-                "reopening a verified card requires an IV finding row"
-            )
+        errors.extend(
+            f"{path}: downgrades verified {card_ref}; "
+            "reopening a verified card requires an IV finding row naming it"
+            for card_ref in downgraded
+            if card_ref not in artifact.finding_refs
+            and card_ref.rsplit("#", 1)[1] not in artifact.finding_refs
+        )
     return errors
 
 

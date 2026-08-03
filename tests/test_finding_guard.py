@@ -124,7 +124,45 @@ REVERIFIED = """# Re-verification
 REGRESSION_ROW = """## Findings
 | ID | Severity | Problem |
 |---|---|---|
-| IV-01 | critical | the first card regressed |
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |
+
+## Handoff"""
+
+IV_ROW_FULL_REF = "| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |"
+IV_ROW_BARE_ID = "| IV-02 | medium | IMPL-02 regressed too |"
+IV_ROW_GROUPED = (
+    "| IV-01 | critical | `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}` regressed |"
+)
+
+DOUBLE_DOWNGRADE = """# Re-verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | failed | regression in test:first |
+| `docs/impl-guides/guide.md#IMPL-02` | partial | regression in test:second |
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/verify.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`, `IV-01`
+- State: `failed`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/reverify.md`
+"""
+
+OUTSIDE_MENTION = """## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| IV-01 | critical | the regression is described below |
+
+## Regression detail
+
+IMPL-01 failed again in test:first.
 
 ## Handoff"""
 
@@ -508,7 +546,7 @@ class FindingGuardTests(unittest.TestCase):
                 [
                     "docs/impl-guides/reverify.md: downgrades verified "
                     "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
-                    "requires an IV finding row"
+                    "requires an IV finding row naming it"
                 ],
             )
 
@@ -547,7 +585,7 @@ class FindingGuardTests(unittest.TestCase):
                 [
                     "docs/impl-guides/reverify.md: downgrades verified "
                     "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
-                    "requires an IV finding row"
+                    "requires an IV finding row naming it"
                 ],
             )
 
@@ -610,6 +648,88 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertEqual(analysis.errors, [])
             self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_rejects_a_downgrade_whose_findings_cover_only_one_card(self) -> None:
+        """A finding row for one regression must not license a second one.
+
+        Lifting the guard whenever any finding row existed was narrower than
+        the invariant: the uncovered card closed silently under the optimistic
+        union. Each downgraded card must be named by the findings section.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", DOUBLE_DOWNGRADE)
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-02; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_accepts_a_downgrade_whose_findings_name_every_card(self) -> None:
+        """One card as a full `path#IMPL-nn` ref, the other as a bare ID."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                DOUBLE_DOWNGRADE.replace(
+                    IV_ROW_FULL_REF, f"{IV_ROW_FULL_REF}\n{IV_ROW_BARE_ID}"
+                ).replace("`IV-01`", "`IV-01`, `IV-02`"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_counts_a_grouped_findings_ref_for_every_listed_card(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                DOUBLE_DOWNGRADE.replace(IV_ROW_FULL_REF, IV_ROW_GROUPED),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_ignores_a_card_mention_outside_the_findings_section(self) -> None:
+        """Only `## Findings` carries a regression; prose elsewhere does not."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("## Handoff", OUTSIDE_MENTION).replace(
+                    "#{IMPL-01,IMPL-02}`", "#{IMPL-01,IMPL-02}`, `IV-01`"
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
 
     def test_accepts_a_new_verification_repairing_a_committed_failure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
