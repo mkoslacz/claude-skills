@@ -5,6 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.0] - 2026-08-03
+
+### Added
+
+- `outcome-review` — the toolkit's 19th skill. Takes two explicit paths (a source report and the
+  report that closed its findings) and re-reads each closed finding's expected effect against the
+  current artifact, reporting three detection classes: effect not achieved, closed correctly with
+  the observable unchanged, and the finding itself defective (no admissible expected effect). Each
+  class is pinned to a measured case from this round (`CR-38`/`IMPL-20`, `OP-03`/`IMPL-26`,
+  `CR-39`/`IMPL-14`) rather than an invented example. It closes nothing, reopens nothing, and never
+  mutates a prior outcome — a result travels forward as a new `EFF-nn` row, the same mechanic the
+  `IV-nn` downgrade rule already uses [IMPL-5, source operator-findings-20260803-1724 OP-01].
+- `## Expected effects` — a four-cell table (`Finding | Observable | Read how | Value at emission`)
+  in `references/review-lifecycle.md`, alongside `## Finding decisions`. Every report emitting
+  `## Findings` now carries one row here per emitted row; a missing section or an unrowed finding is
+  a defect of the report. The admissibility rubric names the failure mode verbatim — `"the code is
+  correct"`, `"the issue is fixed"`, and any restatement of the recommendation are inadmissible, since
+  none names an observable — and defines the revert-probe form for existence-shaped observables
+  (`Observable:` the named test, `Read how:` revert and confirm it fails, `Value at emission:` no
+  such test exists). An inadmissible or absent expected effect is a defect of the finding, not of the
+  implementation that addressed it [IMPL-1, source operator-findings-20260803-1724 OP-01].
+- `references/finding_guard.py` parses `## Expected effects` and gained the `EFF` finding prefix. It
+  enforces an exact `path#ID` first cell resolving to a finding in the same report, four non-empty
+  cells, no duplicate subject, and completeness against that report's own `## Findings` rows —
+  entirely opt-in on the section's presence, so every report committed before this obligation stays
+  unaffected by `check --base HEAD` [IMPL-2, source operator-findings-20260803-1724 OP-01].
+- Two sweeps in `tests/test_skill_behaviour.py`: every `SKILL.md` documenting a `## Findings` heading
+  must also document `## Expected effects`, with the skill list derived from disk so a skill added
+  later is covered the moment it exists; and `outcome-review`'s three detection classes plus their
+  three measured case identifiers are pinned, so an ordinary editorial pass cannot quietly trim the
+  substance that keeps the skill a measurement rather than a ritual. Both are settled with a revert
+  probe against a real file [IMPL-7, source operator-findings-20260803-1724 OP-01].
+
+### Changed
+
+- Eight report templates — `extended-code-review`, `redo-code-review`, `latest-changes-review`,
+  `impl-verify`, `ux-review`, `product-review`, `conversion-review`, `legal-review` — gained the
+  `## Expected effects` section immediately after `## Findings`, one identical insert citing
+  `references/review-lifecycle.md` rather than restating its rubric
+  [IMPL-3, source operator-findings-20260803-1724 OP-01].
+- `vault-review/SKILL.md` gained the same section while staying inside the 30,000 B target: the
+  now-redundant `TIPS FOR THE REVIEWER` section (already covered by shared references and the area
+  checklist) was removed, a net change of 29,979 B → 29,554 B
+  [IMPL-4, source operator-findings-20260803-1724 OP-01].
+- `outcome-review` registered in the `delivery` family (`tests/fixtures/skill-behaviour/families.json`
+  and its evidence set) with a direct and a `paraphrase: true` routing brief added to
+  `routing-briefs.json`, measured against every existing brief so no sibling skill starts
+  false-claiming it [IMPL-6, source operator-findings-20260803-1724 OP-01].
+- `CLAUDE.md`, `AGENTS.md`, `README.md` — skill count 18 → 19; `CLAUDE.md`'s skill map gained the
+  `outcome-review` row and `## Lifecycle` gained the expected-effect sentence
+  [IMPL-8, source operator-findings-20260803-1724 OP-01].
+- `tests/fixtures/skill-behaviour/context-budget.json` re-recorded once, after every `SKILL.md` edit
+  in this round had landed. Four families moved — `review` +2,560 B, `delivery` +2,183 B,
+  `experience` +2,564 B, `memory` +1,758 B net — all via `references/review-lifecycle.md`'s new
+  section (+2,183 B) reaching them on the mandatory path, three combined with their own maximum
+  skill's own template insert. `design` is unmoved: `design-prototype` never cites
+  `review-lifecycle.md` on its mandatory path. No family breached its ceiling; none was raised
+  [IMPL-9].
+
 ## [5.7.1] - 2026-08-03
 
 ### Added
