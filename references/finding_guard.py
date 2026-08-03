@@ -157,18 +157,23 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
 
 
 def _parse_findings(lines: list[str], artifact: Artifact) -> None:
-    """Collect finding rows plus every ref or bare ID the section mentions.
+    """Collect finding rows plus every ref or bare ID those rows mention.
 
-    The mention set (`finding_refs`) feeds `_silent_downgrades`: a report that
-    downgrades a committed-`verified` card must name that card inside
-    `## Findings`, so a mention elsewhere in the document must not count.
+    Only a row whose first cell is a valid finding ID creates identity, so
+    only those rows feed the mention set (`finding_refs`) that
+    `_silent_downgrades` checks — from every column, because committed reports
+    cite cards in Source and Location cells. Prose inside `## Findings`,
+    header and separator lines, and malformed rows create no identity, so a
+    mention there must carry nothing: a downgrade covered by prose alone
+    would leave `open` deriving the regression as closed.
     """
     for line in _finding_sections(lines):
+        cells = _cells(line)
+        if not cells or not FINDING_ID.fullmatch(cells[0]):
+            continue
+        artifact.findings.append(cells[0])
         artifact.finding_refs.update(_extract_refs(line))
         artifact.finding_refs.update(_bare_ids(line))
-        cells = _cells(line)
-        if cells and FINDING_ID.fullmatch(cells[0]):
-            artifact.findings.append(cells[0])
     duplicates = sorted(
         finding
         for finding in set(artifact.findings)
@@ -456,21 +461,22 @@ def _active_at_ref(root: Path, base: str, path: str) -> bool:
 def _silent_downgrades(
     changed: set[str], current: dict[str, Artifact], analysis: Analysis
 ) -> list[str]:
-    """Reject a downgrade of a committed-`verified` card no finding names.
+    """Reject a downgrade of a committed-`verified` card no finding row names.
 
     Closure unions outcomes across reports without ordering, so a later
     `failed`, `partial`, or `blocked` outcome cannot reopen an already closed
     finding on its own. The base comparison supplies the order the union
     lacks: a changed report that downgrades a card an unchanged committed
-    report marked `verified` must carry each regression in its `## Findings`
-    section — the downgraded card named there as an exact `path#IMPL-nn` ref
-    or a bare ID, the two forms committed reports use. Accepting any finding
-    row at all would leave the guard narrower than that invariant: a report
-    downgrading two cards while naming one would close the other silently.
-    `not checked` is absent on purpose — abstaining from a check contradicts
-    nothing, and demanding a finding there would punish an honest
-    partial-coverage report. Only changed artifacts are named, so the error
-    is always fixable in the file being written.
+    report marked `verified` must carry each regression in a `## Findings`
+    row — an identity-creating row naming the downgraded card in any column,
+    as an exact `path#IMPL-nn` ref or a bare ID, the forms committed reports
+    use. Accepting any finding row at all licensed a second, unnamed
+    regression; accepting prose mentions licensed a report with no `IV-nn`
+    identity at all — both losses are silent because `open` derives closure
+    from rows alone. `not checked` is absent on purpose — abstaining from a
+    check contradicts nothing, and demanding a finding there would punish an
+    honest partial-coverage report. Only changed artifacts are named, so the
+    error is always fixable in the file being written.
     """
     closed = {
         card_ref

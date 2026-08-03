@@ -166,6 +166,15 @@ IMPL-01 failed again in test:first.
 
 ## Handoff"""
 
+ROWLESS_FINDINGS = """## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| regression | critical | `docs/impl-guides/guide.md#IMPL-01` broke |
+
+No new findings beyond the `docs/impl-guides/guide.md#IMPL-01` regression.
+
+## Handoff"""
+
 MERGE = """# Merged review
 
 ## Finding projection
@@ -716,6 +725,36 @@ class FindingGuardTests(unittest.TestCase):
                 REVERIFIED.replace("## Handoff", OUTSIDE_MENTION).replace(
                     "#{IMPL-01,IMPL-02}`", "#{IMPL-01,IMPL-02}`, `IV-01`"
                 ),
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                errors,
+                [
+                    "docs/impl-guides/reverify.md: downgrades verified "
+                    "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                    "requires an IV finding row naming it"
+                ],
+            )
+
+    def test_rejects_a_downgrade_named_only_outside_finding_rows(self) -> None:
+        """Prose and malformed rows create no identity, so they carry nothing.
+
+        Under row-blind collection this document passed `check` with zero
+        `IV-nn` rows and `open` derived the regression as closed, while the
+        pre-fix guard rejected it. Only a row whose first cell is a valid
+        finding ID may cover a downgrade.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                REVERIFIED.replace("## Handoff", ROWLESS_FINDINGS),
             )
             analysis = GUARD.analyze(root)
 
