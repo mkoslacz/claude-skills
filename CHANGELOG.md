@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.0] - 2026-08-03
+
+### Added
+
+- `check` reports the derived open count on its success line (`ok (N findings, M cards, K open)`),
+  so every artifact save and CI run surfaces open work without a separate checkpoint [IMPL-1,
+  source OP-01].
+- A third card reasoning tier `economy` for well-specified, tightly scoped work whose guide and
+  independent verification carry the quality burden, plus a dated advisory calibration table in
+  `references/runtime-execution.md` mapping tiers to model×effort combinations for the Claude
+  family (Fable 5 / Opus 5 / Sonnet 5 / Haiku 4.5 — Haiku takes no `effort` parameter) and the
+  GPT-5.6 family (Sol / Luna at `none..max` efforts; Terra deliberately skipped — Luna and Sol
+  dominate it on the Pareto frontier). The runtime's enumerated values always win; degradations
+  are recorded. `impl-guide`, `start-impl`, and `impl-verify` speak the three-tier vocabulary;
+  verification never runs below the implementing tier [IMPL-2, IMPL-3, source OP-02].
+
 ## [5.4.1] - 2026-08-03
 
 ### Fixed
