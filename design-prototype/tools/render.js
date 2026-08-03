@@ -455,14 +455,14 @@ function ensureImageLink(directory, outputDirectory, state) {
   const imageLink = state.path.join(outputDirectory, 'images');
   if (state.fs.existsSync(imageLink)) return;
   try {
-    state.fs.symlinkSync(state.path.join(directory, 'images'), imageLink);
+    state.fs.symlinkSync(state.path.resolve(directory, 'images'), imageLink);
   } catch (error) {
     // Non-fatal: the HTML still renders, but every raster asset will be a broken image.
     state.warn(
       'could not link ' +
         imageLink +
         ' → ' +
-        state.path.join(directory, 'images') +
+        state.path.resolve(directory, 'images') +
         ' — ' +
         error.message +
         '; rendered pages will show broken images'

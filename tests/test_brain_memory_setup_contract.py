@@ -1,0 +1,437 @@
+"""Contract tests for the mutating brain-memory setup paths.
+
+`setup.sh --apply` is the riskiest shipped shell code: awk/jq merges that
+rewrite the user's CLAUDE.md, AGENTS.md, settings.json, and hooks.json. These
+tests drive the real script against throwaway fixture homes via
+`--target-home`, always with `--skip-mcp`, so nothing here reads or writes the
+operator's real home, config, or vault, and nothing talks to the network.
+
+What the fixtures pin down: a fully successful apply exits 0 (claude-only
+included), a second apply changes nothing, user content outside the managed
+markers and foreign JSON keys survive every merge, backups appear exactly when
+an existing file changes, and the refusal paths refuse without touching the
+guarded file.
+
+The `codex`/`claude` binaries are stubbed onto PATH — with `--skip-mcp` the
+script only checks for their existence and never invokes them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = ROOT / "brain-memory" / "setup" / "setup.sh"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "brain-memory"
+VAULT = FIXTURES / "setup-vault"
+
+POINTER_START = "<!-- brain-memory:start -->"
+POINTER_END = "<!-- brain-memory:end -->"
+MANAGED_MARKER = "# brain-memory-managed: v2"
+
+
+def tree_state(root: Path) -> dict[str, tuple[object, ...]]:
+    """Full recursive state of a directory: kind, mode, and content.
+
+    mtimes are deliberately excluded — content and permissions are the
+    contract; timestamps are not.
+    """
+    state: dict[str, tuple[object, ...]] = {}
+    for path in sorted(root.rglob("*")):
+        rel = str(path.relative_to(root))
+        if path.is_symlink():
+            state[rel] = ("link", os.readlink(path))
+        elif path.is_file():
+            mode = stat.S_IMODE(path.lstat().st_mode)
+            state[rel] = ("file", mode, path.read_bytes())
+        else:
+            state[rel] = ("dir",)
+    return state
+
+
+class BrainMemorySetupContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("bash") is None:
+            raise unittest.SkipTest("setup.sh needs bash")
+        if shutil.which("jq") is None:
+            raise unittest.SkipTest("setup.sh needs jq")
+
+    def setUp(self) -> None:
+        base = tempfile.TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        self.base = Path(base.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        # A decoy $HOME distinct from --target-home: any write into it means
+        # the target-home seam leaked.
+        self.decoy_home = self.base / "decoy-home"
+        self.decoy_home.mkdir()
+        stub_bin = self.base / "bin"
+        stub_bin.mkdir()
+        for name in ("claude", "codex"):
+            stub = stub_bin / name
+            stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stub.chmod(0o755)
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key
+            not in {
+                "BRAIN_MEMORY_TARGET_HOME",
+                "BRAIN_MEMORY_CODEX_BIN",
+                "XDG_CONFIG_HOME",
+            }
+        }
+        env["PATH"] = f"{stub_bin}{os.pathsep}{env.get('PATH', os.defpath)}"
+        env["HOME"] = str(self.decoy_home)
+        env["BRAIN_MEMORY_CODEX_BIN"] = str(stub_bin / "codex")
+        self.env = env
+
+    # --- helpers -------------------------------------------------------------
+
+    def run_setup(
+        self, *, agents: str = "claude", apply: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        argv = [
+            "bash",
+            str(SETUP),
+            "--vault",
+            str(VAULT),
+            "--agents",
+            agents,
+            "--skip-mcp",
+            "--target-home",
+            str(self.home),
+        ]
+        if apply:
+            argv.append("--apply")
+        return subprocess.run(
+            argv, capture_output=True, text=True, check=False, env=self.env
+        )
+
+    def assert_applied(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"apply should succeed; stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+
+    @property
+    def config_file(self) -> Path:
+        return self.home / ".config" / "brain-memory" / "config.json"
+
+    @property
+    def claude_pointer(self) -> Path:
+        return self.home / ".claude" / "CLAUDE.md"
+
+    @property
+    def claude_settings(self) -> Path:
+        return self.home / ".claude" / "settings.json"
+
+    @property
+    def claude_hook_script(self) -> Path:
+        return self.home / ".claude" / "hooks" / "brain-memory-claude-session-start.sh"
+
+    @property
+    def codex_pointer(self) -> Path:
+        return self.home / ".codex" / "AGENTS.md"
+
+    @property
+    def codex_hooks_file(self) -> Path:
+        return self.home / ".codex" / "hooks.json"
+
+    @property
+    def codex_hook_script(self) -> Path:
+        return self.home / ".codex" / "hooks" / "brain-memory-codex-session-start.sh"
+
+    def backups(self) -> list[Path]:
+        return sorted(self.home.rglob("*.brain-memory-backup-*"))
+
+    def session_start_commands(self, settings: dict[str, object]) -> list[str]:
+        hooks = settings["hooks"]
+        assert isinstance(hooks, dict)
+        return [
+            hook.get("command")
+            for entry in hooks.get("SessionStart", [])
+            for hook in entry.get("hooks", [])
+        ]
+
+    FOREIGN_CLAUDE_MD = "# Moje zasady\n\nZawsze odpowiadaj po polsku.\n"
+    FOREIGN_AGENTS_MD = "# Reguły Codexa\n\nTego pliku nie wolno nadpisać.\n"
+
+    def build_foreign_home(self) -> dict[Path, bytes]:
+        """A home with user-owned content that every merge must preserve."""
+        (self.home / ".claude" / "hooks").mkdir(parents=True)
+        (self.home / ".codex" / "hooks").mkdir(parents=True)
+        self.claude_pointer.write_text(self.FOREIGN_CLAUDE_MD, encoding="utf-8")
+        self.codex_pointer.write_text(self.FOREIGN_AGENTS_MD, encoding="utf-8")
+        self.claude_settings.write_text(
+            json.dumps(
+                {
+                    "model": "opus",
+                    "permissions": {"allow": ["Bash(ls:*)"]},
+                    "hooks": {
+                        "SessionStart": [
+                            {
+                                "hooks": [
+                                    {
+                                        "type": "command",
+                                        "command": "/usr/local/bin/foreign-session-hook.sh",
+                                    }
+                                ]
+                            }
+                        ],
+                        "PreToolUse": [
+                            {
+                                "matcher": "Bash",
+                                "hooks": [
+                                    {
+                                        "type": "command",
+                                        "command": "/usr/local/bin/foreign-guard.sh",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.codex_hooks_file.write_text(
+            json.dumps(
+                {
+                    "hooks": {
+                        "SessionStart": [
+                            {
+                                "matcher": "startup",
+                                "hooks": [
+                                    {
+                                        "type": "command",
+                                        "command": "/opt/foreign/codex-hook.sh",
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return {
+            path: path.read_bytes()
+            for path in (
+                self.claude_pointer,
+                self.codex_pointer,
+                self.claude_settings,
+                self.codex_hooks_file,
+            )
+        }
+
+    # --- exit codes (CR-19) --------------------------------------------------
+
+    def test_successful_claude_only_apply_exits_zero(self) -> None:
+        result = self.run_setup(agents="claude")
+        self.assertIn("Setup zakończony", result.stdout)
+        self.assert_applied(result)
+
+    def test_codex_present_apply_exits_zero_and_keeps_the_hooks_reminder(self) -> None:
+        result = self.run_setup(agents="codex,claude")
+        self.assertIn("/hooks", result.stdout)
+        self.assert_applied(result)
+
+    def test_dry_run_exits_zero_and_writes_nothing(self) -> None:
+        result = self.run_setup(agents="claude", apply=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Tryb bez zapisu", result.stdout)
+        self.assertEqual(tree_state(self.home), {}, "dry run must not touch the home")
+
+    # --- fresh home (no configs) ---------------------------------------------
+
+    def test_fresh_home_apply_installs_the_documented_tree(self) -> None:
+        self.assert_applied(self.run_setup(agents="claude"))
+
+        config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        self.assertEqual(config["schema_version"], 1)
+        self.assertEqual(Path(config["vault_root"]).resolve(), VAULT.resolve())
+        self.assertEqual(config["installed_agents"], ["claude"])
+        self.assertFalse(config["mcp_configured"])
+
+        script = self.claude_hook_script
+        self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o700)
+        self.assertIn(MANAGED_MARKER, script.read_text(encoding="utf-8"))
+
+        settings = json.loads(self.claude_settings.read_text(encoding="utf-8"))
+        self.assertIn(str(script), self.session_start_commands(settings))
+        self.assertEqual(stat.S_IMODE(self.claude_settings.stat().st_mode), 0o600)
+
+        pointer = self.claude_pointer.read_text(encoding="utf-8")
+        self.assertIn(POINTER_START, pointer)
+        self.assertIn(POINTER_END, pointer)
+        self.assertIn(str(self.config_file), pointer)
+
+        self.assertEqual(self.backups(), [], "a fresh home has nothing to back up")
+        self.assertEqual(
+            tree_state(self.decoy_home), {}, "only --target-home may change"
+        )
+
+    def test_second_apply_changes_nothing(self) -> None:
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+        before = tree_state(self.home)
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+        self.assertEqual(tree_state(self.home), before)
+        self.assertEqual(self.backups(), [])
+
+    # --- marked home (previous install present) ------------------------------
+
+    def test_marked_home_refreshes_a_stale_managed_block_and_backs_it_up(self) -> None:
+        self.assert_applied(self.run_setup(agents="claude"))
+        stale = (
+            "# Notatki użytkownika\n\nTa linia jest moja.\n\n"
+            f"{POINTER_START}\nSTALE OLD MANAGED BLOCK\n{POINTER_END}\n\n"
+            "Stopka użytkownika.\n"
+        )
+        self.claude_pointer.write_text(stale, encoding="utf-8")
+
+        self.assert_applied(self.run_setup(agents="claude"))
+
+        refreshed = self.claude_pointer.read_text(encoding="utf-8")
+        self.assertTrue(refreshed.startswith("# Notatki użytkownika"))
+        self.assertIn("Ta linia jest moja.", refreshed)
+        self.assertIn("Stopka użytkownika.", refreshed)
+        self.assertNotIn("STALE OLD MANAGED BLOCK", refreshed)
+        self.assertIn("Wspólna pamięć operacyjna", refreshed)
+
+        backups = [path for path in self.backups() if "CLAUDE.md" in path.name]
+        self.assertEqual(len(backups), 1, self.backups())
+        self.assertEqual(backups[0].read_text(encoding="utf-8"), stale)
+
+    # --- foreign home (user content must survive) -----------------------------
+
+    def test_foreign_home_user_content_survives_every_merge(self) -> None:
+        originals = self.build_foreign_home()
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+
+        claude_md = self.claude_pointer.read_text(encoding="utf-8")
+        self.assertTrue(claude_md.startswith(self.FOREIGN_CLAUDE_MD))
+        self.assertIn(POINTER_START, claude_md)
+        agents_md = self.codex_pointer.read_text(encoding="utf-8")
+        self.assertTrue(agents_md.startswith(self.FOREIGN_AGENTS_MD))
+        self.assertIn(POINTER_START, agents_md)
+
+        settings = json.loads(self.claude_settings.read_text(encoding="utf-8"))
+        self.assertEqual(settings["model"], "opus")
+        self.assertEqual(settings["permissions"], {"allow": ["Bash(ls:*)"]})
+        hooks = settings["hooks"]
+        self.assertEqual(
+            hooks["PreToolUse"][0]["hooks"][0]["command"],
+            "/usr/local/bin/foreign-guard.sh",
+        )
+        commands = self.session_start_commands(settings)
+        self.assertIn("/usr/local/bin/foreign-session-hook.sh", commands)
+        self.assertIn(str(self.claude_hook_script), commands)
+
+        codex_hooks = json.loads(self.codex_hooks_file.read_text(encoding="utf-8"))
+        codex_commands = [
+            hook["command"]
+            for entry in codex_hooks["hooks"]["SessionStart"]
+            for hook in entry["hooks"]
+        ]
+        self.assertIn("/opt/foreign/codex-hook.sh", codex_commands)
+        self.assertIn(str(self.codex_hook_script), codex_commands)
+
+        for path, original in originals.items():
+            with self.subTest(backup_of=path.name):
+                matching = [
+                    backup
+                    for backup in self.backups()
+                    if backup.name.startswith(f"{path.name}.brain-memory-backup-")
+                ]
+                self.assertEqual(len(matching), 1, f"expected one backup of {path}")
+                self.assertEqual(matching[0].read_bytes(), original)
+
+    def test_foreign_home_second_apply_is_idempotent(self) -> None:
+        self.build_foreign_home()
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+        before = tree_state(self.home)
+
+        self.assert_applied(self.run_setup(agents="codex,claude"))
+
+        self.assertEqual(tree_state(self.home), before)
+        settings = json.loads(self.claude_settings.read_text(encoding="utf-8"))
+        own = [
+            command
+            for command in self.session_start_commands(settings)
+            if command == str(self.claude_hook_script)
+        ]
+        self.assertEqual(len(own), 1, "the managed handler must not duplicate")
+
+    # --- inconsistent home (partial install) and refusal paths -----------------
+
+    def test_refuses_a_foreign_file_at_the_managed_hook_path(self) -> None:
+        self.claude_hook_script.parent.mkdir(parents=True)
+        foreign = "#!/bin/bash\necho 'my own hook'\n"
+        self.claude_hook_script.write_text(foreign, encoding="utf-8")
+
+        result = self.run_setup(agents="claude")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("nie jest skryptem brain-memory", result.stderr)
+        self.assertEqual(
+            self.claude_hook_script.read_text(encoding="utf-8"),
+            foreign,
+            "the refused file must stay untouched",
+        )
+
+    def test_refuses_a_malformed_settings_json(self) -> None:
+        self.claude_settings.parent.mkdir(parents=True)
+        malformed = json.dumps({"hooks": {"SessionStart": {"not": "an array"}}})
+        self.claude_settings.write_text(malformed, encoding="utf-8")
+
+        result = self.run_setup(agents="claude")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Niepoprawny", result.stderr)
+        self.assertEqual(self.claude_settings.read_text(encoding="utf-8"), malformed)
+        self.assertEqual(
+            [path for path in self.backups() if "settings.json" in path.name], []
+        )
+
+    def test_refuses_an_unclosed_pointer_marker(self) -> None:
+        self.claude_pointer.parent.mkdir(parents=True)
+        broken = f"# Plik użytkownika\n\n{POINTER_START}\nbez domknięcia\n"
+        self.claude_pointer.write_text(broken, encoding="utf-8")
+
+        result = self.run_setup(agents="claude")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Niespójne markery", result.stderr)
+        self.assertEqual(self.claude_pointer.read_text(encoding="utf-8"), broken)
+
+    def test_refuses_a_duplicated_start_marker(self) -> None:
+        self.claude_pointer.parent.mkdir(parents=True)
+        broken = (
+            f"{POINTER_START}\nstary blok\n{POINTER_END}\n\n"
+            f"{POINTER_START}\ndrugi blok\n{POINTER_END}\n"
+        )
+        self.claude_pointer.write_text(broken, encoding="utf-8")
+
+        result = self.run_setup(agents="claude")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Niespójne markery", result.stderr)
+        self.assertEqual(self.claude_pointer.read_text(encoding="utf-8"), broken)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,7 +17,7 @@ description: >
 Follow `references/review-lifecycle.md`. A clean quick review may remain chat-only. If it emits one
 or more actionable findings, persist them before answering so they cannot disappear with the chat.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `*claude-skills v{version}*` at the start of output.
 
 Fast review of ONLY the latest code changes. Not a full project audit — that's `/extended-code-review`. This skill checks what you just wrote.
 
@@ -84,11 +84,13 @@ For each changed file, read the FULL file (not just the diff) — you need surro
 | Config / env | 10 (Configuration) |
 | CI/CD / deploy | 11 (DevOps), 17 (Quality Feedback Loop) |
 | Dependencies | 13 (Dependencies) |
-| Prompts / LLM code | 18-23 (LLM areas) |
+| Prompts / LLM code | 18-24 (LLM areas) |
 | UI components | 6 (Performance), 9 (Readability) |
 | Any new file | 1 (Quality), 3 (Duplication), 16 (Bloat) |
 
 Always include: **1 (Quality)** and **7 (Error Handling)** — they apply to every change.
+The 18-24 row is the LLM cluster of the canonical cluster split in `references/review-areas.md`;
+area clusters are defined there and nowhere else.
 
 ### Step 4: Quality gates (opt-in)
 

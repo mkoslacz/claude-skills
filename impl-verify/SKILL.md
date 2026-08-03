@@ -7,7 +7,9 @@ description: >
   findings that can be passed to /impl-guide as input for the next iteration.
   Invoke when the user says: "impl verify", "check implementation", "verify",
   "is everything implemented", "verify the plan", "check implementation",
-  "is the plan done", "implementation audit", "implementation check".
+  "is the plan done", "implementation audit", "implementation check",
+  "zweryfikuj implementację", "sprawdź czy wszystko wdrożone",
+  "audyt implementacji", "czy plan jest zrobiony".
   Argument: path to impl-guide; automatic selection is allowed only when one post-5.0 guide is
   unambiguous.
 ---
@@ -20,7 +22,7 @@ IDs in Handoff Scope, and run the lossless check after saving. Verification runs
 tier at least as strong as the tier the card was implemented at — never `economy`
 (`references/runtime-execution.md`).
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
 Verify whether the implementation matches the plan. Check EVERY card from the impl-guide, then perform a holistic consistency audit of the whole.
 

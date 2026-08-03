@@ -19,7 +19,7 @@ Follow `references/review-lifecycle.md`. The exact guide path and card IDs are s
 Record every attempted card in `## Card results`, use exact `guide-path#IMPL-nn` refs in Handoff
 Scope, and run the lossless check after saving the implementation report.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the implementation report metadata. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the implementation report metadata.
 
 Execute an implementation guide. You are the lead developer — you read the plan, spin up agents for parallel workstreams, and drive the implementation to completion.
 
@@ -270,7 +270,10 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 3. If approved — bump the version in the manifest, update the display source if separate.
 4. **Update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header). Add a new entry `## [{version}] - {YYYY-MM-DD}` with implemented changes categorized as Added / Changed / Fixed based on card nature. Derive entries from completed cards — reference card IDs or summarize the change. Only include completed cards (not failed/skipped). Include `CHANGELOG.md` in the bump commit.
 5. Commit: `chore: bump version to {new version} [post-impl]`
-6. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
+6. Tag the bump commit: `git tag v{new version}` — the wrap-up's version assessment reads the
+   newest `v*` tag, so the bump must write the tag that assessment reads. Tags stay local;
+   pushing them is the operator's decision.
+7. If skipped — do not touch the changelog. Note in the implementation report that version was not bumped.
 
 ### Implementation report
 

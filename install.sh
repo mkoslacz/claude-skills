@@ -65,7 +65,15 @@ for SKILLS_DIR in "${TARGETS[@]}"; do
 
     if [ -L "$target" ]; then
       link_target="$(readlink "$target")"
-      if [[ "$link_target" == "$REPO_DIR/"* ]]; then
+      if [ ! -e "$target" ]; then
+        # A dangling symlink protects nothing, so it is safely replaceable
+        # regardless of where its dead target points: after a repository move
+        # every stale link points at the old, no-longer-existing path and the
+        # documented remedy (rerun ./install.sh) must actually recover it.
+        # Foreign links that still resolve are refused below, unchanged.
+        echo "  update: $skill_name (replacing dangling symlink — old target '$link_target' no longer exists)"
+        rm "$target"
+      elif [[ "$link_target" == "$REPO_DIR/"* ]]; then
         echo "  update: $skill_name (re-linking own symlink)"
         rm "$target"
       else

@@ -6,7 +6,9 @@ description: >
   impact x effort. Report saved in docs/audits/.
   Trigger when user says: "product review", "what to add to the project",
   "what features are missing", "how to develop the project",
-  "feature suggestions", "product analysis", "feature gap analysis".
+  "feature suggestions", "product analysis", "feature gap analysis",
+  "przegląd produktowy", "analiza produktu", "czego brakuje w produkcie",
+  "jakie funkcje dodać", "propozycje rozwoju".
 ---
 
 # Product Review
@@ -15,7 +17,7 @@ Follow `references/review-lifecycle.md`. Put every actionable proposal or gap ex
 `## Findings` table, use stable `PR-nn` IDs, include every ID in Handoff Scope, and run the
 lossless check after saving.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
 Analyze this project from a PRODUCT perspective — not a technical one. Answer: "what should this project do but doesn't yet?" and "what does it do, but incompletely?"
 

@@ -1,109 +1,125 @@
 {
-  "version": 1,
-  "measured_at_commit": "98c4f3f",
+  "version": 2,
+  "measured_at_commit": "da1ef69 working tree (workstream C, pre-integration)",
   "matcher": "Inverse-description-frequency token overlap over the description: frontmatter of every installed skill. Defined in full in the module docstring of tests/test_skill_behaviour.py; it is deterministic and uses no model.",
   "claim_threshold": 0.5,
-  "false_positive_ceiling": 0,
+  "false_positive_rule": "The claim assertion sweeps EVERY skill outside a brief's expected set — never a curated forbidden list, which only catches competitors someone predicted (the measured gap: brain-memory claimed the full-code-review brief at 0.55 while the curated suite stayed green). An acceptable secondary match is declared per brief in 'allowances' as {skill: reason}; an empty reason is rejected. No global tolerance exists.",
   "measured": {
-    "briefs": 15,
-    "single_owner_briefs": 14,
+    "briefs": 20,
+    "single_owner_briefs": 19,
+    "polish_briefs": 6,
     "omissions": 0,
     "false_claims": 0,
-    "strongest_competitor_ratio": 0.377,
-    "note": "Measured at 98c4f3f: every declared owner ranks first, and the strongest forbidden competitor reaches 0.377 of the winner's score — well under the 0.5 claim threshold. The margin is the useful signal: a description edit that made a sibling nearly as attractive would close it long before routing actually broke."
+    "strongest_competitor_ratio": 0.428,
+    "note": "Measured on the da1ef69 working tree after the CR-12 bilingual trigger round: every declared owner ranks first, and the strongest non-expected skill on any brief reaches 0.428 of the winner's score (session-wrap-up on the full-code-review brief, via the accidental save/code token overlap) — under the 0.5 claim threshold. Before this round brain-memory claimed that same brief at 0.550 through its 'whole vault' token; the description now says 'entire vault' and the sweep watches every skill, so the next accidental-token drift fails loudly instead of hiding outside a curated list."
   },
   "briefs": [
     {
       "family": "review",
       "brief": "Do a full code review of the whole project and save the audit report",
-      "expected": ["extended-code-review"],
-      "forbidden": ["latest-changes-review", "product-review", "impl-verify"]
+      "expected": ["extended-code-review"]
     },
     {
       "family": "review",
       "brief": "Quick check of the changes I just wrote, only the current diff",
-      "expected": ["latest-changes-review"],
-      "forbidden": ["extended-code-review", "redo-code-review"]
+      "expected": ["latest-changes-review"]
     },
     {
       "family": "review",
       "brief": "Re-audit the codebase and compare it with the previous audit iteration",
+      "expected": ["redo-code-review"]
+    },
+    {
+      "family": "review",
+      "brief": "Powtórz przegląd kodu i porównaj wyniki z poprzednim audytem",
       "expected": ["redo-code-review"],
-      "forbidden": ["extended-code-review", "latest-changes-review"]
+      "note": "Polish re-review brief: routes on the bilingual triggers the CR-12 round added to the six description gaps."
     },
     {
       "family": "delivery",
       "brief": "Turn this review report into an implementation plan with parallel agent workstreams",
-      "expected": ["impl-guide"],
-      "forbidden": ["start-impl", "impl-verify"]
+      "expected": ["impl-guide"]
     },
     {
       "family": "delivery",
       "brief": "Pick up the plan and start coding the cards it lists",
-      "expected": ["start-impl"],
-      "forbidden": ["impl-guide", "impl-verify"]
+      "expected": ["start-impl"]
     },
     {
       "family": "delivery",
       "brief": "Check whether every card in the guide was implemented according to its DoD",
+      "expected": ["impl-verify"]
+    },
+    {
+      "family": "delivery",
+      "brief": "Zweryfikuj czy wszystko z przewodnika zostało wdrożone zgodnie z DoD",
       "expected": ["impl-verify"],
-      "forbidden": ["start-impl", "impl-guide"]
+      "note": "Polish verification brief; 'czy' is shared with brain-memory's lookup triggers, so the margin here is real evidence, not a synthetic layup."
     },
     {
       "family": "experience",
       "brief": "Audit the running app for accessibility, usability and responsive behaviour",
-      "expected": ["ux-review"],
-      "forbidden": ["conversion-review", "design-prototype"]
+      "expected": ["ux-review"]
     },
     {
       "family": "experience",
       "brief": "Where does the checkout funnel leak purchases and what does it cost us",
-      "expected": ["conversion-review"],
-      "forbidden": ["ux-review", "product-review"]
+      "expected": ["conversion-review"]
     },
     {
       "family": "experience",
       "brief": "Which features are missing and what should we build next, sorted by impact",
+      "expected": ["product-review"]
+    },
+    {
+      "family": "experience",
+      "brief": "Czego brakuje w produkcie i jakie funkcje warto dodać",
       "expected": ["product-review"],
-      "forbidden": ["ux-review", "conversion-review"]
+      "note": "Polish product-gap brief."
     },
     {
       "family": "experience",
       "brief": "Check our GDPR and consumer-law exposure in every market before launch",
-      "expected": ["legal-review"],
-      "forbidden": ["ux-review", "conversion-review"]
+      "expected": ["legal-review"]
     },
     {
       "family": "design",
       "brief": "Build a clickable prototype of the redesigned booking screens and export it to Figma",
+      "expected": ["design-prototype"]
+    },
+    {
+      "family": "design",
+      "brief": "Zrób klikalny prototyp nowych ekranów i wyeksportuj go do Figmy",
       "expected": ["design-prototype"],
-      "forbidden": ["ux-review", "product-review"]
+      "note": "Polish prototype brief: design-prototype's description carried bilingual triggers before this round; the brief pins that they keep working."
     },
     {
       "family": "memory",
       "brief": "Zapisz sesję do pamięci i zapamiętaj tę preferencję",
       "expected": ["brain-memory"],
-      "forbidden": ["session-wrap-up", "vault-review"],
-      "note": "Polish brief: the matcher tokenizes Unicode word runs, so a non-English task must route on the same evidence as an English one."
+      "note": "Polish brief: the matcher tokenizes Unicode word runs, so a non-English task must route on the same evidence as an English one. 'zapisz' and 'sesję' are now shared with session-wrap-up's Polish triggers; brain-memory still wins on 'pamięci' and 'zapamiętaj'."
     },
     {
       "family": "memory",
       "brief": "We are done for today, wrap up the session and update CLAUDE.md for the next one",
+      "expected": ["session-wrap-up"]
+    },
+    {
+      "family": "memory",
+      "brief": "Podsumuj sesję, zaktualizuj CLAUDE.md i zamknij na dziś",
       "expected": ["session-wrap-up"],
-      "forbidden": ["brain-memory", "learn-project"]
+      "note": "Polish wrap-up brief."
     },
     {
       "family": "memory",
       "brief": "Audit the quality of the notes the bot wrote into my Obsidian vault",
-      "expected": ["vault-review"],
-      "forbidden": ["brain-memory", "product-review"]
+      "expected": ["vault-review"]
     },
     {
       "family": "memory",
       "brief": "Save what we decided in this session",
       "expected": ["brain-memory", "session-wrap-up"],
-      "forbidden": ["vault-review", "learn-project"],
-      "note": "The one genuinely ambiguous brief in the set, kept deliberately: both skills persist what a session decided, and the toolkit routes it by which store the user means. Measured 1.143 against 0.976 — a real tie, encoded as an allowed set for this brief instead of weakening the assertion for all of them."
+      "note": "The one genuinely ambiguous brief in the set, kept deliberately: both skills persist what a session decided, and the toolkit routes it by which store the user means. Encoded as an allowed owner set for this brief instead of weakening the assertion for all of them."
     }
   ]
 }

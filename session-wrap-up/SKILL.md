@@ -4,7 +4,8 @@ description: >
   End-of-session wrap-up that preserves project context for future fresh sessions.
   Use this skill when ending a Claude Code session, wrapping up work, or when the user
   says things like "wrap up", "end session", "save context", "session done", "let's stop here",
-  "commit everything and save notes", "preserve session", or any variant of finishing a work session.
+  "commit everything and save notes", "preserve session", "podsumuj sesję", "zamknij sesję",
+  "zapisz kontekst", "koniec na dziś", or any variant of finishing a work session.
   Also trigger when the user wants to update project memory, sync CLAUDE.md, or prepare
   handoff context for the next session. This skill should be used proactively at the end of
   any long coding session even if the user just says "done" or "that's it for today".
@@ -16,7 +17,7 @@ When this session produced review-pipeline artifacts, preserve their exact paths
 commits, and verification boundary according to `references/review-lifecycle.md`; run its lossless
 check before committing the wrap-up.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `*claude-skills v{version}*` at the start of output.
 
 This skill does one essential thing: makes CLAUDE.md so good that a fresh session can work like an expert on this codebase from the first message. Everything else is secondary.
 
@@ -193,7 +194,7 @@ Project memory and global memory are Claude's own. The **shared brain memory** i
 
 **Applicability.** Write only when the session produced something durable: a decision with a rationale, an artifact someone will look for later, a stable fact about the user's environment or organisation, a preference or correction they stated, or a dead end worth not repeating. A session of routine edits produces no note — an archive of non-events is worse than no archive.
 
-**The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes.
+**The contract is `{vault_root}/AI/Sessions/__manifest.md` — read it before writing and follow it literally**, including the filename convention, the frontmatter schema and the required `## Routing pamięci` table. `/brain-memory` describes the same contract if you need the wider context. Do not reproduce the template from memory; it is versioned and it changes. Write the session note per `references/polish-output-profile.md` — idiomatic Polish prose, machine tokens verbatim.
 
 **Procedure — distil, route, then record. In that order.**
 
@@ -254,6 +255,7 @@ Check CLAUDE.md for a Versioning section. If the project has a versioning policy
 4. Assess what changed: breaking changes? new features? only fixes/refactors?
 5. **Always ask the user** if there are any code-changing commits since the last bump. Present: current version, proposed bump level (major/minor/patch), rationale, and a summary of what changed. Let the user decide — never skip silently, never decide on your own that changes are "too minor" or "too recent".
 6. **If bump approved — update CHANGELOG.md.** Read existing `CHANGELOG.md` (or create it if missing — use [Keep a Changelog](https://keepachangelog.com/) header with `# Changelog` and the "All notable changes…" preamble). Add a new entry at the top of the log under `## [{version}] - {YYYY-MM-DD}` with session changes categorized as Added / Changed / Fixed / Removed. Derive entries from your session memory and the diff — same sources as Phase 2. Include `CHANGELOG.md` in the version bump commit. If the user declines the bump — do not touch the changelog.
+7. **After the approved bump commit — tag it:** `git tag v{version}`. Step 2 above reads the newest `v*` tag, so every bump must write the tag the next wrap-up's assessment reads. Tags stay local; pushing them is the operator's decision.
 
 ### Commit & Verify
 

@@ -21,7 +21,7 @@ Follow `references/review-lifecycle.md`. Bind every `IMPL-nn` card to one or mor
 `path#finding-ID` references, include those exact refs in Handoff Scope, and run the lossless check
 after saving.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the guide metadata header. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the guide metadata header.
 
 Take the source report and transform EVERY finding/proposal into an unambiguous implementation card for Claude Code, grouped into workstreams for parallel execution.
 

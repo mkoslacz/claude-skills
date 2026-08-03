@@ -85,22 +85,26 @@ per-card DoD is verified by impl-verify; these verify the emergent outcome.
 
 ## Condition-string template
 
-Fill the placeholders, keep it under 4000 chars, display in a fenced block so the user can copy it verbatim.
+Fill the placeholders, keep it under 4000 chars, display in a fenced block so the user can copy it
+verbatim. The condition string is Polish operator-facing output under
+`references/polish-output-profile.md`: idiomatic Polish prose around verbatim machine tokens
+(commands, paths, IDs, field names, exact states).
 
 ```text
 Prowadź pętlę implementacyjną z {GOAL-DOC PATH}. Każda tura = jedna iteracja:
-/start-impl na bieżącym guide, potem /impl-verify, potem zweryfikuj kryteria
-biznesowe {BC-1..BC-n} z tego goal-doc (uruchom aplikację jeśli się da, inaczej
-sprawdź behawioralnie). Wypisz w odpowiedzi: numer iteracji, dashboard impl-verify
-(completion %, findings crit/med/low), ważoną liczbę otwartych findings
-(3*crit+2*med+low), tabelę pass/fail dla BC oraz liczbę testów. Jeśli zostają
-findings lub niespełnione BC — odpal /impl-guide (tryb normalny) na najnowszym
-*-verify-report-*.md, by wygenerować karty następnej iteracji, i kontynuuj. Nigdy
-nie usuwaj ani nie osłabiaj testów; liczba testów nie może spaść między iteracjami.
-WARUNEK SPEŁNIONY gdy ALBO (sukces) completion=100% z 0 findings krytycznych ORAZ
-wszystkie {BC-1..BC-n} zielone jak wyżej, ALBO (stop) minęło {N} iteracji, lub
-ważona liczba findings nie spadła przez {K} iteracje z rzędu, lub /start-impl
-wdrożył 0 kart — w przypadku stop wypisz podsumowanie BLOCKED z tym, co nierozwiązane.
+/start-impl na bieżącym przewodniku implementacyjnym, potem /impl-verify, potem
+zweryfikuj kryteria biznesowe {BC-1..BC-n} z tego goal-doc (uruchom aplikację
+jeśli się da, inaczej sprawdź behawioralnie). Wypisz w odpowiedzi: numer iteracji,
+podsumowanie /impl-verify (completion %, ustalenia crit/med/low), ważoną liczbę
+otwartych ustaleń (3*crit+2*med+low), tabelę pass/fail dla BC oraz liczbę testów.
+Jeśli zostają otwarte ustalenia lub niespełnione BC — odpal /impl-guide (tryb
+normalny) na najnowszym *-verify-report-*.md, by wygenerować karty następnej
+iteracji, i kontynuuj. Nigdy nie usuwaj ani nie osłabiaj testów; liczba testów
+nie może spaść między iteracjami. WARUNEK SPEŁNIONY gdy ALBO (sukces)
+completion=100% z 0 ustaleń krytycznych ORAZ wszystkie {BC-1..BC-n} zielone jak
+wyżej, ALBO (stop) minęło {N} iteracji, lub ważona liczba ustaleń nie spadła
+przez {K} iteracje z rzędu, lub /start-impl wdrożył 0 kart — w przypadku stop
+wypisz podsumowanie BLOCKED z tym, co nierozwiązane.
 ```
 
 The success branch and every stop branch are all "condition met" — that is what makes `/goal` terminate instead of looping forever on a plateau.

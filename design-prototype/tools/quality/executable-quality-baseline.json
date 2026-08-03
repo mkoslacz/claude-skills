@@ -3,49 +3,80 @@
   "node": {
     "minimum_tests": 52,
     "required_files": {
+      "build-changelog.js": {
+        "lines": 79.31,
+        "branches": 79.41,
+        "functions": 84.85
+      },
+      "build-usecases.js": {
+        "lines": 31.11,
+        "branches": 38.89,
+        "functions": 20
+      },
+      "check-node-coverage.js": {
+        "lines": 79.31,
+        "branches": 89.29,
+        "functions": 85.71
+      },
+      "check-npm-audit.js": {
+        "lines": 82.89,
+        "branches": 69.42,
+        "functions": 90.32
+      },
+      "comments.js": {
+        "lines": 68.5,
+        "branches": 64.74,
+        "functions": 69.79
+      },
       "converter-policy.js": {
-        "lines": 85,
-        "branches": 70,
+        "lines": 89.61,
+        "branches": 73.17,
         "functions": 100
       },
       "decode.js": {
-        "lines": 70,
-        "branches": 70,
-        "functions": 75
+        "lines": 75.45,
+        "branches": 74.49,
+        "functions": 78.57
       },
       "dump-dom.js": {
-        "lines": 55,
-        "branches": 60,
-        "functions": 65
+        "lines": 59.04,
+        "branches": 62.6,
+        "functions": 69.39
       },
       "dump-frames.js": {
-        "lines": 85,
-        "branches": 70,
-        "functions": 80
+        "lines": 88.2,
+        "branches": 71.43,
+        "functions": 82.61
       },
       "generate-fig.js": {
-        "lines": 55,
-        "branches": 30,
-        "functions": 50
+        "lines": 58.6,
+        "branches": 34.52,
+        "functions": 55.56
       },
       "inspect.js": {
-        "lines": 95,
-        "branches": 85,
+        "lines": 100,
+        "branches": 88.1,
         "functions": 100
       },
+      "proto-comments.js": {
+        "lines": 43.33,
+        "branches": 61.4,
+        "functions": 45.35
+      },
+      "refresh.js": {
+        "lines": 45.63,
+        "branches": 95.74,
+        "functions": 38.46
+      },
       "render.js": {
-        "lines": 55,
-        "branches": 30,
-        "functions": 50
-      }
-    }
-  },
-  "terminal_python": {
-    "minimum_tests": 3,
-    "required_files": {
-      "brain-memory/tools/terminal_continuation.py": {
-        "lines": 60,
-        "branches": 38
+        "lines": 65.5,
+        "branches": 41.27,
+        "functions": 56.76
+      },
+      "run-node-coverage.js": {
+        "lines": 80.63,
+        "branches": 66.67,
+        "functions": 100
       }
     }
   }

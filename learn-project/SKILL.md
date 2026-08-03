@@ -6,7 +6,8 @@ description: >
   and configures Claude's memory.
   Trigger when the user says: "learn project", "discover project", "learn this repo",
   "set up context", "configure claude for this project", "bootstrap claude",
-  "onboard", "prepare claude".
+  "onboard", "prepare claude", "poznaj projekt", "naucz się tego repo",
+  "przygotuj kontekst projektu", "skonfiguruj claude".
   Run on EXISTING projects with code.
   Optional argument: short project brief from the user — what the project does,
   what matters, what to focus on (e.g., "/learn-project payment gateway, focus on security and API design").
@@ -14,7 +15,7 @@ description: >
 
 # Learn Project
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `*claude-skills v{version}*` at the start of output.
 
 Deeply learn an existing project and configure Claude's memory (CLAUDE.md) so that future work is consistent with existing conventions and passes code review.
 

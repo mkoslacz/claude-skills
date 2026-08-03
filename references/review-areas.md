@@ -3,6 +3,15 @@
 Shared reference for extended-code-review, redo-code-review, and latest-changes-review.
 For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide location (file:line) and concrete fix.
 
+## Canonical cluster split
+
+The parallel-execution split shared by the three review skills — one agent per cluster:
+areas 1-4 (quality, architecture, duplication, tests), areas 5-8 (security, performance,
+errors, defensive), areas 9-13 (readability, configuration, devops, observability,
+dependencies), areas 14-17 (concurrency, data integrity, bloat, quality feedback loop),
+areas 18-24 (LLM/agentic — a project with no AI components drops this cluster as N/A).
+These ranges live only here; the review skills cite this block instead of restating them.
+
 ---
 
 ## Core Areas (1-17)

@@ -3,7 +3,9 @@ name: redo-code-review
 description: >
   Re-audit of the codebase with comparison to the previous version. Generates a delta report.
   Trigger when user says: "redo code review", "re-review", "review again",
-  "next review iteration", "check again", "compare with previous audit".
+  "next review iteration", "check again", "compare with previous audit",
+  "powtórz przegląd kodu", "ponowny audyt", "porównaj z poprzednim audytem",
+  "kolejna iteracja przeglądu".
   IMPORTANT: This skill MUST analyze code from scratch — do not rely on context
   from the current session. The user expects code changes between iterations.
 ---
@@ -15,7 +17,7 @@ Follow `references/review-lifecycle.md`. Put every current actionable item exact
 Scope, and run the lossless check after saving. The prior audit remains immutable and independently
 open until exact verification closes its findings.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
 Perform a full re-audit of the codebase and compare results with the previous iteration.
 
@@ -50,7 +52,7 @@ Perform a full re-audit of the codebase and compare results with the previous it
 
 Run a full audit across all 24 areas from the checklist. This must be a full-fledged audit, not a diff. Rate each area, provide locations and concrete fixes.
 
-**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation (e.g., agent 1: areas 1-4, agent 2: areas 5-8, agent 3: areas 9-13, agent 4: areas 14-17, agent 5: areas 18-23 if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
+**Execution strategy** — for projects with >10 source files, launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the codebase context, its area checklist subset, and returns findings in standard format. For area 17 specifically: the agent must run quality scripts (if they exist) and report actual metrics, not just check config. For smaller projects — review sequentially.
 
 If quality scripts exist — follow the Fallback Hierarchy in `references/quality-feedback-loop.md` to determine what to run (mutation + coverage → coverage only → skip), then record metrics for the Additional Metrics table.
 

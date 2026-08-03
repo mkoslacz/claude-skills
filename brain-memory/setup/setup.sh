@@ -468,7 +468,11 @@ fi
 
 if [ "$APPLY" = true ]; then
   note "Setup zakończony. Uruchom ./doctor.sh --target-home $TARGET_HOME"
-  [ "$HAS_CODEX" = true ] && note "W Codexie otwórz nową interaktywną sesję i ręcznie zatwierdź hook przez /hooks."
+  # An explicit if, not `[ … ] && note`: a trailing short-circuit is the last
+  # command of the script, so a fully successful claude-only apply exited 1.
+  if [ "$HAS_CODEX" = true ]; then
+    note "W Codexie otwórz nową interaktywną sesję i ręcznie zatwierdź hook przez /hooks."
+  fi
 else
   note "Jeżeli plan jest poprawny, uruchom ponownie dokładnie to samo polecenie z --apply."
 fi

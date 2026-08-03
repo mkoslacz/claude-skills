@@ -5,7 +5,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { assertNodeCoverage, parseCoverageReport } = require('./check-node-coverage.js');
+const {
+  assertInventoryFloored,
+  assertNodeCoverage,
+  listExecutableInventory,
+  parseCoverageReport,
+} = require('./check-node-coverage.js');
 
 const FAILURE_TAIL_BYTES = 2048;
 
@@ -188,6 +193,7 @@ function run(argv = process.argv.slice(2), overrides = {}) {
   }
   try {
     const baseline = JSON.parse(fs.readFileSync(path.join(__dirname, 'executable-quality-baseline.json'), 'utf8'));
+    assertInventoryFloored(baseline, listExecutableInventory(path.resolve(__dirname, '..')));
     const report = assertNodeCoverage(parseCoverageReport(transcript.toString('utf8')), baseline);
     stdout.write(`${successReceipt(report, evidence)}\n`);
     return report;

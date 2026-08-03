@@ -1,28 +1,28 @@
 {
-  "version": 1,
-  "measured_at_commit": "98c4f3f",
+  "version": 2,
+  "measured_at_commit": "da1ef69 working tree (workstream C, pre-integration; re-measure at integration if concurrent workstreams changed shared references such as review-lifecycle.md)",
   "unit": "bytes",
-  "what_is_measured": "One invocation of a family member: its SKILL.md plus every references/*.md file it names on the mandatory (non-conditional) path, as classified by mandatory_references() in tests/test_skill_behaviour.py. Conditional reads (an opt-in mode, a --goal flag, a quality-script branch) are excluded; a mention with no condition marker counts, so the figure is an upper bound on the mandatory path. The ceiling applies per skill, not to the family sum — nobody invokes three skills at once.",
-  "headroom_rule": "ceiling = measured_max * 1.10, rounded up to the next 1,000 B. The 10% comes from this repository's own history: across the last 40 commits touching a SKILL.md the median growth event is +263 B and ordinary editorial rounds stay in the hundreds, so 10% of a family context (2.1-10.3 kB here) absorbs several such rounds without noise. The outliers in that same history (+3.0 kB, +9.9 kB, +11.6 kB, +15.4 kB) are structural rewrites, and those are exactly what should stop and force a deliberate re-measure instead of sliding through. Rounding to the next 1,000 B keeps the recorded number readable and adds at most 1 kB of slack.",
+  "what_is_measured": "One invocation of a family member: its SKILL.md plus every references/*.md file it names on the mandatory (non-conditional) path, as classified by mandatory_references() in tests/test_skill_behaviour.py. Conditional reads (an opt-in mode, a --goal flag, a quality-script branch) are excluded; emphasis markers are stripped before sentence-splitting and an imperative 'Read X' sentence counts unless itself conditioned, so a bold sentence boundary can no longer hide a mandatory read. A mention with no condition marker counts, so the figure is an upper bound on the named, directly-cited mandatory path — see the module docstring for both remaining error directions. The ceiling applies per skill, not to the family sum — nobody invokes three skills at once.",
+  "headroom_rule": "ceiling = measured_max * 1.10, rounded up to the next 1,000 B. The 10% comes from this repository's own history: across the last 40 commits touching a SKILL.md the median growth event is +263 B and ordinary editorial rounds stay in the hundreds, so 10% of a family context absorbs several such rounds without noise. The outliers in that same history (+3.0 kB, +9.9 kB, +11.6 kB, +15.4 kB) are structural rewrites, and those are exactly what should stop and force a deliberate re-measure instead of sliding through. Rounding to the next 1,000 B keeps the recorded number readable and adds at most 1 kB of slack.",
   "on_failure": "The test prints the skill, its measured bytes, and the files counted. Either move detail off the mandatory path (an on-demand reference costs nothing until it is read) or record a new measured_max_bytes and ceiling here with the reason. Do not raise the ceiling without writing down why the invocation got more expensive.",
   "families": {
     "review": {
-      "ceiling_bytes": 49000,
-      "measured_max_bytes": 44363,
+      "ceiling_bytes": 54000,
+      "measured_max_bytes": 48717,
       "measured_max_skill": "extended-code-review",
-      "rationale": "Driven by the 24-area checklist (review-areas.md, 11,824 B) plus the shared memory, quality, lifecycle and suggested-update references. redo-code-review sits 4.5 kB below it on the same checklist; the delta review (latest-changes-review, 20,708 B) is less than half, which is the intended shape."
+      "rationale": "Driven by the 24-area checklist (review-areas.md, 12,382 B including the canonical cluster split) plus the shared memory, quality, lifecycle, post-report and suggested-update references. The honest classifier now also counts post-report-apply.md and version-display.md, whose only mentions previously hid behind bold sentence boundaries. latest-changes-review (34,537 B) grew the most on re-measure: its imperative Step 3 read of review-areas.md was the audit's measured undercount and is now counted."
     },
     "delivery": {
-      "ceiling_bytes": 58000,
-      "measured_max_bytes": 52580,
+      "ceiling_bytes": 63000,
+      "measured_max_bytes": 57148,
       "measured_max_skill": "start-impl",
-      "rationale": "start-impl carries the largest SKILL.md of the three plus memory-schema, quality-feedback-loop, review-lifecycle, suggested-updates and the runtime adapter references/runtime-execution.md that IMPL-1 added in this same round. Measured against the working tree that already contains that adapter, so the number is the real post-round cost, not a pre-round one."
+      "rationale": "start-impl carries the largest SKILL.md of the three plus memory-schema, quality-feedback-loop, review-lifecycle, suggested-updates, the runtime adapter runtime-execution.md (now including the impl-save sweep line), and the version-display citation. Measured against the working tree after the CR-06/CR-08 doc round, so the number is the real post-round cost."
     },
     "experience": {
       "ceiling_bytes": 114000,
-      "measured_max_bytes": 103082,
+      "measured_max_bytes": 103504,
       "measured_max_skill": "conversion-review",
-      "rationale": "A default conversion review reads all 28 area files (88,818 B of the total) — the SKILL.md is only 5.2 kB. This is the single most expensive invocation in the toolkit and the clearest evidence that a per-file byte cap says little about per-invocation cost: conversion-review passes the 30 kB SKILL.md target with room to spare and still reads 100 kB. legal-review (51,175 B) and ux-review (49,013 B) have the same shape at half the size."
+      "rationale": "A default conversion review reads all 28 area files (88,818 B of the total) — the SKILL.md is only 5.2 kB. This is the single most expensive invocation in the toolkit and the clearest evidence that a per-file byte cap says little about per-invocation cost: conversion-review passes the 30 kB SKILL.md target with room to spare and still reads over 100 kB. legal-review (51,597 B) and ux-review (49,435 B) have the same shape at half the size."
     },
     "design": {
       "ceiling_bytes": 50000,
@@ -31,10 +31,10 @@
       "rationale": "Almost all of it is the 38.7 kB SKILL.md the repository deliberately keeps richer than the review skills; only three small shared references are mandatory. The ceiling exists to catch that file growing further, since it is already the largest single skill payload."
     },
     "memory": {
-      "ceiling_bytes": 53000,
-      "measured_max_bytes": 47357,
+      "ceiling_bytes": 57000,
+      "measured_max_bytes": 51372,
       "measured_max_skill": "vault-review",
-      "rationale": "vault-review's 29.9 kB SKILL.md has no practical growth headroom against the 30 kB target, and it pulls in four shared references on top. brain-memory (16,534 B) names no references/*.md at all, so its invocation is its SKILL.md; that asymmetry inside one family is why the ceiling is a per-skill maximum rather than an average."
+      "rationale": "vault-review's 30 kB SKILL.md has no practical growth headroom against the 30 kB target, and it now pulls in six shared references including the untrusted-content boundary its bot-written corpus demands. brain-memory (23,274 B) is no longer a bare SKILL.md: it mandates untrusted-content.md for RECALL, polish-output-profile.md for SAVE, and version-display.md. The asymmetry inside one family is why the ceiling is a per-skill maximum rather than an average."
     }
   }
 }

@@ -11,6 +11,61 @@ class ExecutableQualityError extends Error {
   }
 }
 
+// The one explicit list of tools-tree paths the executable-coverage inventory
+// deliberately ignores. Entries ending in '/' exclude a whole subtree; other
+// entries name one exact file relative to the tools root. Every addition here
+// widens the ratchet's blind spot and must be a reviewed decision.
+const INVENTORY_EXCLUSIONS = [
+  'eslint.config.js', // lint configuration, not pipeline code
+  'node_modules/', // third-party dependencies, never ratcheted
+  'test/', // test files do the measuring; they are not measured
+];
+
+function excludedFromInventory(relative) {
+  return INVENTORY_EXCLUSIONS.some(entry =>
+    entry.endsWith('/') ? relative === entry.slice(0, -1) || relative.startsWith(entry) : relative === entry
+  );
+}
+
+function listExecutableInventory(root) {
+  const inventory = [];
+  const walk = relative => {
+    for (const entry of fs.readdirSync(relative === '' ? root : path.join(root, relative), { withFileTypes: true })) {
+      const child = relative === '' ? entry.name : `${relative}/${entry.name}`;
+      if (excludedFromInventory(child)) continue;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile() && child.endsWith('.js')) inventory.push(child);
+    }
+  };
+  walk('');
+  return inventory.sort();
+}
+
+function assertInventoryFloored(baseline, inventory) {
+  const node = requireObject(requireObject(baseline, 'baseline').node, 'baseline.node');
+  const requiredFiles = requireObject(node.required_files, 'baseline.node.required_files');
+  const floored = new Set(Object.keys(requiredFiles));
+  // The native coverage table nests files under directory rows, so the parser
+  // above keys reports by base name. The inventory must therefore be
+  // unambiguous per base name — fail loudly the day two tools files collide.
+  const seen = new Map();
+  const missing = [];
+  for (const file of inventory) {
+    const key = file.slice(file.lastIndexOf('/') + 1);
+    if (seen.has(key)) {
+      throw new ExecutableQualityError('INVENTORY_AMBIGUOUS', `${seen.get(key)} and ${file} share one report name`);
+    }
+    seen.set(key, file);
+    if (!floored.has(key)) missing.push(file);
+  }
+  if (missing.length > 0) {
+    throw new ExecutableQualityError(
+      'INVENTORY_UNFLOORED',
+      `executable files on disk without a baseline floor: ${missing.join(', ')}`
+    );
+  }
+}
+
 function numericMetric(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -90,8 +145,10 @@ function main(argv = process.argv.slice(2)) {
   const baselinePath = argv[1] || path.join(__dirname, 'executable-quality-baseline.json');
   if (!reportPath)
     throw new ExecutableQualityError('USAGE', 'node check-node-coverage.js <coverage-report> [baseline]');
+  const baseline = readBaseline(baselinePath);
+  assertInventoryFloored(baseline, listExecutableInventory(path.resolve(__dirname, '..')));
   const report = parseCoverageReport(fs.readFileSync(reportPath, 'utf8'));
-  assertNodeCoverage(report, readBaseline(baselinePath));
+  assertNodeCoverage(report, baseline);
   console.log(
     `Node executable-quality ratchet: ${report.tests} tests, ${Object.keys(report.files).length} measured files.`
   );
@@ -109,7 +166,9 @@ if (require.main === module) {
 
 module.exports = {
   ExecutableQualityError,
+  assertInventoryFloored,
   assertNodeCoverage,
+  listExecutableInventory,
   main,
   parseCoverageReport,
 };

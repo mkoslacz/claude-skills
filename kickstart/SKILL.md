@@ -5,7 +5,8 @@ description: >
   configuration ready for review-driven development. Lays foundations for code
   that will pass /extended-code-review.
   Trigger when the user says: "kickstart", "bootstrap project", "new project",
-  "start project", "initialize project", "scaffold", "set up project".
+  "start project", "initialize project", "scaffold", "set up project",
+  "nowy projekt", "zainicjuj projekt", "postaw projekt", "wystartuj projekt od zera".
   Run on EMPTY or FRESH repositories.
   Optional argument: short project brief — what to build, stack, project type
   (e.g., "/kickstart REST API in TypeScript for invoice management").
@@ -13,7 +14,7 @@ description: >
 
 # Kickstart — New Project Bootstrap
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Display `*claude-skills v{version}*` at the start of output. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `*claude-skills v{version}*` at the start of output.
 
 Set up a new project with foundations for code that passes code review. Establish structure, conventions, CLAUDE.md, and tooling from day zero.
 

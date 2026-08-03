@@ -16,7 +16,10 @@ disappear silently:
 - a committed lifecycle artifact is immutable — corrections create a new linked file.
 
 This guarantees retention and routing of emitted findings. It cannot guarantee that a reviewer
-detects every defect in the first place.
+detects every defect in the first place. It also does not cover `HAND-nn` conversion-review
+handoff-gap identities — a documented exclusion, not a gap in the tracked-prefix guarantee above:
+carry-forward there is reviewer procedure until a measurably dropped row triggers guard-vocabulary
+work (see `references/conversion-review-modes.md`).
 
 ## Canonical rows
 

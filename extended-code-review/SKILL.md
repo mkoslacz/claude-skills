@@ -17,7 +17,7 @@ description: >
 Follow `references/review-lifecycle.md`. Put every actionable item exactly once in `## Findings`,
 use stable `CR-nn` IDs, include every ID in Handoff Scope, and run the lossless check after saving.
 
-**Version display:** Read `version.txt` from this skill's repo root (resolve via this file's real path → parent dir → `version.txt`). Include `**Toolkit version:** {version}` in the report metadata. If version.txt is missing, skip silently.
+**Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**` in the report metadata.
 
 Perform an in-depth review of this project. Analyze ALL source code — do not limit yourself to a handful of files. Read, grep, explore.
 
@@ -45,7 +45,7 @@ For each area: rate ✅ OK | ⚠️ needs improvement | ❌ problem. Provide loc
 - Areas 18-24 (LLM/Agentic) — mark as N/A if the project has no AI components. Area 24 (Output Language) — also N/A if output is English-only
 
 **Execution strategy:**
-- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation. Suggested split: agent 1 (areas 1-4: quality, architecture, duplication, tests), agent 2 (areas 5-8: security, performance, errors, defensive), agent 3 (areas 9-13: readability, config, devops, observability, deps), agent 4 (areas 14-17: concurrency, data integrity, bloat, quality feedback loop), agent 5 (areas 18-24: LLM areas, if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format.
+- **Projects with >10 source files:** launch parallel agents per area cluster to avoid context saturation: one agent per cluster of the canonical cluster split in `references/review-areas.md` (the LLM cluster only if applicable). Each agent gets the full codebase context, its area checklist subset from `references/review-areas.md`, and returns findings in the standard `| # | Area | Severity | Location | Problem | Recommendation |` format.
 - **Area 17 agent specifically:** must run quality scripts (if they exist) and report actual metrics (branch coverage %, mutation score %), not just verify config presence.
 - **Smaller projects (<10 source files):** review sequentially — agent overhead exceeds benefit.
 

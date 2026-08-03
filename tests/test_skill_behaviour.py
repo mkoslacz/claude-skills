@@ -51,11 +51,23 @@ The routing matcher (deterministic, documented, no model)
 The mandatory-path rule for context cost
 ----------------------------------------
 A reference named in `SKILL.md` counts toward the invocation cost unless every mention of
-it is conditional. A mention is conditional when its sentence, its list lead-in, or its
-nearest preceding heading contains a condition marker (`if`, `unless`, `only`, `optional`,
-`when`, `skip`, `may`, ...). The rule is deliberately conservative — an unmarked mention
-counts — so the measured figure is an upper bound on the mandatory path, and a default
-full-area run (which does read every area file) is counted honestly.
+it is conditional. Emphasis markers are stripped before sentence-splitting, so a bold
+sentence ending (`.**`) cannot glue the next sentence's condition markers onto an
+unconditional mention — that gluing silently dropped latest-changes-review's imperative
+review-areas read from the measure. A sentence that opens with the imperative "Read" is an
+instruction to read: it counts as mandatory unless that sentence itself carries a
+condition marker. Otherwise a mention is conditional when its sentence, its list lead-in,
+or its nearest preceding heading contains a condition marker (`if`, `unless`, `only`,
+`optional`, `when`, `skip`, `may`, ...), and an unmarked mention counts.
+
+Both error directions remain, which is why the recorded figures are a checked
+approximation, not ground truth. The classifier can still **under-count**: a genuinely
+mandatory read phrased with a marker word ("read X whenever you begin"), a reference
+reached only transitively through another reference, or content a run loads that no
+sentence names. It can still **over-count**: an unmarked mention that is optional in
+context, or a reference cited as provenance rather than read (impl-guide's
+runtime-execution citation is the measured case). The figure is an upper bound only for
+the named, directly-cited mandatory path; the fixture records when it was measured.
 """
 
 from __future__ import annotations
@@ -78,6 +90,10 @@ REFERENCES = ROOT / "references"
 
 WORD = re.compile(r"\w+", re.UNICODE)
 REFERENCE = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
+AREA_HEADING = re.compile(r"^### (\d{1,2})\.", re.MULTILINE)
+AREA_RANGE = re.compile(r"\b(\d{1,2})-(\d{1,2})\b")
+EMPHASIS = re.compile(r"\*{1,3}|__")
+IMPERATIVE_READ = re.compile(r"^(?:[-*]\s+|\d+\.\s+)?Read\b")
 HEADING = re.compile(r"^##\s+\S.*$")
 CARD_SHAPE = re.compile(r"^###\s+\S.*$")
 LIST_ITEM = re.compile(r"^([-*]|\d+\.)\s")
@@ -212,13 +228,25 @@ def blocks(text: str) -> list[tuple[str, str, str]]:
 
 
 def mandatory_references(text: str) -> set[str]:
-    """Reference file names read on the non-conditional path (see module docstring)."""
+    """Reference file names read on the non-conditional path (see module docstring).
+
+    Emphasis is stripped per block, after the block/list segmentation above, so
+    stripping can join sentences only inside one block and never merges list items.
+    An imperative "Read X" sentence is judged on its own words alone — an
+    instruction to read is mandatory regardless of heading context, unless the
+    sentence itself is conditioned.
+    """
     unconditional: set[str] = set()
     conditional: set[str] = set()
     for heading, lead_in, block in blocks(text):
-        for sentence in re.split(r"(?<=[.!?])\s+", block):
+        for sentence in re.split(r"(?<=[.!?])\s+", EMPHASIS.sub("", block)):
             names = set(REFERENCE.findall(sentence))
             if not names:
+                continue
+            if IMPERATIVE_READ.match(sentence.strip()) and not (
+                all_words(sentence) & CONDITION_MARKERS
+            ):
+                unconditional |= names
                 continue
             context = all_words(f"{heading} {lead_in} {sentence}")
             target = conditional if context & CONDITION_MARKERS else unconditional
@@ -365,26 +393,61 @@ class RoutingTests(unittest.TestCase):
                 misses.append((case["brief"], case["expected"], ranking[:3]))
         self.assertEqual(misses, [], f"routing omissions: {misses}")
 
-    def test_no_sibling_skill_claims_another_skills_brief(self) -> None:
-        """False positives: a forbidden claimant scoring within the claim threshold."""
+    def test_no_skill_outside_the_expected_set_claims_any_brief(self) -> None:
+        """False positives, swept over every skill the brief does not declare.
+
+        A curated forbidden list only catches competitors someone predicted: the
+        measured failure was brain-memory claiming the full-code-review brief at
+        0.55 through accidental token overlap while the curated suite stayed
+        green. The sweep therefore runs over ALL installed skills. An acceptable
+        secondary match is a per-brief, named allowance carrying a reason — never
+        a global tolerance, which would recreate the curated-list gap.
+        """
         threshold = self.fixture["claim_threshold"]
         claims = []
         observed_ratio = 0.0
         for case in self.fixture["briefs"]:
+            allowances = case.get("allowances", {})
+            for skill, reason in allowances.items():
+                self.assertIn(
+                    skill, self.corpus, f"allowance for unknown skill {skill}"
+                )
+                self.assertTrue(
+                    str(reason).strip(),
+                    f"allowance for {skill} on {case['brief']!r} carries no reason",
+                )
+            allowed = set(case["expected"]) | set(allowances)
             ranking = rank_skills(case["brief"], self.corpus)
             top = ranking[0][1]
             for skill, score in ranking:
-                if skill not in case["forbidden"]:
+                if skill in allowed:
                     continue
                 ratio = score / top if top else 0.0
                 observed_ratio = max(observed_ratio, ratio)
                 if ratio >= threshold:
                     claims.append((case["brief"], skill, round(ratio, 3)))
-        self.assertLessEqual(
-            len(claims),
-            self.fixture["false_positive_ceiling"],
-            f"false claims {claims}; strongest competitor ratio {observed_ratio:.3f} "
-            f"against a claim threshold of {threshold}",
+        self.assertEqual(
+            claims,
+            [],
+            f"claims by skills outside expected+allowances: {claims}; strongest "
+            f"competitor ratio {observed_ratio:.3f} against a claim threshold of "
+            f"{threshold}",
+        )
+
+    def test_every_family_has_a_polish_brief(self) -> None:
+        """The operator works in Polish daily; each family routes at least one
+        Polish brief to its expected owner, so bilingual trigger coverage cannot
+        silently regress to English-only."""
+        families = load_fixture("families.json")["families"]
+        polish = {
+            case["family"]
+            for case in self.fixture["briefs"]
+            if any(ord(char) > 127 for char in case["brief"])
+        }
+        self.assertEqual(
+            polish,
+            set(families),
+            "every family needs at least one brief with non-ASCII (Polish) tokens",
         )
 
     def test_every_family_and_every_installed_skill_is_accounted_for(self) -> None:
@@ -581,6 +644,132 @@ class ContextCostTests(unittest.TestCase):
             "latest-changes-review names opt-in references; none was classified "
             "conditional, so the classifier is no longer discriminating",
         )
+
+    def test_latest_changes_counts_its_unconditional_review_areas_read(self) -> None:
+        """Direction assertion for the measured CR-05 undercount: the skill's Step 3
+        imperatively reads the area checklist on every run, so the measured figure
+        must include it — asserted structurally, never as a byte constant."""
+        self.assertIn(
+            "review-areas.md",
+            mandatory_references(read(skill_files()["latest-changes-review"])),
+        )
+
+    def test_a_bold_sentence_boundary_does_not_hide_an_imperative_read(self) -> None:
+        """The measured miss: `.**` glued the next sentence's condition markers onto
+        an unconditional Read mention, reclassifying it as conditional."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "**Read `references/review-areas.md` (relative to this skill).** Do NOT "
+            "review all areas — only the relevant ones:\n"
+        )
+        self.assertIn("review-areas.md", mandatory_references(text))
+
+    def test_a_conditioned_mention_stays_conditional(self) -> None:
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "**Only run if** scripts exist (see `references/quality-feedback-loop.md`).\n"
+        )
+        self.assertEqual(mandatory_references(text), set())
+
+    def test_emphasis_stripping_does_not_merge_list_items(self) -> None:
+        """Block/list segmentation stays authoritative above the splitter: one
+        item's condition markers must not leak onto its bold sibling."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "1. **Read `references/review-areas.md`.**\n"
+            "2. Only when asked, read `references/goal-loop.md`.\n"
+        )
+        self.assertEqual(mandatory_references(text), {"review-areas.md"})
+
+
+class AreaClusterTests(unittest.TestCase):
+    """The area-cluster split has one home and no review skill drifts from it.
+
+    `references/review-areas.md` owns both the area inventory (its `### {n}.`
+    headings) and the canonical cluster split; N derives from those headings, never
+    from a constant, so adding an area moves every assertion with it. Any hyphenated
+    range on an area-mentioning line of the three review skills — tables and prose
+    examples alike — must start and end on cluster boundaries: a range that stops one
+    short of the last area ends inside the LLM cluster and silently drops the rest,
+    which is exactly the measured drift this class exists to catch. Lines that do not
+    mention areas are out of scope, so unrelated spans like "3-5 sentences" never trip it.
+    """
+
+    REVIEW_SKILLS = (
+        "extended-code-review",
+        "redo-code-review",
+        "latest-changes-review",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.areas_text = read(REFERENCES / "review-areas.md")
+        cls.area_numbers = sorted(
+            int(match.group(1)) for match in AREA_HEADING.finditer(cls.areas_text)
+        )
+        cls.area_count = cls.area_numbers[-1] if cls.area_numbers else 0
+        cls.clusters = [
+            (int(match.group(1)), int(match.group(2)))
+            for line in section(cls.areas_text, "## Canonical cluster split")
+            for match in AREA_RANGE.finditer(line)
+        ]
+
+    @staticmethod
+    def area_ranges(text: str) -> list[tuple[int, int]]:
+        """Every hyphenated range on a line that talks about areas."""
+        return [
+            (int(match.group(1)), int(match.group(2)))
+            for line in text.splitlines()
+            if "area" in line.lower()
+            for match in AREA_RANGE.finditer(line)
+        ]
+
+    def test_the_area_inventory_is_contiguous(self) -> None:
+        self.assertGreater(self.area_count, 0, "review-areas.md lists no areas")
+        self.assertEqual(
+            self.area_numbers,
+            list(range(1, self.area_count + 1)),
+            "review-areas.md area headings must run 1..N without a gap",
+        )
+
+    def test_the_canonical_split_tiles_every_area(self) -> None:
+        self.assertTrue(
+            self.clusters, "review-areas.md lost its canonical cluster split"
+        )
+        expected_start = 1
+        for start, end in self.clusters:
+            self.assertEqual(start, expected_start, f"cluster gap before {start}-{end}")
+            self.assertLessEqual(start, end, f"inverted cluster {start}-{end}")
+            expected_start = end + 1
+        self.assertEqual(
+            expected_start - 1,
+            self.area_count,
+            f"the split ends at {expected_start - 1} but the checklist defines "
+            f"{self.area_count} areas — the last cluster silently drops areas",
+        )
+
+    def test_every_documented_area_range_aligns_with_the_split(self) -> None:
+        starts = {start for start, _ in self.clusters}
+        ends = {end for _, end in self.clusters}
+        documents = {skill: read(skill_files()[skill]) for skill in self.REVIEW_SKILLS}
+        documents["references/review-areas.md"] = self.areas_text
+        for name, text in documents.items():
+            ranges = self.area_ranges(text)
+            for start, end in ranges:
+                with self.subTest(document=name, range=f"{start}-{end}"):
+                    self.assertIn(
+                        start,
+                        starts,
+                        f"{name} documents areas {start}-{end}, which starts inside "
+                        "a canonical cluster",
+                    )
+                    self.assertIn(
+                        end,
+                        ends,
+                        f"{name} documents areas {start}-{end}, which ends inside a "
+                        "canonical cluster — the rest of that cluster is silently "
+                        "dropped",
+                    )
 
 
 class OmissionTests(unittest.TestCase):

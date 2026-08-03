@@ -620,6 +620,86 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    def test_rejects_a_committed_typechange_to_symlink(self) -> None:
+        """A committed file→symlink swap must reach `_active_at_ref`, not vanish.
+
+        `--diff-filter=AMDR` excludes type-only changes (`T`): the swapped
+        artifact's effective content became the unguarded symlink target,
+        mutable forever with green checks, because the diff never reported
+        the path as touched at all. `AMDRT` puts it back in front of the same
+        immutability check the rename tests above exercise. `target.md` is
+        added in the same first commit as `review.md` so it is not itself a
+        changed path and cannot mask which half of the fix is under test.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/audits/target.md", "harmless\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            (root / "docs/audits/review.md").unlink()
+            (root / "docs/audits/review.md").symlink_to("target.md")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "typechange review to symlink")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
+
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/audits/review.md: committed lifecycle artifact is "
+                    "immutable; write a new file"
+                ],
+            )
+
+    def test_rejects_a_symlinked_artifact_at_discovery(self) -> None:
+        """A symlinked lifecycle artifact fails even with no base at all.
+
+        The check runs inside `_discover`, before any Git comparison, so a
+        symlink is rejected in a plain directory with no `.git` and no
+        `--base` — and even when its target is byte-identical to a real
+        artifact's content, since the guard cannot tell a benign symlink from
+        a mutable escape hatch pointed at unguarded content.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/target.md", SOURCE)
+            (root / "docs/audits/review.md").symlink_to("target.md")
+
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    error.startswith("docs/audits/review.md:") and "symlink" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn(
+                "docs/audits/target.md",
+                [artifact.path for artifact in analysis.artifacts],
+            )
+
+    def test_open_reports_a_symlinked_artifact_with_no_base_and_no_git(self) -> None:
+        """The CLI, not just `analyze`, fails loudly with zero Git involvement.
+
+        `open` never defaults a base, so this also proves the rejection does
+        not depend on `check`'s HEAD-comparison path.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/target.md", SOURCE)
+            (root / "docs/audits/review.md").symlink_to("target.md")
+
+            result = self.run_guard(root, "open")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("docs/audits/review.md", result.stderr)
+            self.assertIn("symlink", result.stderr)
+
     def test_a_quoted_card_verification_closes_nothing(self) -> None:
         """Quoted text creates no identity — the CR-02 silent-closure probe.
 
@@ -728,6 +808,64 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("guards were skipped", result.stderr)
+
+    def test_check_fails_fast_on_a_nonexistent_root(self) -> None:
+        """A typo'd `--root` must not fall through to a hollow `ok`.
+
+        Before this fix `check --root /nonexistent` printed the no-HEAD
+        warning and `ok (0 findings, 0 cards)` at exit 0 — a CI typo silently
+        disabled the whole gate.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "does-not-exist"
+
+            result = self.run_guard(missing, "check")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(str(missing.resolve()), result.stderr)
+
+    def test_open_fails_fast_on_a_nonexistent_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "does-not-exist"
+
+            result = self.run_guard(missing, "open")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(str(missing.resolve()), result.stderr)
+
+    def test_check_fails_fast_when_root_is_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            file_root = Path(directory) / "not-a-directory.md"
+            file_root.write_text("fixture\n", encoding="utf-8")
+
+            result = self.run_guard(file_root, "check")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(str(file_root.resolve()), result.stderr)
+
+    def test_open_fails_fast_when_root_is_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            file_root = Path(directory) / "not-a-directory.md"
+            file_root.write_text("fixture\n", encoding="utf-8")
+
+            result = self.run_guard(file_root, "open")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(str(file_root.resolve()), result.stderr)
+
+    def test_check_still_warns_on_an_existing_empty_directory_outside_git(
+        self,
+    ) -> None:
+        """An existing, merely empty directory is not a typo — keep warn+ok(0)."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "empty"
+            root.mkdir()
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("guards were skipped", result.stderr)
+            self.assertTrue(result.stdout.startswith("finding guard: ok"))
 
     def test_check_success_line_reports_the_open_count(self) -> None:
         """OP-01: every save runs `check`, so its success line carries the count.

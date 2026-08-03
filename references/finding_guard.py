@@ -316,16 +316,34 @@ def parse_artifact(root: Path, path: Path) -> Artifact:
     return artifact
 
 
-def _discover(root: Path) -> list[Path]:
+def _discover(root: Path) -> tuple[list[Path], list[str]]:
+    """Enumerate lifecycle artifacts, rejecting a symlinked one outright.
+
+    A committed file→symlink typechange (the `T` this module's `_changed_paths`
+    now tracks) makes a guarded artifact's effective content the symlink's
+    target — content this checker never reads or guards. Checking
+    `path.is_symlink()` here closes the case at discovery, before any base is
+    chosen, so both `check` and `open` fail loudly even with no Git history at
+    all; a target byte-identical to legitimate content is rejected too, since
+    the guard cannot tell a benign symlink from a mutable escape hatch.
+    """
     paths: list[Path] = []
+    errors: list[str] = []
     for directory in (root / "docs/audits", root / "docs/impl-guides"):
-        if directory.is_dir():
-            paths.extend(
-                path
-                for path in directory.rglob("*.md")
-                if "archive" not in path.relative_to(root).parts
-            )
-    return sorted(paths)
+        if not directory.is_dir():
+            continue
+        for path in directory.rglob("*.md"):
+            relative = path.relative_to(root)
+            if "archive" in relative.parts:
+                continue
+            if path.is_symlink():
+                errors.append(
+                    f"{relative.as_posix()}: symlinked artifact is not a "
+                    "guarded lifecycle document"
+                )
+                continue
+            paths.append(path)
+    return sorted(paths), sorted(errors)
 
 
 def _validate_scope(artifact: Artifact) -> list[str]:
@@ -352,9 +370,10 @@ def _validate_scope(artifact: Artifact) -> list[str]:
 
 
 def analyze(root: Path) -> Analysis:
-    artifacts = [parse_artifact(root, path) for path in _discover(root)]
+    discovered, discover_errors = _discover(root)
+    artifacts = [parse_artifact(root, path) for path in discovered]
     active = [artifact for artifact in artifacts if artifact.active]
-    errors = [
+    errors = list(discover_errors) + [
         f"{artifact.path}: {error}"
         for artifact in artifacts
         if artifact.active or artifact.handoff
@@ -464,6 +483,15 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
     committed rename of a committed artifact passes the immutability guard.
     The status side reports rename records with both ends and is parsed as
     such in `_status_paths`.
+
+    `--diff-filter=AMDRT` adds `T` (typechange) to the base set: without it a
+    committed file→symlink swap is invisible to this diff, so the swapped
+    path never reaches `_active_at_ref` and the artifact's effective content
+    becomes the unguarded symlink target — mutable forever with green checks.
+    `T` covers both directions (file→symlink and symlink→file); only the
+    file→symlink direction is regression-tested, since that is the one that
+    defeats the guard. `_discover` separately rejects a symlink still present
+    in the worktree, closing the case even before a base is chosen.
     """
     errors: list[str] = []
     changed = _git(
@@ -472,7 +500,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "--name-only",
         "-z",
         "--no-renames",
-        "--diff-filter=AMDR",
+        "--diff-filter=AMDRT",
         base,
         "--",
         "docs/audits",
@@ -653,6 +681,13 @@ def main() -> int:
     )
     args = parser.parse_args()
     root = args.root.resolve()
+    if not root.is_dir():
+        # A typo'd --root must not silently fall through to the no-HEAD warning
+        # path and report a hollow "ok (0 findings, 0 cards)" — checked before
+        # `analyze` runs, for both `check` and `open`, so CI cannot mistake a
+        # broken gate for a clean one.
+        print(f"ERROR: --root {root} is not an existing directory", file=sys.stderr)
+        return 1
     analysis = analyze(root)
     errors = list(analysis.errors)
     base = args.base

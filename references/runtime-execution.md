@@ -117,7 +117,9 @@ Merge with `git cherry-pick impl-save/A` (or the raw hash). On conflict: prefer 
 inside its own card scope, reconcile shared files by hand, resolve architectural disagreements before
 merging the next agent. After the round, run the full suite, commit
 `chore: merge round {N} [{card IDs}]`, then delete the `impl-save/*` tags. The round commit is
-mandatory before the next round starts.
+mandatory before the next round starts. A round that dies before its cleanup leaves tags behind:
+sweep any leftover `impl-save/*` tags at the start of the next round — confirm each tagged commit
+is merged or superseded, then delete it — before creating new ones.
 
 Report a lost worktree prominently and immediately — agent id, workstream, cards, what it reported
 doing, the recovery attempted, and the wasted duration — rather than burying it in a summary.
