@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.1] - 2026-08-03
+
+### Fixed
+
+- `_silent_downgrades` now checks coverage per card: a report that downgrades a committed-`verified`
+  card must name that card inside its `## Findings` section (exact `path#IMPL-nn` ref or bare ID) —
+  previously any finding row of any kind lifted the guard, so downgrading two cards while naming one
+  closed the second regression silently. Mentions outside `## Findings` do not count; `not checked`
+  remains exempt. `references/review-lifecycle.md` and CLAUDE.md state the per-card rule [IMPL-1].
+
 ## [5.3.0] - 2026-08-02
 
 ### Added
