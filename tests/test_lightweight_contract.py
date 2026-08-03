@@ -319,15 +319,26 @@ def tracked_markdown_records() -> list[str] | None:
 def active_instruction_markdown(records: list[str]) -> list[Path]:
     """The tracked Markdown that carries active instructions.
 
-    `docs/` holds committed artifacts that legitimately name retired paths and quote
-    replaced wording, `tests/` holds those patterns as fixture constants, and the
-    lineage archive is inert history. Nothing else is exempt.
+    The exemption is a class, not a directory list: a historical record legitimately
+    names retired paths and quotes replaced wording, because describing what changed
+    means naming the thing that changed. `docs/` holds committed lifecycle artifacts,
+    `CHANGELOG.md` holds the same class at the repository root, `tests/` holds those
+    patterns as fixture constants, and the lineage archive is inert history.
+
+    `CHANGELOG.md` was added after this sweep flagged a 5.7.0 entry describing the
+    `max()` rule it had just retired — the filter had the concept right in its prose
+    and enumerated locations in its code, which is this repository's recorded
+    narrow-guard failure in miniature. Nothing outside the class is exempt: a real
+    fourth home in any skill or reference still reddens the sweep.
     """
-    excluded = ("docs/", "tests/", ".review-lineage-archive/")
+    excluded_prefixes = ("docs/", "tests/", ".review-lineage-archive/")
+    excluded_files = ("CHANGELOG.md",)
     return [
         ROOT / record
         for record in records
-        if not record.startswith(excluded) and (ROOT / record).is_file()
+        if not record.startswith(excluded_prefixes)
+        and record not in excluded_files
+        and (ROOT / record).is_file()
     ]
 
 

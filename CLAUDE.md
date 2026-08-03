@@ -138,7 +138,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.6.0`.
+- Version: `5.7.0`.
 - 18 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
@@ -151,6 +151,9 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   and npm audit's "fix: downgrade to 10.3.0" suggestion is an artifact, not a fix. Remove the
   override only when `npm ls uuid` is clean without it; the audit-policy exception list is empty
   again and must stay empty absent a reviewed entry.
+- A finding the operator decided against is closed by a `## Finding decisions` row, the only
+  closure outside an independent `verified` outcome. `references/review-lifecycle.md` owns the
+  contract; a skill proposes rejections and never writes one itself.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
 

@@ -5,6 +5,78 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.7.0] - 2026-08-03
+
+### Added
+
+- `## Finding decisions` — a finding the operator decided against is closed by an attributed row,
+  the first and only closure outside an independent `verified` outcome. Five mandatory cells, an
+  exact `path#ID` ref, `rejected` as the whole vocabulary, and refusals for a bare ID, an empty
+  field, a duplicate, a dangling ref, or a decision on work a live guide already plans
+  [IMPL-33, source operator-findings-20260803-1454 OP-01].
+- `references/severity-mapping.md` — what a `critical`/`medium`/`low` filter means against each
+  review skill's own emitted vocabulary, including stated rules for legal-review's two exposure
+  tiers and conversion-review's expected-value ranking, which have no clean three-way split
+  [IMPL-23, source CR-36].
+- `tools/skill_payload_budget.py` carries `TARGET_EXEMPTIONS`: one reviewed, dated, measured
+  waiver for `design-prototype`. It never lifts the hard cap, and a stale entry fails the tool
+  [IMPL-26, source operator-findings-20260803-1424 OP-03].
+- `tests/support.py` — one home for `load_guard`, the single helper that met the Rule of Three
+  [IMPL-27, source CR-42].
+- Paraphrase routing briefs, one per family, with two honest `known_limit` records for the
+  families whose descriptions do not survive a paraphrase, and a written escalation trigger for
+  when a token-overlap matcher stops being sufficient evidence [IMPL-20, source CR-38].
+- The quality-gate command block is now machine-checked across its four copies — the invariant
+  IMPL-22 propagated by hand and which no test actually covered.
+
+### Changed
+
+- A tier resolves to a model **and** an effort, both per card, and the rule now has one statement
+  and two citations across planner, adapter and executor: the planner composes rounds tier-first
+  and forbids a bare tier range, the adapter resolves a knowingly-kept mixed bundle, the executor
+  records the uplift instead of taking `max()` for free. Runtime detection enumerates every
+  sub-agent launch call, because the choice of call is itself a tier lever
+  [IMPL-25, IMPL-28, IMPL-29, IMPL-30, IMPL-32].
+- The verification-tier floor moved into the adapter its citation had been pointing at
+  [IMPL-31, source operator-findings-20260803-1435 OP-02].
+- Python coverage is measured by branch, with floors re-measured on the integrated tree: 82% for
+  `references/finding_guard.py`, 47% for `tools/` [IMPL-22, source operator-findings-20260803-1424
+  OP-04].
+- The Node coverage inventory is rooted at `design-prototype/` instead of `design-prototype/tools/`,
+  so `templates/*.js` can no longer escape the ratchet [IMPL-19, source IV-03].
+- `mypy` runs with `strict = true`; `tests/` stays out of `files` on a measured decision (66 errors)
+  [IMPL-17, source CR-34]. Python dev tools are exact-pinned [IMPL-12, source CR-45].
+- All 18 skills name their version-display target, and the guard is derived from the citation, so a
+  skill added later is covered the moment it exists [IMPL-24, sources IV-01 and CR-06].
+- `impl-guide` proposes rejections and never writes one itself; an unconfirmed rejection stays open
+  [IMPL-34, source operator-findings-20260803-1454 OP-01].
+
+### Fixed
+
+- `finding_guard.py` names the file when an artifact cannot be decoded, and bounds its git
+  subprocess calls at 60 s through the same error channel [IMPL-1, IMPL-2, sources CR-25, CR-26].
+- A bare `IMPL-nn` row no longer licenses downgrades spanning two guides, where card IDs collide
+  [IMPL-16, source CR-32].
+- `uninstall.sh` can clean a moved repository instead of reporting `0 skill(s) unlinked`; a foreign
+  resolving link is still never touched [IMPL-21, source operator-findings-20260803-1424 OP-01].
+- `doctor.sh` checks required fields against the frontmatter block, not the whole note, so a body
+  line can no longer produce a false PASS [IMPL-6, source CR-33]; `$bin` is quoted in the Codex MCP
+  probe [IMPL-5, source CR-29].
+- `quality/*.js` is inside the shipped npm lint and format gates [IMPL-9, source IV-02]; the Node
+  test-count floor is ratcheted to the real count [IMPL-10, source IV-04].
+- `ruff`'s exclusions are anchored to the repository root [IMPL-11, source IV-05]. Note the form:
+  `"./docs"` anchors, `"/docs"` matches nothing and silently un-excludes the immutable corpus.
+- Polish maintainer comments and reference prose translated, with every user-facing Polish string
+  left byte-identical [IMPL-7, source CR-37]; dead `MCP_REMOTE_SCRIPT` retired [IMPL-8, source
+  CR-44]; `Bash(git push*)` removed from the standing allowlist [IMPL-18, source CR-28]; one CI run
+  per ref [IMPL-13, source CR-31].
+
+### Rejected
+
+- `CR-27`, `CR-30`, `CR-35`, `CR-41` and `CR-43` are closed as operator-confirmed rejections, each
+  with its reason and the fact that reopens it, in
+  `docs/audits/operator-decisions-20260803-1512.md` [IMPL-35]. Open findings: 40 → 35.
+
 ## [5.6.0] - 2026-08-03
 
 ### Added
