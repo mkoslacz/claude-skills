@@ -252,7 +252,10 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   passes completely also leaves the expected failing set. That is one guard expressed twice, not a
   test to relax down to a count of one. The probe belongs to whoever *integrates* the round, not to
   whoever writes the fixture — the vacuous guard shipped because the bullet was checked off by the
-  author instead of executed.
+  author instead of executed. Record the reddened **set difference**, never the raw failure total,
+  whenever the tree already carries known failures: the presence-gate probe went in as "37 tests"
+  against a tree with 4 unrelated reds and re-runs at 33, so the number cannot be reproduced from
+  the artifact alone — which is the whole property the recorded set is supposed to buy.
 - The context budget's binding family is `review`, not `design`. `design-prototype` never names
   `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
   move `design` at all — its 4,810 B of headroom is irrelevant to that file. Size an addition to
