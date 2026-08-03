@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.0] - 2026-08-03
+
+### Added
+
+- `session-wrap-up` derives the open review set before closing a session: in a repository carrying
+  lifecycle artifacts it runs `finding_guard.py open --root .` and records the open count plus every
+  exact `path#ID` ref in the wrap-up summary and saved session context, pointing to `/open-threads`
+  when non-zero [IMPL-1, source OP-01].
+- `open-threads` sweeps unmerged branches: a read-only enumeration of local branches not merged into
+  the checked-out commit whose commits touch `docs/audits/` or `docs/impl-guides/`, rendered as a
+  visibility-only `## Unmerged lifecycle branches` section in the snapshot [IMPL-2, source OP-02].
+
 ## [5.3.2] - 2026-08-03
 
 ### Fixed
