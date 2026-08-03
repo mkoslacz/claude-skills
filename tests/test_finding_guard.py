@@ -475,6 +475,85 @@ The template below is documentation, not state:
 """
 
 
+# IMPL-2 fixtures. The expected-effect table is opt-in, so every fixture that
+# exercises it pairs a report emitting findings with the table claiming their
+# observables — the completeness rule is only readable against the report's own
+# `## Findings` rows, and a fixture without them would test nothing.
+EFFECT_ROW_ONE = (
+    "| `docs/audits/review.md#CR-01` | `design-prototype/SKILL.md` invocation bytes "
+    "| `python3 tools/skill_payload_budget.py` | 39,579 B |"
+)
+EFFECT_ROW_TWO = (
+    "| `docs/audits/review.md#CR-02` | open findings the derivation reports "
+    "| `python3 references/finding_guard.py open` | 12 open |"
+)
+EFFECT_ROWS = f"{EFFECT_ROW_ONE}\n{EFFECT_ROW_TWO}"
+
+EFFECT_SOURCE = """# Review carrying expected effects
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+| CR-02 | medium | second |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+{rows}
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/review.md`
+"""
+
+# The same table, byte for byte, inside a fence. The unfenced fixture above is
+# the positive control: if these rows could not register, the quoted-table
+# assertion would pass without the fence rule doing anything.
+QUOTED_EFFECTS = """# Expected-effect quote
+
+The template below is documentation, not state:
+
+```markdown
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+{rows}
+```
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-01 | critical | first |
+| CR-02 | medium | second |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01, CR-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+OUTCOME_FINDINGS = """# Outcome review
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| EFF-01 | ⚠️ | `docs/audits/review.md#CR-01` closed on conformance; the byte count is unchanged |
+
+## Handoff
+- Source: `docs/impl-guides/verify.md`
+- Scope: `EFF-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/outcome.md`
+"""
+
+
 class FindingGuardTests(unittest.TestCase):
     def write(self, root: Path, relative: str, content: str) -> None:
         path = root / relative
@@ -2030,6 +2109,320 @@ class FindingGuardTests(unittest.TestCase):
                 "'docs/audits/review.md#CR-03'], got "
                 "['docs/audits/review.md#CR-02']",
                 analysis.errors,
+            )
+
+    def effects(self, root: Path, relative: str) -> list[str]:
+        """The subject refs the parser actually registered for one artifact.
+
+        Every negative test below asserts on this as well as on the message: a
+        refused row must record nothing, or the refusal doubles as the coverage
+        it was refusing.
+        """
+        artifact = GUARD.parse_artifact(root, root / relative)
+        return artifact.effects
+
+    def test_an_expected_effect_id_is_a_finding_identity(self) -> None:
+        """`EFF-nn` is an emitted finding, so an outcome delta is addressable.
+
+        A skill that reports "delivered, effect absent" has to say it in a row
+        the derivation can carry; a prefix the token does not know would create
+        no identity at all and the delta would live only in prose.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/outcome.md", OUTCOME_FINDINGS)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.findings, {"docs/audits/outcome.md#EFF-01"})
+            self.assertEqual(
+                self.open_refs(analysis), ["docs/audits/outcome.md#EFF-01"]
+            )
+
+    def test_a_report_pairing_every_finding_with_an_effect_row_passes(self) -> None:
+        """The clean shape, and the proof the fixture's rows reach the parser."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root, "docs/audits/review.md", EFFECT_SOURCE.format(rows=EFFECT_ROWS)
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                self.effects(root, "docs/audits/review.md"),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+            )
+            result = self.run_guard(root, "check")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("2 findings", result.stdout)
+
+    def test_a_report_with_findings_and_no_effects_section_passes(self) -> None:
+        """The gate is opt-in, which is what keeps the committed corpus legal.
+
+        Every report under `docs/audits/` predates this obligation and the
+        immutability guard forbids editing them, so an unconditional
+        requirement would deadlock with no legal repair. `SOURCE` is the plain
+        two-finding report every other test in this module builds on: it must
+        stay clean and register nothing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(self.effects(root, "docs/audits/review.md"), [])
+
+    def test_a_guide_carrying_cards_and_no_findings_is_unaffected(self) -> None:
+        """Cards are not findings, so a guide owes no expected effect."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(self.effects(root, "docs/impl-guides/guide.md"), [])
+
+    def test_rejects_a_finding_with_no_expected_effect_row(self) -> None:
+        """A half-filled table is the failure this check exists for."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                EFFECT_SOURCE.format(rows=EFFECT_ROW_ONE),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/review.md: ## Expected effects: every emitted "
+                "finding needs one row; missing: docs/audits/review.md#CR-02",
+                analysis.errors,
+            )
+            self.assertEqual(
+                self.effects(root, "docs/audits/review.md"),
+                ["docs/audits/review.md#CR-01"],
+            )
+
+    def test_rejects_a_bare_id_in_an_expected_effect_row(self) -> None:
+        """A bare ID names a row in every report that ever emitted one.
+
+        The second assertion is the half that matters: the refused row records
+        no effect, so the completeness check still reports CR-01 as uncovered
+        rather than letting a silent no-op read as coverage.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                EFFECT_SOURCE.format(
+                    rows=EFFECT_ROWS.replace("`docs/audits/review.md#CR-01`", "CR-01")
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "## Expected effects: a bare ID collides across reports" in error
+                    and "CR-01" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertIn(
+                "missing: docs/audits/review.md#CR-01",
+                " ".join(analysis.errors),
+            )
+            self.assertEqual(
+                self.effects(root, "docs/audits/review.md"),
+                ["docs/audits/review.md#CR-02"],
+            )
+
+    def test_rejects_an_expected_effect_for_another_reports_finding(self) -> None:
+        """An effect for a finding this report does not emit is a dangling claim.
+
+        `other.md` really does emit `CR-01`, so the ref resolves in the graph
+        and only the ownership rule can reject it — a fixture pointing at a
+        finding nobody emits would be caught by a different check and would
+        prove nothing about this one.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/other.md", SOURCE)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                EFFECT_SOURCE.format(
+                    rows=EFFECT_ROWS.replace(
+                        "`docs/audits/review.md#CR-01`", "`docs/audits/other.md#CR-01`"
+                    )
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/review.md: ## Expected effects: an expected effect "
+                "belongs to the report that emits the finding; "
+                "docs/audits/other.md#CR-01 is emitted elsewhere",
+                analysis.errors,
+            )
+
+    def test_rejects_an_expected_effect_row_missing_a_field(self) -> None:
+        """Observable, read how, and value at emission are each mandatory.
+
+        An effect with no observable, no procedure, or no baseline is the
+        ritual this obligation is at risk of decaying into.
+        """
+        cases = {
+            "observable": "`design-prototype/SKILL.md` invocation bytes",
+            "read how": "`python3 tools/skill_payload_budget.py`",
+            "value at emission": "39,579 B",
+        }
+        for name, value in cases.items():
+            with (
+                self.subTest(field=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.write(
+                    root,
+                    "docs/audits/review.md",
+                    EFFECT_SOURCE.format(rows=EFFECT_ROWS.replace(f" {value} ", "  ")),
+                )
+                analysis = GUARD.analyze(root)
+
+                self.assertIn(
+                    "docs/audits/review.md: ## Expected effects: "
+                    f"docs/audits/review.md#CR-01 row has an empty {name} field",
+                    analysis.errors,
+                )
+                self.assertEqual(
+                    self.effects(root, "docs/audits/review.md"),
+                    ["docs/audits/review.md#CR-02"],
+                )
+
+    def test_rejects_an_expected_effect_row_with_fewer_than_four_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                EFFECT_SOURCE.format(
+                    rows=f"| `docs/audits/review.md#CR-01` | bytes |\n{EFFECT_ROW_TWO}"
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/review.md: ## Expected effects: "
+                "docs/audits/review.md#CR-01 row needs four cells "
+                "(finding, observable, read how, value at emission)",
+                analysis.errors,
+            )
+            self.assertEqual(
+                self.effects(root, "docs/audits/review.md"),
+                ["docs/audits/review.md#CR-02"],
+            )
+
+    def test_rejects_duplicate_expected_effect_rows_for_one_finding(self) -> None:
+        """Exactly one row per finding: two observables for one finding pick none."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                EFFECT_SOURCE.format(rows=f"{EFFECT_ROWS}\n{EFFECT_ROW_ONE}"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/review.md: ## Expected effects: duplicate rows: "
+                "docs/audits/review.md#CR-01",
+                analysis.errors,
+            )
+
+    def test_rejects_a_grouped_ref_in_an_expected_effect_row(self) -> None:
+        """One subject per row, or the completeness count lies.
+
+        A group would spread a single observable and baseline over two findings
+        while satisfying the per-finding count for both.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                EFFECT_SOURCE.format(
+                    rows=EFFECT_ROW_ONE.replace(
+                        "`docs/audits/review.md#CR-01`",
+                        "`docs/audits/review.md#{CR-01,CR-02}`",
+                    )
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertTrue(
+                any(
+                    "## Expected effects: one expected effect per row" in error
+                    and "docs/audits/review.md#CR-01" in error
+                    and "docs/audits/review.md#CR-02" in error
+                    for error in analysis.errors
+                ),
+                analysis.errors,
+            )
+            self.assertEqual(self.effects(root, "docs/audits/review.md"), [])
+
+    def test_a_quoted_expected_effects_table_registers_nothing(self) -> None:
+        """The fence rule holds here too, and the control proves the rows could.
+
+        `references/review-lifecycle.md` quotes a worked example of this table.
+        The second half of this test unfences the identical bytes: they then
+        register as foreign rows, so the first half is measuring the fence and
+        not an inert fixture.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            quoted = QUOTED_EFFECTS.format(rows=EFFECT_ROWS)
+            self.write(root, "docs/audits/quoted.md", quoted)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(self.effects(root, "docs/audits/quoted.md"), [])
+
+            unfenced = quoted.replace("```markdown\n", "").replace("```\n", "")
+            self.write(root, "docs/audits/quoted.md", unfenced)
+
+            self.assertEqual(
+                self.effects(root, "docs/audits/quoted.md"),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-02"],
+            )
+
+    def test_rejects_new_expected_effect_rows_without_handoff(self) -> None:
+        """An expected-effect table is a lifecycle row like any other."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "README.md", "fixture\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "initial")
+            self.write(
+                root,
+                "docs/audits/effects.md",
+                "# Effects only\n\n## Expected effects\n"
+                "| Finding | Observable | Read how | Value at emission |\n"
+                "|---|---|---|---|\n"
+                f"{EFFECT_ROW_ONE}\n",
+            )
+            analysis = GUARD.analyze(root)
+
+            errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            self.assertIn(
+                "docs/audits/effects.md: lifecycle rows require a complete Handoff",
+                errors,
             )
 
 

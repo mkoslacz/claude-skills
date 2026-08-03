@@ -22,6 +22,9 @@ handoff-gap identities — a documented exclusion, not a gap in the tracked-pref
 carry-forward there is reviewer procedure until a measurably dropped row triggers guard-vocabulary
 work (see `references/conversion-review-modes.md`).
 
+`## Expected effects` adds no closure: `verified` and a confirmed `rejected` remain the only two, and
+an unmet effect opens a new finding rather than mutating an earlier outcome.
+
 ## Canonical rows
 
 Every actionable source item occurs exactly once in one `## Findings` table. The first cell is a
@@ -98,6 +101,39 @@ independent `verified` outcome. Rows live under exactly this heading in a report
 `open` stops listing a decided finding; the finding count is unchanged, because a rejection closes
 a finding rather than deleting it. The checker enforces every rule above, plus the duplicate,
 dangling-ref, and Handoff rules every other lifecycle row already obeys.
+
+## Expected effects
+
+Every report emitting `## Findings` rows carries one row here per emitted row; a missing section, or
+a finding without a row, is a defect of the report. A merge or open-work snapshot mints no finding,
+so it carries none.
+
+```markdown
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/review.md#CR-27` | `design-prototype/SKILL.md` mandatory invocation bytes | `python3 tools/skill_payload_budget.py` | 39,579 B |
+```
+
+- All four cells are mandatory, one finding per row, and the first cell is an exact `path#ID` ref to
+  a finding **in the same report**; a subject elsewhere is a dangling claim.
+- Admissible means a third party with repository access can, **without re-reading the finding's
+  prose**, follow `Read how`, get a value comparable to `Value at emission`, and decide from the two
+  alone whether the effect landed. `"the code is correct"`, `"the issue is fixed"`, and any
+  restatement of the recommendation are inadmissible: they name no observable, so there is no reading
+  now and no comparison later. `Value at emission` is what makes this structural rather than
+  exhortative: a sentence of judgement cannot produce one.
+- Where the observable is existence, not a quantity, the admissible form is the revert probe:
+  `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
+  emission` `no such test exists`.
+- `Read how` may name a manual observation when the observable lives outside the repository,
+  provided it names what is read and by whom: the bar is reproducibility, not automation.
+- An inadmissible or absent expected effect is a defect **of the finding**, not of the implementation
+  that addressed it, and `outcome-review` reports it as one.
+
+The checker enforces the shape above wherever the section is present, plus no duplicate subject and
+one row per `## Findings` row. Admissibility is not machine-checkable; like `Revisit when`, that rule
+is yours.
 
 ## Handoff
 

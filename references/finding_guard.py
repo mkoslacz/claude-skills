@@ -15,7 +15,8 @@ from pathlib import Path
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_WORDS = {"rejected"}
 DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
-FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP)-\d+"
+EFFECT_FIELDS = ("observable", "read how", "value at emission")
+FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d+"
 CARD_TOKEN = r"IMPL-\d+"
 FINDING_ID = re.compile(rf"^{FINDING_TOKEN}$")
 CARD_ID = re.compile(rf"^{CARD_TOKEN}$")
@@ -48,6 +49,7 @@ class Artifact:
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
     decisions: list[str] = field(default_factory=list)
+    effects: list[str] = field(default_factory=list)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
@@ -382,6 +384,106 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"duplicate decision rows: {', '.join(duplicates)}")
 
 
+def _parse_effects(lines: list[str], artifact: Artifact) -> None:
+    """Collect the observable each finding claims, for a report that opts in.
+
+    A finding says what is wrong and recommends a fix; nothing obliges it to
+    say what would be observably different once the fix lands, so every closure
+    the toolkit derives is a conformance closure — the card said do X, X exists.
+    This table carries the missing falsifiable half: the observable, how to read
+    it, and its value at emission, so a later outcome review can re-read the
+    same number instead of re-litigating the recommendation. Structure follows
+    `## Finding decisions` and for the same reasons — identity comes from the
+    first cell, a bare `CR-27` names a row in every report that ever emitted
+    one, and one subject per row keeps an observable attached to a single
+    finding, because a group would spread one measurement over several. A row
+    naming no ID at all is a header, a separator, or prose and creates nothing.
+
+    Two rules are this section's own. The subject must be a finding *this*
+    report emits: an expected effect for someone else's finding is a claim
+    about a document its author does not own, and it would read as coverage
+    while covering nothing here. And the table must be complete — a
+    half-filled table is precisely how this obligation decays into ritual, so
+    every `## Findings` row in the report needs exactly one row here.
+
+    The whole check is gated on the heading being present, deliberately. Every
+    committed report predates this obligation, `check --base HEAD` reads them
+    all, and the immutability guard forbids editing them, so an unconditional
+    requirement would deadlock with no legal repair. The forcing function for
+    new reports lives in the skills and the contract; this parser only refuses
+    an opt-in that is not carried through. Presence is read from the
+    fence-stripped lines, so the worked example the contract quotes registers
+    nothing, exactly as a quoted verification table closes no card.
+
+    `effects` stays out of `_validate_scope`'s role precedence on purpose: a
+    source report's Scope lists its own findings as bare IDs, and letting this
+    section win that chain would demand exact refs there instead — a Handoff
+    change no measured failure asks for.
+    """
+    if "## Expected effects" not in lines:
+        return
+    for line in _section(lines, "## Expected effects"):
+        cells = _cells(line)
+        if not cells:
+            continue
+        refs = _extract_refs(cells[0])
+        bare = _bare_ids(cells[0])
+        if not refs and not bare:
+            continue
+        row = line.strip()
+        if bare:
+            artifact.errors.append(
+                "## Expected effects: a bare ID collides across reports; "
+                f"name an exact path#ID ref in row: {row}"
+            )
+            continue
+        if len(refs) > 1:
+            artifact.errors.append(
+                "## Expected effects: one expected effect per row, each with its "
+                f"own observable and measurement; row names {', '.join(refs)}"
+            )
+            continue
+        ref = refs[0]
+        if len(cells) < 4:
+            artifact.errors.append(
+                f"## Expected effects: {ref} row needs four cells "
+                "(finding, observable, read how, value at emission)"
+            )
+            continue
+        empty = [
+            name
+            for name, cell in zip(EFFECT_FIELDS, cells[1:4], strict=True)
+            if not cell.strip("` ")
+        ]
+        if empty:
+            artifact.errors.append(
+                f"## Expected effects: {ref} row has an empty "
+                f"{' and '.join(empty)} field"
+            )
+            continue
+        artifact.effects.append(ref)
+    duplicates = sorted(
+        ref for ref in set(artifact.effects) if artifact.effects.count(ref) > 1
+    )
+    if duplicates:
+        artifact.errors.append(
+            f"## Expected effects: duplicate rows: {', '.join(duplicates)}"
+        )
+    emitted = {f"{artifact.path}#{finding}" for finding in artifact.findings}
+    foreign = sorted(set(artifact.effects) - emitted)
+    if foreign:
+        artifact.errors.append(
+            "## Expected effects: an expected effect belongs to the report that "
+            f"emits the finding; {', '.join(foreign)} is emitted elsewhere"
+        )
+    uncovered = sorted(emitted - set(artifact.effects))
+    if uncovered:
+        artifact.errors.append(
+            "## Expected effects: every emitted finding needs one row; "
+            f"missing: {', '.join(uncovered)}"
+        )
+
+
 def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> Artifact:
     relative = path.relative_to(root).as_posix()
     artifact = Artifact(relative)
@@ -400,6 +502,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     _parse_cards(lines, artifact)
     _parse_projection(lines, artifact)
     _parse_decisions(lines, artifact)
+    _parse_effects(lines, artifact)
     artifact.results = _parse_outcomes(
         lines,
         artifact,
@@ -778,6 +881,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
                 or artifact.cards
                 or artifact.projections
                 or artifact.decisions
+                or artifact.effects
                 or artifact.results
                 or artifact.verifications
             )
