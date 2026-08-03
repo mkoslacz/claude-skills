@@ -18,7 +18,6 @@ const FIXTURES = path.join(__dirname, 'fixtures', 'npm-audit');
 const TOOLS_ROOT = path.resolve(__dirname, '..', '..');
 const REPOSITORY_ROOT = path.resolve(TOOLS_ROOT, '..', '..');
 const EMPTY_POLICY = { exceptions: [], schema: 'design-prototype/npm-audit-policy/v1' };
-const POLICY_FILE = path.join(TOOLS_ROOT, 'quality', 'npm-audit-policy.json');
 const NOW = new Date('2026-07-30T00:00:00.000Z');
 
 function audit(name) {
@@ -51,6 +50,17 @@ function externalDirectory(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'npm-audit-evidence-test-'));
   t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
   return directory;
+}
+
+// CLI cases get a fixture policy, never the live quality/npm-audit-policy.json:
+// a real reviewed exception in the live file is UNMATCHED against these fixture
+// audits, so coupling the tests to it would redden the suite whenever the
+// policy legitimately holds an entry. CI still validates the live policy every
+// run by executing the checker against the real npm audit output.
+function emptyPolicyFile(directory) {
+  const file = path.join(directory, 'empty-policy.json');
+  fs.writeFileSync(file, `${JSON.stringify(EMPTY_POLICY)}\n`, { encoding: 'utf8', mode: 0o600 });
+  return file;
 }
 
 function runChecker(argv) {
@@ -124,7 +134,7 @@ test('dependency-audit checker writes byte-exact external normalized evidence be
   const output = path.join(directory, 'normalized.json');
   const raw = fs.readFileSync(auditFile('clean.json'));
 
-  assert.deepEqual(runChecker([auditFile('clean.json'), POLICY_FILE, '--normalized-output', output]), {
+  assert.deepEqual(runChecker([auditFile('clean.json'), emptyPolicyFile(directory), '--normalized-output', output]), {
     advisories: [],
     exceptions: [],
   });
@@ -154,7 +164,7 @@ test('dependency-audit checker retains available evidence before a policy refusa
   const raw = fs.readFileSync(auditFile('new-advisory.json'));
 
   assertPolicyError(
-    () => runChecker([auditFile('new-advisory.json'), POLICY_FILE, '--normalized-output', output]),
+    () => runChecker([auditFile('new-advisory.json'), emptyPolicyFile(directory), '--normalized-output', output]),
     'UNAPPROVED_ADVISORY'
   );
 
@@ -184,7 +194,10 @@ test('dependency-audit checker retains unavailable normalized evidence for incom
   for (const [label, input] of cases) {
     const output = path.join(directory, `${label}.normalized.json`);
     const raw = fs.readFileSync(input);
-    assertPolicyError(() => runChecker([input, POLICY_FILE, '--normalized-output', output]), 'AUDIT_UNAVAILABLE');
+    assertPolicyError(
+      () => runChecker([input, emptyPolicyFile(directory), '--normalized-output', output]),
+      'AUDIT_UNAVAILABLE'
+    );
     assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
       schema: EVIDENCE_SCHEMA,
       status: 'unavailable',
@@ -203,7 +216,7 @@ test('dependency-audit checker rejects relative, repository, existing, and symli
   fs.writeFileSync(existing, 'preserve-existing\n', { encoding: 'utf8', mode: 0o600 });
   fs.writeFileSync(target, 'preserve-symlink-target\n', { encoding: 'utf8', mode: 0o600 });
   fs.symlinkSync(target, symlink);
-  const base = [auditFile('clean.json'), POLICY_FILE, '--normalized-output'];
+  const base = [auditFile('clean.json'), emptyPolicyFile(directory), '--normalized-output'];
 
   for (const output of [
     'relative-normalized.json',

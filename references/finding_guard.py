@@ -78,6 +78,45 @@ class Analysis:
         }
 
 
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
+
+
+def _visible_lines(lines: list[str]) -> list[str]:
+    """Drop every line inside a fenced code block: quoted text creates no identity.
+
+    A document quoting a `## Card verification` table inside a fence would
+    otherwise close a real card silently; quoted findings and Handoff blocks
+    would mint identity and state the author never emitted. Line-level
+    CommonMark basics only, deliberately narrower than the spec: a fence
+    opens with three or more backticks or tildes indented at most three
+    spaces followed by at most one backtick-free info token, closes only on a
+    matching-or-longer run of the same character with nothing else on the
+    line, and an unclosed fence swallows the rest of the file. The one-token
+    rule is load-bearing: a wrapped prose line that happens to start with
+    backticks (this repository commits such lines) must not open a fence and
+    silently disarm the rest of a live document. A fence marker inside an
+    inline code span is invisible to a line scan and stays out of scope on
+    purpose.
+    """
+    visible: list[str] = []
+    opener = ""
+    for line in lines:
+        match = FENCE.match(line)
+        if not opener:
+            if match and "`" not in match.group(2):
+                opener = match.group(1)
+            else:
+                visible.append(line)
+        elif (
+            match
+            and match.group(1)[0] == opener[0]
+            and len(match.group(1)) >= len(opener)
+            and not match.group(2)
+        ):
+            opener = ""
+    return visible
+
+
 def _section(lines: list[str], heading: str) -> list[str]:
     start = next((i for i, line in enumerate(lines) if line == heading), None)
     if start is None:
@@ -257,7 +296,7 @@ def _parse_projection(lines: list[str], artifact: Artifact) -> None:
 def parse_artifact(root: Path, path: Path) -> Artifact:
     relative = path.relative_to(root).as_posix()
     artifact = Artifact(relative)
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = _visible_lines(path.read_text(encoding="utf-8").splitlines())
     _parse_handoff(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
@@ -417,12 +456,22 @@ def _status_paths(output: str) -> set[str]:
 
 
 def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
+    """Enumerate every artifact path touched since `base`, both rename ends.
+
+    `--no-renames` keeps a committed `git mv` visible as one addition plus one
+    deletion: with rename detection active the diff prints only the
+    destination, the vanished source never reaches `_active_at_ref`, and a
+    committed rename of a committed artifact passes the immutability guard.
+    The status side reports rename records with both ends and is parsed as
+    such in `_status_paths`.
+    """
     errors: list[str] = []
     changed = _git(
         root,
         "diff",
         "--name-only",
         "-z",
+        "--no-renames",
         "--diff-filter=AMDR",
         base,
         "--",
@@ -454,7 +503,7 @@ def _active_at_ref(root: Path, base: str, path: str) -> bool:
     if shown.returncode:
         return False
     artifact = Artifact(path)
-    _parse_handoff(shown.stdout.splitlines(), artifact)
+    _parse_handoff(_visible_lines(shown.stdout.splitlines()), artifact)
     return artifact.active
 
 

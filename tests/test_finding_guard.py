@@ -192,6 +192,93 @@ MERGE = """# Merged review
 """
 
 
+QUOTED_VERIFICATION = """# Verification quote
+
+The template below is documentation, not state:
+
+````markdown
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | quoted |
+| `docs/impl-guides/guide.md#IMPL-02` | verified | quoted |
+
+```bash
+python3 finding_guard.py check
+```
+````
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+QUOTED_FINDINGS = """# Findings quote
+
+```markdown
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | quoted, not emitted |
+```
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+QUOTED_HANDOFF = """# Handoff quote
+
+```markdown
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+```
+"""
+
+UNCLOSED_FENCE = """# Unclosed fence
+
+```markdown
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-88 | critical | swallowed |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-88`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+TILDE_FENCE = """# Tilde quote
+
+  ~~~text
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-99 | critical | quoted |
+  ~~~
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+
 class FindingGuardTests(unittest.TestCase):
     def write(self, root: Path, relative: str, content: str) -> None:
         path = root / relative
@@ -446,6 +533,61 @@ class FindingGuardTests(unittest.TestCase):
                 errors,
             )
 
+    def test_rejects_a_committed_rename_of_a_committed_artifact(self) -> None:
+        """A committed `git mv` must enumerate both ends, not one R record.
+
+        Rename detection folds the pair into a destination-only record, the
+        vanished source never reaches the base lookup, and the rename slips
+        the immutability guard — `--no-renames` keeps the A+D pair visible.
+        The clean status assertion proves only the diff side can supply it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            self.git(root, "mv", "docs/audits/review.md", "docs/audits/review-v2.md")
+            self.git(root, "commit", "-qm", "rename review")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
+
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/audits/review.md: committed lifecycle artifact is "
+                    "immutable; write a new file"
+                ],
+            )
+
+    def test_rejects_a_committed_rename_with_edits_in_one_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            base = self.git(root, "rev-parse", "HEAD").stdout.strip()
+            self.git(root, "mv", "docs/audits/review.md", "docs/audits/review-v2.md")
+            self.write(
+                root, "docs/audits/review-v2.md", SOURCE.replace("first", "changed")
+            )
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "rename and edit review")
+            self.assertEqual(self.git(root, "status", "--porcelain").stdout, "")
+
+            errors = GUARD.guard_changes(root, base, GUARD.analyze(root))
+
+            self.assertEqual(
+                errors,
+                [
+                    "docs/audits/review.md: committed lifecycle artifact is "
+                    "immutable; write a new file"
+                ],
+            )
+
     def test_rejects_a_committed_mutation_at_a_non_ascii_path(self) -> None:
         """Prove the `-z` on the `git diff` side carries the path on its own.
 
@@ -477,6 +619,77 @@ class FindingGuardTests(unittest.TestCase):
                     "write a new file"
                 ],
             )
+
+    def test_a_quoted_card_verification_closes_nothing(self) -> None:
+        """Quoted text creates no identity — the CR-02 silent-closure probe.
+
+        Without the fence filter this document verifies both guide cards and
+        `open` derives 0 open findings although no verification happened. The
+        inner ``` block also pins the matching-or-longer closer rule: three
+        backticks inside a four-backtick fence close nothing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/quote.md", QUOTED_VERIFICATION)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            quote = next(
+                artifact
+                for artifact in analysis.artifacts
+                if artifact.path == "docs/impl-guides/quote.md"
+            )
+            self.assertEqual(quote.verifications, {})
+            self.assertEqual(
+                [(state, ref) for state, ref, _ in GUARD.open_findings(analysis)],
+                [
+                    ("not attempted", "docs/audits/review.md#CR-01"),
+                    ("not attempted", "docs/audits/review.md#CR-02"),
+                ],
+            )
+
+    def test_a_quoted_findings_table_mints_no_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/quote.md", QUOTED_FINDINGS)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.findings, set())
+            self.assertEqual(analysis.artifacts[0].findings, [])
+
+    def test_a_quoted_handoff_does_not_activate_an_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/quote.md", QUOTED_HANDOFF)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.artifacts[0].handoff, {})
+            self.assertFalse(analysis.artifacts[0].active)
+
+    def test_an_unclosed_fence_swallows_the_rest_of_the_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/quote.md", UNCLOSED_FENCE)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.artifacts[0].findings, [])
+            self.assertEqual(analysis.artifacts[0].handoff, {})
+
+    def test_a_tilde_fence_hides_lifecycle_rows(self) -> None:
+        # The fences sit two spaces deep: CommonMark tolerates up to three.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/quote.md", TILDE_FENCE)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.findings, set())
+            self.assertTrue(analysis.artifacts[0].active)
 
     def test_check_without_a_base_guards_against_git_head(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
