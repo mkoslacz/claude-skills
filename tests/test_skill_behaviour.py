@@ -1,6 +1,6 @@
 """Behavioural evaluation tier for the installed skills.
 
-The contract tests prove parser mechanics and literal wiring. This module measures five
+The contract tests prove parser mechanics and literal wiring. This module measures six
 *objective* properties of what the skills would actually do when invoked, across the five
 skill families named in `docs/audits/latest-changes-review-20260802-2226.md#LCR-03`:
 review, delivery, experience (UX/product/legal/conversion), design, and memory.
@@ -15,6 +15,10 @@ review, delivery, experience (UX/product/legal/conversion), design, and memory.
    implementation report to verification, and does dropping one show up as still open?
 5. **Shared-rule wiring** — does every skill cite the shared version-display rule exactly
    once and name its own display target on that citation, as the rule itself requires?
+6. **Expected-effect obligation** — does every skill whose report template documents a
+   `## Findings` heading also document the `## Expected effects` section the lifecycle
+   requires, and does `outcome-review` still carry the three detection classes with the
+   cases actually measured, which are what keep it a measurement rather than a ritual?
 
 Boundary — read this before quoting the tier as evidence
 --------------------------------------------------------
@@ -1156,6 +1160,275 @@ class SharedRuleWiringTests(unittest.TestCase):
 
             self.assertEqual(set(defects), {"scratch-review"})
             self.assertIn("scratch-review/SKILL.md:8", defects["scratch-review"])
+
+
+# --- Property 6: expected-effect obligation ------------------------------------------
+# One self-contained block — constants, helpers, tests — for the obligation
+# `references/review-lifecycle.md` puts on every report that mints findings, and for the
+# substance of the one skill that measures whether an effect landed.
+
+FINDINGS_SHAPE = re.compile(r"^##\s+Findings\b")
+EXPECTED_EFFECTS_SHAPE = re.compile(r"^##\s+Expected effects\b")
+EFFECTS_HEADING_LINE = re.compile(r"^##[ \t]+Expected effects\b.*$", re.MULTILINE)
+
+OUTCOME_SKILL = "outcome-review"
+DETECTION_CLASSES_HEADING = "## Detection classes"
+CLASS_HEADING = re.compile(r"^###\s+Class\s+(\S+)")
+MEASURED_CASES = {"A": "CR-38", "B": "OP-03", "C": "CR-39"}
+
+
+def findings_emitters(skills: dict[str, str]) -> dict[str, str]:
+    """Skill -> the `## Findings` heading its report template documents.
+
+    Keyed on a heading `documented_shapes` reads, never on the words appearing somewhere
+    in the file. That is the correct discrimination in three directions the lifecycle
+    cares about: `merge-reviews` and `open-threads` document `## Finding projection` and
+    mint no finding, so they carry no obligation; `impl-guide` and `start-impl` document
+    cards and card results, so they document neither shape; and a skill that merely
+    mentions `## Findings` mid-sentence has documented no template at all. Matching is
+    case-sensitive because the guard's own literal is, so a heading it would not parse is
+    a heading this sweep must not accept either.
+    """
+    found: dict[str, str] = {}
+    for skill, text in sorted(skills.items()):
+        heading = next(
+            (shape for shape in documented_shapes(text) if FINDINGS_SHAPE.match(shape)),
+            None,
+        )
+        if heading is not None:
+            found[skill] = heading
+    return found
+
+
+def expected_effect_defects(skills: dict[str, str]) -> dict[str, str]:
+    """One message per skill whose findings template carries no expected-effects section.
+
+    Derived from the template, never from a list of today's emitting skills: the sweep
+    judges whatever `skill_texts` discovers, so a skill added tomorrow is covered the
+    moment it exists. This is the `IMPL-24` shape written as a guard — a citation of the
+    lifecycle can survive intact while the obligation it carries quietly does not, and
+    nothing downstream can tell the difference, because a report emitted from a template
+    with no `## Expected effects` section is a report `outcome-review` can only classify
+    as defective after the fact.
+    """
+    defects: dict[str, str] = {}
+    for skill, heading in findings_emitters(skills).items():
+        shapes = documented_shapes(skills[skill])
+        if any(EXPECTED_EFFECTS_SHAPE.match(shape) for shape in shapes):
+            continue
+        defects[skill] = (
+            f"{skill}/SKILL.md documents {heading!r} and no '## Expected effects' "
+            "heading; review-lifecycle.md binds one expected-effect row to every emitted "
+            "finding, so reports written from this template mint findings with nothing "
+            "falsifiable attached and close on conformance alone"
+        )
+    return defects
+
+
+def detection_classes(text: str) -> dict[str, tuple[str, str]]:
+    """Class -> (its `### Class X` heading line, its body) under `## Detection classes`.
+
+    `section` ends a section at the next `## ` heading, so the `### Class` subsections
+    stay inside it and the surrounding procedure stays out. Losing the parent heading, or
+    a subsection under it, drops the corresponding key rather than passing quietly.
+    """
+    collected: dict[str, tuple[str, list[str]]] = {}
+    current: str | None = None
+    for line in section(text, DETECTION_CLASSES_HEADING):
+        match = CLASS_HEADING.match(line.strip())
+        if match:
+            current = match.group(1)
+            collected.setdefault(current, (line, []))
+            continue
+        if current is not None:
+            collected[current][1].append(line)
+    return {
+        name: (heading, "\n".join(body)) for name, (heading, body) in collected.items()
+    }
+
+
+def detection_class_bodies(text: str) -> dict[str, str]:
+    return {name: body for name, (_, body) in detection_classes(text).items()}
+
+
+def detection_class_defects(text: str) -> dict[str, str]:
+    """One message per detection class `outcome-review` no longer carries with its case.
+
+    Case identifiers, not sentences: pinning the prose verbatim would block legitimate
+    editing while proving nothing about the content. `CR-38`, `OP-03`, and `CR-39` are
+    the three closures `OP-01` actually measured, one per class, and they are what makes
+    each class a demonstrated detection rather than a category name.
+    """
+    bodies = detection_class_bodies(text)
+    defects: dict[str, str] = {}
+    for name, case in sorted(MEASURED_CASES.items()):
+        if name not in bodies:
+            defects[name] = (
+                f"{OUTCOME_SKILL}/SKILL.md documents no '### Class {name}' under "
+                f"'{DETECTION_CLASSES_HEADING}'; without it the skill names an outcome "
+                "vocabulary it cannot demonstrate"
+            )
+            continue
+        if case not in bodies[name]:
+            defects[name] = (
+                f"{OUTCOME_SKILL}/SKILL.md class {name} no longer names its measured "
+                f"case {case}; the worked case is the evidence that the class detects "
+                "something real, and OP-01 measured exactly these three"
+            )
+    return defects
+
+
+class ExpectedEffectWiringTests(unittest.TestCase):
+    """Property 6 — the expected-effect obligation reaches every skill that mints findings.
+
+    `OP-01` named the risk before the obligation shipped: an expected-effect field is the
+    kind of rule that decays into ritual. Two decay paths are guarded here. A skill added
+    later can ship a `## Findings` template with no `## Expected effects` section — the
+    `IMPL-24` shape, where the citation survived and the obligation it carried did not —
+    so the sweep starts from whatever `skill_texts` discovers rather than from a written
+    list. And `outcome-review`'s three detection classes with their measured cases are the
+    anti-ritual substance of the whole change; an ordinary editorial round could trim them
+    out and, without the pin below, nothing would notice.
+    """
+
+    def test_every_findings_emitting_skill_documents_expected_effects(self) -> None:
+        texts = skill_texts()
+        self.assertTrue(texts, "no SKILL.md discovered; the sweep would be vacuous")
+        defects = expected_effect_defects(texts)
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_dropping_the_section_from_any_one_emitter_reddens_the_sweep(self) -> None:
+        """Non-vacuity, once per emitting skill: every section carries the rule.
+
+        Probing a single skill would prove only that one heading is load-bearing — the
+        narrow-guard shape this repository has now paid for three times. Looping the whole
+        discovered set is also what makes a literal list unnecessary: if the predicate ever
+        stopped seeing skill X, X's own probe would leave the sweep quiet and go red here.
+        """
+        texts = skill_texts()
+        emitters = findings_emitters(texts)
+        self.assertIn(
+            OUTCOME_SKILL,
+            emitters,
+            "the skill that measures effect must itself emit findings; an empty or "
+            "shrunken emitting set would make the sweep above pass with no subjects",
+        )
+        for skill in sorted(emitters):
+            with self.subTest(skill=skill):
+                probed = dict(texts)
+                probed[skill] = EFFECTS_HEADING_LINE.sub("", texts[skill])
+                self.assertEqual(
+                    set(expected_effect_defects(probed)),
+                    {skill},
+                    f"removing the expected-effects heading from {skill} left the sweep "
+                    "quiet, or moved another skill with it",
+                )
+
+    def test_the_predicate_separates_a_compliant_probe_from_a_bare_findings_one(
+        self,
+    ) -> None:
+        """The discrimination itself, on documents small enough to read at a glance."""
+        bare = "# Probe\n\n## Findings\n\n| ID | Severity |\n|---|---|\n"
+        complete = (
+            bare + "\n## Expected effects\n\n| Finding | Observable |\n|---|---|\n"
+        )
+        self.assertIn("bare", expected_effect_defects({"bare": bare}))
+        self.assertEqual(expected_effect_defects({"complete": complete}), {})
+
+    def test_a_projection_only_skill_is_never_asked_for_expected_effects(self) -> None:
+        """`## Finding projection` mints nothing, so the obligation must not reach it."""
+        emitters = findings_emitters(skill_texts())
+        for skill in ("merge-reviews", "open-threads"):
+            with self.subTest(skill=skill):
+                self.assertNotIn(skill, emitters)
+        projection = "# Probe\n\n## Finding projection\n\n| ID | Source |\n|---|---|\n"
+        self.assertEqual(expected_effect_defects({"projection": projection}), {})
+
+    def test_a_card_only_skill_is_never_asked_for_expected_effects(self) -> None:
+        """`impl-guide` and `start-impl` document cards and card results, not findings."""
+        emitters = findings_emitters(skill_texts())
+        for skill in ("impl-guide", "start-impl"):
+            with self.subTest(skill=skill):
+                self.assertNotIn(skill, emitters)
+
+    def test_a_prose_mention_of_the_heading_creates_no_obligation(self) -> None:
+        """`documented_shapes` reads headings, which is the right discrimination: naming
+        the section inside a sentence documents no template and binds nothing."""
+        prose = (
+            "# Probe\n\n"
+            "A merge report reads the `## Findings` rows of every source report and "
+            "restates them; it emits none of its own.\n"
+        )
+        self.assertEqual(findings_emitters({"prose": prose}), {})
+        self.assertEqual(expected_effect_defects({"prose": prose}), {})
+
+    def test_an_expected_effect_table_column_cannot_stand_in_for_the_section(
+        self,
+    ) -> None:
+        """`vault-review` has a bot-config table column literally headed `Expected effect`
+        — an unrelated concept. A substring predicate would read it as compliance; a
+        heading predicate does not, and this asserts the difference on the real file."""
+        text = read(skill_files()["vault-review"])
+        self.assertIn("| Expected effect |", text)
+        probed = EFFECTS_HEADING_LINE.sub("", text)
+        self.assertIn("Expected effect", probed)
+        self.assertIn("vault-review", expected_effect_defects({"vault-review": probed}))
+
+    def test_outcome_review_keeps_every_detection_class_and_its_measured_case(
+        self,
+    ) -> None:
+        """The pin's own subject set is checked against disk before the pin is applied.
+
+        `detection_class_defects` iterates `MEASURED_CASES`, so emptying or shrinking that
+        constant would leave it with nothing to report and the pin would pass with zero
+        subjects — the "sweep listing only already-clean files" shape, moved into a
+        constant. An adversarial probe found exactly that hole here, so the class set is
+        derived from the file and compared both ways: a class trimmed out fails, and a
+        class added without recording the case it detected fails too, which is the
+        pressure this round exists to apply.
+        """
+        text = read(skill_files()[OUTCOME_SKILL])
+        self.assertEqual(
+            set(detection_classes(text)),
+            set(MEASURED_CASES),
+            f"the detection classes under '{DETECTION_CLASSES_HEADING}' and the classes "
+            "pinned with a measured case have diverged; every class needs the closure it "
+            "was demonstrated on, or it is a category name with nothing behind it",
+        )
+        defects = detection_class_defects(text)
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_dropping_any_one_detection_class_reddens_the_substance_sweep(self) -> None:
+        """Non-vacuity for the pin, once per class: each heading is load-bearing alone."""
+        text = read(skill_files()[OUTCOME_SKILL])
+        classes = detection_classes(text)
+        for name in sorted(MEASURED_CASES):
+            with self.subTest(detection_class=name):
+                self.assertIn(name, classes, f"nothing to probe: class {name} is gone")
+                probed = text.replace(f"{classes[name][0]}\n", "")
+                self.assertEqual(
+                    set(detection_class_defects(probed)),
+                    {name},
+                    f"removing '### Class {name}' left the substance sweep quiet, or "
+                    "moved another class with it",
+                )
+
+    def test_dropping_any_one_measured_case_reddens_the_substance_sweep(self) -> None:
+        """The other half: a class kept as a category name with its case paraphrased away
+        is the exact ritual `OP-01` warned the obligation would decay into."""
+        text = read(skill_files()[OUTCOME_SKILL])
+        bodies = detection_class_bodies(text)
+        for name, case in sorted(MEASURED_CASES.items()):
+            with self.subTest(detection_class=name, case=case):
+                self.assertIn(name, bodies, f"nothing to probe: class {name} is gone")
+                probed = text.replace(
+                    bodies[name], bodies[name].replace(case, "{a ref}")
+                )
+                self.assertEqual(
+                    set(detection_class_defects(probed)),
+                    {name},
+                    f"class {name} passed the pin with {case} paraphrased away",
+                )
 
 
 if __name__ == "__main__":
