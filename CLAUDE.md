@@ -156,6 +156,10 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - The skill payload budget caps one file; `tests/test_skill_behaviour.py` caps what one invocation
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
+- Derive a regression guard from the invariant, not from the files that happen to be correct when
+  you write it. Twice now an adversarial verification found a fix whose guard was narrower than the
+  rule it protected — an untested half of a two-sided fix, then a sweep listing only already-clean
+  files. Both were silent: reverting the fix left the suite green.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
