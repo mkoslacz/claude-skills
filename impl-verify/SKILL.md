@@ -6,7 +6,7 @@ description: >
   layers, and endpoints. Also performs a holistic consistency audit. Output is
   findings that can be passed to /impl-guide as input for the next iteration.
   Invoke when the user says: "impl verify", "check implementation", "verify",
-  "is everything implemented", "verify the plan", "check implementation",
+  "is everything implemented", "verify the plan",
   "is the plan done", "implementation audit", "implementation check",
   "zweryfikuj implementację", "sprawdź czy wszystko wdrożone",
   "audyt implementacji", "czy plan jest zrobiony".

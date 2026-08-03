@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -273,6 +274,24 @@ TILDE_FENCE = """# Tilde quote
 ## Handoff
 - Source: `operator request`
 - Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+WRAPPED_PROSE_BACKTICK = """# Wrapped prose with backticks
+
+A wrapped prose line that happens to start with backtick run followed by more words.
+``` this is not a fence opener and there is more text here, so the real lifecycle sections below are visible.
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
 - State: `reviewed`
 - Evidence: `uncommitted`
 - Next: `none`
@@ -1198,6 +1217,107 @@ class FindingGuardTests(unittest.TestCase):
             GUARD._status_paths(record),
             {"docs/audits/new.md", "docs/audits/old.md", "docs/audits/my review.md"},
         )
+
+    def test_names_a_file_with_invalid_utf8_in_check_output(self) -> None:
+        """A non-UTF-8 artifact must name the path and reason, not crash.
+
+        This proves the fix for CR-25: decode errors are caught and routed
+        through the normal error channel.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Write a file with invalid UTF-8 bytes
+            path = root / "docs/audits/invalid.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"# Review\n\xff\xfe\n")
+
+            result = self.run_guard(root, "check")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("docs/audits/invalid.md", result.stderr)
+            self.assertIn("not valid UTF-8", result.stderr)
+
+    def test_names_a_file_with_invalid_utf8_in_open_output(self) -> None:
+        """The `open` command also surfaces decode errors."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "docs/audits/invalid.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"# Review\n\xff\xfe\n")
+
+            result = self.run_guard(root, "open")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("docs/audits/invalid.md", result.stderr)
+            self.assertIn("not valid UTF-8", result.stderr)
+
+    def test_reports_an_unreadable_file_error(self) -> None:
+        """An OSError (e.g., permission denied) is caught and named."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "docs/audits/restricted.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Review\n")
+            # Remove read permissions
+            import os
+
+            os.chmod(str(path), 0o000)
+            try:
+                result = self.run_guard(root, "check")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("docs/audits/restricted.md", result.stderr)
+                self.assertIn("unreadable", result.stderr)
+            finally:
+                # Restore permissions for cleanup
+                os.chmod(str(path), 0o644)
+
+    def test_wrapped_prose_starting_with_backticks_does_not_open_a_fence(
+        self,
+    ) -> None:
+        """The one-token fence-opener rule: a backtick run + more words on a line does not open.
+
+        A wrapped prose line happens to start with backticks followed by more
+        text — the `FENCE` regex matches only when the opener token is backtick-free
+        (no ` in group 2). This fixture proves the rule: the real `## Findings` and
+        `## Handoff` below the prose line are visible and parse correctly.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/prose.md", WRAPPED_PROSE_BACKTICK)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.findings, {"docs/audits/prose.md#CR-77"})
+            self.assertTrue(analysis.artifacts[0].active)
+
+    def test_handles_git_subprocess_timeout(self) -> None:
+        """A timed-out git subprocess is caught and reported through the error channel.
+
+        This proves the fix for CR-26: timeout errors are caught and routed
+        through the normal error channel, not left to freeze a CI job.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+
+            # Mock subprocess.run to raise TimeoutExpired on git diff commands
+            original_run = subprocess.run
+
+            def slow_git(*args, **kwargs):
+                # Raise timeout only for git diff (used in _changed_paths)
+                if "git" in args[0] and "diff" in args[0]:
+                    raise subprocess.TimeoutExpired(args[0], timeout=60)
+                return original_run(*args, **kwargs)
+
+            with patch.object(GUARD.subprocess, "run", side_effect=slow_git):
+                analysis = GUARD.analyze(root)
+                errors = GUARD.guard_changes(root, "HEAD", analysis)
+
+            # The timeout error should be in the errors list
+            self.assertTrue(any("timed out" in error for error in errors), errors)
 
 
 if __name__ == "__main__":

@@ -117,6 +117,9 @@ test('the Node coverage wrapper stores byte-exact external evidence before a bou
   const childStdout = passingCoverageTranscript();
   const childStderr = Buffer.from('child warning\n', 'utf8');
   const summaries = [];
+  const expectedTestCount = JSON.parse(
+    fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'executable-quality-baseline.json'), 'utf8')
+  ).node.minimum_tests;
 
   const report = runNodeCoverage(['--evidence-file', evidenceFile], {
     root: TOOLS_ROOT,
@@ -130,11 +133,11 @@ test('the Node coverage wrapper stores byte-exact external evidence before a bou
   const summary = summaries.join('');
   const expectedDigest = digest(expected);
   const receipt = JSON.parse(summary);
-  assert.equal(report.tests, 52);
+  assert.equal(report.tests, expectedTestCount);
   assert.deepEqual(receipt, {
     schema: 'design-prototype/node-coverage-receipt/v1',
     status: 'passed',
-    tests: 52,
+    tests: expectedTestCount,
     evidence_path: fs.realpathSync(evidenceFile),
     evidence_digest: expectedDigest,
     evidence_bytes: expected.length,
@@ -149,6 +152,9 @@ test('the Node coverage wrapper defaults to a fresh external temporary evidence 
   const childStderr = Buffer.from('temporary child warning\n', 'utf8');
   const transcript = Buffer.concat([childStdout, childStderr]);
   const summaries = [];
+  const expectedTestCount = JSON.parse(
+    fs.readFileSync(path.join(TOOLS_ROOT, 'quality', 'executable-quality-baseline.json'), 'utf8')
+  ).node.minimum_tests;
   const report = runNodeCoverage([], {
     root: TOOLS_ROOT,
     spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
@@ -160,11 +166,11 @@ test('the Node coverage wrapper defaults to a fresh external temporary evidence 
   const evidenceFile = receipt.evidence_path;
   t.after(() => fs.rmSync(path.dirname(evidenceFile), { force: true, recursive: true }));
 
-  assert.equal(report.tests, 52);
+  assert.equal(report.tests, expectedTestCount);
   assert.deepEqual(receipt, {
     schema: 'design-prototype/node-coverage-receipt/v1',
     status: 'passed',
-    tests: 52,
+    tests: expectedTestCount,
     evidence_path: evidenceFile,
     evidence_digest: digest(transcript),
     evidence_bytes: transcript.length,

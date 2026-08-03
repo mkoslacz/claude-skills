@@ -394,8 +394,8 @@ if [ "$HAS_CODEX" = true ]; then
   [ -n "$CODEX_BIN" ] || die "Nie znaleziono Codexa. Ustaw BRAIN_MEMORY_CODEX_BIN albo zainstaluj Codex."
 fi
 
-# MCP instalujemy przed hookami i wskaźnikami: konflikt nazw zatrzymuje setup
-# zanim zmieni lokalne pliki pamięci.
+# Install MCP before hooks and pointers: a name conflict stops setup
+# before it changes local memory files.
 if [ "$HAS_CODEX" = true ]; then install_codex_mcp; fi
 if [ "$HAS_CLAUDE" = true ]; then install_claude_mcp; fi
 

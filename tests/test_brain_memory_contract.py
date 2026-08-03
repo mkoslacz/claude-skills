@@ -135,7 +135,7 @@ class BrainMemoryContractTests(unittest.TestCase):
         self.assertIn("sesje: manifest deklaruje session_contract: 3", result.stdout)
         self.assertIn(f"okno walidacji kontraktu 3 od {CUTOVER}", result.stdout)
         self.assertEqual(result.returncode, 1)
-        # Exactly the four invalid post-cutover notes plus the one still on the
+        # Exactly the five invalid post-cutover notes plus the one still on the
         # old contract fail; a note may raise more than one row (the missing
         # routing table is both a missing heading and a missing row).
         failing = {
@@ -150,6 +150,7 @@ class BrainMemoryContractTests(unittest.TestCase):
                 "2026-07-25-1300",
                 "2026-07-25-1400",
                 "2026-07-25-1500",
+                "2026-07-25-1600",
             },
         )
 
@@ -183,6 +184,19 @@ class BrainMemoryContractTests(unittest.TestCase):
         )
         self.assertEqual(self.lines(result.stdout, "FAIL"), [])
         self.assertEqual(result.returncode, 0)
+
+    # --- required-field validation respects frontmatter boundaries -----------
+
+    def test_required_field_in_body_but_not_frontmatter_fails(self) -> None:
+        """Verify that required-field checks are scoped to frontmatter only.
+
+        A note whose body contains 'outcome: done' but whose frontmatter lacks
+        the outcome field should fail the linter (not pass due to a body match).
+        """
+        result = self.run_doctor("contract3-vault")
+        self.assert_failed_with(
+            result.stdout, "2026-07-25-1600", "brak lub niepoprawne pole"
+        )
 
     # --- the script never learns the version from this repository -----------
 

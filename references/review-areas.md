@@ -136,7 +136,7 @@ These ranges live only here; the review skills cite this block instead of restat
 ### 17. Quality Feedback Loop
 Objective, tool-based quality signals — not LLM opinions. Apply proportionally to project size (see `references/quality-feedback-loop.md`).
 
-**Tier 1 (every project — brak = high finding):**
+**Tier 1 (every project — absence = high finding):**
 - Tests runnable with one command
 - Lint + format configured and enforced (pre-commit or CI)
 - Type checking works (if typed language)
@@ -146,7 +146,7 @@ Objective, tool-based quality signals — not LLM opinions. Apply proportionally
 - Branch coverage measured and reported
 - Diff coverage gate on PR or pre-push
 
-**Tier 3 (mature/production projects — brak = low/informational):**
+**Tier 3 (mature/production projects — absence = low/informational):**
 - Mutation testing available (at least an optional script)
 - Security audit (npm/pip audit, govulncheck)
 - Bundle/binary size tracking

@@ -116,10 +116,10 @@ if has_agent claude; then
   fi
 fi
 
-# Kontrakty sesji, które ten linter potrafi sprawdzić. Numer obowiązujący dla
-# vaultu pochodzi z jego manifestu — tu jest tylko zakres zaimplementowany.
+# Session contracts this linter can check. The binding version for the vault
+# comes from its manifest — this is only the implemented range.
 SUPPORTED_CONTRACTS="2 3"
-# record_type, dla których manifest v3 wymaga sekcji stanu dostawy.
+# record_type values for which manifest v3 requires a delivery state section.
 DELIVERY_SECTION_TYPES="implementation-guide implementation-report implementation verification release configuration"
 BASE_REQUIRED_FIELDS=(
   '^type: ai-session$'
@@ -143,7 +143,16 @@ CONTRACT3_REQUIRED_FIELDS=(
   '^provenance_refs: '
 )
 
-# Odczytuje pojedyncze pole wyłącznie z bloku frontmattera, bez komentarza.
+# Extracts the frontmatter block (between --- and ---) from a file.
+frontmatter_block() {
+  awk '
+    NR == 1 { if ($0 != "---") exit; next }
+    /^---$/ { exit }
+    { print }
+  ' "$1"
+}
+
+# Reads a single field from the frontmatter block only, without comment parsing.
 frontmatter_value() {
   awk -v key="$2" '
     NR == 1 { if ($0 != "---") exit; next }
@@ -178,7 +187,7 @@ validate_session() {
   local note="$1" base="$2" contract="$3"
   local pattern routing_rows record_type delivery_state artifacts allowed
   for pattern in "${BASE_REQUIRED_FIELDS[@]}"; do
-    grep -Eq "$pattern" "$note" || fail "sesja $base: brak lub niepoprawne pole $pattern"
+    frontmatter_block "$note" | grep -Eq "$pattern" || fail "sesja $base: brak lub niepoprawne pole $pattern"
   done
 
   has_section "$note" '## Cel' || fail "sesja $base: brak ## Cel"
@@ -198,7 +207,7 @@ validate_session() {
 
   if [ "$contract" -ge 3 ]; then
     for pattern in "${CONTRACT3_REQUIRED_FIELDS[@]}"; do
-      grep -Eq "$pattern" "$note" || fail "sesja $base: brak lub niepoprawne pole $pattern"
+      frontmatter_block "$note" | grep -Eq "$pattern" || fail "sesja $base: brak lub niepoprawne pole $pattern"
     done
     record_type="$(frontmatter_value "$note" 'record_type')"
     delivery_state="$(frontmatter_value "$note" 'delivery_state')"
@@ -255,7 +264,7 @@ check_session_quality() {
     cutover=""
   fi
 
-  # Kontrakt wiąże tylko wpisy od cutoveru; --since może to okno zawęzić.
+  # Contract binds only entries from cutover; --since can narrow this window.
   window="$cutover"
   if [ -n "$QUALITY_SINCE" ] && { [ -z "$window" ] || [[ "$QUALITY_SINCE" > "$window" ]]; }; then
     window="$QUALITY_SINCE"
@@ -300,7 +309,7 @@ check_codex_mcp() {
   fi
   bin="$(codex_binary)"
   [ -n "$bin" ] || { fail "MCP Codexa: brak binarki Codexa"; return; }
-  output="$($bin mcp get "$MCP_NAME" 2>&1 || true)"
+  output="$("$bin" mcp get "$MCP_NAME" 2>&1 || true)"
   if codex_mcp_output_is_expected "$output"; then
     pass "MCP Codexa: konfiguracja"
   else

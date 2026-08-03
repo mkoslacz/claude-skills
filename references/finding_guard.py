@@ -293,10 +293,19 @@ def _parse_projection(lines: list[str], artifact: Artifact) -> None:
         artifact.errors.append(f"duplicate projection refs: {', '.join(duplicates)}")
 
 
-def parse_artifact(root: Path, path: Path) -> Artifact:
+def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> Artifact:
     relative = path.relative_to(root).as_posix()
     artifact = Artifact(relative)
-    lines = _visible_lines(path.read_text(encoding="utf-8").splitlines())
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError) as e:
+        if errors is not None:
+            error_type = (
+                "not valid UTF-8" if isinstance(e, UnicodeDecodeError) else "unreadable"
+            )
+            errors.append(f"{relative}: {error_type}")
+        return artifact
+    lines = _visible_lines(content.splitlines())
     _parse_handoff(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
@@ -347,6 +356,18 @@ def _discover(root: Path) -> tuple[list[Path], list[str]]:
 
 
 def _validate_scope(artifact: Artifact) -> list[str]:
+    """Validate the Handoff Scope against finding and card inventories.
+
+    The precedence chain `card_sources or card_results or card_verifications or
+    projections` picks the first non-empty of the four roles and uses it as the
+    expected Scope — an implicit assumption that an artifact holds one role,
+    never more than one. An artifact mixing two roles (e.g., source findings and
+    results in the same document) would have its later tables exempt from Scope
+    validation. No such artifact has been measured in the wild, and all templates
+    enforce single-role structure, so a check that errors on multi-role artifacts
+    is deliberately not implemented: when and if a measured case appears, this is
+    where that check belongs.
+    """
     scope = artifact.handoff.get("Scope", "")
     exact_refs = set(_extract_refs(scope))
     bare = _bare_ids(scope)
@@ -371,14 +392,19 @@ def _validate_scope(artifact: Artifact) -> list[str]:
 
 def analyze(root: Path) -> Analysis:
     discovered, discover_errors = _discover(root)
-    artifacts = [parse_artifact(root, path) for path in discovered]
+    parse_errors: list[str] = []
+    artifacts = [parse_artifact(root, path, parse_errors) for path in discovered]
     active = [artifact for artifact in artifacts if artifact.active]
-    errors = list(discover_errors) + [
-        f"{artifact.path}: {error}"
-        for artifact in artifacts
-        if artifact.active or artifact.handoff
-        for error in artifact.errors
-    ]
+    errors = (
+        list(discover_errors)
+        + parse_errors
+        + [
+            f"{artifact.path}: {error}"
+            for artifact in artifacts
+            if artifact.active or artifact.handoff
+            for error in artifact.errors
+        ]
+    )
     finding_keys = {
         f"{artifact.path}#{finding}"
         for artifact in active
@@ -425,13 +451,22 @@ def analyze(root: Path) -> Analysis:
     return Analysis(artifacts, errors)
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(root), *args],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
+    """Run a git subcommand with a 60-second timeout.
+
+    Returns a CompletedProcess on success or a timeout error string on
+    TimeoutExpired, which is routed through the normal error channel.
+    """
+    try:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return f"git {args[0]} timed out (60s)"
 
 
 def _default_base(root: Path) -> str | None:
@@ -442,9 +477,10 @@ def _default_base(root: Path) -> str | None:
     against and the caller warns instead of failing.
     """
     inside = _git(root, "rev-parse", "--is-inside-work-tree")
-    if inside.returncode or inside.stdout.strip() != "true":
+    if isinstance(inside, str) or inside.returncode or inside.stdout.strip() != "true":
         return None
-    if _git(root, "rev-parse", "--verify", "--quiet", "HEAD").returncode:
+    head = _git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if isinstance(head, str) or head.returncode:
         return None
     return "HEAD"
 
@@ -506,6 +542,8 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "docs/audits",
         "docs/impl-guides",
     )
+    if isinstance(changed, str):
+        return set(), [changed]
     if changed.returncode:
         return set(), [f"cannot compare with {base}: {changed.stderr.strip()}"]
     paths = {record for record in changed.stdout.split("\0") if record}
@@ -519,7 +557,9 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "docs/audits",
         "docs/impl-guides",
     )
-    if status.returncode:
+    if isinstance(status, str):
+        errors.append(status)
+    elif status.returncode:
         errors.append(f"cannot read Git status: {status.stderr.strip()}")
     else:
         paths.update(_status_paths(status.stdout))
@@ -528,7 +568,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
 
 def _active_at_ref(root: Path, base: str, path: str) -> bool:
     shown = _git(root, "show", f"{base}:{path}")
-    if shown.returncode:
+    if isinstance(shown, str) or shown.returncode:
         return False
     artifact = Artifact(path)
     _parse_handoff(_visible_lines(shown.stdout.splitlines()), artifact)

@@ -11,11 +11,12 @@
 # script that cannot read this file stops instead of guessing.
 
 # --- MCP endpoint identity ---------------------------------------------------
+# These constants are for a personal bootstrap on a single machine.
+# Environment-variable overrides are added only when a second deployment appears.
 MCP_NAME="openclaw_memory"
 MCP_HOST="macbook-bot-mateusz"
 MCP_USER="botmateusz"
 MCP_REMOTE_COMMAND="OPENCLAW_MCP_REMOTE_OPENCLAW=/usr/local/bin/openclaw OPENCLAW_MCP_DEFAULT_AGENT=executor /usr/local/bin/python3 /Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
-MCP_REMOTE_SCRIPT="/Users/botmateusz/.openclaw/workspace/python/openclaw_runtime/mcp/ssh_memory_server.py"
 
 # --- local configuration location --------------------------------------------
 # XDG_CONFIG_HOME describes the current user's real home only. A --target-home

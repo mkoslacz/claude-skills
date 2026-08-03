@@ -166,10 +166,10 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   The only exclusions are one named list in `check-node-coverage.js` (config, `test/**`). The rule
   is rooted at `tools/`, so `design-prototype/templates/*.js` escapes it entirely —
   `proto-tools.js` is the live unfloored instance.
-- The npm `lint`/`format:check` globs cover `*.js` and `test/**` but not `quality/*.js` — that
-  directory is lint/format-blind in the shipped gates and now holds shared code
-  (`evidence-utils.js`, required by three checkers); run `npx eslint`/`npx prettier` on it
-  directly when touching it.
+- `ruff`'s `extend-exclude` anchors with `./`, not with a leading `/`. A bare `docs` matches any
+  directory of that name at any depth; `"/docs"` matches nothing at all and silently un-excludes
+  the root, which is the failure mode — the sweep jumps from 97 to 401 files and the immutable
+  `docs/` corpus enters the format gate. `"./docs"` is the form that anchors.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
 - A missing finding in a later review is not evidence of resolution.
