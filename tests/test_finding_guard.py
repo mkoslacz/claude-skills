@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -510,6 +513,159 @@ class FindingGuardTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+
+    def run_guard_in_process(
+        self,
+        root: Path,
+        *args: str,
+        wedge: Callable[..., object] | None = None,
+    ) -> tuple[int, str]:
+        """Drive `main()` in this process and return `(exit code, stderr)`.
+
+        `run_guard` launches the guard as a real subprocess, so a
+        `patch.object(GUARD.subprocess, "run", …)` made here never reaches it —
+        a wedged git can only enter the *exit code* contract in-process. Both
+        shapes stay: `run_guard` remains right wherever a real subprocess is
+        what is being tested.
+
+        `sys.argv` and `sys.stderr` are restored by the context managers, so no
+        patched state leaks into the next test.
+        """
+        argv = ["finding_guard.py", *args, "--root", str(root)]
+        stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", argv),
+            redirect_stderr(stderr),
+            redirect_stdout(io.StringIO()),
+        ):
+            if wedge is None:
+                code = GUARD.main()
+            else:
+                with patch.object(GUARD.subprocess, "run", side_effect=wedge):
+                    code = GUARD.main()
+        return code, stderr.getvalue()
+
+    def wedged_git(self, *subcommands: str) -> Callable[..., object]:
+        """A `subprocess.run` stand-in that times out only the named git subcommands.
+
+        Every other call — including a non-git one — is passed through to the
+        real `subprocess.run`, so the guard's own file work is unaffected.
+        """
+        original_run = subprocess.run
+
+        def slow_git(*args: object, **kwargs: object) -> object:
+            command = args[0]
+            if (
+                isinstance(command, list)
+                and "git" in command
+                and any(subcommand in command for subcommand in subcommands)
+            ):
+                raise subprocess.TimeoutExpired(command, timeout=60)
+            return original_run(*args, **kwargs)  # type: ignore[call-overload]
+
+        return slow_git
+
+    def test_bare_check_fails_when_rev_parse_times_out(self) -> None:
+        """A wedged git must fail a bare `check`, not read as a clean gate.
+
+        `_default_base` used to collapse the timeout string into the same `None`
+        it returns for "not a Git work tree", so the run printed the benign skip
+        warning and exited 0 with every immutability and Handoff guard skipped.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", wedge=self.wedged_git("rev-parse")
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git rev-parse timed out (60s)", stderr)
+            self.assertNotIn("no Git HEAD to compare with", stderr)
+
+    def test_bare_check_fails_when_the_head_lookup_times_out(self) -> None:
+        """The second `_git` call in `_default_base` needs the same treatment.
+
+        `--is-inside-work-tree` answering normally must not let a wedged
+        `--verify HEAD` fall back through the "no HEAD" branch.
+        """
+        original_run = subprocess.run
+
+        def slow_head_lookup(*args: object, **kwargs: object) -> object:
+            command = args[0]
+            if isinstance(command, list) and "git" in command and "--verify" in command:
+                raise subprocess.TimeoutExpired(command, timeout=60)
+            return original_run(*args, **kwargs)  # type: ignore[call-overload]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", wedge=slow_head_lookup
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git rev-parse timed out (60s)", stderr)
+
+    def test_bare_check_outside_a_work_tree_still_warns_and_passes(self) -> None:
+        """The warn path is preserved, not replaced — it is a different case.
+
+        A genuinely absent HEAD skips the two Git-backed guards on purpose; only
+        a *wedged* git is an error.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+
+            code, stderr = self.run_guard_in_process(root, "check")
+
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("no Git HEAD to compare with", stderr)
+            self.assertNotIn("ERROR", stderr)
+
+    def test_default_base_separates_a_timeout_from_an_absent_work_tree(self) -> None:
+        """The unit-level distinction the CLI behaviour rests on."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            base, errors = GUARD._default_base(root)
+            self.assertIsNone(base)
+            self.assertEqual(errors, [])
+
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+
+            base, errors = GUARD._default_base(root)
+            self.assertEqual(base, "HEAD")
+            self.assertEqual(errors, [])
+
+            with patch.object(
+                GUARD.subprocess, "run", side_effect=self.wedged_git("rev-parse")
+            ):
+                base, errors = GUARD._default_base(root)
+            self.assertIsNone(base)
+            self.assertEqual(errors, ["git rev-parse timed out (60s)"])
+
+    def test_default_base_reads_an_empty_repository_as_no_head(self) -> None:
+        """A non-zero `returncode` from a git that answered is still "no HEAD"."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+
+            base, errors = GUARD._default_base(root)
+
+            self.assertIsNone(base)
+            self.assertEqual(errors, [])
 
     def test_derives_open_state_without_persisting_a_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1550,6 +1706,11 @@ class FindingGuardTests(unittest.TestCase):
 
         This proves the fix for CR-26: timeout errors are caught and routed
         through the normal error channel, not left to freeze a CI job.
+
+        The assertion names the *subcommand*, which is the entire reason the
+        timeout travels as a string instead of being raised — a bare
+        `"timed out"` match stayed green while the message lost the one detail
+        that tells an operator which call wedged.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1558,21 +1719,35 @@ class FindingGuardTests(unittest.TestCase):
             self.git(root, "add", ".")
             self.git(root, "commit", "-qm", "add review")
 
-            # Mock subprocess.run to raise TimeoutExpired on git diff commands
-            original_run = subprocess.run
-
-            def slow_git(*args, **kwargs):
-                # Raise timeout only for git diff (used in _changed_paths)
-                if "git" in args[0] and "diff" in args[0]:
-                    raise subprocess.TimeoutExpired(args[0], timeout=60)
-                return original_run(*args, **kwargs)
-
-            with patch.object(GUARD.subprocess, "run", side_effect=slow_git):
+            with patch.object(
+                GUARD.subprocess, "run", side_effect=self.wedged_git("diff")
+            ):
                 analysis = GUARD.analyze(root)
                 errors = GUARD.guard_changes(root, "HEAD", analysis)
 
-            # The timeout error should be in the errors list
-            self.assertTrue(any("timed out" in error for error in errors), errors)
+            self.assertTrue(
+                any("git diff timed out" in error for error in errors), errors
+            )
+
+    def test_check_with_an_explicit_base_fails_when_diff_times_out(self) -> None:
+        """The same wedge, one level up: the exit code is part of the contract.
+
+        `guard_changes` returning an error proves the message; only the CLI
+        proves that the message reaches an operator as a failure.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", "--base", "HEAD", wedge=self.wedged_git("diff")
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git diff timed out (60s)", stderr)
 
     def open_refs(self, analysis: object) -> list[str]:
         return [finding for _, finding, _ in GUARD.open_findings(analysis)]

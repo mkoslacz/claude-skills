@@ -582,20 +582,30 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
         return f"git {args[0]} timed out (60s)"
 
 
-def _default_base(root: Path) -> str | None:
+def _default_base(root: Path) -> tuple[str | None, list[str]]:
     """`HEAD` when the root is a Git work tree that already has a commit.
 
-    Every documented flow passes `--base` explicitly, so this only decides what a
-    bare invocation does. Without a resolvable `HEAD` there is nothing to compare
-    against and the caller warns instead of failing.
+    Returns the base plus any error that must fail the run, the shape
+    `_changed_paths` already uses. Every documented flow passes `--base`
+    explicitly, so this only decides what a bare invocation does. Without a
+    resolvable `HEAD` there is nothing to compare against and the caller warns
+    instead of failing — but a *timed-out* git is not "no HEAD", it is a wedged
+    gate. Collapsing the two made a bare `check` print the benign skip warning
+    and exit 0 while every guard it names was silently skipped, which is the
+    failure the `--root` validation above exists to prevent. A non-zero
+    `returncode` from a git that did answer stays "no HEAD".
     """
     inside = _git(root, "rev-parse", "--is-inside-work-tree")
-    if isinstance(inside, str) or inside.returncode or inside.stdout.strip() != "true":
-        return None
+    if isinstance(inside, str):
+        return None, [inside]
+    if inside.returncode or inside.stdout.strip() != "true":
+        return None, []
     head = _git(root, "rev-parse", "--verify", "--quiet", "HEAD")
-    if isinstance(head, str) or head.returncode:
-        return None
-    return "HEAD"
+    if isinstance(head, str):
+        return None, [head]
+    if head.returncode:
+        return None, []
+    return "HEAD", []
 
 
 def _status_paths(output: str) -> set[str]:
@@ -865,8 +875,9 @@ def main() -> int:
     errors = list(analysis.errors)
     base = args.base
     if base is None and args.command == "check":
-        base = _default_base(root)
-        if base is None:
+        base, base_errors = _default_base(root)
+        errors.extend(base_errors)
+        if base is None and not base_errors:
             print(
                 "warning: no Git HEAD to compare with; the immutability and "
                 "Handoff guards were skipped",

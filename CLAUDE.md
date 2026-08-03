@@ -105,6 +105,14 @@ Local vault availability never implies MCP/network health.
 - Keep generated caches outside the repository when practical.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
+- A CLI assertion that needs a patched `subprocess.run` uses the in-process harness
+  `run_guard_in_process` in `tests/test_finding_guard.py`, not `run_guard`. `run_guard` launches the
+  guard as a real subprocess, so a `patch.object(GUARD.subprocess, "run", …)` made in the test
+  process never reaches it — an exit code under a wedged git can only be asserted in-process. Both
+  shapes stay: `run_guard` remains right wherever a real subprocess is what is being tested. The
+  harness patches `sys.argv` and redirects stderr/stdout through context managers so no state leaks
+  into the next test; `wedged_git("diff", …)` is the companion that times out only named git
+  subcommands and passes every other call through.
 
 ## Quality gates
 
@@ -164,9 +172,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   dangling links regardless of origin and still refuses foreign links that resolve.
 - `install.sh` is idempotent and does not replace foreign same-named links that resolve.
 - `check` defaults `--base` to `HEAD` inside a Git work tree, so a bare run enforces the immutability
-  and Handoff guards instead of printing a hollow `ok`. Outside a work tree, or before the first
-  commit, it warns on stderr and still exits 0. `open` never defaults a base — it stays a pure
-  derivation, because the documented `open` flows run against in-progress drafts.
+  and Handoff guards instead of printing a hollow `ok`. There are **three** outcomes, not two.
+  Outside a work tree, or before the first commit, it warns on stderr and still exits 0. A *wedged*
+  git is the third case and is an error, never "no HEAD": `_default_base` returns `(base, errors)`
+  and a `_git` timeout string travels in that list, so a bare `check` prints
+  `ERROR: git rev-parse timed out (60s)` and exits 1. Folding the timeout into the warn path is what
+  let a fully wedged git print `ok` and exit 0 with every Git-backed guard silently skipped. `open`
+  never defaults a base — it stays a pure derivation, because the documented `open` flows run
+  against in-progress drafts.
 - Git status and diff paths are read as `-z` NUL records. Reverting to line splitting silently
   reintroduces bogus keys for renames and for any path with a space or non-ASCII character — a
   Polish report filename was the measured case, and the miss is silent, not an error.
@@ -207,6 +220,14 @@ checklist detail belongs in contiguous on-demand `references/{skill}-areas-{NN}-
   a backticked mention a non-match, so `- outcome: done — …` exercised neither the old rule nor the
   new one. All three were silent: reverting the fix left the suite green. Check a fixture against
   the pattern, and settle it with the revert probe — nothing else proves a guard can fail.
+  The third instance is now closed, and its probe has a **two-test blast radius on purpose**:
+  reverting `doctor.sh`'s two `frontmatter_block | grep` call sites reddens both
+  `test_required_field_in_body_but_not_frontmatter_fails` and
+  `test_contract3_vault_exits_non_zero_and_reads_the_manifest_version`, because a note that now
+  passes completely also leaves the expected failing set. That is one guard expressed twice, not a
+  test to relax down to a count of one. The probe belongs to whoever *integrates* the round, not to
+  whoever writes the fixture — the vacuous guard shipped because the bullet was checked off by the
+  author instead of executed.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.

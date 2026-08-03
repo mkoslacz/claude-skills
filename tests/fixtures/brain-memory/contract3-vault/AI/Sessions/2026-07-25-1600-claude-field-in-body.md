@@ -29,7 +29,14 @@ Sprawdzić, że wymagane pola są walidowane wyłącznie w frontmatterze.
 
 ## Co ustalono
 - Walidacja pól musi być ograniczona do bloku frontmattera.
-- outcome: done — to nie powinno spowodować PASSu w walidacji
+- Poniższa linia w treści notatki (poniżej zamykającego `---`) celowo dopasowuje
+  wzorzec wymaganego pola `outcome`, żeby sprawdzić, że walidacja i tak zgłasza
+  jego brak we frontmatterze:
+
+outcome: done
+
+Powyższe dopasowanie w treści nie powinno spowodować PASSu w walidacji — pole
+`outcome` musi znajdować się we frontmatterze, a nie w treści notatki.
 
 ## Routing pamięci
 

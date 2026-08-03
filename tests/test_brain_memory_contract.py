@@ -74,6 +74,22 @@ class BrainMemoryContractTests(unittest.TestCase):
     def lines(output: str, prefix: str) -> list[str]:
         return [line for line in output.splitlines() if line.startswith(prefix)]
 
+    @staticmethod
+    def frontmatter_lines(note: Path) -> list[str]:
+        """Lines strictly between the opening and closing `---` delimiters.
+
+        Mirrors doctor.sh's own `frontmatter_block` boundary (the first line
+        must be exactly `---`; the block ends at the next line that is
+        exactly `---`), so a test can assert a fixture fact — a field is
+        genuinely inside frontmatter, not just somewhere in the note —
+        independently of running the linter.
+        """
+        all_lines = note.read_text(encoding="utf-8").splitlines()
+        if not all_lines or all_lines[0] != "---":
+            return []
+        end = all_lines.index("---", 1)
+        return all_lines[1:end]
+
     def assert_unmentioned(self, output: str, stem: str) -> None:
         mentions = [line for line in output.splitlines() if stem in line]
         self.assertEqual(mentions, [], f"{stem} should draw no linter output")
@@ -197,6 +213,26 @@ class BrainMemoryContractTests(unittest.TestCase):
         self.assert_failed_with(
             result.stdout, "2026-07-25-1600", "brak lub niepoprawne pole"
         )
+
+    def test_required_field_in_frontmatter_passes(self) -> None:
+        """Pin the positive direction by name, mirroring the negative test above.
+
+        `2026-07-25-1000-claude-poprawna-v3.md` carries `outcome: done` inside
+        its frontmatter block, not merely somewhere in the note. Assert both
+        halves: the field is genuinely in frontmatter, and the linter draws no
+        output for the note — so this direction is pinned explicitly instead
+        of being inherited incidentally from test_valid_post_cutover_v3_note_passes.
+        """
+        note = (
+            FIXTURES
+            / "contract3-vault"
+            / "AI"
+            / "Sessions"
+            / "2026-07-25-1000-claude-poprawna-v3.md"
+        )
+        self.assertIn("outcome: done", self.frontmatter_lines(note))
+        result = self.run_doctor("contract3-vault")
+        self.assert_unmentioned(result.stdout, "2026-07-25-1000")
 
     # --- the script never learns the version from this repository -----------
 
