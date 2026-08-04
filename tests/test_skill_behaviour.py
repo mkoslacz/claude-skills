@@ -1882,6 +1882,349 @@ class UntrustedContentWiringTests(unittest.TestCase):
         )
 
 
+# --- Property 7b: the boundary reaches the *launched* agent, not only the orchestrator -
+# Property 7 proves the citation sits on the orchestrator's mandatory path. It cannot see
+# the brief the orchestrator hands to a sub-agent, and a sub-agent inherits nothing: the
+# parent's context does not travel. `IV-09`/`IV-13` measured exactly that gap — all four
+# fan-out briefs enumerate what each launched agent receives, and
+# `grep -A14 "Each agent gets"` found the boundary in none of them, in a repository whose
+# whole convention is that an enumerated contract *is* the contract.
+
+# The launch itself. Bounded to one sentence's worth of words so "how many agents to
+# launch" and "launching anything" — both live in `start-impl` — do not read as launches.
+# `spawn` is deliberately absent: `start-impl`'s single-workstream fallback is phrased
+# "without spawning sub-agents" and `review-cycle` says it "never spawns an agent", so
+# admitting that verb would put the two skills that state they do *not* fan out into the
+# obligated set.
+LAUNCHES_AGENTS = re.compile(
+    r"\blaunch(?:es|ing)?\b[^.\n]{0,40}?\b(?:sub-?)?agents?\b", re.I
+)
+# What the launched agent is handed. The obligation attaches to the *enumeration*: a
+# passing mention that agents exist is not a brief and owes nothing, while a list of what
+# each agent receives is the contract the boundary has to be inside. `each` is required —
+# `start-impl` writes "the agent gets only the selected ones" about a cards filter, which
+# hands nothing to anyone.
+AGENT_BRIEF = re.compile(
+    r"\beach\s+(?:launched\s+)?(?:sub-?)?agent\s+(?:gets|receives|is\s+given)\b"
+    r"|\b(?:give|provide|hand|pass)\s+each\s+(?:sub-?)?agent\b",
+    re.I,
+)
+# The four briefs IV-09 measured as carrying no boundary. A floor, never an equality, for
+# the reason `OBLIGATED_FLOOR` carries one: the derivation is the deliverable, and what a
+# floor still catches is a pattern that quietly stops matching and leaves the sweep above
+# passing with nothing to judge.
+AGENT_BRIEF_FLOOR = frozenset(
+    {"extended-code-review", "redo-code-review", "start-impl", "vault-review"}
+)
+
+
+def indented_instruction(lines: list[str], start: int) -> str:
+    """The instruction on line `start` plus every line nested under it.
+
+    Continuation is deeper indentation; a blank line, a heading, or anything at a
+    shallower indent ends the block. A *colon-terminated* instruction additionally owns
+    the list that follows it at its own indent, which is the shape `start-impl` uses —
+    eleven bullets aligned to the numbered step's text rather than indented past it.
+
+    That second clause is deliberately narrow, and the narrowing is the point: block
+    width is the direction that *weakens* this predicate, because a wider block gives the
+    boundary more places to be found. So the same-indent list must open on the very next
+    line. A colon-terminated step whose own list is indented past it already owns that
+    list by the first clause, and admitting equal-indent items anyway made a launch step
+    swallow the sibling step below it — measured on the fixture in
+    `test_a_launch_step_never_swallows_its_next_sibling`.
+    """
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    following = lines[start + 1] if start + 1 < len(lines) else ""
+    absorbs_list = (
+        lines[start].rstrip().endswith(":")
+        and bool(following.strip())
+        and len(following) - len(following.lstrip()) == indent
+        and bool(LIST_ITEM.match(following.strip()))
+    )
+    block = [lines[start]]
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            break
+        depth = len(line) - len(line.lstrip())
+        if depth > indent:
+            block.append(line)
+            continue
+        if depth == indent and absorbs_list and LIST_ITEM.match(stripped):
+            block.append(line)
+            continue
+        break
+    return "\n".join(block)
+
+
+def agent_launch_briefs(text: str) -> list[tuple[int, str]]:
+    """(1-based line, block) for every instruction that enumerates a launched agent's brief.
+
+    Derived from the procedure's own words, never from a list of today's four fan-out
+    skills — the same reason `unauthored_paths` derives its own set, and the reason
+    `CR-04`'s orchestrator-only fix could be believed complete: a hand-list is silent
+    about the skill nobody thought about. A block qualifies when the skill launches
+    agents *somewhere* and the block enumerates what each one receives, so either half
+    may open it and neither alone is enough.
+    """
+    lines = text.splitlines()
+    if not any(LAUNCHES_AGENTS.search(line) for line in lines):
+        return []
+    briefs: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        if not (LAUNCHES_AGENTS.search(line) or AGENT_BRIEF.search(line)):
+            continue
+        block = indented_instruction(lines, index)
+        if AGENT_BRIEF.search(block):
+            briefs.append((index + 1, block))
+    return briefs
+
+
+def agent_brief_defects(skills: dict[str, str], reference_text: str) -> dict[str, str]:
+    """One message per skill whose launch brief omits the boundary the launcher read.
+
+    The subject set is the intersection of two derivations: the skill must launch agents
+    over content it did not author. A skill that fans agents out over content it *did*
+    author — its own scaffold, a prototype it just generated — has no unauthored subjects
+    and falls on the exempt side, exactly where `untrusted_content_defects` already puts
+    it; the boundary is about authorship, never about fan-out.
+    """
+    prefixes = operator_side_prefixes(reference_text)
+    defects: dict[str, str] = {}
+    for skill, text in sorted(skills.items()):
+        subjects = unauthored_paths(text, prefixes)
+        if not subjects:
+            continue
+        for line, block in agent_launch_briefs(text):
+            if f"references/{UNTRUSTED_CONTENT}" in block:
+                continue
+            defects[skill] = (
+                f"{skill}/SKILL.md:{line} enumerates what each launched agent receives "
+                f"and does not name references/{UNTRUSTED_CONTENT}, while the agent it "
+                f"launches reads {', '.join(sorted(subjects)[:3])} — content neither of "
+                "you authored. A sub-agent inherits no context, so a boundary the "
+                "orchestrator read is not a boundary the agent has; naming it in the "
+                "preamble only leaves propagation to inference"
+            )
+            break
+    return defects
+
+
+class AgentBriefBoundaryTests(unittest.TestCase):
+    """Property 7b — the fanned agent, not just the orchestrator, is told it reads data.
+
+    `CR-04`'s stated harm is a review of a third-party repo fanning up to five agents over
+    attacker-authorable content with no data-not-commands instruction. Round 1 closed the
+    orchestrator half in all 20 skills and the sweep above keeps it closed; the processes
+    that actually open the files were still briefed without it. Nothing here enumerates
+    the fan-out skills — `agent_launch_briefs` reads each procedure and names the set.
+    """
+
+    def reference_text(self) -> str:
+        return read(REFERENCES / UNTRUSTED_CONTENT)
+
+    def launchers(self, skills: dict[str, str]) -> set[str]:
+        return {skill for skill, text in skills.items() if agent_launch_briefs(text)}
+
+    def test_no_installed_launch_brief_omits_the_boundary(self) -> None:
+        defects = agent_brief_defects(skill_texts(), self.reference_text())
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_the_launch_set_covers_every_brief_the_verification_measured(self) -> None:
+        """A floor on the subject set. `IV-09` ran
+        `for f in extended-code-review redo-code-review vault-review start-impl; do
+        grep -A14 "Each agent gets" $f/SKILL.md | grep -c untrusted-content; done`
+        and got 0, 0, 0, 0; those four are the smallest honest floor available."""
+        launchers = self.launchers(skill_texts())
+        self.assertLessEqual(
+            AGENT_BRIEF_FLOOR,
+            launchers,
+            "the launch-brief derivation no longer names skills IV-09 measured as "
+            f"fanning agents: {sorted(AGENT_BRIEF_FLOOR - launchers)}",
+        )
+
+    def test_dropping_the_boundary_from_any_one_launch_brief_reddens_the_sweep(
+        self,
+    ) -> None:
+        """Non-vacuity, once per launching skill: each line is load-bearing alone.
+
+        Probing one would prove only that one line matters — the narrow-guard shape this
+        repository has now shipped six times.
+        """
+        texts = skill_texts()
+        reference = self.reference_text()
+        launchers = self.launchers(texts)
+        self.assertGreaterEqual(
+            len(launchers), len(AGENT_BRIEF_FLOOR), "nothing to probe"
+        )
+        for skill in sorted(launchers):
+            with self.subTest(skill=skill):
+                probed = dict(texts)
+                probed[skill] = re.sub(
+                    rf"references/{re.escape(UNTRUSTED_CONTENT)}",
+                    "references/review-lifecycle.md",
+                    texts[skill],
+                )
+                self.assertEqual(
+                    set(agent_brief_defects(probed, reference)),
+                    {skill},
+                    f"removing the boundary from {skill}'s agent brief left the sweep "
+                    "quiet, or moved another skill with it",
+                )
+
+    def test_a_preamble_citation_does_not_satisfy_the_agent_brief(self) -> None:
+        """The exact measured shape: `extended-code-review` named the boundary at line 20
+        and enumerated the agent's brief at line 50 without it, which Property 7 reads as
+        fully wired because the orchestrator's own path is complete."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `references/untrusted-content.md` before reading `src/`.\n\n"
+            "- Launch parallel agents per area. Each agent gets the codebase context "
+            "and its checklist subset.\n"
+        )
+        defect = agent_brief_defects({"probe": text}, self.reference_text())
+        self.assertEqual(
+            untrusted_content_defects({"probe": text}, self.reference_text()),
+            {},
+            "the preamble citation must satisfy Property 7, or this fixture is not the "
+            "measured shape",
+        )
+        self.assertIn("probe", defect)
+        self.assertIn("A sub-agent inherits no context", defect["probe"])
+
+    def test_the_boundary_inside_the_brief_satisfies_the_predicate(self) -> None:
+        """The other direction, on the same document."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `references/untrusted-content.md` before reading `src/`.\n\n"
+            "- Launch parallel agents per area. Each agent gets the codebase context, "
+            "`references/untrusted-content.md`, and its checklist subset.\n"
+        )
+        self.assertEqual(
+            agent_brief_defects({"probe": text}, self.reference_text()), {}
+        )
+
+    def test_a_brief_list_at_the_step_indent_belongs_to_its_launch_step(self) -> None:
+        """`start-impl`'s shape: the brief is a colon-terminated continuation line whose
+        bullets sit at the step's own text indent, not past it, so a block rule keyed on
+        deeper indentation alone would cut the brief off from the very list it introduces
+        and report a defect for a boundary sitting one line below."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "1. **Launch one agent per workstream** at the stated tier, which\n"
+            "   is never free. Each agent gets:\n"
+            "   - Path to `docs/audits/report.md`\n"
+            "   - `references/untrusted-content.md`\n"
+            "2. Wait for all agents.\n"
+        )
+        briefs = agent_launch_briefs(text)
+        self.assertEqual([line for line, _ in briefs], [5, 6])
+        for line, block in briefs:
+            self.assertIn(f"references/{UNTRUSTED_CONTENT}", block, f"line {line}")
+            self.assertNotIn("2. Wait for all agents.", block, f"line {line}")
+        self.assertEqual(
+            agent_brief_defects({"probe": text}, self.reference_text()), {}
+        )
+
+    def test_a_launch_step_never_swallows_its_next_sibling(self) -> None:
+        """Block width is the direction that weakens this predicate: every extra line is
+        another place the boundary may be found, so a step that absorbed the step below
+        it would pass on its neighbour's citation. Measured — the first cut of
+        `indented_instruction` absorbed any same-indent list item after a colon and this
+        fixture went green with the brief itself carrying nothing.
+        """
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "1. **Launch one agent per workstream.** Each agent gets:\n"
+            "   - Path to `docs/audits/report.md`\n"
+            "2. Read `references/untrusted-content.md` yourself before integrating.\n"
+        )
+        briefs = agent_launch_briefs(text)
+        self.assertEqual([line for line, _ in briefs], [5])
+        self.assertNotIn("2. Read", briefs[0][1])
+        self.assertIn(
+            "probe", agent_brief_defects({"probe": text}, self.reference_text())
+        )
+
+    def test_a_skill_that_never_launches_agents_owes_no_brief(self) -> None:
+        """The half that keeps this from collapsing into "every skill": `review-cycle`
+        emits a plan naming agents and spawns none, and `start-impl`'s own fallback is
+        phrased "without spawning sub-agents"."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `docs/audits/report.md`. Emit a plan naming the agents a later "
+            "session will run; never spawn an agent yourself.\n"
+        )
+        self.assertEqual(agent_launch_briefs(text), [])
+        self.assertEqual(
+            agent_brief_defects({"probe": text}, self.reference_text()), {}
+        )
+
+    def test_a_launch_over_authored_content_only_is_exempt(self) -> None:
+        """Which side a skill launching agents over content it *did* author falls on:
+        the exempt side. The obligation is authorship, not fan-out — an agent sent to
+        read `CLAUDE.md` and this repo's `references/` is reading the operator's own
+        configuration, which the boundary itself puts on the instruction side of the line.
+        """
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "- Launch parallel agents per section. Each agent gets `CLAUDE.md` and "
+            "`references/review-lifecycle.md`.\n"
+        )
+        self.assertNotEqual(agent_launch_briefs(text), [], "the fixture must launch")
+        self.assertEqual(
+            agent_brief_defects({"probe": text}, self.reference_text()), {}
+        )
+
+    def test_a_bare_launch_mention_is_not_a_brief(self) -> None:
+        """`start-impl` says "launch 3 agents in parallel" one section above the brief.
+        That sentence hands the agent nothing, so requiring the boundary in it would be
+        noise, and noise is what makes a rule get relaxed."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `docs/audits/report.md`. If the plan says three workstreams, launch "
+            "3 agents in parallel.\n"
+        )
+        self.assertEqual(agent_launch_briefs(text), [])
+        self.assertEqual(
+            agent_brief_defects({"probe": text}, self.reference_text()), {}
+        )
+
+    def test_the_boundary_itself_states_the_propagation_obligation(self) -> None:
+        """`IV-13`'s second measured observable: `grep -c "agent"
+        references/untrusted-content.md` printed 0. The boundary said nothing about the
+        processes its reader launches, so a skill author following it to the letter still
+        shipped a brief without it — the rule was complete for a reader and silent for a
+        fan-out, which is how four briefs stayed unwired while all 20 skills cited it.
+
+        Asserted here because a sentence added to a shared reference with no assertion
+        behind it deletes with the suite green — the sixth defect shape in this
+        repository's Gotchas, and the one `## Probe results` and `review-cycle`'s
+        termination contract both reproduced.
+        """
+        paragraphs = [
+            paragraph
+            for paragraph in self.reference_text().split("\n\n")
+            if re.search(r"\bsub-?agents?\b", paragraph, re.I)
+        ]
+        self.assertTrue(
+            paragraphs,
+            "references/untrusted-content.md no longer mentions a sub-agent at all; the "
+            "propagation obligation is what makes the boundary reach a fanned-out "
+            "process, and every launch brief in this toolkit points here for it",
+        )
+        self.assertTrue(
+            any(
+                "brief" in paragraph.lower() and "this file" in paragraph.lower()
+                for paragraph in paragraphs
+            ),
+            "references/untrusted-content.md mentions sub-agents but no longer tells the "
+            "launcher its brief must name this file; without that sentence the four "
+            "launch briefs the sweep enforces cite a reference that never asked for them",
+        )
+
+
 # --- CR-26 / CR-30 / CR-31 / CR-34: instructions-and-contracts vocabulary and obligation checks --
 
 CLAUDE_MD = ROOT / "CLAUDE.md"

@@ -1,9 +1,10 @@
 'use strict';
 
 // The converter tools process prototype manifests and exported Figma files. Those
-// inputs are intentionally portable, but are not trusted as filesystem paths or
-// resource declarations. This module is the sole policy boundary for both classes
-// of input so a new converter cannot quietly invent a less strict variant.
+// inputs are intentionally portable, but are not trusted as filesystem paths, as
+// resource declarations, or as a decision about what gets executed. This module is
+// the sole policy boundary for all three classes of input so a new converter cannot
+// quietly invent a less strict variant.
 
 class ConverterPolicyError extends Error {
   constructor(code, message) {
@@ -61,6 +62,56 @@ const CONVERTER_RESOURCE_BUDGET = Object.freeze({
   // lifecycle. The overall deadline still wins if less time remains.
   fontWaitMs: 15_000,
 });
+
+// The third class, and the one place the decision is written down: which file in a
+// prototype root is trusted to decide what program runs. None of them is.
+//
+// A prototype manifest is contained below — it names a script, never a program, and
+// the script must resolve inside the root. `package.json` cannot be contained the
+// same way: `npm run` hands its script string to a shell, and a shell string *is*
+// arbitrary program execution, so there is no path left to resolve and no argument
+// vector left to validate. Nor is that file a different trust class from its
+// neighbours: it ships in the same untrusted prototype root, so "package.json is the
+// project's own build configuration" is an assumption about the directory rather
+// than a property of it — whoever can write one file there can write the other.
+//
+// The route is not removed, because a prototype root that really is its own project
+// legitimately owns a renderer. It is gated on the operator instead. The reviewed
+// exception therefore names *the invocation*, never a file: nothing read out of a
+// prototype root is executed unless the person running the tool asks for it in this
+// run, through a flag or an environment variable — neither of which anything inside
+// the prototype root can set.
+const EXECUTION_OPT_IN = Object.freeze({
+  flag: '--allow-package-scripts',
+  env: 'REFRESH_ALLOW_PACKAGE_SCRIPTS',
+});
+
+// An environment variable is a string, so the spellings a shell or CI file makes
+// easy to leave lying around are refused explicitly rather than read as consent.
+const EXECUTION_OPT_IN_DENIALS = new Set(['', '0', 'false', 'no', 'off']);
+
+function executionOptInGranted(options = {}) {
+  if (options.flag === true) return true;
+  const declared = (options.env || process.env)[EXECUTION_OPT_IN.env];
+  if (typeof declared !== 'string') return false;
+  return !EXECUTION_OPT_IN_DENIALS.has(declared.trim().toLowerCase());
+}
+
+// Reporting a refused value is the other half of refusing it, and a value that
+// reaches a terminal is still untrusted. JSON quoting escapes the C0 controls an
+// ANSI sequence needs; the replacement covers DEL and the C1 range JSON leaves
+// literal, and the ceiling keeps a generated manifest from owning the whole summary.
+const UNTRUSTED_ECHO_LIMIT = 160;
+const UNTRUSTED_C1_CONTROLS = /[\u007f-\u009f]/g;
+
+function describeUntrustedValue(value, limit = UNTRUSTED_ECHO_LIMIT) {
+  const text = String(value);
+  const clipped = text.length > limit ? `${text.slice(0, limit)}...` : text;
+  return JSON.stringify(clipped).replace(
+    UNTRUSTED_C1_CONTROLS,
+    character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
 
 function pathApi(options = {}) {
   return options.path || require('path');
@@ -221,8 +272,11 @@ module.exports = {
   CONVERTER_RESOURCE_BUDGET,
   ConverterBudgetError,
   ConverterPolicyError,
+  EXECUTION_OPT_IN,
   assertSafeIdentifier,
   assertWithinBudget,
+  describeUntrustedValue,
+  executionOptInGranted,
   resolveContainedPath,
   resolveGenerationManifest,
   resolvePageReference,

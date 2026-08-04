@@ -8,7 +8,10 @@ const test = require('node:test');
 
 const {
   ConverterPolicyError,
+  EXECUTION_OPT_IN,
   assertSafeIdentifier,
+  describeUntrustedValue,
+  executionOptInGranted,
   resolveContainedPath,
   resolveGenerationManifest,
 } = require('../../converter-policy.js');
@@ -56,6 +59,70 @@ test('converter path policy accepts nested destinations and rejects traversal, a
   for (const value of ['../x', 'a/b', 'a\\b', '', '.']) {
     assert.throws(() => assertSafeIdentifier(value, 'prototype.json frame id'), isUnsafeIdentifier);
   }
+});
+
+// The execution decision recorded in this module: no file in a prototype root is
+// trusted to say what runs, so the exception names the invocation. Consent must
+// therefore come from something the prototype root cannot write, and must be an
+// affirmative value rather than merely a defined one.
+test('the execution opt-in is granted by the invocation and never by a defined-but-declining value', () => {
+  assert.deepEqual(Object.keys(EXECUTION_OPT_IN).sort(), ['env', 'flag']);
+  assert.equal(Object.isFrozen(EXECUTION_OPT_IN), true);
+
+  assert.equal(executionOptInGranted({ flag: true, env: {} }), true);
+  assert.equal(executionOptInGranted({ env: { [EXECUTION_OPT_IN.env]: '1' } }), true);
+  assert.equal(executionOptInGranted({ env: { [EXECUTION_OPT_IN.env]: 'yes' } }), true);
+  assert.equal(executionOptInGranted({ env: { [EXECUTION_OPT_IN.env]: ' TRUE ' } }), true);
+
+  for (const value of ['', ' ', '0', 'false', 'FALSE', 'No', ' off ']) {
+    assert.equal(
+      executionOptInGranted({ env: { [EXECUTION_OPT_IN.env]: value } }),
+      false,
+      `${JSON.stringify(value)} is not consent`
+    );
+  }
+  // A flag is granted by being exactly true, so a value that merely looks set —
+  // the shape an options bag picks up from an unrelated key — is not consent.
+  for (const flag of [undefined, null, 0, '', 'false', 'true', 1, {}]) {
+    assert.equal(executionOptInGranted({ flag, env: {} }), false, `${JSON.stringify(flag)} is not consent`);
+  }
+  assert.equal(executionOptInGranted({ env: {} }), false);
+
+  // Asked nothing at all, it asks the process environment — the production call,
+  // where no options object is supplied and the answer must still default to no.
+  const exported = process.env[EXECUTION_OPT_IN.env];
+  try {
+    delete process.env[EXECUTION_OPT_IN.env];
+    assert.equal(executionOptInGranted(), false);
+    process.env[EXECUTION_OPT_IN.env] = '1';
+    assert.equal(executionOptInGranted(), true);
+  } finally {
+    if (exported === undefined) delete process.env[EXECUTION_OPT_IN.env];
+    else process.env[EXECUTION_OPT_IN.env] = exported;
+  }
+});
+
+// Refusing a value means reporting it, and a refused value is still untrusted: it
+// reaches a terminal, so it may not carry its own escape sequences there.
+test('an untrusted value is echoed quoted, control-escaped, and bounded', () => {
+  assert.equal(describeUntrustedValue('node tools/capture-previews.js'), '"node tools/capture-previews.js"');
+  assert.equal(describeUntrustedValue('say "hi"'), '"say \\"hi\\""');
+
+  const ansi = describeUntrustedValue('\u001b[2Jclear\u0007 \u007f \u009b31m');
+  const controlFree = [...ansi].every(character => {
+    const code = character.codePointAt(0);
+    return code > 0x1f && (code < 0x7f || code > 0x9f);
+  });
+  assert.equal(controlFree, true, ansi);
+  assert.equal(ansi.includes('\\u001b'), true, ansi);
+  assert.equal(ansi.includes('\\u007f'), true, ansi);
+  assert.equal(ansi.includes('\\u009b'), true, ansi);
+
+  const long = describeUntrustedValue('x'.repeat(400));
+  assert.equal(long.length < 400, true, String(long.length));
+  assert.equal(long.endsWith('..."'), true, long);
+  assert.equal(describeUntrustedValue('abcd', 2), '"ab..."');
+  assert.equal(describeUntrustedValue('ab', 2), '"ab"');
 });
 
 test('converter path policy refuses an existing symlink component that resolves outside the prototype root', t => {

@@ -49,11 +49,20 @@ exception, and a signal. The mutation itself is written through a temporary file
 and `os.replace`, so the target is never observed truncated; the command runs
 under `COMMAND_TIMEOUT_SECONDS` and one that exceeds it is killed and the probe
 `refused` rather than left holding the tree; and SIGTERM or SIGINT during the
-window kills the command **first**, restores the snapshot, and only then
-re-raises, because a command that writes to the target itself must not be alive
-to overwrite the restore. Before the fix that added those three, a wedged command
-plus a `kill -TERM` left the target permanently empty, and since the snapshot is
-of the working tree on an uncommitted round, `git checkout` was not a recovery.
+window kills the command **first**, drops any temporary that write left in
+flight, restores the snapshot, and only then re-raises, because a command that
+writes to the target itself must not be alive to overwrite the restore. Before
+the fix that added those three, a wedged command plus a `kill -TERM` left the
+target permanently empty, and since the snapshot is of the working tree on an
+uncommitted round, `git checkout` was not a recovery.
+
+A *second* signal arriving inside that close is its own member of the class, not
+a variation on the first: it used to find the window already flagged closed,
+restore the default disposition and kill the process while the restore was still
+in flight, which is the same permanent destruction one signal deeper. So the
+window carries two flags — closing and closed — and a signal that lands between
+them is recorded and delivered by the frame it interrupted, after the tree is
+back the way it was found.
 
 Reddened tests are reported as a set *difference* against a baseline run of the
 same command, so a tree carrying known failures reports what this probe broke
@@ -376,7 +385,9 @@ def _divergence(content: str, payload: str) -> str:
     )
 
 
-def _atomic_write(target: Path, data: bytes, mode: int) -> None:
+def _atomic_write(
+    target: Path, data: bytes, mode: int, window: _MutationWindow | None = None
+) -> None:
     """Replace the target's contents in one step, never truncating it in place.
 
     `Path.write_bytes` opens the target for truncation, so between the open and
@@ -388,11 +399,21 @@ def _atomic_write(target: Path, data: bytes, mode: int) -> None:
     the target's mode is carried over, because `mkstemp` creates `0600` and a
     restore that silently disarmed an executable would be a state the runner
     created just as much as wrong bytes would.
+
+    The temporary is announced to the window for the length of that interval.
+    Cleaning it in `except BaseException` covers every ending that unwinds this
+    frame, and a signal is the one that does not: `_on_signal` re-raises with
+    `os.kill`, so the process dies inside the handler and never returns here.
+    The target is fine in that instant — the replace has not happened, so the
+    snapshot is still what is on disk — but an orphan `.{target}.XXXXXX.probe`
+    left in the tree is a state the runner created just the same.
     """
     handle, temporary = tempfile.mkstemp(
         dir=str(target.parent), prefix=f".{target.name}.", suffix=".probe"
     )
     path = Path(temporary)
+    if window is not None:
+        window.adopt_temporary(path)
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
@@ -403,15 +424,19 @@ def _atomic_write(target: Path, data: bytes, mode: int) -> None:
     except BaseException:
         path.unlink(missing_ok=True)
         raise
+    finally:
+        if window is not None:
+            window.forget_temporary()
 
 
 class _MutationWindow:
     """The interval in which the target carries bytes the runner wrote.
 
     Every exit from the interval — normal completion, an exception, `SIGTERM`,
-    `SIGINT` — goes through `close`, which stops the command and then restores
-    the snapshot. `close` is idempotent, so the signal path and the `finally`
-    path cannot fight: whichever runs first does the work and the other returns.
+    `SIGINT` — goes through `close`, which stops the command, drops any
+    temporary an interrupted write left behind, and then restores the snapshot.
+    `close` runs its body once, so the signal path and the `finally` path cannot
+    fight: whichever runs first does the work and the other returns.
 
     Order inside `close` is load-bearing. The command is stopped **before** the
     restore, because a command that writes to the target itself would otherwise
@@ -421,6 +446,14 @@ class _MutationWindow:
     same thread is blocked inside `communicate`, and re-entering either of those
     can deadlock on `Popen`'s own lock — a deadlock here would mean the restore
     never happens, which is the failure being fixed.
+
+    "Runs its body once" needs two flags rather than one, because a signal can
+    arrive *during* that body: `_closing` says the restore has started and
+    `_closed` says it has landed, and only the pair can tell those apart. With a
+    single flag set on entry, a second signal read the window as already closed,
+    restored the default disposition and killed the process while the first
+    restore was still in flight — leaving the mutated bytes on the target, since
+    `_atomic_write` writes a temporary and only then replaces.
 
     Installing handlers requires the main thread. Off it, `signal.signal` raises
     `ValueError` and the window degrades to the `finally` path alone, which is
@@ -433,7 +466,10 @@ class _MutationWindow:
         self.mode = mode
         self._process_group: int | None = None
         self._previous: dict[int, Any] = {}
+        self._temporary: Path | None = None
+        self._closing = False
         self._closed = False
+        self._pending: int | None = None
 
     def __enter__(self) -> _MutationWindow:
         for number in (signal.SIGTERM, signal.SIGINT):
@@ -457,12 +493,40 @@ class _MutationWindow:
     def release(self) -> None:
         self._process_group = None
 
+    def adopt_temporary(self, path: Path) -> None:
+        """Record a temporary that is written but not yet renamed into place.
+
+        The two statements between `mkstemp` returning and this call are the one
+        interval no cleanup covers. Closing it would mean choosing the name
+        before the file exists, which is the race `mkstemp` is used to avoid, so
+        the gap is narrowed rather than removed.
+        """
+        self._temporary = path
+
+    def forget_temporary(self) -> None:
+        """Release a temporary whose write has finished, either way it ended."""
+        self._temporary = None
+
     def close(self) -> None:
-        if self._closed:
+        """Stop the command, drop the in-flight temporary, restore — body once.
+
+        `_closing` is set on entry and `_closed` only once the restore has
+        landed, so a signal arriving between them is answerable: `_on_signal`
+        records it and this frame delivers it below, with the tree already back
+        the way it was found.
+        """
+        if self._closing:
             return
-        self._closed = True
-        self._stop_command()
-        self.restore()
+        self._closing = True
+        try:
+            self._stop_command()
+            self._discard_temporary()
+            self.restore()
+        finally:
+            self._closed = True
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            self._deliver(pending)
 
     def matches_snapshot(self) -> bool:
         """Whether the target is already exactly what the snapshot holds."""
@@ -487,7 +551,7 @@ class _MutationWindow:
         if self.matches_snapshot():
             return
         try:
-            _atomic_write(self.target, self.snapshot, self.mode)
+            _atomic_write(self.target, self.snapshot, self.mode, self)
         except OSError:
             # A non-atomic rewrite is still better than leaving the runner's
             # bytes in place. If this fails too, `measure` reports
@@ -512,8 +576,29 @@ class _MutationWindow:
                 return
             time.sleep(0.01)
 
+    def _discard_temporary(self) -> None:
+        """Unlink a temporary whose write will never reach `os.replace`."""
+        path, self._temporary = self._temporary, None
+        if path is None:
+            return
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+
     def _on_signal(self, number: int, frame: FrameType | None) -> None:
+        if self._closing and not self._closed:
+            # This handler interrupted a close that has not finished restoring.
+            # Delivering now would kill the process on top of the runner's own
+            # bytes, so the signal is recorded and the interrupted frame
+            # delivers it once the tree is back. Waiting here instead would
+            # deadlock: a signal handler runs on the thread it interrupted, so
+            # that frame cannot make progress while this one spins.
+            self._pending = number
+            return
         self.close()
+        self._deliver(number)
+
+    def _deliver(self, number: int) -> None:
+        """Re-raise a signal against the disposition this window replaced."""
         with contextlib.suppress(ValueError, OSError, TypeError):
             signal.signal(number, self._previous.get(number, signal.SIG_DFL))
         os.kill(os.getpid(), number)
@@ -562,7 +647,7 @@ def measure(
                 ),
             )
         try:
-            _atomic_write(target, mutated, mode)
+            _atomic_write(target, mutated, mode, window)
         except OSError as error:
             return Result(
                 probe.probe_id,

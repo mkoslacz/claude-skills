@@ -88,6 +88,7 @@ For each round in the execution plan:
    per `references/runtime-execution.md` Step 2, and the `Reasoning tier applied` field must then
    name the uplifted cards and the round boundary the split would have cost: the uplift is recorded,
    never free. Each agent gets:
+   - `references/untrusted-content.md` — a launched agent inherits none of your context, and it is the process that reads the tree
    - The **expected base commit**, and the instruction to report `git rev-parse HEAD` before doing any work
    - The exact list of files it owns, and the instruction to create or modify nothing else
    - Path to the impl-guide file

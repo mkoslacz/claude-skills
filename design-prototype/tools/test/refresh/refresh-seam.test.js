@@ -23,8 +23,11 @@ const {
   refreshPreviews,
 } = require('../../refresh.js');
 
+const { EXECUTION_OPT_IN } = require('../../converter-policy.js');
+
 const PROTOTYPE_ROOT = path.resolve(__dirname, '..', '..', '..');
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
+const PACKAGE_SCRIPT = 'node tools/capture-previews.js';
 // Any file that really exists inside the prototype root works as the declared
 // script; nothing here ever spawns it.
 const CONTAINED_SCRIPT = 'tools/refresh.js';
@@ -39,8 +42,19 @@ function declared(previews) {
 }
 
 test('refresh argument parsing accepts the documented flags and rejects the rest', () => {
-  assert.deepEqual(parseArgs([]), { fast: false, only: null });
-  assert.deepEqual(parseArgs(['--fast', '--only', 'usecases']), { fast: true, only: 'usecases' });
+  // The opt-in defaults to withheld: an invocation that says nothing about running a
+  // project-supplied command has not asked for one.
+  assert.deepEqual(parseArgs([]), { allowPackageScripts: false, fast: false, only: null });
+  assert.deepEqual(parseArgs(['--fast', '--only', 'usecases']), {
+    allowPackageScripts: false,
+    fast: true,
+    only: 'usecases',
+  });
+  assert.deepEqual(parseArgs([EXECUTION_OPT_IN.flag, '--only', 'previews']), {
+    allowPackageScripts: true,
+    fast: false,
+    only: 'previews',
+  });
   assert.deepEqual(parseArgs(['--help']), { help: true });
   assert.deepEqual(parseArgs(['-h']), { help: true });
   assert.throws(
@@ -214,6 +228,78 @@ test('previews fall through to the packaged npm script, and every skip keeps its
   });
 });
 
+// The same invariant as the manifest tests — nothing read out of the prototype root
+// decides what runs — reached by the other route. prototype.json satisfies it by
+// containment; a package.json script cannot, because npm hands the string to a
+// shell, so this route satisfies it by asking the operator instead. The class is
+// every plan built out of the root, not the one file the finding named: the gate
+// reads the plan's marker, so wherever the lookup found it, the answer is the same.
+test('a project-supplied previews command runs only when this invocation asked for it', async () => {
+  const script = 'id -un > ARBITRARY_CODE_RAN_VIA_PACKAGE_JSON.txt';
+  const lookup = () => ({
+    command: 'npm',
+    args: ['run', 'refresh:previews'],
+    cwd: PROTOTYPE_ROOT,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    requiresOptIn: true,
+    script,
+    source: 'package.json',
+  });
+  const mustNotSpawn = () => {
+    throw new Error('a project-supplied command may not be spawned without the opt-in');
+  };
+  const recorder =
+    calls =>
+    (...args) => {
+      calls.push(args);
+      return Promise.resolve();
+    };
+  const previews = async (options, run, manifest = null) => {
+    const summary = {};
+    await refreshPreviews({ fast: false, only: 'previews', ...options }, summary, manifest, run, lookup);
+    return summary.previews;
+  };
+
+  const refused = await previews({ env: {} }, mustNotSpawn);
+  assert.equal(refused.status, 'skipped');
+  assert.equal(refused.reason.includes(JSON.stringify(script)), true, refused.reason);
+  assert.equal(refused.reason.includes(EXECUTION_OPT_IN.flag), true, refused.reason);
+  assert.equal(refused.reason.includes(EXECUTION_OPT_IN.env), true, refused.reason);
+
+  const flagged = [];
+  assert.deepEqual(await previews({ env: {}, allowPackageScripts: true }, recorder(flagged)), {
+    status: 'unchanged',
+    detail: 'ran npm run refresh:previews',
+  });
+  assert.deepEqual(flagged, [
+    ['hub preview generator', 'npm', ['run', 'refresh:previews'], DEFAULT_TIMEOUT_MS, PROTOTYPE_ROOT],
+  ]);
+
+  // The environment is the other half of the opt-in, and the spellings that only
+  // look like consent are refused by name rather than by truthiness.
+  for (const value of ['', '0', 'false', 'FALSE', ' off ', 'no']) {
+    const declined = await previews({ env: { [EXECUTION_OPT_IN.env]: value } }, mustNotSpawn);
+    assert.equal(declined.status, 'skipped', `${JSON.stringify(value)} is not an opt-in`);
+  }
+  const fromEnvironment = [];
+  assert.equal(
+    (await previews({ env: { [EXECUTION_OPT_IN.env]: '1' } }, recorder(fromEnvironment))).status,
+    'unchanged'
+  );
+  assert.equal(fromEnvironment.length, 1);
+
+  // The gate must not reach the contained route: a declared command carries no
+  // marker, so it still runs with the opt-in withheld and the lookup untouched.
+  const declaredCalls = [];
+  const declaredRun = await previews({ env: {} }, recorder(declaredCalls), {
+    manifest: { refresh: { previews: { command: ['node', CONTAINED_SCRIPT] } } },
+  });
+  assert.equal(declaredRun.status, 'unchanged');
+  assert.deepEqual(declaredCalls, [
+    ['hub preview generator', process.execPath, [CONTAINED_SCRIPT_PATH], DEFAULT_TIMEOUT_MS, PROTOTYPE_ROOT],
+  ]);
+});
+
 test('the packaged preview lookup plans npm from the prototype root or from tools/', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-package-test-'));
   t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
@@ -223,29 +309,33 @@ test('the packaged preview lookup plans npm from the prototype root or from tool
     if (manifest) fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify(manifest));
     return target;
   };
-  const withScript = { name: 'p', scripts: { 'refresh:previews': 'node tools/capture-previews.js' } };
+  const withScript = { name: 'p', scripts: { 'refresh:previews': PACKAGE_SCRIPT } };
   const root = write('root', withScript);
   const bare = write('bare', { name: 'p' });
   const tools = write('tools', withScript);
   const absent = write('absent', null);
-
-  assert.deepEqual(packagePreviewCommand([root, tools]), {
+  // Every discovered plan carries the script it came from and the marker saying npm
+  // would hand that string to a shell. Both travel with the plan so the execution
+  // site can refuse it and name what it refused; dropping either one silently
+  // restores the ungated route, whichever directory produced it.
+  const planFrom = directory => ({
     command: 'npm',
     args: ['run', 'refresh:previews'],
     cwd: PROTOTYPE_ROOT,
     timeoutMs: DEFAULT_TIMEOUT_MS,
+    requiresOptIn: true,
+    script: PACKAGE_SCRIPT,
+    source: path.relative(PROTOTYPE_ROOT, path.join(directory, 'package.json')),
   });
+
+  assert.deepEqual(packagePreviewCommand([root, tools]), planFrom(root));
   assert.deepEqual(packagePreviewCommand([bare, tools]), {
-    command: 'npm',
+    ...planFrom(tools),
     args: ['--prefix', tools, 'run', 'refresh:previews'],
-    cwd: PROTOTYPE_ROOT,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
   });
   assert.deepEqual(packagePreviewCommand([absent, tools]), {
-    command: 'npm',
+    ...planFrom(tools),
     args: ['--prefix', tools, 'run', 'refresh:previews'],
-    cwd: PROTOTYPE_ROOT,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
   });
   assert.equal(packagePreviewCommand([bare, absent]), null);
 

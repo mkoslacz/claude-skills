@@ -107,7 +107,30 @@ class Analysis:
         }
 
 
-FENCE = re.compile(r"^ *(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
+FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
+
+TAB_STOP = 4
+CLOSER_INDENT_TOLERANCE = 3
+
+
+def _indent_width(pad: str) -> int:
+    """Measure a leading whitespace run in columns, a tab advancing to a 4-column stop.
+
+    CommonMark measures indentation in columns, not in characters, and counts a
+    leading tab as advancing to the next multiple of four. Reading a pad as
+    `len(pad)` would make `\\t` (four columns) look like one column, so the same
+    indentation would pass a bound in its tab spelling and fail it in its space
+    spelling — one rule reading two ways for two spellings of one indent.
+
+    Mixed pads follow from the loop rather than from a special case, which is
+    the rule chosen here: a tab completes the stop it lands in, so `" \\t"` is
+    four columns (the tab finishes the first stop) and `"\\t "` is five (the
+    space starts the second). Both agree with CommonMark's own tab expansion.
+    """
+    width = 0
+    for char in pad:
+        width = width + TAB_STOP - width % TAB_STOP if char == "\t" else width + 1
+    return width
 
 
 def _visible_lines(lines: list[str]) -> list[str]:
@@ -122,13 +145,31 @@ def _visible_lines(lines: list[str]) -> list[str]:
     matching-or-longer run of the same character with nothing else on the
     line, and an unclosed fence swallows the rest of the file.
 
-    Indentation is not part of the rule, because the rule is about *quoted
-    text*, not about columns. Matching only 0-3 spaces (CommonMark's opener
-    limit) left a 4+-space-indented fence fully visible, so a quoted table
-    nested in a list item — where four spaces is legitimate continuation —
-    parsed as live rows and closed a real finding in silence. A 4-space run
-    that is an indented code block rather than a fence is not live either,
-    so the widening only ever moves text from live to quoted.
+    Indentation does not limit where a fence may **open**, because the rule is
+    about *quoted text*, not about columns. Matching only 0-3 spaces
+    (CommonMark's opener limit) left a 4+-space-indented fence fully visible,
+    so a quoted table nested in a list item — where four spaces is legitimate
+    continuation — parsed as live rows and closed a real finding in silence. A
+    4-space run that is an indented code block rather than a fence is not live
+    either, so widening the *opener* only ever moves text from live to quoted.
+
+    Widening the **closer** with it was a regression in the same invariant,
+    read in the opposite direction. CommonMark allows a closing fence at most
+    three spaces of indentation; past that the marker is literal content of the
+    block. Sharing one pattern between both roles let a marker indented four or
+    more spaces terminate a fence opened at column 0, so the tail of a document
+    a renderer shows entirely quoted parsed as live lifecycle state — the same
+    silent closure, now reachable through the fix written against it. So the
+    opener's own indentation is recorded when it opens, and a closer is
+    accepted only within `CLOSER_INDENT_TOLERANCE` columns *of that* — relative
+    rather than absolute, because a fence legitimately opened inside a list
+    item closes at its container's content column, not at column 0. A closer
+    indented *less* than its opener stays legal; a closer indented past the
+    tolerance is content and closes nothing.
+
+    Indentation is whitespace, not spaces: a tab-indented fence both opens and
+    closes, and `_indent_width` reads the pad in columns so the bound cannot be
+    passed by respelling four columns as one tab.
 
     The one-token rule is load-bearing and is *not* what was wrong: a wrapped
     prose line that happens to start with backticks (this repository commits
@@ -139,18 +180,21 @@ def _visible_lines(lines: list[str]) -> list[str]:
     """
     visible: list[str] = []
     opener = ""
+    opened_at = 0
     for line in lines:
         match = FENCE.match(line)
         if not opener:
-            if match and "`" not in match.group(2):
-                opener = match.group(1)
+            if match and "`" not in match.group(3):
+                opener = match.group(2)
+                opened_at = _indent_width(match.group(1))
             else:
                 visible.append(line)
         elif (
             match
-            and match.group(1)[0] == opener[0]
-            and len(match.group(1)) >= len(opener)
-            and not match.group(2)
+            and match.group(2)[0] == opener[0]
+            and len(match.group(2)) >= len(opener)
+            and not match.group(3)
+            and _indent_width(match.group(1)) <= opened_at + CLOSER_INDENT_TOLERANCE
         ):
             opener = ""
     return visible

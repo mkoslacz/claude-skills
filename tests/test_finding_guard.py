@@ -458,6 +458,59 @@ LIST_ITEM_FENCE = """# Fence nested in a list item
 - Next: `none`
 """
 
+# IV-01 fixture: the closer bound. The opener sits at column 0 and the marker
+# inside it is indented — the pairing no earlier fixture reached, because every
+# one of them moved opener and closer together. Per CommonMark that inner marker
+# is literal content of the block, so the rows after it stay quoted and the
+# column-0 marker below them is the real closer.
+#
+# The quoted content stays at column 0 for the reason the CR-01 fixtures already
+# record: a block indented throughout is inert for a second reason, since every
+# lifecycle heading regex is column-anchored, and would pass with the bound
+# reverted. `pad="   "` is the control — three columns is a legal closer, the
+# rows go live, and that is what proves this fixture's rows can register at all.
+COLUMN_ZERO_FENCE_WITH_INNER_MARKER = """# Column-0 quote with an indented marker
+
+The block below is documentation, not state:
+
+{marker}markdown
+{pad}{marker}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+{marker}
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# IV-02 fixture: indentation is whitespace, not spaces. Same construction as
+# INDENTED_FENCE — markers indented, content at column 0 — with a tab pad, which
+# `^ *` never matched at all.
+TAB_FENCE = """# Tab-indented quote
+
+The block below is documentation, not state:
+
+{pad}{marker}markdown
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+{pad}{marker}
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
 # The negative half of the widening: indentation stopped mattering, the
 # one-info-token rule did not.
 INDENTED_WRAPPED_PROSE = """# Indented wrapped prose
@@ -1460,7 +1513,7 @@ class FindingGuardTests(unittest.TestCase):
         column-0 behaviour the widening must preserve is asserted here too.
         """
         for marker in ("```", "~~~"):
-            for indent in range(8):
+            for indent in range(13):
                 with self.subTest(marker=marker, indent=indent):
                     pad = " " * indent
                     block = [
@@ -1523,10 +1576,19 @@ class FindingGuardTests(unittest.TestCase):
         the widening put every indent of that shape newly in reach of the
         pattern. Asserted at both levels: the line scan, and a real artifact
         whose finding survives it.
+
+        Matching leading whitespace rather than spaces put one more class in
+        reach of the pattern — a *tab*-indented wrapped prose line — so the tab
+        pads are here for the same reason the space pads were: the class that
+        newly reaches a rule is the class that has to be pinned against it.
         """
-        for indent in range(8):
-            with self.subTest(indent=indent):
-                pad = " " * indent
+        for pad in [" " * indent for indent in range(8)] + [
+            "\t",
+            "\t\t",
+            " \t",
+            "\t ",
+        ]:
+            with self.subTest(pad=pad):
                 line = f"{pad}```markdown and more words follow here"
                 self.assertEqual(GUARD._visible_lines([line]), [line])
 
@@ -1557,6 +1619,220 @@ class FindingGuardTests(unittest.TestCase):
         ]
 
         self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
+
+    def test_a_closer_indented_past_its_opener_is_content_not_a_closer(self) -> None:
+        """The closer is bound to its opener: a marker past the tolerance is content.
+
+        Widening the opener to any indentation widened the *closer* with it,
+        because one pattern served both roles. A marker indented four or more
+        spaces then terminated a fence opened at column 0, so the tail of a
+        document a renderer shows entirely quoted parsed as live lifecycle
+        state — CR-01's own invariant failing in the opposite direction, and
+        silently: the identical document was rejected before that change and
+        closed a real critical finding after it. CommonMark allows a closing
+        fence at most three columns of indentation, measured here from the
+        opener's own column, and past that the line is literal content.
+
+        The class is every indentation past the tolerance and both markers,
+        not the one reported reproduction. The trailing column-0 marker is what
+        makes the fixture bite: with the bound reverted the indented marker
+        closes, the quoted row becomes visible, and the *real* closer opens a
+        second fence that swallows `## Handoff` — a different visible set
+        either way round.
+        """
+        self.assertEqual(
+            GUARD._visible_lines(["```markdown", "    ```", "## Card verification"]),
+            [],
+        )
+
+        for marker in ("```", "~~~"):
+            for indent in range(4, 13):
+                with self.subTest(marker=marker, indent=indent):
+                    block = [
+                        f"{marker}markdown",
+                        "## Card verification",
+                        f"{' ' * indent}{marker}",
+                        "| `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+                        marker,
+                        "## Handoff",
+                    ]
+                    self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
+
+    def test_a_tab_indented_marker_cannot_close_a_column_zero_fence(self) -> None:
+        """Four columns is four columns however it is spelled.
+
+        The bound is measured in columns, so a leading tab — four columns in
+        CommonMark — is refused as a closer for a column-0 fence exactly as four
+        spaces are. Reading the pad as a character count would let one
+        indentation pass in its tab spelling and fail in its space spelling,
+        which is the same rule reading two ways and the same silent closure
+        reachable through the cheaper spelling.
+        """
+        for marker in ("```", "~~~"):
+            for pad in ("\t", " \t", "\t\t", "\t   "):
+                with self.subTest(marker=marker, pad=pad):
+                    block = [
+                        f"{marker}markdown",
+                        f"{pad}{marker}",
+                        "## Card verification",
+                        marker,
+                        "## Handoff",
+                    ]
+                    self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
+
+    def test_a_closer_within_three_columns_of_its_opener_still_closes(self) -> None:
+        """The paired negative: the bound is relative, and a dedent stays legal.
+
+        A closer indented *less* than its opener closes, and so does one up to
+        three columns past it — CommonMark's tolerance applied from the opener's
+        own column, because a fence opened inside a list item closes at its
+        container's content column rather than at column 0.
+
+        Green control. This test stays green under a revert of the bound, and
+        that is what it is for: it reddens under the plausible *wrong* bound the
+        fix invites — an absolute `<= 3` — which would strand every list-item
+        fence permanently open and swallow the rest of each such document.
+        """
+        for marker in ("```", "~~~"):
+            for indent in range(10):
+                with self.subTest(marker=marker, indent=indent):
+                    block = [
+                        f"      {marker}markdown",
+                        "## Card verification",
+                        f"{' ' * indent}{marker}",
+                        "## Handoff",
+                    ]
+                    self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
+
+    def test_a_tab_indented_fence_opens_and_closes(self) -> None:
+        """Indentation is whitespace, not spaces.
+
+        `^ *` matched spaces only, so a tab-indented fence stayed fully visible
+        and a quoted `## Card verification` table indented with a tab parsed as
+        live rows — byte-for-byte the CR-01 observable, at an indentation
+        character the pattern did not cover. A leading tab is four columns in
+        CommonMark, so a tab-indented fence inside a list item is an ordinary
+        fence. Mixed pads are in the class because they are what real editors
+        emit.
+        """
+        self.assertEqual(
+            GUARD._visible_lines(["\t```markdown", "## Card verification", "\t```"]),
+            [],
+        )
+
+        for marker in ("```", "~~~"):
+            for pad in ("\t", "\t\t", "\t ", " \t", "  \t", "\t  ", "\t\t \t"):
+                with self.subTest(marker=marker, pad=pad):
+                    block = [
+                        f"{pad}{marker}markdown",
+                        "## Card verification",
+                        "| `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+                        f"{pad}{marker}",
+                    ]
+                    self.assertEqual(GUARD._visible_lines(block), [])
+
+    def test_indent_width_counts_a_tab_as_a_four_column_stop(self) -> None:
+        """The pad is read in columns, and mixed pads follow from the same rule.
+
+        A tab completes the stop it lands in, so `" \\t"` is four columns (the
+        tab finishes the first stop) and `"\\t "` is five. Measuring `len(pad)`
+        would make one tab look like one column and let a tab-indented marker
+        close a fence that four spaces cannot close.
+        """
+        self.assertEqual(GUARD._indent_width(""), 0)
+        self.assertEqual(GUARD._indent_width("\t"), GUARD._indent_width("    "))
+        self.assertEqual(
+            [
+                GUARD._indent_width(pad)
+                for pad in (" \t", "\t ", "  \t", "\t\t", "\t  ", "   \t")
+            ],
+            [4, 5, 4, 8, 6, 4],
+        )
+
+    def test_a_column_zero_quote_survives_an_indented_marker_inside_it(self) -> None:
+        """The same bound end to end: a wholly quoted document closes no card.
+
+        The control at three columns is a legal closer, so the identical rows go
+        live there. That is what proves the quoted half is measuring the closer
+        bound rather than the column-anchored heading regexes — the trap this
+        subject has already produced twice.
+        """
+        for marker in ("```", "~~~"):
+            for indent in (4, 5, 8, 12):
+                with (
+                    self.subTest(marker=marker, indent=indent),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    self.write(
+                        root,
+                        "docs/impl-guides/quote.md",
+                        COLUMN_ZERO_FENCE_WITH_INNER_MARKER.format(
+                            pad=" " * indent, marker=marker
+                        ),
+                    )
+
+                    artifact = GUARD.parse_artifact(
+                        root, root / "docs/impl-guides/quote.md"
+                    )
+
+                    self.assertEqual(artifact.verifications, {})
+                    self.assertTrue(artifact.active)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/impl-guides/control.md",
+                COLUMN_ZERO_FENCE_WITH_INNER_MARKER.format(pad="   ", marker="```"),
+            )
+
+            control = GUARD.parse_artifact(root, root / "docs/impl-guides/control.md")
+
+            self.assertEqual(
+                control.verifications,
+                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+            )
+
+    def test_a_tab_indented_quote_closes_nothing(self) -> None:
+        """The tab half end to end, with its own unfenced control.
+
+        The control strips the two marker lines and nothing else: the identical
+        rows then register as a real verification, so the fenced half is
+        measuring the tab match rather than an inert fixture.
+        """
+        for marker in ("```", "~~~"):
+            for pad in ("\t", "\t\t", " \t", "\t "):
+                with (
+                    self.subTest(marker=marker, pad=pad),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    self.write(
+                        root,
+                        "docs/impl-guides/quote.md",
+                        TAB_FENCE.format(pad=pad, marker=marker),
+                    )
+
+                    artifact = GUARD.parse_artifact(
+                        root, root / "docs/impl-guides/quote.md"
+                    )
+
+                    self.assertEqual(artifact.verifications, {})
+                    self.assertTrue(artifact.active)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            quoted = TAB_FENCE.format(pad="\t", marker="```")
+            unfenced = quoted.replace("\t```markdown\n", "").replace("\t```\n", "")
+            self.write(root, "docs/impl-guides/control.md", unfenced)
+
+            control = GUARD.parse_artifact(root, root / "docs/impl-guides/control.md")
+
+            self.assertEqual(
+                control.verifications,
+                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+            )
 
     def test_check_without_a_base_guards_against_git_head(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

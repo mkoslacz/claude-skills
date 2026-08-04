@@ -142,6 +142,36 @@ if "GUARD" not in text:
 print("Ran 1 test")
 """
 
+# Writes to the target only *after* a delay, and stays alive afterwards, so the
+# command is still running — and has not yet written — at the moment `close()`
+# begins. That is the input class neither fixture below reaches on its own:
+# `HANGING_WHEN_MUTATED` only sleeps, so a command left alive writes nothing, and
+# `CLOBBERING` has already exited by the time `close()` runs, so the restore wins
+# by default rather than by ordering. Here the restore wins only if the command
+# was stopped first.
+CLOBBER_DELAY_SECONDS = 0.6
+# How long to keep the surviving group alive once it has clobbered the target, so
+# that "the process group is gone" is a real observation rather than a race with
+# a command that was about to exit anyway.
+GROUP_LINGER_SECONDS = 5.0
+# `$$` is the script's own shell; `start_new_session=True` makes the command a
+# session leader, so its group is what a kill must reach. The group is recorded
+# before the marker, so a test that sees the marker can always read it.
+CLOBBERING_AFTER_A_DELAY = f"""if grep -q GUARD target.txt; then
+  echo "Ran 1 test"
+else
+  ps -o pgid= -p $$ | tr -d ' ' > command-group
+  cp target.txt inside-window
+  sleep {CLOBBER_DELAY_SECONDS:g}
+  printf 'CLOBBERED BY A SURVIVING CHILD\\n' > target.txt
+  sleep {GROUP_LINGER_SECONDS:g}
+  echo "Ran 1 test"
+fi
+"""
+
+# The bytes a probe's mutation puts on the target in the in-process tests below.
+MUTATED = b"MUTATED BY THE RUNNER\n"
+
 # Writes to the probe's own target, on both runs.
 CLOBBERING = """import pathlib
 
@@ -663,9 +693,9 @@ class SignalledRunTests(unittest.TestCase):
     operator interrupting a probe run at the keyboard is the likelier member.
     """
 
-    def spec(self, root: Path) -> Path:
+    def spec(self, root: Path, suite: str = HANGING_WHEN_MUTATED) -> Path:
         (root / "target.txt").write_text(TARGET, encoding="utf-8")
-        (root / "fake_suite.sh").write_text(HANGING_WHEN_MUTATED, encoding="utf-8")
+        (root / "fake_suite.sh").write_text(suite, encoding="utf-8")
         path = root / "probes.json"
         path.write_text(
             json.dumps(
@@ -685,6 +715,37 @@ class SignalledRunTests(unittest.TestCase):
             encoding="utf-8",
         )
         return path
+
+    def launch(self, spec: Path, root: Path) -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            [sys.executable, str(RUNNER), "--spec", str(spec), "--root", str(root)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def wait_for_the_group_to_die(self, group: int, bound: float = 2.0) -> bool:
+        """Whether the command's process group stops existing within `bound`.
+
+        Signal 0 is the existence probe. A zombie still answers it, so this
+        polls rather than asserting once: the runner reaps the leader itself,
+        and a child reparented to init is reaped a moment later. What it must
+        never report is a group that is still there after `bound` — that is a
+        `SIGKILL` that never landed.
+        """
+        deadline = time.monotonic() + bound
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(group, 0)
+            except OSError:
+                return True
+            time.sleep(0.02)
+        return False
+
+    def sleep_until(self, moment: float) -> None:
+        remaining = moment - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
 
     def wait_for_the_window(self, root: Path, runner: subprocess.Popen[str]) -> None:
         """Block until the command reports the mutation is live on disk."""
@@ -712,19 +773,7 @@ class SignalledRunTests(unittest.TestCase):
                 spec = self.spec(root)
                 target = root / "target.txt"
                 before = target.read_bytes()
-                runner = subprocess.Popen(
-                    [
-                        sys.executable,
-                        str(RUNNER),
-                        "--spec",
-                        str(spec),
-                        "--root",
-                        str(root),
-                    ],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
+                runner = self.launch(spec, root)
 
                 self.wait_for_the_window(root, runner)
                 # The window is provably open: the target on disk is not what it
@@ -735,6 +784,168 @@ class SignalledRunTests(unittest.TestCase):
 
                 self.assertEqual(target.read_bytes(), before)
                 self.assertNotEqual(runner.returncode, 0)
+
+    def test_a_command_still_alive_at_close_cannot_outlive_the_restore(self) -> None:
+        """The ordering inside `close()`, measured instead of only stated.
+
+        The module says stopping the command before restoring is load-bearing,
+        "because a command that writes to the target itself must not be alive to
+        overwrite the restore" — and nothing measured it: replacing the body of
+        `_stop_command` with `return` left every other test in this file green,
+        while the invariant really broke.
+
+        So this command announces the window is open and only *then*, after a
+        delay, writes to the target and lingers. The signal arrives while it is
+        still sleeping, which puts a live writer and the restore in the exact
+        race the ordering exists to settle. Both halves of stopping it are
+        asserted, because a `SIGKILL` aimed at the shell alone would leave the
+        `sleep` it forked running: the target must still hold the snapshot's
+        bytes past the moment the command would have written them, and the
+        command's whole process group must be gone.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spec = self.spec(root, CLOBBERING_AFTER_A_DELAY)
+            target = root / "target.txt"
+            before = target.read_bytes()
+            runner = self.launch(spec, root)
+            group: int | None = None
+            try:
+                self.wait_for_the_window(root, runner)
+                opened = time.monotonic()
+                group = int((root / "command-group").read_text(encoding="utf-8"))
+                # The window is provably open and the command provably alive:
+                # the target is not what it was, and the write is still ahead.
+                self.assertNotEqual(target.read_bytes(), before)
+
+                os.kill(runner.pid, signal.SIGTERM)
+                runner.communicate(timeout=GROUP_LINGER_SECONDS)
+
+                # Past the moment a surviving command would have clobbered it.
+                self.sleep_until(opened + CLOBBER_DELAY_SECONDS + 0.4)
+                self.assertEqual(target.read_bytes(), before)
+                self.assertTrue(
+                    self.wait_for_the_group_to_die(group),
+                    "the command's process group outlived the restore",
+                )
+                self.assertNotEqual(runner.returncode, 0)
+            finally:
+                if group is not None:
+                    with contextlib.suppress(OSError):
+                        os.killpg(group, signal.SIGKILL)
+
+
+class SignalDuringCloseTests(unittest.TestCase):
+    """Two members of the class no *real* second signal can be scheduled into.
+
+    Both intervals are about a millisecond wide — `close()`'s own body, and
+    `_atomic_write`'s gap between `mkstemp` and `os.replace` — so a second `kill`
+    from the test process lands inside one by luck, and a test that passes by
+    luck guards nothing. The signal is therefore delivered at the seam a real one
+    would interrupt, through `_on_signal` itself rather than a stand-in for it,
+    and `_deliver` is replaced by a recorder because the shipped one ends the
+    process, which is precisely why neither ending can be observed afterwards.
+
+    What is asserted is the invariant in the only form that survives that
+    substitution: at every moment this window re-raises a signal — the moment the
+    process would die — the tree already holds nothing the runner put there.
+    Asserting the tree at the *end* instead would pass either way, since a test
+    process that keeps running always reaches the restore eventually.
+    """
+
+    def window(self, root: Path) -> tuple[probe_runner._MutationWindow, Path, bytes]:
+        target = root / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        snapshot = target.read_bytes()
+        mode = stat.S_IMODE(target.stat().st_mode)
+        return probe_runner._MutationWindow(target, snapshot, mode), target, snapshot
+
+    def test_a_second_signal_inside_the_close_is_delivered_after_the_restore(
+        self,
+    ) -> None:
+        """The re-entrant signal waits for the restore rather than racing it.
+
+        With one flag set on entry, `close()` reads as *closed* from the instant
+        it starts, so a signal arriving during `_stop_command` — which blocks for
+        up to `_SIGNAL_REAP_SECONDS` — restored the default disposition and
+        killed the process while the restore was still in flight. Since the
+        mutation is written to a temporary and only then renamed, dying there
+        leaves the mutated bytes on the target: CR-09's outcome, one signal
+        deeper.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window, target, snapshot = self.window(root)
+            probe_runner._atomic_write(target, MUTATED, window.mode, window)
+            self.assertEqual(target.read_bytes(), MUTATED)
+
+            delivered: list[tuple[int, bytes]] = []
+            arrived: list[int] = []
+
+            def deliver(number: int) -> None:
+                delivered.append((number, target.read_bytes()))
+
+            def stop_command() -> None:
+                # The second signal, at the point in `close()`'s body where a
+                # real one would land: `_stop_command` is the part that blocks.
+                if not arrived:
+                    arrived.append(signal.SIGINT)
+                    window._on_signal(signal.SIGINT, None)
+
+            with (
+                mock.patch.object(window, "_deliver", deliver),
+                mock.patch.object(window, "_stop_command", stop_command),
+            ):
+                window._on_signal(signal.SIGTERM, None)
+
+            self.assertEqual(arrived, [signal.SIGINT])
+            self.assertEqual(
+                [number for number, _ in delivered], [signal.SIGINT, signal.SIGTERM]
+            )
+            for number, seen in delivered:
+                with self.subTest(signal=number):
+                    self.assertEqual(seen, snapshot)
+            self.assertEqual(target.read_bytes(), snapshot)
+
+    def test_a_signal_between_mkstemp_and_replace_leaves_no_temporary_behind(
+        self,
+    ) -> None:
+        """`_atomic_write`'s cleanup is unwinding-only, and a signal never unwinds.
+
+        `except BaseException` covers every ending that returns through this
+        frame; `_on_signal` ends the process inside the handler instead, so the
+        temporary it was holding is a state the runner created and left. The
+        target itself is untouched in that instant — the rename has not
+        happened — which is why the assertion is about the directory, not the
+        file.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window, target, snapshot = self.window(root)
+
+            def strays() -> list[str]:
+                return sorted(
+                    path.name for path in root.glob(f".{target.name}.*.probe")
+                )
+
+            delivered: list[tuple[int, list[str]]] = []
+
+            def deliver(number: int) -> None:
+                delivered.append((number, strays()))
+
+            def fire(*_: object) -> None:
+                window._on_signal(signal.SIGTERM, None)
+
+            with (
+                mock.patch.object(window, "_deliver", deliver),
+                mock.patch.object(probe_runner.os, "replace", side_effect=fire),
+            ):
+                probe_runner._atomic_write(target, MUTATED, window.mode, window)
+
+            self.assertEqual([number for number, _ in delivered], [signal.SIGTERM])
+            self.assertEqual(delivered[0][1], [])
+            self.assertEqual(strays(), [])
+            self.assertEqual(target.read_bytes(), snapshot)
 
 
 class BoundRationaleTests(unittest.TestCase):
