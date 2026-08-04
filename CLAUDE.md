@@ -154,6 +154,13 @@ Local vault availability never implies MCP/network health.
   harness patches `sys.argv` and redirects stderr/stdout through context managers so no state leaks
   into the next test; `wedged_git("diff", …)` is the companion that times out only named git
   subcommands and passes every other call through.
+- A gate whose input includes the round's own artifacts is measured with those artifacts staged,
+  never only before they exist on disk: `tracked_markdown_records()` reads `git ls-files`, so an
+  unstaged report is invisible to a content-level gate and a defect inside the report itself would
+  ship uncaught. `start-impl/SKILL.md` and `impl-verify/SKILL.md` both state this at their report
+  step — stage the report (`git add`) and re-run the full test suite with it staged before it is
+  committed — because `REPORT_ROLE_NAME` matches `-impl-report-` and `-verify-report-` alike, so
+  both report kinds are equally a subject of `NamedModelInReportsTests`.
 
 ## Quality gates
 
@@ -299,12 +306,19 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   in two git calls, never by listing paths (7 of those 8 reports name no model, and they are
   immutable, so an ungated sweep deadlocks with no legal repair); and the one already-committed
   defect is a **self-invalidating** `TIER_ROW_EXCEPTIONS` entry that fails the day its row becomes
-  compliant or its file disappears. `POST_RULE_REPORT_FLOOR`, `POST_RULE_EFFORT_ROW_FLOOR` and
-  `PRE_RULE_REPORT_FLOOR` are floors rather than equalities on purpose — the post-rule set grows
-  every round, and what a floor still catches is a parser that quietly stops matching and collapses
-  the subject set toward zero. Lowering a floor, emptying the exception dict or moving the boundary
-  commit are the three ways to silently defang this guard; `PROBE-B1`/`-B2`/`-B3` are the recorded
-  reverts for the last two.
+  compliant or its file disappears. `POST_RULE_REPORT_FLOOR`, `POST_RULE_TIER_ROW_FLOOR` (renamed
+  from `POST_RULE_EFFORT_ROW_FLOOR` when `IMPL-1` of the `…-1246.md` guide made the row-level
+  predicate about resolution rather than the word "effort" — `EFFORT_CLAIM` is retired and
+  `rows_resolving_an_effort()` is now `rows_resolving_a_tier()`) and `PRE_RULE_REPORT_FLOOR` are
+  floors rather than equalities on purpose — the post-rule set grows every round, and what a floor
+  still catches is a parser that quietly stops matching and collapses the subject set toward zero.
+  Lowering a floor, emptying the exception dict or moving the boundary commit are three ways to
+  silently defang this guard; `PROBE-B1`/`-B2`/`-B3` are the recorded reverts for the last two. A
+  fourth way — an unconstrained `TIER_ROW_EXCEPTIONS` waiver prefix (`"row": ""` satisfies
+  `startswith` for every row, `IV-03`) — is now closed: `row` is asserted non-blank and a prefix of
+  exactly one row of the report's whole tier field, checked over all rows so a legitimate waiver
+  cannot silently widen to absorb a second defect as the report gains rows (`IMPL-2` of the
+  `…-1246.md` guide).
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
   `review-cycle` is the skill whose entire job is that sequence, and it holds the boundary by

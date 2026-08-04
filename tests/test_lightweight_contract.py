@@ -1551,6 +1551,28 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             executor,
         )
 
+    def test_impl_verify_stages_its_own_report_before_re_running_gates(self) -> None:
+        # IMPL-4 item 4 (…-1246 guide): `REPORT_ROLE_NAME` matches `-verify-report-`
+        # exactly as it matches `-impl-report-`, so a committed verify-report is as
+        # much a subject of `NamedModelInReportsTests` as an implementation report —
+        # and impl-verify's own template carries the same "Reasoning tier applied"
+        # field and a "Tests passing: N / N" dashboard row that can only be filled by
+        # running the suite before the report exists. Same asymmetry IV-06 found,
+        # same rule, reused verbatim rather than reformulated.
+        verifier = " ".join(
+            (ROOT / "impl-verify" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "Before this report is committed, stage it (`git add`) and re-run the "
+            "full test suite with it staged",
+            verifier,
+        )
+        self.assertIn(
+            "Any gate whose input includes the round's own artifacts is measured "
+            "with those artifacts staged, never only before they exist on disk.",
+            verifier,
+        )
+
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
         # C, two-sided. The enumeration is plural and per call, and the retired singular
         # framing is asserted *absent*: a presence-only check stays green on a file that

@@ -327,6 +327,12 @@ To generate a fix plan from these findings, run:
 - Next: `none` or `/impl-guide {this exact report path}`
 ```
 
+Before this report is committed, stage it (`git add`) and re-run the full test suite with it staged
+— a content-level gate reads tracked files via `git ls-files` (`tracked_markdown_records()`), so an
+unstaged report is invisible to it and a defect inside the report itself would ship uncaught. Any
+gate whose input includes the round's own artifacts is measured with those artifacts staged, never
+only before they exist on disk.
+
 Run the lossless check before presenting the report. It must prove that every guide card has one
 verification row and every `IV-nn` appears in Findings and Handoff Scope.
 
