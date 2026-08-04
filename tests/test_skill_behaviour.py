@@ -1259,25 +1259,42 @@ def expected_effect_defects(skills: dict[str, str]) -> dict[str, str]:
     return defects
 
 
-def detection_classes(text: str) -> dict[str, tuple[str, str]]:
-    """Class -> (its `### Class X` heading line, its body) under `## Detection classes`.
+def subsection_blocks(
+    text: str, heading: str, pattern: re.Pattern[str]
+) -> dict[str, tuple[str, list[str]]]:
+    """key -> (the `### ` heading line as written, its body lines) under one `## ` heading.
 
-    `section` ends a section at the next `## ` heading, so the `### Class` subsections
-    stay inside it and the surrounding procedure stays out. Losing the parent heading, or
-    a subsection under it, drops the corresponding key rather than passing quietly.
+    The one traversal `detection_classes` and `subsections` both need. They had been two
+    near-copies with subtly different bodies — one normalizing whitespace and stripping
+    emphasis, one not — which is the split that lets a document satisfy one sweep and
+    escape the other (`…-verify-report-20260804-2256.md#IV-24`). The difference that is
+    real is what each caller does with a block, so that is what stays at the call sites;
+    the walk itself is shared.
+
+    `section` ends at the next `## ` heading, so `### ` subsections stay inside it and the
+    surrounding procedure stays out. Losing the parent heading, or a subsection under it,
+    drops the corresponding key rather than passing quietly.
     """
     collected: dict[str, tuple[str, list[str]]] = {}
     current: str | None = None
-    for line in section(text, DETECTION_CLASSES_HEADING):
-        match = CLASS_HEADING.match(line.strip())
+    for line in section(text, heading):
+        match = pattern.match(line.strip())
         if match:
             current = match.group(1)
             collected.setdefault(current, (line, []))
             continue
         if current is not None:
             collected[current][1].append(line)
+    return collected
+
+
+def detection_classes(text: str) -> dict[str, tuple[str, str]]:
+    """Class -> (its `### Class X` heading line, its body) under `## Detection classes`."""
     return {
-        name: (heading, "\n".join(body)) for name, (heading, body) in collected.items()
+        name: (heading, "\n".join(body))
+        for name, (heading, body) in subsection_blocks(
+            text, DETECTION_CLASSES_HEADING, CLASS_HEADING
+        ).items()
     }
 
 
@@ -1478,24 +1495,17 @@ SUBSECTION_HEADING = re.compile(r"^###\s+(.+?)\s*$")
 def subsections(text: str, heading: str) -> dict[str, str]:
     """`### ` title -> whitespace-normalized body, under one `## ` heading.
 
-    The generic form of `detection_classes` above. Bodies are normalized because a
-    Markdown soft wrap renders as one line: where an author breaks a sentence must not
-    decide whether a rule holds, the same reason `citation_paragraphs` reads paragraphs.
-    Emphasis is stripped for the same reason it is stripped in `mandatory_references`.
+    Composes `subsection_blocks` and adds only what is genuinely different here: the
+    heading line is dropped, and bodies are normalized because a Markdown soft wrap renders
+    as one line — where an author breaks a sentence must not decide whether a rule holds,
+    the same reason `citation_paragraphs` reads paragraphs. Emphasis is stripped for the
+    same reason it is stripped in `mandatory_references`.
     """
-    collected: dict[str, list[str]] = {}
-    current: str | None = None
-    for line in section(text, heading):
-        match = SUBSECTION_HEADING.match(line.strip())
-        if match:
-            current = match.group(1)
-            collected.setdefault(current, [])
-            continue
-        if current is not None:
-            collected[current].append(line)
     return {
         title: " ".join(EMPHASIS.sub("", "\n".join(body)).split())
-        for title, body in collected.items()
+        for title, (_, body) in subsection_blocks(
+            text, heading, SUBSECTION_HEADING
+        ).items()
     }
 
 

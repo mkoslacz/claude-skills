@@ -85,7 +85,19 @@ TEMPLATE_MARKERS = {
     "implementation-report": "## Card results",
     "verification-report": "## Card verification",
 }
+# Two extractors, one home, and the difference between them is a decision rather than an
+# accident (`…-verify-report-20260804-2256.md#IV-24`: they had drifted apart in two files,
+# which is what lets a template satisfy one sweep and escape the other).
+#
+# `MARKDOWN_BLOCK` is deliberately the narrow one. Its readers — `DocumentedTemplateTests`
+# and the runtime-execution contract — select a template by its role marker and require
+# each block to match exactly one role, so widening it would pull prose fences and shell
+# fences into that set and turn a precise assertion into an ambiguous one.
+# `ANY_FENCED_BLOCK` is the wide one, and it exists because five of the ten
+# findings-emitting skills open their report template with a bare ``` fence: the narrow
+# pattern silently sees no template at all for half that corpus.
 MARKDOWN_BLOCK = re.compile(r"^```markdown\n(.*?)^```", re.MULTILINE | re.DOTALL)
+ANY_FENCED_BLOCK = re.compile(r"^```[^\n`]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 # "sol" is deliberately absent: as a bare substring it matches "resolve". Shared because
 # both `test_runtime_execution_contract.py` (the vendor-neutrality sweeps over the

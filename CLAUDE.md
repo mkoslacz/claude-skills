@@ -272,9 +272,14 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   mention anywhere in a row, no code-review skill cites `references/untrusted-content.md`, four
   documented report templates fail the check their own skill mandates, and `refresh.js` executes a
   program named by `prototype.json`. Detail and the delta conventions: `docs/pipeline-notes.md`.
-  **All six of those, plus ten mediums, are implemented by the operator-scoped round of
-  `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951.md` (17 cards)** and await
-  independent verification — nothing in that round closes a finding, because only `impl-verify` may.
+  **All six of those, plus ten mediums, were implemented by the operator-scoped round of
+  `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951.md` (17 cards).** Its
+  independent verification (`…-verify-report-20260804-2256.md`) returned 12 `verified`, 5 `partial`
+  and **26 new `IV-nn` findings**, closing 11 of the 16 scoped refs. One of the 26 is critical and is
+  the round's own doing: the fence widening reopened `CR-01`'s invariant from the other side. A
+  second round (`…-impl-guide-20260804-2305.md`, 16 cards) implements all 26; `CR-12` and `CR-34`
+  close by re-measuring the original guide rather than by new work, because both their cards were
+  downgraded only by abstentions the verification harness itself caused.
   What that round changed, in one line each: `FENCE` matches any indentation; only a cell that *is*
   an `IV-` ref licenses reopening a `verified` card (`Artifact.finding_refs` is now
   `downgrade_refs`, matching its narrowed meaning); `_active_at_ref` returns `(value, errors)` and a
@@ -440,6 +445,38 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `finding_guard` ignores fenced blocks — quoted lifecycle tables create no identity. A fence
   opener is the marker plus at most one info token: wrapped prose that happens to start a line
   with backticks does not open a fence (a looser rule swallowed a real guide's Handoff).
+  **The closer is bound to its opener's own column, and that relativity is load-bearing.** Three
+  cycles have now run on this one rule. Cycle 2 widened the opener to any indentation and, using one
+  pattern for both ends, widened the *closer* with it — so a marker indented 4+ spaces terminated a
+  column-0 fence, which CommonMark treats as content, and a document a renderer keeps entirely
+  quoted closed a real `critical` finding at exit 0. That is the same invariant failing in the
+  opposite direction, inside the fix written for it. Cycle 3's rule: a closer may sit at most three
+  columns past its **opener**, not past column 0 — an absolute bound strands every list-item fence
+  permanently open, and the measured revert proves it (absolute reddens 5 tests, exact-indent
+  reddens 1). Indentation is matched as whitespace and measured in **columns** with a four-column
+  tab stop, so four columns cannot be respelled as one tab to slip past the bound. When you touch
+  this rule, measure the whole corpus rather than reasoning about it: run the old and new
+  `_visible_lines` over every tracked `.md` and report how many files change visibility. Cycle 3 did,
+  and 0 of 436 moved.
+- **A probe's command must be executable as written, and "it failed" is not evidence that it
+  measured anything.** `node --test test/refresh/` — the directory form — dies with
+  `MODULE_NOT_FOUND` on this Node, identically with and without the mutation, so the probe reddens
+  a path name and measures nothing. Its correct verdict is `refused`, not `mismatch`. Two related
+  traps sit beside it: a hand-written driver reading `✖ test/refresh` as a *test name* reports a
+  confident mismatch about its own parsing (this is why `probe_runner.py` exists and why a
+  hand-rolled loop is the last resort), and a Node probe cannot be validated by the runner at all
+  since predicted names must resolve under `tests/`. Check the baseline run of a hand-measured
+  probe before trusting its reddened set.
+- **Trimming and re-flooring are not interchangeable, and the fixture ranks them.** `on_failure`
+  puts "move detail off the mandatory path" ahead of "record a new ceiling", and one round produced
+  both answers within an hour. An integrator's 670 B explanatory paragraph on
+  `references/review-lifecycle.md` breached `memory` and was cut to 141 B — prose that could shrink
+  without losing a rule. `IMPL-9`'s +344 B on `references/untrusted-content.md` breached the same
+  family and the ceiling moved instead — that text *is* the capability the card exists to add, on
+  the one file all 20 skills read. Ask which of the two you have before reaching for either.
+  Watch the per-file target separately from the family ceiling: `vault-review/SKILL.md` sits at
+  29,947 B against the 30,000 B target with no `TARGET_EXEMPTIONS` entry, so the next editorial line
+  in that file fails `tools/skill_payload_budget.py` outright.
 - The npm-audit policy CLI tests use a temp empty-policy fixture, never the live
   `npm-audit-policy.json` — a real reviewed exception is UNMATCHED against fixture audits, so
   coupling the tests to the live file reddens the suite exactly when the policy is doing its job.

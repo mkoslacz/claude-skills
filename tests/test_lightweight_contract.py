@@ -27,6 +27,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tests.contract_support import (
+    ANY_FENCED_BLOCK,
     ROOT,
     TEMPLATE_MARKERS,
     active_instruction_markdown,
@@ -162,10 +163,6 @@ SYNTHESIZED_HANDOFF = """
 - Next: `none`
 """
 
-# Any fence, not just ```markdown: five of the ten emitting skills open their report
-# template with a bare ``` fence, so the ```markdown-only extractor in
-# `contract_support.py` would silently see no template for half the corpus.
-FENCED_BLOCK = re.compile(r"^```[^\n`]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 # IV-22: three templates gained a worked `## Findings` row with no GFM separator row
 # after it, so a report written verbatim renders as two lines of pipe-delimited text
@@ -173,7 +170,7 @@ FENCED_BLOCK = re.compile(r"^```[^\n`]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 # one, so the sweep the same card added is blind to the malformation it introduced.
 # These two headings are the ones `references/review-lifecycle.md` obligates every
 # findings-emitting template to carry, independent of `test_skill_behaviour.py`'s own
-# heading patterns, the same way this file's `FENCED_BLOCK` above already stays
+# heading patterns, the same way `ANY_FENCED_BLOCK` in `contract_support.py` already stays
 # independent of `contract_support.MARKDOWN_BLOCK` (IV-24's still-open half).
 REPORT_TABLE_HEADINGS = (
     re.compile(r"^##\s+Findings\b"),
@@ -731,7 +728,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
         blocks = [
             block
-            for block in FENCED_BLOCK.findall(text)
+            for block in ANY_FENCED_BLOCK.findall(text)
             if any(line.strip() == heading for line in block.splitlines())
         ]
         self.assertEqual(
