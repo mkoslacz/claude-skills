@@ -470,10 +470,61 @@ TIER_FIELD_BULLET = re.compile(
     r"^(\s*)-\s+\*\*Reasoning tier applied:?\*\*", re.IGNORECASE
 )
 TIER_FIELD_ROW = re.compile(r"^\s+-\s+(.*)$")
-# The trigger is the word the rule itself uses for the coordinate, never the row's
-# layout: an arrow or a bold run is punctuation, and CLAUDE.md's `PROBE-7A` records what
-# an assertion pinned on layout is worth.
-EFFORT_CLAIM = re.compile(r"\beffort\b", re.IGNORECASE)
+# The trigger is **resolution**, not vocabulary. It was `\beffort\b` until `IV-01`/`IV-02`
+# of `…-verify-report-20260804-1233.md` measured that keyword wrong in both directions: it
+# read `…-1214.md`'s closing summary bullet — which mentions the word and resolves nothing —
+# as a tier row and reddened the suite on an immutable report, and it let the exact defect
+# it was built for through when one English word was swapped ("at the live **setting** …").
+# The retired comment defended the keyword as "the word the rule itself uses for the
+# coordinate, never the row's layout". That is the wrong invariant: a synonym is not layout
+# either, and the rule is about what a row *resolves*, not about which words it contains.
+#
+# A resolution puts a tier coordinate next to what it resolved to. Three shapes, any one of
+# which makes a row a tier row — layout-independent, because each is anchored on a name or
+# on a coordinate word rather than on punctuation or a bold run:
+#
+#   named        a tier from the calibration vocabulary standing in a resolved position:
+#                beside the coordinate word (`tier `standard``, "the `high` tier"), beside a
+#                resolution arrow (``standard` → **Sonnet 5**`), or alone in a table cell
+#                (`| high |`), which is how the reports that write the whole field as a
+#                table resolve one. Anywhere else the name is a mention: "No tier degraded
+#                below `standard`'s row" compares against a tier, and the pre-rule shape
+#                "**Reasoning tier applied:** standard (Workstream A); no degradation"
+#                echoes the planned tier without resolving it to anything — which is why the
+#                whole-field check and this row check still see different things.
+#   bound        a coordinate word bound to a value carried in markup: "model **Opus 5**",
+#                "effort **`xhigh`**". `…-1214.md`'s Integration row resolves a pair while
+#                naming no tier at all, and this is the only shape that sees it.
+#   identified   a definite reference to a coordinate: "**the model this session runs on**".
+#                Definiteness is the claim — naming *the* model asserts the model half is
+#                identified, and a description of a lookup is precisely the defect this rule
+#                catches. An indefinite mention is not a claim: "no tier degraded for want
+#                of a model" resolves nothing.
+#
+# The model half being a trigger in its own right is what closes the false negative: a row
+# may call the effort coordinate whatever it likes and is still read as a resolution.
+TIER_VOCABULARY = r"(?:high|standard|economy)"
+TIER_COORDINATE = r"(?:tiers?|models?|efforts?)"
+# Markup and punctuation only, never a word — that is what separates "tier `standard`" from
+# "tier degraded below `standard`" and from "**Reasoning tier applied:** standard".
+RESOLVED_ADJACENCY = r"[\s:;,*`'\"()\[\]|—–-]*"
+TIER_NAME_RESOLVED = re.compile(
+    rf"\btiers?\b{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b"
+    rf"|\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}\btiers?\b"
+    rf"|\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}→"
+    rf"|→{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b"
+    rf"|\|{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}\|",
+    re.IGNORECASE,
+)
+# The whitespace before the marker is load-bearing: it keeps a coordinate word *inside* a
+# code span ("carried a per-agent `effort` on all nine cards") from reading as a value bound
+# to that coordinate.
+COORDINATE_BOUND_TO_VALUE = re.compile(
+    rf"\b{TIER_COORDINATE}\b[:=→—–-]{{0,2}}\s+[*`]", re.IGNORECASE
+)
+COORDINATE_IDENTIFIED = re.compile(
+    rf"\b(?:the|this)\s+{TIER_COORDINATE}\b", re.IGNORECASE
+)
 COMMIT_HASH = re.compile(r"^[0-9a-f]{40}$")
 
 # Measured at `3876624` on a clean tree: 16 reports carry the field as a bullet — 8 added
@@ -490,8 +541,17 @@ COMMIT_HASH = re.compile(r"^[0-9a-f]{40}$")
 # set toward zero and is exactly the "guard that runs against an empty subject set" this
 # card exists to close. The pre-rule set cannot grow at all (a commit made today can never
 # be an ancestor of `cc3ca4d`), so its floor is also its measured size.
+# Re-measured at `c1c6850` under the resolution predicate above: the same 8 + 8 reports, and
+# 22 of the post-rule set's 24 rows resolve a tier where the retired keyword read 23. The
+# three rows that moved are the whole finding in miniature — the keyword read `…-1214.md`'s
+# summary bullet and `…-1833.md`'s model-selection rationale, neither of which resolves a
+# tier for anything, and it missed `…-2009.md`'s "tier `standard` → **Sonnet 5 at `high`**",
+# a resolution that never says the word. The floor stays at the recorded 16 rather than
+# rising to 22, for the reason above: raising it would pin the alarm to today's predicate.
+# Lowering it is one of the recorded ways to defang this guard, and refining the predicate
+# is not a reason to.
 POST_RULE_REPORT_FLOOR = 8
-POST_RULE_EFFORT_ROW_FLOOR = 16
+POST_RULE_TIER_ROW_FLOOR = 16
 PRE_RULE_REPORT_FLOOR = 8
 
 # Known-defective, committed, and therefore unrepairable. `row` is the exempted row's
@@ -511,6 +571,21 @@ TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
         "finding": "docs/audits/operator-findings-20260804-1033.md#OP-02",
     },
 }
+
+# The two rows `IV-01` and `IV-02` measured, named as (report, row prefix) so the fixtures
+# below read them out of the committed artifacts instead of transcribing them here. Both
+# reports are immutable, so a transcription could only ever drift away from what the guard
+# actually reads — and one of these rows is precisely a row a transcription got wrong.
+SUMMARY_BULLET_ROW = (
+    "docs/impl-guides/merged-review-v1-impl-guide-20260804-1108"
+    "-impl-report-20260804-1214.md",
+    "No tier degraded, no card resolved off-table",
+)
+DESCRIBED_MODEL_ROW = (
+    "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
+    "-impl-report-20260804-1017.md",
+    "**Integration**",
+)
 
 
 def tracked_markdown_records() -> list[str] | None:
@@ -706,18 +781,32 @@ def names_a_model(text: str) -> bool:
     return any(vendor_name in lowered for vendor_name in VENDOR_MODEL_NAMES)
 
 
-def rows_resolving_an_effort(rows: list[str]) -> list[str]:
-    return [row for row in rows if EFFORT_CLAIM.search(row)]
+def resolves_a_tier(row: str) -> bool:
+    """Whether `row` resolves a tier, as opposed to mentioning one.
+
+    The three shapes are described where they are compiled. A row needs one of them; a
+    row carrying none of them states nothing about what anything ran on, and the rule
+    that a tier is resolved to a named model and a named effort has nothing to bind to.
+    """
+    return bool(
+        TIER_NAME_RESOLVED.search(row)
+        or COORDINATE_BOUND_TO_VALUE.search(row)
+        or COORDINATE_IDENTIFIED.search(row)
+    )
+
+
+def rows_resolving_a_tier(rows: list[str]) -> list[str]:
+    return [row for row in rows if resolves_a_tier(row)]
 
 
 def rows_naming_no_model(rows: list[str]) -> list[str]:
-    """Rows that resolve an effort and name no model.
+    """Rows that resolve a tier and name no model.
 
     The subject is the *pairing*. A tier resolves to two coordinates, so a row that has
-    resolved the effort half has committed to resolving the model half as well, and a
+    resolved either half has committed to resolving the model half as well, and a
     description of a lookup is not a name.
     """
-    return [row for row in rows_resolving_an_effort(rows) if not names_a_model(row)]
+    return [row for row in rows_resolving_a_tier(rows) if not names_a_model(row)]
 
 
 def section_body(text: str, heading: str) -> str:
@@ -1772,7 +1861,7 @@ class NamedModelInReportsTests(unittest.TestCase):
             waiver = TIER_ROW_EXCEPTIONS.get(record)
             # Counted before anything can fail, so a defect in one report cannot make
             # the floor below report a second, spurious failure about the parser.
-            rows_read += len(rows_resolving_an_effort(rows))
+            rows_read += len(rows_resolving_a_tier(rows))
             with self.subTest(report=record):
                 # The whole field names at least one model. This is the pre-rule shape
                 # ("standard (Workstream A); no degradation") stated as a rule: such a
@@ -1789,15 +1878,15 @@ class NamedModelInReportsTests(unittest.TestCase):
                     if waiver is not None and row.startswith(waiver["row"]):
                         continue
                     self.fail(
-                        f"{record}: a `Reasoning tier applied` row resolves an effort "
+                        f"{record}: a `Reasoning tier applied` row resolves a tier "
                         "and names no model — a description of a lookup is not a name "
                         f"({row[:180]})"
                     )
         self.assertGreaterEqual(
             rows_read,
-            POST_RULE_EFFORT_ROW_FLOOR,
-            f"only {rows_read} tier row(s) across {len(post)} report(s) resolve an "
-            f"effort, below the {POST_RULE_EFFORT_ROW_FLOOR} measured — the row parser "
+            POST_RULE_TIER_ROW_FLOOR,
+            f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
+            f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
             "is matching less than it did and the check above is running on air",
         )
 
@@ -1894,6 +1983,142 @@ class NamedModelInReportsTests(unittest.TestCase):
             sorted(would_fail),
             "a pre-rule report the whole-field check flags is also caught row by row; "
             "the two levels of the rule are no longer measuring different things",
+        )
+
+    def measured_row(self, record: str, prefix: str) -> str:
+        """The one row of `record`'s tier field that starts with `prefix`."""
+        path = ROOT / record
+        if not path.is_file():
+            self.skipTest(f"{record} is not present in this checkout")
+        block = tier_field_block(path.read_text(encoding="utf-8"))
+        if block is None:
+            self.fail(f"{record} carries no `Reasoning tier applied` field")
+        matched = [row for row in tier_rows(block) if row.startswith(prefix)]
+        self.assertEqual(
+            len(matched),
+            1,
+            f"{record}: {prefix!r} names {len(matched)} rows, not one; the fixture no "
+            "longer identifies the row it was written against",
+        )
+        return matched[0]
+
+    def test_a_summary_bullet_that_resolves_nothing_is_not_a_tier_row(self) -> None:
+        # `IV-01`: this bullet is what reddened the suite at `7bb8581`. It is a summary,
+        # not a defective tier row, and its report is committed and immutable — so the
+        # repair is the predicate and never a waiver, which would record a defect that is
+        # not one. The keyword assertion is what stops this fixture from being vacuous:
+        # the row does say "effort", in the artifact, while resolving nothing.
+        record, prefix = SUMMARY_BULLET_ROW
+        row = self.measured_row(record, prefix)
+        self.assertRegex(
+            row,
+            r"\beffort\b",
+            "the fixture no longer contains the retired trigger, so it can no longer "
+            "show that a mention is not a resolution",
+        )
+        self.assertFalse(
+            resolves_a_tier(row),
+            f"{record}: a bullet that degrades no tier and resolves no card is read as "
+            f"a tier resolution ({row[:180]})",
+        )
+        self.assertEqual(rows_naming_no_model([row]), [])
+
+    def test_a_row_naming_the_model_only_by_description_is_caught(self) -> None:
+        # The defect the rule was built for, read out of the report the waiver names:
+        # it identifies the model half and answers with a description of a lookup. If
+        # the predicate ever stops seeing it, `TIER_ROW_EXCEPTIONS` goes vacuous and the
+        # corpus sweep above quietly stops having a subject.
+        record, prefix = DESCRIBED_MODEL_ROW
+        row = self.measured_row(record, prefix)
+        self.assertFalse(
+            names_a_model(row), f"{record}: the fixture row now names a model"
+        )
+        self.assertEqual(
+            rows_naming_no_model([row]),
+            [row],
+            f"{record}: the row that OP-02 measured is no longer caught",
+        )
+
+    def test_a_row_that_calls_the_effort_half_something_else_is_still_caught(
+        self,
+    ) -> None:
+        # `IV-02`'s false negative, constructed the way the verification constructed it:
+        # the same defective row with one English word swapped. The old trigger was that
+        # word, so the swap alone bought the row a pass; a predicate about resolution
+        # cannot be talked out of it, because the model half is its own trigger.
+        record, prefix = DESCRIBED_MODEL_ROW
+        row = self.measured_row(record, prefix)
+        renamed = row.replace("effort", "setting")
+        self.assertNotEqual(renamed, row, "the swap changed nothing in this row")
+        self.assertNotRegex(
+            renamed,
+            r"\beffort\b",
+            "the swapped row still carries the retired trigger, so it cannot show that "
+            "the predicate no longer depends on it",
+        )
+        self.assertEqual(
+            rows_naming_no_model([renamed]),
+            [renamed],
+            "a row that describes its model and renames its effort coordinate escapes",
+        )
+
+    def test_the_field_parser_reads_resolution_row_by_row(self) -> None:
+        # Both directions through the real pipeline rather than against the regexes: a
+        # compliant row, the renamed defect, and a closing summary that mentions the
+        # retired trigger. Exactly one of the three is a defect.
+        field = (
+            "- **Reasoning tier applied:**\n"
+            "  - **Workstream A** (IMPL-1) — tier `high` → **Opus 5** at effort\n"
+            "    **`xhigh`**, per-agent.\n"
+            "  - **Integration** — **the model this session runs on**, at the live\n"
+            "    **setting** the operator stated when asked: **`ultracode`**.\n"
+            "  - No tier degraded, no card resolved off-table, so no uplift is owed;\n"
+            "    `Workflow` resolves effort per agent.\n"
+            "- **Agent bases:** as reported.\n"
+        )
+        block = tier_field_block(field)
+        if block is None:
+            self.fail("the constructed field is not read as a field at all")
+        rows = tier_rows(block)
+        self.assertEqual(
+            len(rows), 3, f"the field parsed into {len(rows)} rows: {rows}"
+        )
+        defective = rows_naming_no_model(rows)
+        self.assertEqual(
+            len(defective),
+            1,
+            "the row rule reads a number of defects other than the one planted here: "
+            f"{defective}",
+        )
+        self.assertTrue(
+            defective[0].startswith("**Integration**"),
+            f"the defect it read is not the described-model row ({defective[0][:120]})",
+        )
+
+    def test_resolution_is_read_from_the_shape_and_not_from_a_keyword(self) -> None:
+        # One assertion per shape, written out rather than iterated over a constant —
+        # there is no table here that emptying would silence. No positive row carries
+        # the retired keyword and every negative row carries a tier name or a coordinate
+        # word, so neither direction can pass by accident.
+        self.assertTrue(resolves_a_tier("**A** — tier `standard` → **Sonnet 5**."))
+        self.assertTrue(resolves_a_tier("**B** — the `high` tier, first-listed."))
+        self.assertTrue(resolves_a_tier("*Round 2* — `economy` → **Haiku 4.5**."))
+        self.assertTrue(
+            resolves_a_tier("| B R1 | IMPL-1 | high | Opus 5 | per-agent |")
+        )
+        self.assertTrue(
+            resolves_a_tier("*Integration* — model **Opus 5**, at **`max`**")
+        )
+        self.assertTrue(resolves_a_tier("*Integration* — **the model this run uses**."))
+        self.assertFalse(resolves_a_tier("No tier degraded below `standard`'s row."))
+        self.assertFalse(resolves_a_tier("No tier degraded for want of a model."))
+        self.assertFalse(
+            resolves_a_tier(
+                "- **Reasoning tier applied:** standard (Workstream A); no degradation"
+            )
+        )
+        self.assertFalse(
+            resolves_a_tier("`Workflow` resolves effort per agent, never two tiers.")
         )
 
 
