@@ -63,8 +63,9 @@ actionable rows into a new operator findings report so the new guide never point
 
 1. For `conversation` or a legacy report, first save
    `docs/audits/operator-findings-YYYYMMDD-HHMM.md` with one `OP-nn` row per actionable item in a
-   canonical `## Findings` table and a complete Handoff. Run the lossless check, then use that file
-   as the source. Do not silently summarize multiple items into one row.
+   canonical `## Findings` table, one `## Expected effects` row per `OP-nn` in the shape
+   `references/review-lifecycle.md` fixes, and a complete Handoff. Run the lossless check, then use
+   that file as the source. Do not silently summarize multiple items into one row.
 2. Read the resulting active source report in full.
 3. List every finding/proposal with ID, severity/priority, area, and description. Discard only
    informational rows (`OK` / no action needed).

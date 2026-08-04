@@ -1341,6 +1341,64 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(str(file_root.resolve()), result.stderr)
 
+    def test_check_rejects_an_explicit_empty_base_instead_of_a_hollow_ok(
+        self,
+    ) -> None:
+        """CR-07: `--base ""` must not read as "no base" and disable every Git guard.
+
+        Same tampered-artifact fixture as
+        `test_check_without_a_base_guards_against_git_head`. Before the fix,
+        `if base:` treated `""` as falsy (skipping `guard_changes` entirely)
+        while `base is None` was also false (`args.base is not None`), so the
+        no-HEAD warning was skipped too — a fully silent hollow
+        `ok (1 findings, 0 cards, 1 open)` at exit 0, even though a healthy
+        default `--base` on the same tree reports the tampered artifact as an
+        immutability ERROR at exit 1.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+
+            result = self.run_guard(root, "check", "--base", "")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("--base", result.stderr)
+            self.assertNotIn("finding guard: ok", result.stdout)
+            self.assertNotIn("guards were skipped", result.stderr)
+
+    def test_check_rejects_a_whitespace_only_base(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check", "--base", "   ")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("--base", result.stderr)
+            self.assertNotIn("finding guard: ok", result.stdout)
+
+    def test_open_also_rejects_an_explicit_empty_base(self) -> None:
+        """The validation guards the argument itself, not just `check`'s path.
+
+        `open` never defaults `--base`, but an explicit empty value reaches
+        the same `if base:` fold as `check` and deserves the same rejection
+        rather than a silently skipped `guard_changes` call.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "open", "--base", "")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("--base", result.stderr)
+
     def test_check_still_warns_on_an_existing_empty_directory_outside_git(
         self,
     ) -> None:

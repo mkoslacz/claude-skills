@@ -30,20 +30,32 @@ jobs:
       - name: Contract and utility tests
         run: python -m coverage run --branch -m unittest discover -s tests -t .
       - name: Python coverage floor — finding_guard.py
-        run: python -m coverage report --include='references/finding_guard.py' --fail-under=82
+        run: python -m coverage report --include='references/finding_guard.py' --fail-under=91
       - name: Python coverage floor — tools/
-        run: python -m coverage report --include='tools/*' --fail-under=47
+        run: python -m coverage report --include='tools/*' --fail-under=81
       - name: Compute lossless guard base
         id: guard-base
         run: |
-          base="HEAD^"
-          if [ "${{ github.event_name }}" = "push" ]; then
+          base=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
             before="${{ github.event.before }}"
             zero="0000000000000000000000000000000000000000"
-            if [ -n "$before" ] && [ "$before" != "$zero" ] \
+            if [ "${{ github.event_name }}" = "push" ] && [ -n "$before" ] \
+                && [ "$before" != "$zero" ] \
                 && git cat-file -e "${before}^{commit}" 2>/dev/null; then
               base="$before"
+            elif merged="$(git merge-base origin/main HEAD 2>/dev/null)"; then
+              base="$merged"
             fi
+          fi
+          if [ -z "$base" ]; then
+            echo "::error::Unable to resolve a lossless guard base for event '${{ github.event_name }}' (checked out ref ${{ github.sha }}). A single-commit fallback is no longer permitted, so the step fails instead of silently narrowing the immutability guard to the last commit." >&2
+            exit 1
+          fi
+          if [ "$(git rev-parse "$base")" = "$(git rev-parse HEAD)" ]; then
+            echo "::notice::The guard base resolves to HEAD itself on event '${{ github.event_name }}', so this run compares an empty range and the immutability guard has no subject. That is announced, never silent: the pushed range was already guarded by the push event that created it."
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Lossless finding lifecycle

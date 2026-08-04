@@ -54,7 +54,44 @@ function loadNodes(directory, state) {
 
 const gid = g => (g ? `${g.sessionID}:${g.localID}` : null);
 const okey = n => (n ? (n.overrideKey ? gid(n.overrideKey) : n._id) : null);
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// Escapes a value for HTML text or for inside a double-quoted HTML attribute.
+// '&' is replaced first so the entities the later replacements introduce are
+// never re-escaped.
+const esc = s =>
+  String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+// Coerces an attacker-controlled node field to a finite number before it is
+// interpolated into a `style="..."` attribute. Every call site below emits a
+// bare number with a literal unit suffix this module appends itself ("px",
+// "deg", "em", ...) — there is no legitimate non-numeric value, so validating
+// that the field IS a number is the fix, not hand-quoting a string that was
+// never supposed to reach here.
+const cssNum = (value, fallback = 0) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+// Escapes a string for use inside a single-quoted CSS string that itself sits
+// inside a double-quoted HTML `style` attribute. Two escapes are required
+// because two parsers see this text in sequence: the HTML tokenizer ends the
+// attribute at the first literal '"' regardless of anything in front of it
+// (so '"' must become the entity &quot; — decoded back to a literal quote
+// only once HTML parsing has already found the attribute's boundary), and the
+// CSS parser that then runs on the decoded text needs a backslash-escaped
+// "'" so an embedded quote is not read as the string's own terminator.
+// Backslashes are doubled first so a backslash already present in the input
+// cannot combine with the escape this function adds into a different escape.
+const cssStr = value =>
+  String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/[\r\n]/g, ' ');
 
 function cssColor(c, opacity) {
   const a = (c.a != null ? c.a : 1) * (opacity != null ? opacity : 1);
@@ -84,7 +121,7 @@ function paintCss(p, state) {
             ? 'auto'
             : 'cover';
     const repeat = p.imageScaleMode === 'TILE' ? 'repeat' : 'no-repeat';
-    return { image: `url('${f}')`, size, repeat, position: 'center', opacity: p.opacity };
+    return { image: `url('${cssStr(f)}')`, size, repeat, position: 'center', opacity: p.opacity };
   }
   if (
     p.type === 'GRADIENT_LINEAR' ||
@@ -142,8 +179,8 @@ function radiusCss(n) {
     br = n.rectangleBottomRightCornerRadius,
     bl = n.rectangleBottomLeftCornerRadius;
   if (tl != null || tr != null || br != null || bl != null)
-    return `border-radius:${tl || 0}px ${tr || 0}px ${br || 0}px ${bl || 0}px;`;
-  if (n.cornerRadius) return `border-radius:${n.cornerRadius}px;`;
+    return `border-radius:${cssNum(tl)}px ${cssNum(tr)}px ${cssNum(br)}px ${cssNum(bl)}px;`;
+  if (n.cornerRadius) return `border-radius:${cssNum(n.cornerRadius)}px;`;
   return '';
 }
 
@@ -154,11 +191,11 @@ function effectsCss(n) {
     if (e.visible === false) continue;
     if (e.type === 'DROP_SHADOW')
       shadows.push(
-        `${(e.offset && e.offset.x) || 0}px ${(e.offset && e.offset.y) || 0}px ${e.radius || 0}px ${e.spread || 0}px ${cssColor(e.color || { r: 0, g: 0, b: 0, a: 0.25 })}`
+        `${cssNum(e.offset && e.offset.x)}px ${cssNum(e.offset && e.offset.y)}px ${cssNum(e.radius)}px ${cssNum(e.spread)}px ${cssColor(e.color || { r: 0, g: 0, b: 0, a: 0.25 })}`
       );
     if (e.type === 'INNER_SHADOW')
       shadows.push(
-        `inset ${(e.offset && e.offset.x) || 0}px ${(e.offset && e.offset.y) || 0}px ${e.radius || 0}px ${e.spread || 0}px ${cssColor(e.color || { r: 0, g: 0, b: 0, a: 0.25 })}`
+        `inset ${cssNum(e.offset && e.offset.x)}px ${cssNum(e.offset && e.offset.y)}px ${cssNum(e.radius)}px ${cssNum(e.spread)}px ${cssColor(e.color || { r: 0, g: 0, b: 0, a: 0.25 })}`
       );
     if (e.type === 'FOREGROUND_BLUR') filter += `filter:blur(${(e.radius || 0) / 2}px);`;
     if (e.type === 'BACKGROUND_BLUR') filter += `backdrop-filter:blur(${(e.radius || 0) / 2}px);`;
@@ -178,14 +215,14 @@ function strokeCss(n) {
     l = n.borderLeftWeight;
   if (t != null || r != null || b != null || l != null) {
     let css = '';
-    if (t) css += `border-top:${t}px solid ${color};`;
-    if (r) css += `border-right:${r}px solid ${color};`;
-    if (b) css += `border-bottom:${b}px solid ${color};`;
-    if (l) css += `border-left:${l}px solid ${color};`;
+    if (t) css += `border-top:${cssNum(t)}px solid ${color};`;
+    if (r) css += `border-right:${cssNum(r)}px solid ${color};`;
+    if (b) css += `border-bottom:${cssNum(b)}px solid ${color};`;
+    if (l) css += `border-left:${cssNum(l)}px solid ${color};`;
     return css; // box-sizing:border-box keeps size; children offset slightly — acceptable
   }
-  if (n.strokeAlign === 'OUTSIDE') return `outline:${w}px solid ${color};outline-offset:0px;`;
-  return `box-shadow:inset 0 0 0 ${w}px ${color};`;
+  if (n.strokeAlign === 'OUTSIDE') return `outline:${cssNum(w, 1)}px solid ${color};outline-offset:0px;`;
+  return `box-shadow:inset 0 0 0 ${cssNum(w, 1)}px ${color};`;
 }
 
 function fontCss(n) {
@@ -202,23 +239,23 @@ function fontCss(n) {
   else if (s.includes('black')) weight = 900;
   else if (s.includes('medium')) weight = 500;
   const italic = s.includes('italic') ? 'font-style:italic;' : '';
-  return `font-family:'${fam}',sans-serif;font-weight:${weight};${italic}`;
+  return `font-family:'${cssStr(fam)}',sans-serif;font-weight:${weight};${italic}`;
 }
 
 function textCss(n) {
   let css = fontCss(n);
-  css += `font-size:${n.fontSize || 14}px;`;
+  css += `font-size:${cssNum(n.fontSize || 14, 14)}px;`;
   const fill = (n.fillPaints || []).find(p => p.visible !== false && p.type === 'SOLID');
   css += `color:${fill ? cssColor(fill.color, fill.opacity) : '#000'};`;
   if (n.lineHeight) {
-    if (n.lineHeight.units === 'PIXELS') css += `line-height:${n.lineHeight.value}px;`;
+    if (n.lineHeight.units === 'PIXELS') css += `line-height:${cssNum(n.lineHeight.value)}px;`;
     else if (n.lineHeight.units === 'PERCENT' && n.lineHeight.value) css += `line-height:${n.lineHeight.value / 100};`;
     else css += 'line-height:1.2;';
   } else css += 'line-height:1.2;';
   if (n.letterSpacing && n.letterSpacing.value) {
     css +=
       n.letterSpacing.units === 'PIXELS'
-        ? `letter-spacing:${n.letterSpacing.value}px;`
+        ? `letter-spacing:${cssNum(n.letterSpacing.value)}px;`
         : `letter-spacing:${n.letterSpacing.value / 100}em;`;
   }
   const ah = n.textAlignHorizontal;
@@ -327,15 +364,16 @@ function renderNodeClean(id, ctx, out, depth, state) {
     h = n.size ? n.size.y : 0;
   const isRoot = depth === 0;
   let style = isRoot
-    ? `position:relative;width:${w}px;height:${h}px;`
-    : `position:absolute;left:0;top:0;width:${w}px;height:${h}px;`;
+    ? `position:relative;width:${cssNum(w)}px;height:${cssNum(h)}px;`
+    : `position:absolute;left:0;top:0;width:${cssNum(w)}px;height:${cssNum(h)}px;`;
   if (!isRoot) {
     const simple =
       Math.abs(t.m00 - 1) < 1e-6 && Math.abs(t.m11 - 1) < 1e-6 && Math.abs(t.m01) < 1e-6 && Math.abs(t.m10) < 1e-6;
-    if (simple) style += `transform:translate(${t.m02}px,${t.m12}px);`;
-    else style += `transform:matrix(${t.m00},${t.m10},${t.m01},${t.m11},${t.m02},${t.m12});transform-origin:0 0;`;
+    if (simple) style += `transform:translate(${cssNum(t.m02)}px,${cssNum(t.m12)}px);`;
+    else
+      style += `transform:matrix(${cssNum(t.m00, 1)},${cssNum(t.m10)},${cssNum(t.m01)},${cssNum(t.m11, 1)},${cssNum(t.m02)},${cssNum(t.m12)});transform-origin:0 0;`;
   }
-  if (n.opacity != null && n.opacity < 1) style += `opacity:${n.opacity};`;
+  if (n.opacity != null && n.opacity < 1) style += `opacity:${cssNum(n.opacity, 1)};`;
 
   const type = n.type;
   const kids = state.children.get(id) || [];
@@ -404,7 +442,9 @@ function renderNodeClean(id, ctx, out, depth, state) {
     if (sym) {
       const usf = (n.symbolData && n.symbolData.uniformScaleFactor) || 1;
       if (usf !== 1)
-        out.push(`<div style="position:absolute;left:0;top:0;transform:scale(${usf});transform-origin:0 0;">`);
+        out.push(
+          `<div style="position:absolute;left:0;top:0;transform:scale(${cssNum(usf, 1)});transform-origin:0 0;">`
+        );
       const newChain = ctx.chain.concat([okey(orig)]);
       const layer = {
         baseLen: newChain.length,
@@ -513,4 +553,7 @@ if (require.main === module) main();
 module.exports = {
   main,
   renderFrames,
+  esc,
+  cssNum,
+  cssStr,
 };

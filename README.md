@@ -128,8 +128,8 @@ host identity and Tailscale endpoint are independently verified.
 
 ```bash
 python3 -m coverage run --branch -m unittest discover -s tests -t .
-python3 -m coverage report --include='references/finding_guard.py' --fail-under=82
-python3 -m coverage report --include='tools/*' --fail-under=47
+python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
+python3 -m coverage report --include='tools/*' --fail-under=81
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .

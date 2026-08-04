@@ -1376,7 +1376,11 @@ class ExpectedEffectWiringTests(unittest.TestCase):
         self.assertEqual(expected_effect_defects({"projection": projection}), {})
 
     def test_a_card_only_skill_is_never_asked_for_expected_effects(self) -> None:
-        """`impl-guide` and `start-impl` document cards and card results, not findings."""
+        """`impl-guide` and `start-impl` document cards and card results, not findings, in the
+        template each writes about *itself*. This does not contradict CR-31's fix: `impl-guide`
+        Step 1.1 separately instructs saving a *different* report (`operator-findings-*.md`) that
+        does mint findings, and `OperatorFindingsEffectsObligationTests` below keys the effects
+        obligation on that instructed report rather than on this heading-based predicate."""
         emitters = findings_emitters(skill_texts())
         for skill in ("impl-guide", "start-impl"):
             with self.subTest(skill=skill):
@@ -1460,6 +1464,271 @@ class ExpectedEffectWiringTests(unittest.TestCase):
                     {name},
                     f"class {name} passed the pin with {case} paraphrased away",
                 )
+
+
+# --- CR-26 / CR-30 / CR-31 / CR-34: instructions-and-contracts vocabulary and obligation checks --
+
+CLAUDE_MD = ROOT / "CLAUDE.md"
+
+DOWNGRADE_RESTATEMENT = re.compile(r"marked `verified` to ((?:`[a-z]+`/?)+)")
+
+
+def guard_downgrade_vocabulary() -> frozenset[str]:
+    """The exact outcome words `_silent_downgrades` treats as a downgrade, read from source.
+
+    `_silent_downgrades` (`references/finding_guard.py`) filters `outcome in {...}` against a
+    literal Python set. Reading that set through the AST — the same technique
+    `guard_outcome_vocabularies()` uses above — means a downgrade outcome added to or removed
+    from the guard changes this expectation instead of leaving a hand-copied restatement
+    elsewhere to drift, which is exactly how CR-26 happened: the guard's set is
+    `{"failed", "partial", "blocked"}` but `impl-verify/SKILL.md` restated only two of the three.
+    """
+    tree = ast.parse(read(REFERENCES / "finding_guard.py"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name != "_silent_downgrades":
+            continue
+        for compare in ast.walk(node):
+            if not isinstance(compare, ast.Compare) or len(compare.ops) != 1:
+                continue
+            if not isinstance(compare.ops[0], ast.In):
+                continue
+            comparator = compare.comparators[0]
+            if isinstance(comparator, ast.Set):
+                return frozenset(
+                    element.value
+                    for element in comparator.elts
+                    if isinstance(element, ast.Constant)
+                )
+    raise AssertionError(
+        "_silent_downgrades no longer filters on a literal outcome set"
+    )
+
+
+def restated_downgrade_outcomes(text: str) -> set[str]:
+    """Outcome words a skill's own downgrade bullet names, parsed from its prose (not the AST)."""
+    match = DOWNGRADE_RESTATEMENT.search(text)
+    return set(BACKTICKED.findall(match.group(1))) if match else set()
+
+
+def guard_finding_prefixes() -> frozenset[str]:
+    """The finding-ID prefixes `FINDING_TOKEN` accepts, read from the guard's own source.
+
+    `FINDING_TOKEN` is a `(?:PREFIX|PREFIX|...)-\\d+` alternation; every uppercase run inside its
+    string literal is exactly its accepted-prefix set, because the token carries no other
+    uppercase-only substring. Reading it here means a prefix added to (or removed from) the guard
+    changes this expectation instead of leaving `review-lifecycle.md`'s and
+    `conversion-review-modes.md`'s hand-copied lists to drift, which is how CR-30 happened:
+    the guard already accepted `EFF-nn` and both restatements omitted it.
+    """
+    tree = ast.parse(read(REFERENCES / "finding_guard.py"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "FINDING_TOKEN"
+            for target in node.targets
+        ):
+            continue
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            return frozenset(re.findall(r"[A-Z]+", node.value.value))
+    raise AssertionError("FINDING_TOKEN assignment not found in finding_guard.py")
+
+
+def stable_id_prefixes(text: str) -> frozenset[str]:
+    """Prefixes of every `PREFIX-nn` token in `text` — the `review-lifecycle.md` list shape."""
+    return frozenset(
+        prefix for prefix, suffix in ID_TOKEN.findall(text) if suffix.lower() == "nn"
+    )
+
+
+def conversion_modes_prefixes(text: str) -> frozenset[str]:
+    r"""Prefixes from the slash-joined `` `CR/LCR/.../OP` `` list — the `conversion-review-modes.md`
+    tracked-vocabulary shape. Scoped to the `tracks \`...\`` mention so a `HAND-nn` reference
+    elsewhere in the same file (its whole subject) is never swept in by accident."""
+    match = re.search(r"tracks `([A-Z/]+)`", text)
+    return frozenset(match.group(1).split("/")) if match else frozenset()
+
+
+INSTRUCTED_FINDINGS_REPORT = re.compile(r"\bsave\b.{0,300}?`## Findings`", re.DOTALL)
+
+
+def instructs_a_findings_report(text: str) -> bool:
+    """True when the skill's own procedure instructs saving a report with a `## Findings` table.
+
+    Keyed on the report a skill *instructs writing*, not on the template it documents for
+    itself (`findings_emitters`, which reads the skill's own heading structure via
+    `documented_shapes`). `impl-guide` never documents a `## Findings` heading in its own guide
+    format — a guide mints no findings — so `findings_emitters` correctly excludes it. Step 1.1
+    nonetheless instructs saving a *different* artifact, the operator-findings report, which does
+    carry a genuine `## Findings` table and therefore mints findings the same as any review
+    report. CR-31 is exactly that gap between the skill's own template and the report it tells
+    the user to write.
+    """
+    return bool(INSTRUCTED_FINDINGS_REPORT.search(text))
+
+
+STEP_1_ITEM_1 = re.compile(
+    r"### Step 1: Parse the source report\n\n1\. (.*?)\n2\. ", re.DOTALL
+)
+
+
+def step_1_item_1(text: str) -> str:
+    match = STEP_1_ITEM_1.search(text)
+    return match.group(1) if match else ""
+
+
+BYTE_LITERAL = re.compile(r"\b[\d,]+\s*B\b")
+
+
+def context_budget_gotcha(text: str) -> str:
+    """Raw text of the CLAUDE.md gotcha naming `review` as the context budget's binding family.
+
+    A raw substring search, not `blocks()`'s whitespace-joined form: the gotcha embeds a literal
+    shell command on one physical line, and collapsing its internal line breaks would risk
+    corrupting the exact text a byte-literal check — or a future revert probe — depends on.
+    """
+    marker = "- The context budget's binding family is `review`"
+    start = text.find(marker)
+    if start == -1:
+        return ""
+    next_bullet = text.find("\n- ", start + 1)
+    return text[start : next_bullet if next_bullet != -1 else len(text)]
+
+
+class DowngradeVocabularyTests(unittest.TestCase):
+    """CR-26 — `impl-verify`'s downgrade restatement must equal the guard's own set."""
+
+    def test_impl_verify_downgrade_words_equal_the_guards_downgrade_set(self) -> None:
+        text = read(skill_files()["impl-verify"])
+        restated = restated_downgrade_outcomes(text)
+        self.assertTrue(
+            restated,
+            "impl-verify/SKILL.md no longer restates the downgrade vocabulary inline; if it "
+            "now cites the shared contract instead, replace this assertion with a citation check",
+        )
+        self.assertEqual(
+            restated,
+            set(guard_downgrade_vocabulary()),
+            "impl-verify's downgrade restatement has drifted from the guard's own downgrade set",
+        )
+
+    def test_not_checked_is_not_a_downgrade_outcome(self) -> None:
+        """`not checked` is an abstention, not a contradiction, and must stay outside the set
+        both `impl-verify`'s restatement and the guard's own filter are compared against."""
+        self.assertNotIn("not checked", guard_downgrade_vocabulary())
+
+
+class FindingVocabularyTests(unittest.TestCase):
+    """CR-30 — `EFF-nn` belongs in the shared contract's stable-ID vocabulary."""
+
+    def test_review_lifecycle_enumerates_every_guard_accepted_prefix(self) -> None:
+        text = read(REFERENCES / "review-lifecycle.md")
+        match = re.search(r"stable ID:(.*?)\.", text, re.DOTALL)
+        self.assertIsNotNone(
+            match,
+            "review-lifecycle.md no longer documents the canonical stable-ID sentence",
+        )
+        self.assertEqual(stable_id_prefixes(match.group(1)), guard_finding_prefixes())
+
+    def test_conversion_review_modes_enumerates_every_guard_accepted_prefix(
+        self,
+    ) -> None:
+        text = read(REFERENCES / "conversion-review-modes.md")
+        documented = conversion_modes_prefixes(text)
+        self.assertTrue(
+            documented,
+            "conversion-review-modes.md no longer documents the tracked-prefix list",
+        )
+        self.assertEqual(documented, guard_finding_prefixes())
+
+    def test_hand_nn_is_not_pulled_into_the_derived_vocabulary(self) -> None:
+        """`HAND-nn` is deliberately outside `FINDING_TOKEN`; the AST-derived prefix set must
+        stay that way, and the exclusion paragraph must still read correctly with EFF added."""
+        self.assertNotIn("HAND", guard_finding_prefixes())
+        text = read(REFERENCES / "conversion-review-modes.md")
+        self.assertIn("HAND-nn", text)
+        self.assertIn("deliberately not in that vocabulary", text)
+
+
+class OperatorFindingsEffectsObligationTests(unittest.TestCase):
+    """CR-31 — the skill that mints `OP-nn` reports must carry the effects obligation.
+
+    `test_a_card_only_skill_is_never_asked_for_expected_effects` (Property 6, above) stays
+    correct on its own terms: neither `impl-guide` nor `start-impl` documents a `## Findings`
+    heading in the template it writes about *itself* — a guide mints no findings and neither
+    does a card-result report. What that test cannot see is Step 1.1, which instructs
+    `impl-guide` to save a *different* report (`operator-findings-*.md`) that does mint findings.
+    This class keys the obligation on that instructed report instead, per CR-31's remedy, rather
+    than narrowing the Property 6 test to `start-impl` alone — the keyed predicate
+    (`instructs_a_findings_report`) resolved unambiguously against both skills, so the fallback
+    named in the card was not needed.
+    """
+
+    def test_impl_guide_instructs_writing_a_findings_report(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        self.assertTrue(
+            instructs_a_findings_report(text),
+            "impl-guide/SKILL.md Step 1.1 no longer instructs saving a report with a "
+            "'## Findings' table",
+        )
+
+    def test_start_impl_instructs_no_findings_report(self) -> None:
+        """The predicate must not fire on `start-impl` too, or it would over-obligate a skill
+        that genuinely mints no findings — the same false-positive direction a global sweep
+        must avoid."""
+        text = read(skill_files()["start-impl"])
+        self.assertFalse(
+            instructs_a_findings_report(text),
+            "start-impl now instructs saving a '## Findings' report; if that is intentional it "
+            "needs the same Expected effects obligation impl-guide's Step 1.1 carries",
+        )
+
+    def test_step_1_1_obligates_one_expected_effects_row_per_op_nn(self) -> None:
+        text = read(skill_files()["impl-guide"])
+        item = step_1_item_1(text)
+        self.assertTrue(
+            item,
+            "impl-guide/SKILL.md Step 1 item 1 could not be located; the obligation must live "
+            "inside that item, on the mandatory path, not as an aside elsewhere in the skill",
+        )
+        self.assertIn("Expected effects", item)
+        self.assertIn("OP-nn", item)
+
+    def test_impl_guides_own_guide_template_still_mints_no_findings(self) -> None:
+        """CR-31's own boundary: a guide mints no findings, so `impl-guide` correctly stays
+        outside `findings_emitters` even after Step 1.1 gains the obligation above."""
+        self.assertNotIn("impl-guide", findings_emitters(skill_texts()))
+
+
+class ContextBudgetGotchaTests(unittest.TestCase):
+    """CR-34 — the context-budget gotcha must name the live-measurement command, not a
+    recorded byte figure that goes stale the moment the mandatory path it describes moves."""
+
+    def test_the_gotcha_names_the_live_command(self) -> None:
+        text = read(CLAUDE_MD)
+        bullet = context_budget_gotcha(text)
+        self.assertTrue(
+            bullet,
+            "CLAUDE.md no longer carries the context-budget binding-family gotcha",
+        )
+        self.assertIn(
+            "invocation_bytes('extended-code-review')",
+            bullet,
+            "the gotcha must name the command that produces review's live headroom",
+        )
+
+    def test_the_gotcha_carries_no_inlined_headroom_byte_literal(self) -> None:
+        text = read(CLAUDE_MD)
+        bullet = context_budget_gotcha(text)
+        self.assertTrue(
+            bullet,
+            "CLAUDE.md no longer carries the context-budget binding-family gotcha",
+        )
+        self.assertNotRegex(
+            bullet,
+            BYTE_LITERAL,
+            "the gotcha carries an inlined headroom byte literal again — CR-34's exact staleness",
+        )
 
 
 if __name__ == "__main__":

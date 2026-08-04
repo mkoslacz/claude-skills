@@ -359,12 +359,37 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("id: guard-base", workflow)
         self.assertIn('echo "base=$base" >> "$GITHUB_OUTPUT"', workflow)
         # Push events must guard the full pushed range via github.event.before,
-        # not just the last commit — falling back to HEAD^ on branch creation
-        # (all-zero before) or an unreachable before (force push).
+        # not just the last commit.
         self.assertIn("github.event.before", workflow)
         self.assertIn("0000000000000000000000000000000000000000", workflow)
         self.assertIn('base="$before"', workflow)
-        self.assertIn('base="HEAD^"', workflow)
+        # CR-25: no code path may resolve the base to a single commit. `HEAD^`
+        # was the fallback for every event that is not a push with a reachable
+        # `before` — workflow_dispatch, a branch's first push (all-zero before),
+        # and any push after a force-push — and on those runs the immutability
+        # guard inspected only the last commit. A two-commit tampering sequence
+        # therefore passed with the deleted finding gone from `open`. Assert the
+        # absence as a class rather than the one spelling that was there: any
+        # single-commit ancestry expression is the defect.
+        for single_commit in ("HEAD^", "HEAD~1", 'HEAD~"1"', "HEAD^1"):
+            self.assertNotIn(
+                single_commit,
+                workflow,
+                f"the guard base must never be a single commit; {single_commit} "
+                "narrows the immutability guard to one commit on every event "
+                "that is not a push with a reachable github.event.before",
+            )
+        # The `before`-unavailable cases resolve to a merge-base, which spans a
+        # range, and a base that cannot be resolved at all fails the step rather
+        # than silently narrowing it.
+        self.assertIn("git merge-base origin/main HEAD", workflow)
+        self.assertIn("github.event.pull_request.base.sha", workflow)
+        self.assertIn("exit 1", workflow)
+        # A base that resolves to HEAD compares an empty range. That is a real
+        # outcome on a re-run of an already-pushed commit, but it must be
+        # announced — an unannounced empty range is indistinguishable from a
+        # guard that ran and found nothing.
+        self.assertIn('"$(git rev-parse "$base")" = "$(git rev-parse HEAD)"', workflow)
 
 
 class DocumentedTemplateTests(unittest.TestCase):

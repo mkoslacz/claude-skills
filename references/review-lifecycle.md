@@ -28,8 +28,8 @@ and an unmet effect opens a new finding rather than mutating an earlier outcome.
 ## Canonical rows
 
 Every actionable source item occurs exactly once in one `## Findings` table. The first cell is a
-stable ID: `CR-nn`, `LCR-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`, or
-`OP-nn`. Details may follow elsewhere, but only this table creates finding identity.
+stable ID: `CR-nn`, `LCR-nn`, `PR-nn`, `UX-nn`, `CONV-nn`, `LEG-nn`, `VAULT-nn`, `IV-nn`, `OP-nn`,
+or `EFF-nn`. Details may follow elsewhere, but only this table creates finding identity.
 
 Every implementation card starts with `### IMPL-nn:` and contains one or more exact sources:
 

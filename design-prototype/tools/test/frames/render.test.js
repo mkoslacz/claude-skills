@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const path = require('node:path');
 
-const { renderFrames } = require('../../render.js');
+const { renderFrames, esc, cssNum, cssStr } = require('../../render.js');
 
 function createRenderFs() {
   const calls = { mkdir: [], symlink: [], readFile: [], writeFile: [] };
@@ -118,4 +118,158 @@ test('render image link skips creation when link already exists', () => {
 
   // Symlink should not be created since it already exists
   assert.equal(fs.calls.symlink.length, 0, 'symlink should not be created when it already exists');
+});
+
+// ---------- CR-64: esc must escape quotes; style values must not be hand-quoted ----------
+
+test('esc escapes all five HTML-significant characters', () => {
+  assert.equal(esc('&'), '&amp;');
+  assert.equal(esc('<'), '&lt;');
+  assert.equal(esc('>'), '&gt;');
+  assert.equal(esc('"'), '&quot;');
+  assert.equal(esc("'"), '&#39;');
+  assert.equal(esc(`&<>"'`), '&amp;&lt;&gt;&quot;&#39;');
+});
+
+test('esc replaces "&" exactly once, so it does not re-escape the entities it just introduced', () => {
+  // '&quot;' here is six literal characters (no real quote among them) — a
+  // second pass over '&' would turn the leading '&' into '&amp;' a second time.
+  assert.equal(esc('&quot;'), '&amp;quot;');
+});
+
+test('cssNum passes a legitimate finite number through with unchanged formatting', () => {
+  assert.equal(cssNum(0), 0);
+  assert.equal(cssNum(12.5), 12.5);
+  assert.equal(cssNum(-3), -3);
+});
+
+test('cssNum falls back to the default for a value that is not actually a number', () => {
+  assert.equal(cssNum('12px;}body{display:none}/*', 0), 0);
+  assert.equal(cssNum('evil" onmouseover="alert(1)', 7), 7);
+  assert.equal(cssNum(undefined, 3), 3);
+  assert.equal(cssNum({}, 5), 5);
+  assert.equal(cssNum([1, 2], 9), 9);
+});
+
+test('cssStr escapes a lone single quote so it cannot close the CSS string it is embedded in', () => {
+  assert.equal(cssStr("Arial';}body{display:none}/*"), "Arial\\';}body{display:none}/*");
+});
+
+test('cssStr escapes a double quote as an HTML entity so it cannot close the HTML attribute', () => {
+  assert.equal(cssStr('foo"bar'), 'foo&quot;bar');
+});
+
+test('cssStr doubles an existing backslash before adding its own escape, so the two do not combine', () => {
+  const input = 'a' + '\\' + "'" + 'b'; // the 4 characters: a \ ' b
+  const expected = 'a' + '\\\\' + '\\' + "'" + 'b'; // a, then 3 backslashes, then ' b
+  assert.equal(cssStr(input), expected);
+});
+
+function createJsonlFs(content) {
+  const calls = { mkdir: [], symlink: [], readFile: [], writeFile: [] };
+  return {
+    calls,
+    existsSync() {
+      return false;
+    },
+    mkdirSync(dir) {
+      calls.mkdir.push(dir);
+    },
+    symlinkSync(target, linkPath) {
+      calls.symlink.push({ target, linkPath });
+    },
+    readFileSync(file) {
+      calls.readFile.push(file);
+      return Buffer.from(content, 'utf8');
+    },
+    writeFileSync(file, htmlContent) {
+      calls.writeFile.push({ file, htmlContent });
+    },
+  };
+}
+
+// Renders one frame from an in-memory node list through the real renderFrames
+// pipeline (loadNodes -> renderNodeClean -> writeFileAtomically) and returns
+// the generated HTML string, so these tests exercise the actual production
+// code path rather than calling esc/cssNum/cssStr directly.
+function renderCraftedFrame(nodes, frameId) {
+  const content = nodes.map(n => JSON.stringify(n)).join('\n') + '\n';
+  const fs = createJsonlFs(content);
+  let html = null;
+  renderFrames('/proj', [frameId], {
+    fs,
+    path,
+    writeFileAtomically: (output, htmlContent) => {
+      html = htmlContent;
+    },
+    assertSafeIdentifier: id => id,
+    error: () => {},
+    log: () => {},
+    warn: () => {},
+  });
+  return html;
+}
+
+test('a node name of evil" onmouseover="alert(1) renders with no live attribute', () => {
+  const CRAFTED_NAME = 'evil" onmouseover="alert(1)';
+  const frame = { _id: '0:1', type: 'FRAME', name: CRAFTED_NAME, size: { x: 100, y: 100 } };
+
+  const html = renderCraftedFrame([frame], '0:1');
+
+  // The report's probe: an unescaped '"' in the title attribute closes it early
+  // and the following text is parsed as a new, live 'onmouseover' attribute.
+  assert.ok(!html.includes('" onmouseover="'), `title attribute must not break out into a new attribute:\n${html}`);
+  // Positive signal that the quote was escaped rather than silently dropped.
+  assert.ok(html.includes('&quot;'), `escaped quote entity must be present in the title:\n${html}`);
+});
+
+test("a font family of Arial';}body{display:none}/* produces no CSS rule break-out", () => {
+  const CRAFTED_FAMILY = "Arial';}body{display:none}/*";
+  const frame = { _id: '0:1', type: 'FRAME', name: 'root', size: { x: 100, y: 100 } };
+  const text = {
+    _id: '0:2',
+    _parent: '0:1',
+    type: 'TEXT',
+    name: 'label',
+    characters: 'hi',
+    fontName: { family: CRAFTED_FAMILY, style: 'Regular' },
+    size: { x: 50, y: 20 },
+  };
+
+  const html = renderCraftedFrame([frame, text], '0:1');
+
+  // The report's probe: an unescaped "'" closes the font-family string right
+  // after "Arial", turning ";}body{display:none}/*" into live, unquoted CSS.
+  assert.ok(!html.includes("font-family:'Arial';"), `font-family string must not close after "Arial":\n${html}`);
+  // Positive signal that the quote was escaped rather than silently dropped.
+  assert.ok(html.includes("Arial\\';"), `escaped apostrophe must be present in font-family:\n${html}`);
+});
+
+test('render keeps well-formed numeric styling unchanged after the cssNum sweep', () => {
+  const root = {
+    _id: 'f:1',
+    type: 'FRAME',
+    name: 'ok',
+    size: { x: 200, y: 100 },
+    cornerRadius: 8,
+    strokeWeight: 2,
+    strokePaints: [{ visible: true, type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 1 } }],
+    opacity: 0.5,
+  };
+  const child = {
+    _id: 'f:2',
+    _parent: 'f:1',
+    type: 'FRAME',
+    name: 'child',
+    size: { x: 10, y: 10 },
+    transform: { m00: 1, m01: 0, m02: 12.5, m10: 0, m11: 1, m12: 4 },
+  };
+
+  const html = renderCraftedFrame([root, child], 'f:1');
+
+  assert.ok(html.includes('width:200px;height:100px;'), html);
+  assert.ok(html.includes('border-radius:8px;'), html);
+  assert.ok(html.includes('box-shadow:inset 0 0 0 2px'), html);
+  assert.ok(html.includes('opacity:0.5;'), html);
+  assert.ok(html.includes('transform:translate(12.5px,4px);'), html);
 });

@@ -174,8 +174,8 @@ Local vault availability never implies MCP/network health.
 
 ```bash
 python3 -m coverage run --branch -m unittest discover -s tests -t .
-python3 -m coverage report --include='references/finding_guard.py' --fail-under=82
-python3 -m coverage report --include='tools/*' --fail-under=47
+python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
+python3 -m coverage report --include='tools/*' --fail-under=81
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
@@ -401,10 +401,12 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   instead of a shrug.
 - The context budget's binding family is `review`, not `design`. `design-prototype` never names
   `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
-  move `design` at all — its 4,810 B of headroom is irrelevant to that file. Size an addition to
-  `review-lifecycle.md` against `review`'s headroom (2,801 B at `4e1ab9b`), the tightest of the
-  four families the file actually reaches. The 1741 guide's own edge case named `design` here and
-  was wrong; measure with `invocation_bytes()` rather than trusting a recorded rationale.
+  move `design` at all — its own headroom is irrelevant to that file, whatever figure it currently
+  carries. Size an addition to `review-lifecycle.md` against `review`'s LIVE headroom, computed with
+  `python3 -c "import sys;sys.path.insert(0,'.');from tests.test_skill_behaviour import invocation_bytes, load_fixture;b=load_fixture('context-budget.json')['families']['review'];print(b['ceiling_bytes']-invocation_bytes('extended-code-review'))"`
+  — the tightest of the four families the file actually reaches. The 1741 guide's own edge case
+  named `design` here and was wrong; measure with `invocation_bytes()` rather than trusting a
+  recorded rationale — this gotcha included, which is why no byte figure is inlined here any more.
 - The routing sweep thresholds on a **ratio** to the winner, so a new skill's description can push
   unrelated skills over 0.5 without any of their scores changing. A description that legitimately
   reuses one real token doubles that token's document frequency, halving every contribution from

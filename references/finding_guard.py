@@ -1124,6 +1124,19 @@ def main() -> int:
         # broken gate for a clean one.
         print(f"ERROR: --root {root} is not an existing directory", file=sys.stderr)
         return 1
+    if args.base is not None and not args.base.strip():
+        # An empty or whitespace-only --base must not silently read as "no
+        # base" — that path skips the default-to-HEAD logic below *and* the
+        # no-HEAD warning (args.base is not None), producing a fully silent
+        # hollow "ok" with every Git-backed guard disabled. Checked before
+        # `analyze` runs, mirroring the --root validation above, so a CI step
+        # that fails to set its output cannot be mistaken for a clean gate.
+        print(
+            "ERROR: --base must not be empty or whitespace-only; omit --base "
+            "to use the default",
+            file=sys.stderr,
+        )
+        return 1
     analysis = analyze(root)
     errors = list(analysis.errors)
     base = args.base
