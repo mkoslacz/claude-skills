@@ -12,8 +12,8 @@ disappear silently:
 - its identity is `{report path}#{stable ID}`;
 - an omitted finding remains open rather than becoming resolved;
 - every plan, attempt, and verification uses exact references;
-- only an independent `verified` outcome closes it, or an operator-confirmed `rejected` decision
-  row (see `## Finding decisions`);
+- only an independent `verified` outcome closes it, or an operator-confirmed decision row
+  (see `## Finding decisions`);
 - a committed lifecycle artifact is immutable — corrections create a new linked file.
 
 This guarantees retention and routing of emitted findings. It cannot guarantee that a reviewer
@@ -22,8 +22,8 @@ handoff-gap identities — a documented exclusion, not a gap in the tracked-pref
 carry-forward there is reviewer procedure until a measurably dropped row triggers guard-vocabulary
 work (see `references/conversion-review-modes.md`).
 
-`## Expected effects` adds no closure: `verified` and a confirmed `rejected` remain the only two, and
-an unmet effect opens a new finding rather than mutating an earlier outcome.
+`## Expected effects` adds no closure: `verified` and a confirmed decision row remain the only two,
+and an unmet effect opens a new finding rather than mutating an earlier outcome.
 
 ## Canonical rows
 
@@ -84,8 +84,8 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
 | `docs/audits/review.md#CR-27` | rejected | operator | no third party runs the workflow | a third-party action enters the workflow |
 ```
 
-- `rejected` is the whole vocabulary. `duplicate`, `obsolete`, `deferred`, and severity-based
-  auto-closes each need their own measured failure first.
+- `rejected` and `discharged` are the whole vocabulary. `duplicate`, `obsolete`, `deferred`, and
+  severity-based auto-closes each need their own measured failure first.
 - All five cells are mandatory, one decision per row, and the first cell is an exact `path#ID` ref —
   a bare ID collides across reports.
 - `Confirmed by` names the operator; the conversation is the containing minute-stamped decision
@@ -101,15 +101,25 @@ report; the checker refuses the section elsewhere. Handoff Scope lists every ref
   yours — it only enforces that the cell is filled.
 - A rejection closes only work no active guide plans. Overriding a live card would turn the escape
   hatch into a silent way to drop planned work, so such a row is an error.
+- `discharged` is that rule's one exception and is narrower than it: the finding's planned work
+  already landed, and one remaining card cannot legally reach `verified` — a DoD naming text inside
+  a committed, immutable report, say. It carries its evidence in a mandatory sixth cell,
+  `Convergence evidence`, naming exactly two exact card refs: the `verified` card that carried the
+  finding's substance and the card that cannot converge. The checker re-derives every structural
+  half — both cards plan this finding, exactly one is `verified`, and every other card planning it
+  is `verified` too, so a card that could still converge and merely awaits re-verification is
+  ordinary open work and refused. A finding no guide plans takes `rejected`; that path already
+  closes it. *Why* the named card cannot converge is the reason cell, and no checker reads it.
 - A committed decision is never edited. Reopening mints a new finding identity in a later report,
   like any other correction.
 
-`open` stops listing a decided finding; the finding count is unchanged, because a rejection closes
+`open` stops listing a decided finding; the finding count is unchanged, because a decision closes
 a finding rather than deleting it. The checker enforces the location, the ref shape, the five-cell
-and `rejected`-vocabulary presence checks, the no-override-of-a-planned-card rule, and the
-duplicate, dangling-ref, and Handoff rules every other lifecycle row already obeys. It never reads
-what a filled cell says: `Confirmed by` naming the operator and `Revisit when` naming a fact rather
-than a date are both content, and both are the author's.
+(six for `discharged`) and two-word vocabulary presence checks, the no-override-of-a-planned-card
+rule, the discharge preconditions above, and the duplicate, dangling-ref, and Handoff rules every
+other lifecycle row already obeys. It never reads what a filled cell says: `Confirmed by` naming the
+operator, `Revisit when` naming a fact rather than a date, and the reason a discharged card cannot
+converge are all content, and all the author's.
 
 ## Expected effects
 
@@ -135,6 +145,13 @@ so it carries none.
 - Where the observable is existence, not a quantity, the admissible form is the revert probe:
   `Observable` the named test, `Read how` revert the fix and confirm the test fails, `Value at
   emission` `no such test exists`.
+- A revert probe is *specified*, never prose: the target path, a byte-exact payload (`old` → `new`,
+  an empty `new` deleting it), the command, and the predicted reddened test set. Prose inside a
+  payload, a payload not present verbatim in the target, and a mutation leaving the file
+  byte-identical are each a defect of the spec — all three were measured. `tools/probe_runner.py`
+  refuses all three before measuring anything, restores the working tree from a pre-run snapshot,
+  and reports the reddened set as a difference against that same command's baseline. The author
+  specifies; whoever integrates the round runs it.
 - `Read how` may name a manual observation when the observable lives outside the repository,
   provided it names what is read and by whom: the bar is reproducibility, not automation.
 - An inadmissible or absent expected effect is a defect **of the finding**, not of the implementation

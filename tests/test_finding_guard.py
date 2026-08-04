@@ -455,6 +455,66 @@ TWO_DECISIONS = """# Operator decisions
 - Next: `none`
 """
 
+# IMPL-3 fixtures. `discharged` is the vocabulary's second word, so every
+# fixture below needs the graph state it asserts about: one finding planned by
+# two cards, one of them independently `verified` and one that cannot converge.
+# A guide planning one card per finding — `GUIDE` above — cannot express the
+# shape at all, which is why these are separate.
+DISCHARGE_GUIDE = """# Guide planning one finding twice
+
+### IMPL-01: The substantive card
+**Source:** `docs/audits/review.md#CR-02`
+
+### IMPL-02: The card whose DoD names an immutable report
+**Source:** `docs/audits/review.md#CR-02`
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/discharge-guide.md`
+"""
+
+DISCHARGE_VERIFICATION = """# Verification of the discharge guide
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/discharge-guide.md#IMPL-01` | {first} | test:substance |
+| `docs/impl-guides/discharge-guide.md#IMPL-02` | {second} | a DoD naming committed text |
+
+## Handoff
+- Source: `docs/impl-guides/discharge-guide.md`
+- Scope: `docs/impl-guides/discharge-guide.md#{{IMPL-01,IMPL-02}}`
+- State: `partial`
+- Evidence: `test:suite`
+- Next: `/impl-guide docs/impl-guides/discharge-verify.md`
+"""
+
+DISCHARGE_ROW = (
+    "| `docs/audits/review.md#CR-02` | discharged | operator | IMPL-02's DoD names "
+    "text inside a committed, immutable report, so no legal edit satisfies it | "
+    "that report becomes editable | "
+    "`docs/impl-guides/discharge-guide.md#IMPL-01` verified; "
+    "`docs/impl-guides/discharge-guide.md#IMPL-02` cannot converge |"
+)
+
+ONE_DISCHARGE = """# Operator decision
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when | Convergence evidence |
+|---|---|---|---|---|---|
+{row}
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-02`
+- State: `decided`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
 QUOTED_DECISION = """# Decision quote
 
 The template below is documentation, not state:
@@ -2201,6 +2261,297 @@ class FindingGuardTests(unittest.TestCase):
                 "['docs/audits/review.md#CR-02']",
                 analysis.errors,
             )
+
+    def discharge_tree(
+        self,
+        root: Path,
+        first: str = "verified",
+        second: str = "partial",
+        row: str = DISCHARGE_ROW,
+    ) -> None:
+        """The graph a `discharged` row claims: CR-02 planned twice, one card landed."""
+        self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+        self.write(root, "docs/impl-guides/discharge-guide.md", DISCHARGE_GUIDE)
+        self.write(
+            root,
+            "docs/impl-guides/discharge-verify.md",
+            DISCHARGE_VERIFICATION.format(first=first, second=second),
+        )
+        self.write(root, "docs/audits/decisions.md", ONE_DISCHARGE.format(row=row))
+
+    def test_a_discharged_row_closes_a_finding_whose_residue_cannot_converge(
+        self,
+    ) -> None:
+        """The measured deadlock, closed: landed work plus a card that cannot converge.
+
+        `IMPL-01` is independently `verified`, `IMPL-02` cannot legally reach
+        `verified` because its DoD names text in a committed artifact, and the
+        no-override rule alone leaves the finding open forever. The row closes
+        exactly that finding and nothing else: CR-01 and CR-03 stay open and the
+        finding count is unchanged, because a decision closes rather than deletes.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(root)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(
+                self.open_refs(analysis),
+                ["docs/audits/review.md#CR-01", "docs/audits/review.md#CR-03"],
+            )
+            self.assertEqual(len(analysis.findings), 3)
+            result = self.run_guard(root, "open")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("open findings: 2 / 3", result.stdout)
+
+    def test_a_discharge_without_the_cited_verified_outcome_is_refused(self) -> None:
+        """Same row, same cards, no landed work — the evidence half is load-bearing.
+
+        With `IMPL-01` at `partial` the finding's planned work has not landed, so
+        the row claims a state the graph does not carry. The finding stays open:
+        a refused row records no decision.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(root, first="partial")
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: discharged decision on "
+                "docs/audits/review.md#CR-02: convergence evidence must name one "
+                "`verified` card carrying the finding's substance and one card that "
+                "cannot converge; 0 of the two are verified",
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_discharge_naming_no_card_that_could_still_converge_is_refused(
+        self,
+    ) -> None:
+        """Two verified cards name no residue, so there is nothing to discharge."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(root, second="verified")
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: discharged decision on "
+                "docs/audits/review.md#CR-02: convergence evidence must name one "
+                "`verified` card carrying the finding's substance and one card that "
+                "cannot converge; 2 of the two are verified",
+                analysis.errors,
+            )
+
+    def test_a_rejection_of_planned_work_is_still_refused_on_the_same_tree(
+        self,
+    ) -> None:
+        """The no-override rule is untouched: the declared word buys the exemption.
+
+        Both halves, on the exact tree the discharge closes. A `rejected` row
+        carrying the same convergence evidence is refused just as hard as one
+        carrying none, so the evidence cell alone never overrides a live card —
+        only the operator's declared `discharged` does, and only after the
+        preconditions are re-derived.
+
+        The exit code is the second assertion because the conflict is raised in
+        `analyze`, after the row has already parsed: `check` and `open` both
+        print the error and return 1 before either prints anything derived, so
+        the round stops here. That predates this word and is left as it is.
+        """
+        cases = {
+            "carrying the evidence cell": DISCHARGE_ROW.replace(
+                "| discharged |", "| rejected |"
+            ),
+            "carrying none": DISCHARGE_ROW.replace("| discharged |", "| rejected |")
+            .rsplit("|", 2)[0]
+            .strip()
+            + " |",
+        }
+        for name, row in cases.items():
+            with (
+                self.subTest(row=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.discharge_tree(root, row=row)
+                analysis = GUARD.analyze(root)
+
+                self.assertIn(
+                    "docs/audits/decisions.md: decision on "
+                    "docs/audits/review.md#CR-02 conflicts with "
+                    "docs/impl-guides/discharge-guide.md#IMPL-01, "
+                    "docs/impl-guides/discharge-guide.md#IMPL-02; a rejection closes "
+                    "only work no active guide plans",
+                    analysis.errors,
+                )
+                result = self.run_guard(root, "open")
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("open findings", result.stdout)
+
+    def test_a_discharged_row_without_its_sixth_cell_is_refused(self) -> None:
+        """The evidence cell is mandatory for the word that claims it."""
+        cases = {
+            "absent": DISCHARGE_ROW.rsplit("|", 2)[0].strip() + " |",
+            "empty": DISCHARGE_ROW.rsplit("|", 2)[0].strip() + " |  |",
+        }
+        for name, row in cases.items():
+            with (
+                self.subTest(cell=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.discharge_tree(root, row=row)
+                analysis = GUARD.analyze(root)
+
+                self.assertIn(
+                    "## Finding decisions: docs/audits/review.md#CR-02 row is "
+                    "discharged and needs a sixth convergence evidence cell naming "
+                    "the verified card that carried the finding and the card that "
+                    "cannot converge",
+                    [error.split(": ", 1)[1] for error in analysis.errors],
+                )
+                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_discharge_naming_one_card_is_refused(self) -> None:
+        """One ref cannot name both roles, and three leave the roles ambiguous."""
+        cases = {
+            1: DISCHARGE_ROW.replace(
+                "`docs/impl-guides/discharge-guide.md#IMPL-02` cannot converge", "done"
+            ),
+            3: DISCHARGE_ROW.replace(
+                "cannot converge |",
+                "cannot converge; `docs/impl-guides/discharge-guide.md#IMPL-03` too |",
+            ),
+        }
+        for count, row in cases.items():
+            with (
+                self.subTest(refs=count),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.discharge_tree(root, row=row)
+                analysis = GUARD.analyze(root)
+
+                self.assertIn(
+                    "## Finding decisions: docs/audits/review.md#CR-02 row needs "
+                    "exactly two exact card refs in convergence evidence — the "
+                    "verified card and the card that cannot converge; row names "
+                    f"{count}",
+                    [error.split(": ", 1)[1] for error in analysis.errors],
+                )
+                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_discharge_of_work_no_guide_plans_is_refused(self) -> None:
+        """The plain rejection path already closes an unplanned finding.
+
+        Letting the strong word cover that case too would make it the default
+        closure and quietly retire the rule the row exists to except.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(root, row=DISCHARGE_ROW.replace("#CR-02", "#CR-03", 1))
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DISCHARGE.format(
+                    row=DISCHARGE_ROW.replace("#CR-02", "#CR-03", 1)
+                ).replace(
+                    "Scope: `docs/audits/review.md#CR-02`",
+                    "Scope: `docs/audits/review.md#CR-03`",
+                ),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: discharged decision on "
+                "docs/audits/review.md#CR-03: no active guide plans it, so there is "
+                "no landed work to rest on; an unplanned finding is closed by "
+                "`rejected`",
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
+
+    def test_a_discharge_leaving_a_convergent_card_unresolved_is_refused(self) -> None:
+        """A card that could still converge is ordinary open work, not a deadlock.
+
+        This is the boundary that keeps the carve-out from becoming a general
+        escape hatch: a third card the row does not name, and does not carry a
+        `verified` outcome, means the finding's planned work has not landed.
+        """
+        third_card = (
+            "### IMPL-03: A card nobody has re-verified yet\n"
+            "**Source:** `docs/audits/review.md#CR-02`\n\n## Handoff"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.discharge_tree(root)
+            self.write(
+                root,
+                "docs/impl-guides/discharge-guide.md",
+                DISCHARGE_GUIDE.replace("## Handoff", third_card),
+            )
+            self.write(
+                root,
+                "docs/impl-guides/discharge-verify.md",
+                DISCHARGE_VERIFICATION.format(first="verified", second="partial")
+                .replace(
+                    "\n\n## Handoff",
+                    "\n| `docs/impl-guides/discharge-guide.md#IMPL-03` | not checked "
+                    "| out of scope this round |\n\n## Handoff",
+                )
+                .replace("#{IMPL-01,IMPL-02}", "#{IMPL-01,IMPL-02,IMPL-03}"),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/audits/decisions.md: discharged decision on "
+                "docs/audits/review.md#CR-02: "
+                "docs/impl-guides/discharge-guide.md#IMPL-03 is neither `verified` "
+                "nor the named card that cannot converge, so the finding's planned "
+                "work has not landed; that is ordinary open work",
+                analysis.errors,
+            )
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_discharge_citing_a_card_the_graph_does_not_carry_is_refused(
+        self,
+    ) -> None:
+        """A cited ref must resolve, and must plan the finding it closes.
+
+        Both halves are what make the closure re-derivable: a reader follows the
+        two refs into the graph rather than trusting the row's prose.
+        """
+        cases = {
+            "which no active guide defines": DISCHARGE_ROW.replace(
+                "discharge-guide.md#IMPL-01", "discharge-guide.md#IMPL-09"
+            ),
+            "which does not plan this finding": DISCHARGE_ROW.replace(
+                "`docs/impl-guides/discharge-guide.md#IMPL-01` verified",
+                "`docs/impl-guides/guide.md#IMPL-01` verified",
+            ),
+        }
+        for reason, row in cases.items():
+            with (
+                self.subTest(reason=reason),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.discharge_tree(root, row=row)
+                self.write(root, "docs/impl-guides/guide.md", GUIDE)
+                analysis = GUARD.analyze(root)
+
+                self.assertTrue(
+                    any(
+                        "discharged decision on docs/audits/review.md#CR-02: "
+                        "convergence evidence names"
+                        in error
+                        and reason in error
+                        for error in analysis.errors
+                    ),
+                    analysis.errors,
+                )
+                self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
     def test_confirmed_by_states_its_own_carve_out(self) -> None:
         """The contract must say `Confirmed by`'s content is unenforced.

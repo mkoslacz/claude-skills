@@ -42,7 +42,7 @@ The routing matcher (deterministic, documented, no model)
   therefore tokenize the same way English ones do.
 - A token's weight is `1 / (number of skill descriptions containing it)`. A word every
   description carries ("review") is nearly free; a distinctive one ("funnel", "vault",
-  "figma") dominates. This is inverse document frequency over 18 documents, computed in
+  "figma") dominates. This is inverse document frequency over 20 documents, computed in
   the test — no vocabulary is hardcoded.
 - A skill's score for a brief is the sum of the weights of the distinct brief tokens its
   description contains. Ranking is by score descending, then skill name, so ties are
@@ -1135,7 +1135,7 @@ class SharedRuleWiringTests(unittest.TestCase):
         self,
     ) -> None:
         """The DoD's non-vacuity case, run through discovery rather than a written list:
-        a nineteenth skill dropped next to the real ones must be caught unaided."""
+        a twentieth skill dropped next to the real ones must be caught unaided."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for skill, text in skill_texts().items():

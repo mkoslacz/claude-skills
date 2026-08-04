@@ -15,8 +15,10 @@ from pathlib import Path
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_HEADING = "## Finding decisions"
 DECISION_ROOT = "docs/audits/"
-DECISION_WORDS = {"rejected"}
+DISCHARGE_WORD = "discharged"
+DECISION_WORDS = {"rejected", DISCHARGE_WORD}
 DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
+DISCHARGE_FIELD = "convergence evidence"
 EFFECT_FIELDS = ("observable", "read how", "value at emission")
 FINDING_TOKEN = r"(?:CR|LCR|PR|UX|CONV|LEG|VAULT|IV|OP|EFF)-\d+"
 CARD_TOKEN = r"IMPL-\d+"
@@ -51,6 +53,7 @@ class Artifact:
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
     decisions: list[str] = field(default_factory=list)
+    discharges: dict[str, tuple[str, ...]] = field(default_factory=dict)
     effects: list[str] = field(default_factory=list)
     results: dict[str, str] = field(default_factory=dict)
     verifications: dict[str, str] = field(default_factory=dict)
@@ -347,6 +350,23 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     closure. Duplicates are counted per artifact like every other row inventory
     in this module: the same finding decided twice across two reports closes it
     once and loses nothing, while twice in one table is an unreviewed copy.
+
+    `discharged` is the vocabulary's second word and the one narrower exception
+    to "a rejection closes only work no active guide plans". Measured: a finding
+    whose substantive card is independently `verified` while a remaining card's
+    DoD names text inside a committed, immutable report can be neither rejected
+    (a guide plans it) nor verified (no legal edit satisfies the bullet), so it
+    stays open through no defect in the code. The word is separate rather than a
+    sixth cell bolted onto `rejected` because intent has to be declared: with one
+    word the row's meaning would depend on whether the checker happened to find a
+    conflict, and a plain rejection that grew an extra cell would silently gain
+    override power over planned work. Declared, the strong word carries a
+    mandatory sixth cell naming exactly two exact card refs — the verified card
+    that carried the finding's substance and the card that cannot converge — and
+    every precondition behind it is re-derived in `analyze`, where the cards and
+    their outcomes are visible; this parser sees one artifact and can only check
+    the row's shape. Why that card cannot converge is the reason cell's job, and
+    no checker reads it, exactly as with `Confirmed by` and `Revisit when`.
     """
     if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOT):
         artifact.errors.append(
@@ -400,6 +420,27 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
                 f"{' and '.join(empty)} field"
             )
             continue
+        if decision == DISCHARGE_WORD:
+            if len(cells) < 6 or not cells[5].strip("` "):
+                artifact.errors.append(
+                    f"## Finding decisions: {ref} row is {DISCHARGE_WORD} and needs a "
+                    f"sixth {DISCHARGE_FIELD} cell naming the verified card that "
+                    "carried the finding and the card that cannot converge"
+                )
+                continue
+            cited = [
+                cited_ref
+                for cited_ref in _extract_refs(cells[5])
+                if CARD_ID.fullmatch(cited_ref.rsplit("#", 1)[1])
+            ]
+            if len(set(cited)) != 2:
+                artifact.errors.append(
+                    f"## Finding decisions: {ref} row needs exactly two exact card "
+                    f"refs in {DISCHARGE_FIELD} — the verified card and the card that "
+                    f"cannot converge; row names {len(set(cited))}"
+                )
+                continue
+            artifact.discharges[ref] = tuple(dict.fromkeys(cited))
         artifact.decisions.append(ref)
     duplicates = sorted(
         ref for ref in set(artifact.decisions) if artifact.decisions.count(ref) > 1
@@ -611,6 +652,71 @@ def _validate_scope(artifact: Artifact) -> list[str]:
     return errors
 
 
+def _discharge_errors(
+    finding: str,
+    cited: tuple[str, ...],
+    cards: dict[str, Card],
+    planned: dict[str, list[str]],
+    verified: set[str],
+) -> list[str]:
+    """Re-derive every precondition a `discharged` row claims.
+
+    The row asserts two facts about the graph, and both are checked here rather
+    than trusted: the finding's planned work already landed, and one named card
+    cannot legally reach `verified`. So each cited ref must be a real card
+    planning *this* finding, exactly one of the two must already carry a
+    `verified` outcome, and every other card planning the finding must be
+    verified too. That last rule is what keeps the carve-out narrower than the
+    no-override rule it excepts: a card that could still converge and simply has
+    not been re-verified yet is ordinary open work, and admitting it would turn
+    the row into a general escape hatch. A finding no guide plans is refused
+    outright and pointed back at `rejected`, which already closes it. What the
+    checker cannot read is *why* the named card cannot converge — that is the
+    reason cell, and it is the author's, like every other filled cell here.
+    """
+    errors: list[str] = []
+    if finding not in planned:
+        return [
+            f"{DISCHARGE_WORD} decision on {finding}: no active guide plans it, so "
+            "there is no landed work to rest on; an unplanned finding is closed by "
+            "`rejected`"
+        ]
+    errors.extend(
+        f"{DISCHARGE_WORD} decision on {finding}: {DISCHARGE_FIELD} names {card_ref}, "
+        "which no active guide defines"
+        for card_ref in cited
+        if card_ref not in cards
+    )
+    errors.extend(
+        f"{DISCHARGE_WORD} decision on {finding}: {DISCHARGE_FIELD} names {card_ref}, "
+        "which does not plan this finding"
+        for card_ref in cited
+        if card_ref in cards and finding not in cards[card_ref].sources
+    )
+    if errors:
+        return errors
+    landed = [card_ref for card_ref in cited if card_ref in verified]
+    if len(landed) != 1:
+        return [
+            f"{DISCHARGE_WORD} decision on {finding}: {DISCHARGE_FIELD} must name one "
+            "`verified` card carrying the finding's substance and one card that cannot "
+            f"converge; {len(landed)} of the two are verified"
+        ]
+    residue = [card_ref for card_ref in cited if card_ref not in verified]
+    unresolved = sorted(
+        card_ref
+        for card_ref in planned[finding]
+        if card_ref not in verified and card_ref not in residue
+    )
+    if unresolved:
+        errors.append(
+            f"{DISCHARGE_WORD} decision on {finding}: {', '.join(unresolved)} is "
+            "neither `verified` nor the named card that cannot converge, so the "
+            "finding's planned work has not landed; that is ordinary open work"
+        )
+    return errors
+
+
 def analyze(root: Path) -> Analysis:
     discovered, discover_errors = _discover(root)
     parse_errors: list[str] = []
@@ -636,6 +742,12 @@ def analyze(root: Path) -> Analysis:
     for card in cards.values():
         for source in card.sources:
             planned[source].append(card.key)
+    verified = {
+        card_ref
+        for artifact in active
+        for card_ref, outcome in artifact.verifications.items()
+        if outcome == "verified"
+    }
     for artifact in active:
         errors.extend(
             f"{artifact.path}: {error}" for error in _validate_scope(artifact)
@@ -664,13 +776,26 @@ def analyze(root: Path) -> Analysis:
         # A rejection closes unplanned work. Letting one override a live card
         # would make it a silent way to drop planned work, which is the loss the
         # lifecycle exists to prevent, so the conflict is an error on both sides.
+        # A `discharged` row is the one declared exception, and it buys the
+        # exemption only by re-deriving below what it claims about the graph.
         errors.extend(
             f"{artifact.path}: decision on {finding_ref} conflicts with "
             f"{', '.join(sorted(planned[finding_ref]))}; a rejection closes only "
             "work no active guide plans"
             for finding_ref in artifact.decisions
-            if finding_ref in planned
+            if finding_ref in planned and finding_ref not in artifact.discharges
         )
+        for finding_ref, cited in artifact.discharges.items():
+            refusals = _discharge_errors(finding_ref, cited, cards, planned, verified)
+            if not refusals:
+                continue
+            errors.extend(f"{artifact.path}: {error}" for error in refusals)
+            # A refused row records no decision, exactly as a malformed one
+            # records none: otherwise the refusal doubles as the closure it
+            # refuses and `open` derives the finding as closed anyway.
+            artifact.decisions = [
+                ref for ref in artifact.decisions if ref != finding_ref
+            ]
         verification_guides = {
             card_ref.rsplit("#", 1)[0] for card_ref in artifact.verifications
         }

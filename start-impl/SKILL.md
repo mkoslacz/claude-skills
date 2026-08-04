@@ -170,6 +170,12 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 6. **Run tests** — all must pass (not just new ones).
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
+9. **Where a DoD names a revert probe, specify it — never run it.** The spec's shape lives with the
+   sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
+   byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
+   payload. Confirm the payload is present verbatim in the target before handing it over. The
+   integrator validates and executes it with `python3 tools/probe_runner.py --spec {file}.json`,
+   which refuses a stale, ambiguous or inert payload before measuring anything.
 
 ### Step 5: Quality feedback loop
 
@@ -331,6 +337,17 @@ Allowed outcomes: `implemented`, `failed`, `skipped`, `blocked`. Include every r
 exactly once. Add detailed per-card notes below this compact table when useful.
 
 Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.)
+
+## Probe results
+
+| Probe | Card | Verdict | Reddened (set difference) |
+|-------|------|---------|---------------------------|
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | match | `test_name` |
+
+One row per probe a card specified; omit the whole section when no card specified one — most do
+not. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Record the
+**set difference** against that same command's baseline, never a raw failure total, and report a
+mismatch rather than rounding it up.
 
 ## Architectural changes
 [Shared mechanisms introduced, patterns extracted, layers added/changed — with rationale]

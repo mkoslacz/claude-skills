@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "measured_at_commit": "484cfd7 working tree (workstream F, pre-integration)",
-  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. 'evidence_skills' are the family members that emit a lifecycle artifact and are therefore checked for stable-ID rows, the five-field Handoff, and the guard's outcome vocabulary. Every member left out of that list must carry a reason in 'gaps' — a declared gap, never a silent skip. IMPL-6 added outcome-review (19th skill) to delivery.skills and delivery.evidence_skills: it emits its own EFF-nn lifecycle findings and a five-field Handoff, and its routing neighbours are impl-verify and start-impl at the tail of the delivery loop, so no new family was warranted.",
+  "measured_at_commit": "7745b34 working tree (IMPL-2 of the operator-findings-20260804-0832 guide, pre-integration)",
+  "note": "The five skill families named in docs/audits/latest-changes-review-20260802-2226.md#LCR-03. Every installed skill is either in a family or explicitly unassigned; tests/test_skill_behaviour.py fails when a new skill is neither. 'evidence_skills' are the family members that emit a lifecycle artifact and are therefore checked for stable-ID rows, the five-field Handoff, and the guard's outcome vocabulary. Every member left out of that list must carry a reason in 'gaps' — a declared gap, never a silent skip. IMPL-6 added outcome-review (19th skill) to delivery.skills and delivery.evidence_skills: it emits its own EFF-nn lifecycle findings and a five-field Handoff, and its routing neighbours are impl-verify and start-impl at the tail of the delivery loop, so no new family was warranted. IMPL-2 (operator-findings-20260804-0832 guide) added review-cycle (20th skill) to delivery.skills with a declared gap, rather than to 'unassigned' or to a sixth family. All three options were weighed. A NEW FAMILY was rejected on measurement, not taste: ContextCostTests.test_every_family_has_a_recorded_ceiling compares the family set against context-budget.json key for key, and every family also owes its own Polish brief and its own paraphrase brief; this round's single context-budget re-record belongs to the integration card, so a sixth family would have forced that card's file open from another workstream to buy no evidence. 'UNASSIGNED' was rejected because a routing brief declares a family and test_every_family_and_every_installed_skill_is_accounted_for requires every declared brief family to be a real family — the three briefs this card adds would have had to borrow a family label the skill did not belong to, which is weaker evidence than a declared gap, and is why kickstart and learn-project (the two unassigned skills) carry no briefs at all. DELIVERY is where it measurably sits: the four skills it sequences most often are impl-guide, start-impl, impl-verify and outcome-review, and its measured routing neighbours on its own direct brief are impl-guide (0.227 of it) and impl-verify (0.091). It is not an evidence skill; see delivery.gaps for why an orchestrator that emits no finding rows must not be checked for them.",
   "families": {
     "review": {
       "skills": [
@@ -21,9 +21,17 @@
       "gaps": {}
     },
     "delivery": {
-      "skills": ["impl-guide", "start-impl", "impl-verify", "outcome-review"],
+      "skills": [
+        "impl-guide",
+        "start-impl",
+        "impl-verify",
+        "outcome-review",
+        "review-cycle"
+      ],
       "evidence_skills": ["impl-guide", "start-impl", "impl-verify", "outcome-review"],
-      "gaps": {}
+      "gaps": {
+        "review-cycle": "Emits a cycle plan and a goal-loop condition string, not a lifecycle artifact: it mints no finding ID, records no card outcome, and deliberately carries no five-field Handoff, because a plan that claimed lifecycle state would be a third closure path next to `verified` and an operator-confirmed decision row. The evidence its steps produce belongs to the four delivery skills it sequences, each of which is evidence-checked here already; asserting stable-ID rows against the orchestrator would assert the opposite of the boundary the skill exists to hold — it emits a plan and invokes nothing."
+      }
     },
     "experience": {
       "skills": [
