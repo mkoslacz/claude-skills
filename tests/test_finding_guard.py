@@ -2064,6 +2064,97 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.decided, set())
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
 
+    def test_a_decision_section_under_docs_audits_closes_its_finding(self) -> None:
+        """The accepted half of the location rule, on the fixture the refusal reuses.
+
+        The two tests below write this same `ONE_DECISION.format(row=DECISION_ROW)`
+        text to `docs/impl-guides/`, so the trio is the measurement: the path is
+        the only difference between a closure and a refusal.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root, "docs/audits/decisions.md", ONE_DECISION.format(row=DECISION_ROW)
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.decided, {"docs/audits/review.md#CR-02"})
+            self.assertNotIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+            result = self.run_guard(root, "check")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_decision_section_outside_docs_audits_is_refused_by_path(self) -> None:
+        """The refusal half: the identical table one directory over is an error.
+
+        A rejection is the one closure that never passes through an independent
+        `verified` outcome, and the separate decision report is what keeps it
+        attributable to someone other than the author planning around it. Before
+        this check the misplaced copy closed `CR-02` and `check` exited 0 —
+        byte-for-byte what the accepted copy does — so the rule read as
+        mandatory while being convention. The message names the offending path
+        because "somewhere in the tree" is not a repair.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/impl-guides/decisions.md",
+                ONE_DECISION.format(row=DECISION_ROW),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertIn(
+                "docs/impl-guides/decisions.md: ## Finding decisions: an operator "
+                "decision report lives under docs/audits/; "
+                "docs/impl-guides/decisions.md does not, so this section closes "
+                "nothing — move it to a docs/audits/operator-decisions-*.md report",
+                analysis.errors,
+            )
+            result = self.run_guard(root, "check")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("docs/impl-guides/decisions.md", result.stderr)
+
+    def test_a_refused_decision_section_leaves_its_finding_open(self) -> None:
+        """The half that proves the refusal is not a no-op that still closes.
+
+        An error the derivation contradicts would be the worst of both: the
+        author reads a refusal, `open` reads a closure. This is the same second
+        assertion every other refused decision row carries.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/impl-guides/decisions.md",
+                ONE_DECISION.format(row=DECISION_ROW),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.decided, set())
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
+    def test_a_quoted_decision_section_outside_docs_audits_is_not_refused(self) -> None:
+        """The location check reads the fence-stripped lines, like every other rule.
+
+        A guide quoting the contract's own worked example carries the heading
+        text and must stay clean; a check written against the raw file would
+        turn every such quotation into an error, which is the failure mode that
+        would push authors to stop quoting the contract at all.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(root, "docs/impl-guides/quoted.md", QUOTED_DECISION)
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.decided, set())
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
+
     def test_rejects_new_decision_rows_without_handoff(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2110,6 +2201,27 @@ class FindingGuardTests(unittest.TestCase):
                 "['docs/audits/review.md#CR-02']",
                 analysis.errors,
             )
+
+    def test_confirmed_by_states_its_own_carve_out(self) -> None:
+        """The contract must say `Confirmed by`'s content is unenforced.
+
+        `_parse_decisions`' field check only refuses an empty cell — it never
+        reads what the cell names. IV-02's defect was a rule that read as
+        enforced without being enforced; the fix is this sentence, not a
+        tightened parser. Deleting it reddens this assertion by name, the
+        same carve-out `Revisit when` already carries.
+        """
+        lifecycle = " ".join(
+            (ROOT / "references" / "review-lifecycle.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn(
+            "No checker reads this cell's content, so that rule is yours, "
+            "like `Revisit when` below — it only enforces that the cell is "
+            "filled.",
+            lifecycle,
+        )
 
     def effects(self, root: Path, relative: str) -> list[str]:
         """The subject refs the parser actually registered for one artifact.

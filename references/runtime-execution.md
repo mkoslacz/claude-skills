@@ -17,7 +17,11 @@ Inspect what this session actually exposes, in this order:
    a tier-resolution lever: the weaker call silently drops a coordinate from every tier in the
    round, and a finer one may charge for the control it adds — an explicit user opt-in, a different
    execution model, a different failure mode — a cost to state and weigh, never to avoid silently.
-   One call is the common case and answers all of this in a line.
+   Claude Code today exposes two: `Agent` — per-agent `model` and workspace isolation, **no**
+   `effort` — and `Workflow` — per-agent `model` **and** `effort`, plus deterministic
+   orchestration, gated on an explicit user opt-in to multi-agent orchestration. Verify both against
+   the live session, not against this sentence; parameter sets change without notice. One call is
+   the common case and answers all of this in a line.
 2. **The install path this skill was loaded from** — `~/.claude/skills/…` or `~/.codex/skills/…`.
    Corroborating evidence only; a symlinked skill can be read from either.
 3. **The repository's entry file** is not a runtime signal here. This toolkit ships both `CLAUDE.md`
@@ -50,28 +54,51 @@ Rules:
   work — exact DoD, ≤3 files, revert-checkable tests — where the guide's precision and independent
   verification carry the quality burden. Never use it for planning or verification cards; when
   uncertain, keep `standard`.
-- A verification card resolves at a tier at least as strong as the tier the card it verifies was implemented at,
-  and never at `economy`. (`impl-verify/SKILL.md` cites this line; keep the sentence unbroken.)
+- A verification card resolves at a tier at least as strong as the tier the card it verifies was
+  implemented at, and never at `economy`.
 - A **mixed-tier agent** is a plan defect the planner is required not to emit (`impl-guide/SKILL.md`
   Step 4). A bundle a plan knowingly kept and said so runs at the strongest tier among its cards —
   the `max()` a bare tier range hides — and the implementation report names the cards that were
   uplifted and the round boundary the split would have cost. This is the only home of that rule;
   planner and executor cite it.
+- **Choosing between launch calls is part of the mapping.** Where the session offers both a call
+  that carries a per-agent effort behind an explicit user opt-in to multi-agent orchestration and
+  one that does not: the turn already carries the opt-in → use the finer call and resolve effort per
+  card; no opt-in and the plan spans **more than one tier** → **stop and ask** for it, naming
+  exactly which cards resolve off-table without it; no opt-in and the round is single-tier →
+  proceed on the simpler call and **ask for nothing**, because nothing is lost. The opt-in is per
+  turn and is never carried over from a previous round.
 - **A call that accepts a per-agent effort resolves the effort from the card's tier, exactly as it
   resolves the model.** Never a model picked per card against an effort picked per round.
 - **An inherited effort is a resolution decision, not a degradation.** Where the chosen call carries
   no effort parameter, the orchestrating session's own effort *becomes* the effort half of every
-  agent it launches, and the orchestrator picks that session's effort. Run it at the effort the
-  strongest tier in the plan requires; otherwise every agent at or above that tier resolves one
-  coordinate below its calibrated combination while the report still lists a compliant-looking
-  model. It applies only to models that accept an effort — one that rejects `effort` never acquires
-  an implied value from this rule.
+  agent it launches, and the orchestrator picks that session's effort. **That effort is a live
+  value** — the one the session is actually running at, which the orchestrator reports and never
+  infers from a configuration file: `~/.claude/settings.json` and its equivalents record a default,
+  and the one measured resolution read `high` there while the session was running at `max`. Where
+  the live value cannot be observed directly, **ask the operator** before launching (*Where a
+  mapping is genuinely unknown*, below). Run the session at the effort the strongest tier in the
+  plan requires; otherwise every agent at or above that tier resolves one coordinate below its
+  calibrated combination while the report still lists a compliant-looking model. **A coordinate the
+  chosen call cannot carry stays missing and is recorded; it never licenses substituting a different
+  model to restore an on-table pair** — the within-row default and the collapse rule under
+  *Advisory calibration* govern the model half. It applies only to models that accept an effort —
+  one that rejects `effort` never acquires an implied value from this rule.
 - **One session-wide effort is a constraint to check, not a default to accept.** Before launching,
   confirm its single value can express every tier in the round; a single-tier round needs no check.
   When it cannot, name which cards resolve off-table and to what — running off-table is an outcome
   the orchestrator states, not a failure that stops the round.
 - A tier that cannot be mapped **degrades to the strongest available option** and the degradation is
   recorded in the implementation report. A missing tier never fails the round.
+- **A card that fails is re-attempted one step up, once.** The step is the next tier while one
+  exists (`economy` → `standard` → `high`); at `high` there is no fourth tier, so the step is the
+  within-row alternative named under *Advisory calibration*, where a prior `failed` outcome is
+  itself a named escalation reason. One step per card per round, never a retry loop: a card that
+  fails at the top of its ladder stays `failed` and is reported exactly as today. A verification
+  card's ladder starts at its floor (the verification-card rule above). The ladder answers
+  *difficulty* only — a failure caused by a plan defect (a missing dependency, a wrong path) goes
+  back to the guide, not up a tier. The implementation report names the failed attempt, the step
+  taken, and the failure as the escalation reason in its `Reasoning tier applied` field.
 - Where a mapping is genuinely unknown, resolve it at run time or ask. Do not invent a capability
   this repository cannot verify.
 
@@ -101,14 +128,17 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
   degradation recorded.
 - **Within a row, the first-listed combination is the default.** Both options are usually available
   in the same session, so availability alone does not decide. Pick the alternative only for a named
-  reason, and record that reason with the resolved combination in the implementation report:
-  `Fable 5 xhigh/high` over `Opus 5 xhigh` only when the card creates a pattern other cards depend
-  on, redesigns a guard or lifecycle contract (the twice-burned narrow-guard class), resolves
-  genuine design ambiguity the guide left to the executor, or adversarially verifies `high`-tier
-  work; `Opus 5 medium` over `Sonnet 5 xhigh` when the workstream is short and latency-sensitive or
-  leans on base-model judgment across modules rather than reasoning volume; `Luna xhigh` over
-  `Sol high` when the card sits near the `economy` boundary and cost dominates. No named reason →
-  first-listed.
+  reason, and record that reason with the resolved combination in the implementation report. The
+  primary reason is evidence, not prediction: **a prior attempt at this tier produced a `failed`
+  outcome** — that buys `Fable 5 xhigh/high` over `Opus 5 xhigh`, and `Opus 5 medium` over
+  `Sonnet 5 xhigh`, for the re-attempt alone. The only other route to either is a card that is
+  genuinely architectural or structurally unusual, or that carries complexity a careful reading
+  cannot dissolve — redesigning a guard or a lifecycle contract is the worked example; being
+  important, being depended on, or verifying someone else's work is not. A reason that matches most
+  of a round's cards is evidence the reason is too loose, not that the round is hard: record that
+  and re-measure the wording. `Opus 5 medium` also answers a short, latency-sensitive workstream.
+  `Luna xhigh` over `Sol high` is a cost move rather than an escalation: take it when the card sits
+  near the `economy` boundary and cost dominates. No named reason → first-listed.
 - **A launch call with a model selector but no effort selector** collapses each combination to its
   model. Step 2 governs the effort half; here only the within-row default applies, so the cheaper
   first-listed model wins unless a named reason escalates.
@@ -197,7 +227,7 @@ implemented and `references/finding_guard.py` do not exist. Both detected it onl
 happened to look. A stale base produces plausible work against the wrong code and is very hard to
 notice afterwards; the check costs one command.
 
-## What the implementation report must record
+## What the implementation report and verification report must record
 
 - the detected runtime, and how it was detected (or that the user was asked);
 - which sub-agent launch call was used, and why, when the session offered more than one;
@@ -206,4 +236,7 @@ notice afterwards; the check costs one command.
   that effort was per-agent or inherited — never the word "inherited" alone;
 - any tier that degraded, any card that resolved off-table, and the cards uplifted by a
   knowingly-kept mixed bundle, each with what it resolved to;
-- the HEAD each agent reported, and any mismatch and its resolution.
+- the HEAD each agent reported, and any mismatch and its resolution;
+- a verification report additionally records the implementing tier it read from the
+  implementation report — `not stated` where that report is missing or omits it; an unreadable
+  tier is an abstention, not a failure.

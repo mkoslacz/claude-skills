@@ -61,21 +61,24 @@ consult that reference's dated advisory calibration table for the concrete model
 never send `effort` to a model that rejects it. That reference owns the isolated merge and recovery
 protocol, the shared-directory ownership rules, the mandatory HEAD precondition, and what the
 implementation report must record about all three. Never tell an agent it is isolated when the
-runtime does not isolate.
+runtime does not isolate. When the session offers more than one launch call, choose it per
+`references/runtime-execution.md` Step 2 — the finer call's user opt-in is per turn, so ask for it
+before launching when the plan needs it rather than collapsing a coordinate silently.
 
 **State your own resolved model and effort before launching**, beside the runtime and the workspace
-mode. A call that accepts a per-agent effort resolves it from each card's tier, exactly as it
-resolves the model. A call that does not makes your session's effort the effort half of every agent
-you launch — a decision you own, not a loss you absorb — so run at the effort the strongest tier in
-the plan requires, record that value by name ("inherited" alone is not a record), and confirm before
-launching that the one value can express every tier in the round. When it cannot, say which cards
-resolve off-table and to what instead of launching silently.
+mode, and run the pre-launch session-wide-effort check per `references/runtime-execution.md` Step 2.
+That reference states how each coordinate resolves, what an inherited effort is, and what the check
+does when one value cannot serve every card in the round — act on those rules and record what they
+resolve to rather than restating them here.
 
 ### How to launch a round
 
 For each round in the execution plan:
 
-1. Identify the workstreams in that round.
+1. Identify the workstreams in that round, and **state the round's place in the whole plan before
+   launching anything** — cards done of total, round N of M, and this round's agents with their card
+   IDs. A round can run for tens of minutes behind one agent; without this the operator cannot tell
+   a working round from a stuck one, and asks.
 2. **Launch one agent per workstream**, at the tier the plan states for that workstream and in the
    resolved workspace mode. One agent line resolves to one tier; a card with no tier defaults to
    `high`. A bare tier range is a plan defect (`impl-guide/SKILL.md` Step 4) — resolve it with the
@@ -209,7 +212,10 @@ If fixing the root cause means rewriting an entire layer (error handling across 
 
 - Card is unclear → read the source report referenced in the card for original context.
 - Card conflicts with code → trust the code. The card was written before implementation. Note the deviation.
-- Card is impossible (dependency missing, API doesn't exist) → mark ❌, explain why, move on.
+- Card is impossible (dependency missing, API doesn't exist) → mark ❌, explain why, move on. An
+  impossible card is not a hard card and never escalates.
+- Card failed at its tier but is not impossible → re-attempt it one step up, once, per
+  `references/runtime-execution.md` Step 2; if it fails there too, mark ❌ and report both attempts.
 
 ### What NOT to do
 
@@ -219,7 +225,7 @@ If fixing the root cause means rewriting an entire layer (error handling across 
 
 ## PROGRESS TRACKING
 
-After completing each card (or merged group), print:
+After completing each card (or merged group), and again at every round boundary, print:
 
 ```
 IMPL-3 + IMPL-7 (merged — same root cause): Add input validation ✅

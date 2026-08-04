@@ -13,6 +13,8 @@ from pathlib import Path
 
 
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
+DECISION_HEADING = "## Finding decisions"
+DECISION_ROOT = "docs/audits/"
 DECISION_WORDS = {"rejected"}
 DECISION_FIELDS = ("confirmed by", "reason", "revisit when")
 EFFECT_FIELDS = ("observable", "read how", "value at emission")
@@ -315,7 +317,22 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     confirmed it, the reason, and the fact that reopens it. Identity comes from
     the first cell, as everywhere else here: a first cell naming no ID at all is
     a header, a separator, or prose, creates nothing, and leaves the finding
-    open, which is the safe direction. A bare ID there is refused rather than
+    open, which is the safe direction.
+
+    The section is legal only in a report under `docs/audits/`, and that is a
+    refusal here rather than a convention stated in the contract. A rejection is
+    the toolkit's one closure that never passes through an independent
+    `verified` outcome, and its only remaining structural safeguard — beyond "a
+    rejection closes only work no active guide plans", which one author holding
+    both halves satisfies by simply not writing the card — is that the decision
+    lives in its own artifact instead of the guide that plans around it. Left
+    unenforced the rule read as mandatory and was not: the identical table under
+    `docs/impl-guides/` closed its finding and `check` exited 0, byte for byte
+    the same behaviour. The prefix is matched against the artifact's path
+    relative to `--root`, never an absolute one, so a decision report in another
+    repository or a vault is judged by that root's own `docs/audits/`. A
+    misplaced section records no decision at all, so the refusal cannot double
+    as the closure it refuses. A bare ID there is refused rather than
     ignored, because `CR-27` names a row in every report that ever emitted one
     and a silent no-op would read as a closure to whoever wrote it. One ref per
     row: a group would spread a single reason and revisit trigger over several
@@ -331,7 +348,14 @@ def _parse_decisions(lines: list[str], artifact: Artifact) -> None:
     in this module: the same finding decided twice across two reports closes it
     once and loses nothing, while twice in one table is an unreviewed copy.
     """
-    for line in _section(lines, "## Finding decisions"):
+    if DECISION_HEADING in lines and not artifact.path.startswith(DECISION_ROOT):
+        artifact.errors.append(
+            f"{DECISION_HEADING}: an operator decision report lives under "
+            f"{DECISION_ROOT}; {artifact.path} does not, so this section closes "
+            f"nothing — move it to a {DECISION_ROOT}operator-decisions-*.md report"
+        )
+        return
+    for line in _section(lines, DECISION_HEADING):
         cells = _cells(line)
         if not cells:
             continue

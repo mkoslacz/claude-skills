@@ -1,3 +1,31 @@
+"""Contract tests for the shipped instruction text and the artifacts it produces.
+
+Where `test_skill_behaviour.py` measures what one invocation costs and which skill claims
+a brief, this module pins the mechanics: the wiring a skill declares, the templates it
+documents, and the rules the runtime adapter states. Every property below is derived from
+the artifact's own structure — a heading, a table row, a tracked-file sweep — so an edit
+that drops a rule reddens a test without anyone remembering to update a list here.
+
+1. **Skill wiring** — frontmatter, the shared `references` link, one text lifecycle per
+   workflow skill, and no surviving reference to a retired runtime.
+2. **Documented templates** — the report formats the delivery skills carry as fenced
+   blocks survive `finding_guard.analyze()` unchanged, and only the planner mints cards.
+3. **Repeatable artifacts** — every role that can legitimately run twice over one scope
+   documents a minute-stamped path instead of deadlocking on the immutability guard.
+4. **Runtime adapter** — every declared runtime gets a tier mapping, every execution path
+   its own section, and the three-tier vocabulary reaches planner, executor and verifier.
+5. **Tier resolution** — the three invariants that make the adapter's tier rules
+   falsifiable: **symmetry**, a tier is two coordinates and every declared runtime's
+   Step 2 row resolves both at per-agent granularity; **provenance**, the effort
+   coordinate ends with a named value and a named origin, one the chosen call cannot
+   carry is a stated decision with a stated outcome, and the report records both
+   coordinates and which was inherited; **call selection**, every call that launches a
+   sub-agent is enumerated with its own parameter set, the choice of call is itself a
+   tier lever, and the retired singular framing stays gone.
+6. **One home per rule** — the uplift rule and the effort rule are each stated once
+   across every tracked active instruction, and cited rather than restated elsewhere.
+"""
+
 from __future__ import annotations
 
 import re
@@ -225,9 +253,15 @@ REPEATABLE_ROLES = {
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
 RUNTIME_LABELS = {"claude": "Claude Code", "codex": "Codex"}
+INSTALL_TARGET = re.compile(r"\$HOME/\.([a-z0-9-]+)/skills")
+STEP_ONE_HEADING = "## Step 1 — detect the runtime"
+STEP_TWO_HEADING = "## Step 2 — map the reasoning tier"
+REPORT_RECORD_HEADING = (
+    "## What the implementation report and verification report must record"
+)
 RUNTIME_REFERENCE_SECTIONS = (
-    "## Step 1 — detect the runtime",
-    "## Step 2 — map the reasoning tier",
+    STEP_ONE_HEADING,
+    STEP_TWO_HEADING,
     "## Step 3 — choose the workspace mode",
     "## Isolated workspace",
     "## Shared working directory",
@@ -247,6 +281,42 @@ VENDOR_MODEL_NAMES = (
     "gemini",
 )
 STALE_BASE_COMMIT = "8c86eae"
+
+# --- tier-resolution invariants ------------------------------------------------------
+#
+# IV-01 (…-2106) and IV-02 (…-2104) measured nine deletions across the adapter's tier
+# rules at zero reddened tests of 232. Both findings present as "a rule nothing can fail
+# on", and a guard keyed on that symptom is a phrase checklist over whatever text happens
+# to be there — the shape CLAUDE.md forbids and this repository has shipped four times.
+# Decomposed, the two carry three invariants, and the boundary cuts through both:
+#
+#   S — symmetry.       A tier is two coordinates, and every declared runtime's Step 2 row
+#                       resolves both of them at per-agent granularity.
+#   P — provenance.     The effort coordinate ends with a named value and a named origin;
+#                       one the chosen call cannot carry is a stated decision with a
+#                       stated outcome; the report records both coordinates and which was
+#                       inherited.
+#   C — call selection. Every call that launches a sub-agent is enumerated with its own
+#                       parameter set, and the choice of call is itself a tier lever.
+#
+# S reads the coordinate names out of Step 2's own sentence rather than out of a list
+# here, and its rows out of `install.sh`'s runtime set, so adding a fourth runtime,
+# dropping one coordinate from a row, or reverting the table to its pre-`IMPL-32`
+# three-column form reddens it with no edit to this file. The `economy` row's carve-out
+# for a model that rejects `effort` is a calibration row, not a runtime row, and S never
+# reads it. C asserts the retired singular framing *absent* as well as the plural framing
+# present: a presence-only check passes on a file that carries both.
+COORDINATE_SENTENCE = re.compile(
+    r"two coordinates — an? ([a-z-]+) and an? ([a-z-]+) — and both resolve per card"
+)
+SELECTOR_GRANULARITY = "per-agent"
+RETIRED_SINGULAR_CALL_FRAMING = "**The agent API.**"
+
+# IMPL-8: the verification-tier floor becomes a single cross-artifact grep only if the
+# implementation-report and verification-report templates carry an identical bold field
+# label. This locates any "…tier applied…" field by its own bold markup rather than by a
+# literal label string pinned in this file.
+FIELD_LABEL = re.compile(r"\*\*([^*]+?):\*\*")
 
 # --- execution-plan tier notation ---------------------------------------------------
 #
@@ -386,6 +456,24 @@ def section_body(text: str, heading: str) -> str:
         len(lines),
     )
     return "\n".join(lines[start + 1 : end])
+
+
+def table_rows(body: str) -> dict[str, str]:
+    """Markdown rows in `body`, keyed by first cell, valued by the rest joined.
+
+    Separator rows are dropped and the remaining cells are joined, so a two-column and a
+    three-column table read the same way: the caller asks what a row *says*, never which
+    column said it. That is what lets one assertion span a table shape that changed.
+    """
+    rows: dict[str, str] = {}
+    for line in body.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or all(set(cell) <= {"-", ":"} for cell in cells):
+            continue
+        rows[cells[0]] = " ".join(cells[1:])
+    return rows
 
 
 def write(root: Path, relative: str, content: str) -> None:
@@ -713,15 +801,20 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
     def declared_runtimes(self) -> dict[str, str]:
         # Derived from what `install.sh` actually installs into, so a new runtime
-        # cannot be added to the toolkit without also being answered here.
+        # cannot be added to the toolkit without also being answered here. The two
+        # sets are compared **both ways** on purpose: every assertion below iterates
+        # this mapping, so a one-way check would let `RUNTIME_LABELS` be trimmed to
+        # nothing and leave those assertions passing with zero subjects — CLAUDE.md's
+        # fourth vacuous-guard instance, a guard that iterates a constant. Trimming a
+        # label now fails, and an install target with no label fails too.
         installs = (ROOT / "install.sh").read_text(encoding="utf-8")
-        runtimes = {
-            directory: label
-            for directory, label in RUNTIME_LABELS.items()
-            if f".{directory}/skills" in installs
-        }
-        self.assertEqual(set(runtimes), set(RUNTIME_LABELS))
-        return runtimes
+        targets = set(INSTALL_TARGET.findall(installs))
+        self.assertEqual(
+            targets,
+            set(RUNTIME_LABELS),
+            "install.sh's install targets and RUNTIME_LABELS have diverged",
+        )
+        return dict(RUNTIME_LABELS)
 
     def test_the_runtime_adapter_exists_and_is_reachable(self) -> None:
         self.assertTrue(RUNTIME_REFERENCE.is_file())
@@ -810,13 +903,211 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
     def test_the_adapter_states_the_verification_tier_floor(self) -> None:
         # OP-02: the citation in impl-verify/SKILL.md must resolve to real text here,
-        # not just to the file that owns tier resolution in general.
-        reference = self.runtime_reference()
+        # not just to the file that owns tier resolution in general. Normalized before
+        # matching so this pins the rule, not its physical line break (IMPL-7).
+        reference = " ".join(self.runtime_reference().split())
         self.assertIn(
             "A verification card resolves at a tier at least as strong as the tier the "
             "card it verifies was implemented at",
             reference,
         )
+
+    def implementation_report_template(self) -> str:
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "start-impl" / "SKILL.md")
+            if TEMPLATE_MARKERS["implementation-report"] in block
+        ]
+        self.assertEqual(len(blocks), 1, "one implementation-report template, no more")
+        return " ".join(blocks[0].split())
+
+    def verification_report_template(self) -> str:
+        blocks = [
+            block
+            for block in markdown_blocks(ROOT / "impl-verify" / "SKILL.md")
+            if TEMPLATE_MARKERS["verification-report"] in block
+        ]
+        self.assertEqual(len(blocks), 1, "one verification-report template, no more")
+        return " ".join(blocks[0].split())
+
+    def test_the_reasoning_tier_applied_label_matches_across_both_templates(
+        self,
+    ) -> None:
+        # IMPL-8: the verification-tier floor is checkable from the two artifacts only
+        # if both templates name the same field. Both labels are extracted from the
+        # templates' own bold markup, not hardcoded here, so the comparison fails the
+        # instant either template's field is removed or reworded independently of the
+        # other.
+        implementation = self.implementation_report_template()
+        verification = self.verification_report_template()
+        impl_labels = [
+            label
+            for label in FIELD_LABEL.findall(implementation)
+            if "tier applied" in label.lower()
+        ]
+        verify_labels = [
+            label
+            for label in FIELD_LABEL.findall(verification)
+            if "tier applied" in label.lower()
+        ]
+        self.assertEqual(len(impl_labels), 1, implementation)
+        self.assertEqual(len(verify_labels), 1, verification)
+        self.assertEqual(impl_labels[0], verify_labels[0])
+
+    def test_every_runtime_row_resolves_both_coordinates_per_agent(self) -> None:
+        # S. Structural on purpose: the coordinate names come out of Step 2's own
+        # sentence and the row set out of `install.sh`, so this cannot be satisfied by
+        # a phrase that happens to sit in the file, and it reddens on a new runtime,
+        # a dropped coordinate, or the pre-`IMPL-32` three-column table with no edit here.
+        step_two = section_body(self.runtime_reference(), STEP_TWO_HEADING)
+        named = COORDINATE_SENTENCE.search(" ".join(step_two.split()))
+        if named is None:
+            self.fail(
+                "Step 2 no longer states which two coordinates a tier resolves to"
+            )
+        coordinates = list(named.groups())
+        rows = table_rows(step_two)
+        for directory, label in self.declared_runtimes().items():
+            with self.subTest(runtime=directory):
+                self.assertIn(label, rows, f"{label} has no Step 2 coordinate row")
+                cell = " ".join(rows[label].split()).lower()
+                for coordinate in coordinates:
+                    with self.subTest(coordinate=coordinate):
+                        self.assertIn(
+                            coordinate, cell, f"{label} drops the {coordinate} half"
+                        )
+                self.assertIn(
+                    SELECTOR_GRANULARITY, cell, f"{label} resolves neither coordinate"
+                )
+
+    def test_the_inherited_effort_is_a_resolution_the_orchestrator_owns(self) -> None:
+        # P. The rule, its carve-out, where the value comes from (OP-01), what happens
+        # when it cannot be observed, and the prohibition that keeps a missing effort
+        # from being repaired with a different model (OP-03).
+        reference = " ".join(self.runtime_reference().split())
+        self.assertIn(
+            "An inherited effort is a resolution decision, not a degradation.",
+            reference,
+        )
+        self.assertIn(
+            "one that rejects `effort` never acquires an implied value", reference
+        )
+        self.assertIn("the one the session is actually running at", reference)
+        self.assertIn("~/.claude/settings.json", reference)
+        self.assertIn("**ask the operator** before launching", reference)
+        self.assertIn("stays missing and is recorded", reference)
+        self.assertIn("never licenses substituting a different model", reference)
+
+    def test_the_effort_coordinate_resolves_per_card_or_states_its_fallback(
+        self,
+    ) -> None:
+        # P. Both Step 2 effort rules, and both halves of the second one — the
+        # single-tier exemption `start-impl`'s copy silently lost, and the off-table
+        # outcome that keeps an unexpressible tier a stated result rather than a stop.
+        step_two = " ".join(
+            section_body(self.runtime_reference(), STEP_TWO_HEADING).split()
+        )
+        self.assertIn(
+            "A call that accepts a per-agent effort resolves the effort from the "
+            "card's tier",
+            step_two,
+        )
+        self.assertIn(
+            "Never a model picked per card against an effort picked per round", step_two
+        )
+        self.assertIn(
+            "One session-wide effort is a constraint to check, not a default to accept.",
+            step_two,
+        )
+        self.assertIn("a single-tier round needs no check", step_two)
+        self.assertIn("name which cards resolve off-table and to what", step_two)
+
+    def test_a_failed_card_escalates_one_step_and_the_report_records_it(self) -> None:
+        # P. OP-04. A failure is the strongest evidence a card is harder than its tier
+        # assumed, so it is a named escalation reason — bounded to one step per round,
+        # and recorded, or the escalation is indistinguishable from a free upgrade.
+        reference = " ".join(self.runtime_reference().split())
+        self.assertIn("A card that fails is re-attempted one step up, once.", reference)
+        self.assertIn("One step per card per round, never a retry loop", reference)
+        self.assertIn("stays `failed` and is reported", reference)
+        self.assertIn(
+            "a prior attempt at this tier produced a `failed` outcome",
+            reference.lower(),
+        )
+        self.assertIn("the failure as the escalation reason", reference)
+
+    def test_the_report_records_both_coordinates_and_which_was_inherited(self) -> None:
+        # P. The adapter states the obligation; `start-impl`'s template is where it is
+        # actually filled in, so both must ask for the same two named coordinates. The
+        # template is selected by its role marker, not by position.
+        record = " ".join(
+            section_body(self.runtime_reference(), REPORT_RECORD_HEADING).split()
+        )
+        self.assertIn("resolved to a **named model and a named effort**", record)
+        self.assertIn(
+            "whether that effort was per-agent or inherited — never the word "
+            '"inherited" alone',
+            record,
+        )
+        template = self.implementation_report_template()
+        self.assertIn("the model and effort it resolved to — both named", template)
+        self.assertIn('never the word "inherited" on its own', template)
+        self.assertIn(
+            "whether that effort was per-agent or came from the orchestrating session",
+            template,
+        )
+
+    def test_start_impl_states_its_own_resolved_tier_before_launching(self) -> None:
+        # P. The orchestrating session's own effort is the effort half of every agent a
+        # call without an effort parameter launches, so the executor must resolve and
+        # state it — and cite the rule rather than restate it (IV-01, …-2104).
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "**State your own resolved model and effort before launching**", executor
+        )
+        self.assertIn("run the pre-launch session-wide-effort check", executor)
+        self.assertIn("`references/runtime-execution.md` Step 2", executor)
+
+    def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
+        # C, two-sided. The enumeration is plural and per call, and the retired singular
+        # framing is asserted *absent*: a presence-only check stays green on a file that
+        # carries both. The parameter set is all three selectors, not just isolation —
+        # the host-specific call names are deliberately not pinned, because a pinned
+        # trigger word is a guard that rots.
+        step_one = " ".join(
+            section_body(self.runtime_reference(), STEP_ONE_HEADING).split()
+        )
+        self.assertIn("**Every call that launches a sub-agent**", step_one)
+        self.assertNotIn(RETIRED_SINGULAR_CALL_FRAMING, step_one)
+        self.assertIn("Enumerate them and record, per call", step_one)
+        self.assertIn("The choice of call is itself a tier-resolution lever", step_one)
+        self.assertIn("**workspace-isolation**", step_one)
+        self.assertIn("**per-agent model**", step_one)
+        self.assertIn("**per-agent reasoning-effort**", step_one)
+
+    def test_the_launch_call_is_chosen_by_rule_and_recorded(self) -> None:
+        # C. Enumerating the calls is worthless if the choice between them is silent:
+        # Step 2 carries the three-branch rule, including the branch that asks for
+        # nothing, and the report names which call was used and why.
+        reference = self.runtime_reference()
+        step_two = " ".join(section_body(reference, STEP_TWO_HEADING).split())
+        self.assertIn(
+            "**Choosing between launch calls is part of the mapping.**", step_two
+        )
+        self.assertIn(
+            "no opt-in and the plan spans **more than one tier** → **stop and ask**",
+            step_two,
+        )
+        self.assertIn(
+            "the round is single-tier → proceed on the simpler call and "
+            "**ask for nothing**",
+            step_two,
+        )
+        self.assertIn("The opt-in is per turn", step_two)
+        record = " ".join(section_body(reference, REPORT_RECORD_HEADING).split())
+        self.assertIn("which sub-agent launch call was used, and why", record)
 
     def test_cards_and_execution_plans_carry_no_vendor_model_name(self) -> None:
         planner = (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
@@ -846,8 +1137,8 @@ class RuntimeExecutionContractTests(unittest.TestCase):
 
 
 class ExecutionPlanTierTests(unittest.TestCase):
-    """Tier assigns rounds, an agent line resolves to one tier, and the rule that
-    resolves a knowingly-kept mixture lives in exactly one place."""
+    """Tier assigns rounds, an agent line resolves to one tier, and the two rules that
+    resolve a knowingly-kept mixture and an inherited effort each live in one place."""
 
     def planner(self) -> str:
         return (ROOT / "impl-guide" / "SKILL.md").read_text(encoding="utf-8")
@@ -910,6 +1201,33 @@ class ExecutionPlanTierTests(unittest.TestCase):
             path.relative_to(ROOT).as_posix()
             for path in paths
             if wording.search(path.read_text(encoding="utf-8"))
+        )
+        self.assertEqual(homes, ["references/runtime-execution.md"])
+
+    def test_the_effort_rule_has_exactly_one_home(self) -> None:
+        # IV-01. The adapter *states* how the effort coordinate resolves; `start-impl`
+        # *acts* on it. Two touchpoints are legitimate, two statements are not — and the
+        # copies had already diverged, the adapter exempting a single-tier round where
+        # the restatement did not. So the needle is the rule's normative wording, never
+        # its topic: "effort" belongs in both files by design, and a topic-keyed guard
+        # would assert something false. Same sweep as the uplift rule above and for the
+        # same reason — a second statement anywhere in the active instructions reddens
+        # this, not only in the file this card happened to touch.
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        paths = active_instruction_markdown(records)
+        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        wording = re.compile(
+            r"inherited effort is a resolution decision|the effort half of every agent",
+            re.IGNORECASE,
+        )
+        homes = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in paths
+            # Normalized: the statement wraps mid-phrase in the adapter as shipped, so
+            # matching raw text would pin a line break rather than the rule (IMPL-7).
+            if wording.search(" ".join(path.read_text(encoding="utf-8").split()))
         )
         self.assertEqual(homes, ["references/runtime-execution.md"])
 

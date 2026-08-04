@@ -74,21 +74,27 @@ original exact `path#ID` in the first cell exactly once; Handoff Scope contains 
 ## Finding decisions
 
 A finding the operator decided against is closed by a decision row — the only closure outside an
-independent `verified` outcome. Rows live under exactly this heading in a report under
-`docs/audits/`, and Handoff Scope lists every ref they decide:
+independent `verified` outcome. Rows live under exactly this heading in a `docs/audits/`
+report; the checker refuses the section elsewhere. Handoff Scope lists every ref they decide:
 
 ```markdown
 ## Finding decisions
 | Finding | Decision | Confirmed by | Reason | Revisit when |
 |---|---|---|---|---|
-| `docs/audits/review.md#CR-27` | rejected | operator, session 2026-08-03 | no third party runs the workflow | a third-party action enters the workflow |
+| `docs/audits/review.md#CR-27` | rejected | operator | no third party runs the workflow | a third-party action enters the workflow |
 ```
 
 - `rejected` is the whole vocabulary. `duplicate`, `obsolete`, `deferred`, and severity-based
   auto-closes each need their own measured failure first.
 - All five cells are mandatory, one decision per row, and the first cell is an exact `path#ID` ref —
   a bare ID collides across reports.
-- `Confirmed by` names the operator and the conversation. A skill proposes rejections and never
+- `Confirmed by` names the operator; the conversation is the containing minute-stamped decision
+  report itself — unique per round, immutable, and already the artifact `impl-guide/SKILL.md:78-79`
+  mandates for a confirmed row, so the cell need not restate it. A decision confirmed outside a
+  report-producing session (a verbal call, a ticket) is admissible on the bar `## Expected effects`
+  already sets: reproducibility, not automation — the containing report records where the
+  confirmation happened. No checker reads this cell's content, so that rule is yours, like `Revisit
+  when` below — it only enforces that the cell is filled. A skill proposes rejections and never
   writes one itself; an unconfirmed rejection stays open and is reported as open.
 - `Revisit when` is the **fact** that reopens the finding, never a date: a trigger reopens on
   reality, an expiry forces re-litigation on a schedule. No checker separates them, so that rule is
@@ -99,8 +105,11 @@ independent `verified` outcome. Rows live under exactly this heading in a report
   like any other correction.
 
 `open` stops listing a decided finding; the finding count is unchanged, because a rejection closes
-a finding rather than deleting it. The checker enforces every rule above, plus the duplicate,
-dangling-ref, and Handoff rules every other lifecycle row already obeys.
+a finding rather than deleting it. The checker enforces the location, the ref shape, the five-cell
+and `rejected`-vocabulary presence checks, the no-override-of-a-planned-card rule, and the
+duplicate, dangling-ref, and Handoff rules every other lifecycle row already obeys. It never reads
+what a filled cell says: `Confirmed by` naming the operator and `Revisit when` naming a fact rather
+than a date are both content, and both are the author's.
 
 ## Expected effects
 

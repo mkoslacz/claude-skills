@@ -159,6 +159,8 @@ minute.
 - **Source reports:** {paths}
 - **Reviewer:** Claude (impl-verify skill)
 - **Toolkit version:** {version from version.txt}
+- **Reasoning tier applied:** {this verification's own tier applied, plus the implementing tier
+  read from the implementation report — per `references/runtime-execution.md`'s record obligation}
 
 ## Dashboard
 

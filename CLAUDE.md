@@ -111,6 +111,25 @@ Local vault availability never implies MCP/network health.
 - Keep generated caches outside the repository when practical.
 - Prune a `.claude/settings.json` allowlist entry once the file it names retires — the entry
   keeps granting execution to anything later planted at that path.
+- The launch call is itself a tier lever, checked before every round, not assumed: a call carrying
+  a per-agent `effort` (this round's `Workflow`) resolves it per card; one without (`Agent`)
+  collapses the effort coordinate to the orchestrator's own session-wide value instead. The choice
+  is stated, never silent, and the finer call needs an explicit user opt-in to multi-agent
+  orchestration — per turn, never carried over from a previous round.
+  `references/runtime-execution.md` Step 2 owns the rule.
+- The within-row escalation-reason list narrowed from four to two (operator-directed): the previous
+  four fired on nearly every card in a review-driven toolkit. `references/runtime-execution.md`'s
+  `## Advisory calibration` now allows the stronger alternative only for a prior attempt at this
+  tier that produced a `failed` outcome (the re-attempt case), or a card that is genuinely
+  architectural or structurally unusual, or that carries complexity a careful reading cannot
+  dissolve — being important, being depended on, or verifying someone else's work is not enough. A
+  reason matching most of a round's cards is evidence the reason is too loose, not that the round
+  is hard.
+- A failed card is re-attempted one step up, once — `economy` → `standard` → `high`, then the
+  within-row alternative at `high` (where the prior `failed` outcome is itself the named escalation
+  reason above). An impossible card (missing dependency, an API that doesn't exist) never
+  escalates and stays terminal. `start-impl/SKILL.md` and `references/runtime-execution.md` own
+  the ladder.
 - A CLI assertion that needs a patched `subprocess.run` uses the in-process harness
   `run_guard_in_process` in `tests/test_finding_guard.py`, not `run_guard`. `run_guard` launches the
   guard as a real subprocess, so a `patch.object(GUARD.subprocess, "run", …)` made in the test
@@ -171,6 +190,13 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - A finding the operator decided against is closed by a `## Finding decisions` row, the only
   closure outside an independent `verified` outcome. `references/review-lifecycle.md` owns the
   contract; a skill proposes rejections and never writes one itself.
+- `Confirmed by` on a decision row names the operator only; the conversation identity is the
+  containing minute-stamped decision report itself — unique per round, immutable, already the
+  artifact `impl-guide/SKILL.md` mandates for a confirmed row — not a second value inside the cell.
+  The checker enforces the row's location, its ref shape, the five-cell and `rejected`-vocabulary
+  presence, and the no-override-of-a-planned-card rule; it never reads what a filled cell says, so
+  `Confirmed by` naming the operator and `Revisit when` naming a fact rather than a date are both
+  the author's rule, not the checker's.
 - Every emitted finding carries an expected effect: the observable, how to read it, and its value
   at emission (`references/review-lifecycle.md` `## Expected effects`). The guard enforces the
   shape **only where the section is present** — presence-gating is deliberate and load-bearing,
@@ -186,6 +212,17 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Gotchas
 
+- The `## Finding decisions` heading location is now checked, not merely stated: `_parse_decisions`
+  refuses the section outright in any artifact outside `docs/audits/`, names the offending path, and
+  leaves the finding open. Measured before the fix: an identical table under `docs/impl-guides/`
+  closed its finding and `check` exited 0, byte-for-byte the same as the correct location — the
+  location read as enforced and was not.
+- The orchestrating session's own effort is a live value the operator states, never read from
+  `~/.claude/settings.json` or its equivalents — the measured case this round read `high` there
+  while the session was running at `max`. Where the launch call carries no effort parameter, that
+  live value becomes every launched agent's effort; a coordinate the call cannot carry at all stays
+  missing and recorded, and never licenses substituting a different model to restore an on-table
+  pair.
 - Moving the repository leaves installed symlinks dangling; rerun `./install.sh` — it replaces
   dangling links regardless of origin and still refuses foreign links that resolve.
 - `install.sh` is idempotent and does not replace foreign same-named links that resolve.
@@ -232,7 +269,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
 - Derive a regression guard from the invariant, not from the files that happen to be correct when
-  you write it. Four times now an adversarial verification found a fix whose guard could not fail —
+  you write it. Five times now an adversarial verification found a fix whose guard could not fail —
   an untested half of a two-sided fix, a sweep listing only already-clean files, then a fixture
   merely *shaped* like the failure: an anchored `^…$` pattern makes a list item, an indented line or
   a backticked mention a non-match, so `- outcome: done — …` exercised neither the old rule nor the
@@ -256,6 +293,14 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   whenever the tree already carries known failures: the presence-gate probe went in as "37 tests"
   against a tree with 4 unrelated reds and re-runs at 33, so the number cannot be reproduced from
   the artifact alone — which is the whole property the recorded set is supposed to buy.
+  A vacuous **probe** is the same defect class, one level up from a vacuous guard: the fifth
+  instance is `PROBE-7A`, whose "new" wrapping was byte-identical to the wrapping the bullet
+  already carried at HEAD, so it was green before the fix and green after it and exercised neither
+  rule. It was caught by the adversarial audit rather than by execution — the probe itself must be
+  checked against the artifact, and the revert probe is what settles it; `PROBE-7A-CORRECTED`
+  (revert the one-line normalization) reddens exactly
+  `test_the_adapter_states_the_verification_tier_floor`, the half that proves the assertion had
+  been measuring layout.
 - The context budget's binding family is `review`, not `design`. `design-prototype` never names
   `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
   move `design` at all — its 4,810 B of headroom is irrelevant to that file. Size an addition to
