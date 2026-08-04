@@ -5,6 +5,59 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.10.0] - 2026-08-04
+
+### Added
+
+- `review-cycle`, the twentieth skill: it emits the review-to-delivery cycle as a plan and
+  **invokes no skill itself**, which is what lets a cycle skill exist without falsifying "skills do
+  not auto-invoke one another". Its substance is the termination contract, not the pipeline
+  sequence — progress measured over the open **set** rather than the count, a stall condition, a
+  hard round bound, and an optional severity floor. "Until zero" is unreachable by construction and
+  the measured case is recorded as the reason: the 2140 round closed 13 cards while emitting 7 new
+  findings [IMPL-1, IMPL-2, source operator-findings-20260804-0832 OP-01].
+- `discharged` — the decision vocabulary's second word and the **only** exception to "a rejection
+  closes only work no active guide plans". It is narrower than that rule, not weaker: the finding's
+  substance must already be independently `verified` **and** one remaining card must be unable to
+  reach `verified` at all. A mandatory sixth `Convergence evidence` cell names exactly two card
+  refs and the checker re-derives every structural half from the graph, so a reader re-derives the
+  closure instead of trusting it. First real use closed
+  `…-2053.md#IV-01`, taking the open count from 8 to 7 [IMPL-3, source
+  operator-findings-20260804-0832 OP-02].
+- `tools/probe_runner.py` — a probe payload is now validated against the artifact **before** it is
+  measured, refusing `target-missing`, `payload-absent`, `payload-ambiguous`, `payload-inert`,
+  `predicted-test-unknown` and `undeclared-green-prediction`. Restore is from a **working-tree**
+  snapshot rather than `HEAD`, verified byte-for-byte, and the reddened set is differenced against
+  that command's own baseline. Its two rejection fixtures replay the 2140 round's two measured
+  unexecutable specs. Results have a real home, `## Probe results`, in both delivery templates
+  [IMPL-4, source operator-findings-20260803-2345 OP-01].
+- Guards for four rules that shipped unguarded last round and could each be deleted at 279/279
+  green: the launch-call enumeration itself (derived structurally, pinning no host-specific call
+  name), the round-announcement obligation and its round-boundary reprint (one probe per half), the
+  verification-report record **list item** rather than the already-guarded heading above it, and the
+  failed-vs-impossible distinction [IMPL-5, IMPL-7, IMPL-8, sources …-0030.md IV-01, IV-03, IV-05].
+
+### Changed
+
+- The prior-failure escalation reason is scoped to the `high` row, where the ladder's step *is*
+  within-row. Below `high` the ladder already carries a failed card to the next tier, so a failed
+  `standard` card no longer has two different answers; the `economy` row is scoped identically and
+  explicitly, rather than reproducing the finding one row down [IMPL-6, source …-0030.md IV-02].
+- All five context-budget families re-measured live; four moved and were re-recorded once. **No
+  ceiling was raised.** The `review` family is down to 316 B of headroom — un-breached, but below
+  the "noise, not budget" line its own `headroom_rule` was written for; the re-flooring arithmetic
+  is recorded as an option for the operator rather than applied [IMPL-9].
+- `AGENTS.md` listed 19 skills while its own table listed 18 — `outcome-review` was missing from the
+  previous round. Both corrected.
+
+### Fixed
+
+- `GHSA-rgw5-rvv9-x895` (high — `brace-expansion` DoS bypassing the CVE-2026-14257 mitigation): a
+  newly published advisory against a transitive dev dependency, surfaced by running the Node block
+  in full. `brace-expansion` 5.0.8 → 5.0.9 in `package-lock.json` alone. No policy exception was
+  added — `npm-audit-policy.json` stays `"exceptions": []` — and the `uuid@^11.1.1` override was
+  left intact, since `npm ls uuid` shows it still load-bearing.
+
 ## [5.9.0] - 2026-08-04
 
 ### Added
