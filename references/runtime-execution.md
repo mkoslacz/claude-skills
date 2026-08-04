@@ -130,15 +130,18 @@ report (the existing rule). Revisit the table when either vendor ships a new fam
   in the same session, so availability alone does not decide. Pick the alternative only for a named
   reason, and record that reason with the resolved combination in the implementation report. The
   primary reason is evidence, not prediction: **a prior attempt at this tier produced a `failed`
-  outcome** — that buys `Fable 5 xhigh/high` over `Opus 5 xhigh`, and `Opus 5 medium` over
-  `Sonnet 5 xhigh`, for the re-attempt alone. The only other route to either is a card that is
-  genuinely architectural or structurally unusual, or that carries complexity a careful reading
-  cannot dissolve — redesigning a guard or a lifecycle contract is the worked example; being
-  important, being depended on, or verifying someone else's work is not. A reason that matches most
-  of a round's cards is evidence the reason is too loose, not that the round is hard: record that
-  and re-measure the wording. `Opus 5 medium` also answers a short, latency-sensitive workstream.
-  `Luna xhigh` over `Sol high` is a cost move rather than an escalation: take it when the card sits
-  near the `economy` boundary and cost dominates. No named reason → first-listed.
+  outcome** — that buys `Fable 5 xhigh/high` over `Opus 5 xhigh` for the re-attempt alone, **and
+  only at `high`**: below `high` the ladder's own tier step already carries a failed card to the
+  next tier, so a prior failure there is the escalation itself, never a within-row reason — the
+  same scoping applies to the `economy` row's alternative. The only other route to either
+  alternative is a card that is genuinely architectural or structurally unusual, or that carries
+  complexity a careful reading cannot dissolve — redesigning a guard or a lifecycle contract is the
+  worked example; being important, being depended on, or verifying someone else's work is not. A
+  reason that matches most of a round's cards is evidence the reason is too loose, not that the
+  round is hard: record that and re-measure the wording. `Opus 5 medium` over `Sonnet 5 xhigh`
+  answers a short, latency-sensitive workstream — never a prior failure, which escalates to `high`
+  instead. `Luna xhigh` over `Sol high` is a cost move rather than an escalation: take it when the
+  card sits near the `economy` boundary and cost dominates. No named reason → first-listed.
 - **A launch call with a model selector but no effort selector** collapses each combination to its
   model. Step 2 governs the effort half; here only the within-row default applies, so the cheaper
   first-listed model wins unless a named reason escalates.

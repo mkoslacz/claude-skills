@@ -312,10 +312,21 @@ COORDINATE_SENTENCE = re.compile(
 SELECTOR_GRANULARITY = "per-agent"
 RETIRED_SINGULAR_CALL_FRAMING = "**The agent API.**"
 
-# IMPL-8: the verification-tier floor becomes a single cross-artifact grep only if the
-# implementation-report and verification-report templates carry an identical bold field
-# label. This locates any "…tier applied…" field by its own bold markup rather than by a
-# literal label string pinned in this file.
+# IMPL-5 (…-0837): Invariant C guarded the *obligation* to enumerate launch calls, not
+# the enumeration itself — deleting the concrete sentence naming them left the suite
+# green. Guard the sentence's own shape instead of the host-specific names it uses
+# today: a launch call's parameter description opens with "per-agent" wherever the
+# obligation above is actually discharged, so a call name is a backtick token
+# immediately followed by that phrase. Neither current call name is a literal in this
+# file on purpose — a pinned vendor call name is a guard that rots the same way a
+# pinned model name would.
+LAUNCH_CALL_NAME = re.compile(r"`([A-Za-z][\w-]*)`\s*—\s*per-agent")
+NO_EFFORT_MARKER = re.compile(r"\*\*no\*\*\s*`effort`")
+
+# IMPL-8 (2140 round): the verification-tier floor becomes a single cross-artifact grep
+# only if the implementation-report and verification-report templates carry an
+# identical bold field label. This locates any "…tier applied…" field by its own bold
+# markup rather than by a literal label string pinned in this file.
 FIELD_LABEL = re.compile(r"\*\*([^*]+?):\*\*")
 
 # --- execution-plan tier notation ---------------------------------------------------
@@ -1035,6 +1046,21 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             reference.lower(),
         )
         self.assertIn("the failure as the escalation reason", reference)
+        # IMPL-6 (…-0837): the ladder above says a failed card's step is the next
+        # tier while one exists; the calibration table's own prior-failure reason
+        # used to buy the within-row alternative in every row, including `standard`
+        # — two different answers for the same failed `standard` card, with the
+        # `standard`-row half of the escalation clause never reachable. Scope the
+        # clause to the one row where the ladder's step *is* within-row: `high`,
+        # where no further tier exists — and pin the `economy` row's alternative to
+        # the same scoping so the two rules cannot drift apart in either direction.
+        self.assertIn(
+            "**and only at `high`**: below `high` the ladder's own tier step "
+            "already carries a failed card to the next tier, so a prior failure "
+            "there is the escalation itself, never a within-row reason — the same "
+            "scoping applies to the `economy` row's alternative.",
+            reference,
+        )
 
     def test_the_report_records_both_coordinates_and_which_was_inherited(self) -> None:
         # P. The adapter states the obligation; `start-impl`'s template is where it is
@@ -1056,6 +1082,17 @@ class RuntimeExecutionContractTests(unittest.TestCase):
             "whether that effort was per-agent or came from the orchestrating session",
             template,
         )
+        # IMPL-8 (…-0837): the record *heading* above is already guarded elsewhere —
+        # reverting it reddens two other tests — so a guard here would duplicate that
+        # one and still pass on a file whose list is empty underneath it. The gap is
+        # the verification-report list item itself, the line that makes
+        # `impl-verify`'s citation to this section resolve; assert it directly.
+        self.assertIn(
+            "a verification report additionally records the implementing tier it "
+            "read from the implementation report",
+            record,
+        )
+        self.assertIn("an unreadable tier is an abstention, not a failure", record)
 
     def test_start_impl_states_its_own_resolved_tier_before_launching(self) -> None:
         # P. The orchestrating session's own effort is the effort half of every agent a
@@ -1069,6 +1106,44 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         )
         self.assertIn("run the pre-launch session-wide-effort check", executor)
         self.assertIn("`references/runtime-execution.md` Step 2", executor)
+        # IMPL-8 (…-0837): the other unguarded line the 2140 round added to make a
+        # citation resolve — the failed-vs-impossible distinction under "When you're
+        # stuck" that keeps an impossible card from ever escalating and a merely
+        # hard one bounded to one re-attempt. Deleting either half left the suite
+        # green.
+        self.assertIn(
+            "An impossible card is not a hard card and never escalates.", executor
+        )
+        self.assertIn(
+            "Card failed at its tier but is not impossible → re-attempt it "
+            "one step up, once, per `references/runtime-execution.md` Step 2",
+            executor,
+        )
+
+    def test_start_impl_announces_round_place_and_reprints_progress_at_boundaries(
+        self,
+    ) -> None:
+        # IMPL-7 (…-0837): both landed outside any card and neither was guarded —
+        # deleting either left the suite green while paying +340 B on the delivery
+        # family's mandatory path. One assertion covers both halves; the two are
+        # probed separately, because a single probe covering both cannot show that
+        # either half alone is guarded. The exact progress-line punctuation is
+        # deliberately not pinned — the skill shows an example, and pinning it would
+        # block legitimate editing of that example.
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "**state the round's place in the whole plan before launching "
+            "anything** — cards done of total, round N of M, and this round's "
+            "agents with their card IDs.",
+            executor,
+        )
+        self.assertIn(
+            "After completing each card (or merged group), and again at every "
+            "round boundary, print:",
+            executor,
+        )
 
     def test_step_one_detects_a_tier_lever_per_launch_call(self) -> None:
         # C, two-sided. The enumeration is plural and per call, and the retired singular
@@ -1086,6 +1161,32 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("**workspace-isolation**", step_one)
         self.assertIn("**per-agent model**", step_one)
         self.assertIn("**per-agent reasoning-effort**", step_one)
+        # IMPL-5 (…-0837): the obligation above is guarded, but the concrete
+        # enumeration OP-02 actually measured was not — deleting it left the suite
+        # green. Count the launch calls the section's own body names, structurally,
+        # rather than matching a phrase: a call name is a backtick token directly
+        # followed by "per-agent" wherever its parameter set is spelled out. A
+        # future runtime that legitimately exposes exactly one launch call would
+        # falsify "at least two" here — accepted because this assertion pins the
+        # currently-shipped, currently-measured claim (OP-02), not a permanent
+        # property of every possible runtime; the obligation half above still holds
+        # regardless of call count.
+        call_names = LAUNCH_CALL_NAME.findall(step_one)
+        self.assertGreaterEqual(
+            len(call_names),
+            2,
+            f"Step 1 names fewer than two launch calls: {call_names}",
+        )
+        self.assertEqual(
+            len(call_names),
+            len(set(call_names)),
+            f"a launch call name is enumerated more than once: {call_names}",
+        )
+        self.assertRegex(
+            step_one,
+            NO_EFFORT_MARKER,
+            "no enumerated launch call is recorded as carrying no effort parameter",
+        )
 
     def test_the_launch_call_is_chosen_by_rule_and_recorded(self) -> None:
         # C. Enumerating the calls is worthless if the choice between them is silent:
