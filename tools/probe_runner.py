@@ -41,6 +41,20 @@ tree is restored from a snapshot of the **working tree** taken immediately befor
 the mutation, never from `HEAD`, because the round under measurement is
 uncommitted while its probes run, and the restore is verified byte for byte.
 
+That restore is the runner's whole safety property, and it has to survive every
+way a run can end, not just the ordinary one: the invariant is that the runner
+never leaves the working tree in a state it created. So the mutation window is
+closed on three paths that share one idempotent restore — normal completion, an
+exception, and a signal. The mutation itself is written through a temporary file
+and `os.replace`, so the target is never observed truncated; the command runs
+under `COMMAND_TIMEOUT_SECONDS` and one that exceeds it is killed and the probe
+`refused` rather than left holding the tree; and SIGTERM or SIGINT during the
+window kills the command **first**, restores the snapshot, and only then
+re-raises, because a command that writes to the target itself must not be alive
+to overwrite the restore. Before the fix that added those three, a wedged command
+plus a `kill -TERM` left the target permanently empty, and since the snapshot is
+of the working tree on an uncommitted round, `git checkout` was not a recovery.
+
 Reddened tests are reported as a set *difference* against a baseline run of the
 same command, so a tree carrying known failures reports what this probe broke
 rather than a raw total, and a scoped command (one module rather than the suite)
@@ -64,6 +78,7 @@ predicting an empty set adds `"green_control": "<what it demonstrates>"`.
 Usage:
 
     python3 tools/probe_runner.py --spec probes.json [--root .] [--validate-only]
+                                 [--timeout 900]
 
 Exit code 0 only when every probe was executable and matched its prediction.
 """
@@ -71,12 +86,20 @@ Exit code 0 only when every probe was executable and matched its prediction.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import re
+import signal
+import stat
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import FrameType
+from typing import Any
 
 REQUIRED_FIELDS = (
     "probe_id",
@@ -93,6 +116,48 @@ NON_EMPTY_FIELDS = ("probe_id", "target_path", "payload_old", "command")
 FAILING_TEST = re.compile(r"^(?:FAIL|ERROR):\s+(\S+)(?:\s+\(([\w.]+)\))?")
 TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
 RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
+
+COMMAND_TIMEOUT_SECONDS = 900.0
+"""Seconds a probe's command may run before it is killed and the probe refused.
+
+The bound exists because the command runs *inside* the window where the target
+already carries bytes this runner wrote, so a command that never returns holds
+the working tree hostage for as long as it hangs. That is measured, not
+hypothetical: an audit wedged a probe with `payload_new: ""` and
+`command: "sleep 10"`, read the target as `[]` at t=13 s, and a `kill -TERM`
+left it `[]` permanently — and because the restore is from a **working-tree**
+snapshot on an uncommitted round, `git checkout` was not a recovery, since the
+destroyed content existed nowhere else.
+
+It is therefore a safety backstop, not a performance budget, and it is sized
+against the slowest legitimate command rather than the typical one. A probe
+command here is usually an entire test suite: this repository's own full-suite
+probes run at `ran=314` in roughly 75-105 s. 900 s is about nine times the
+slowest of those — enough headroom for a loaded machine and for a suite that
+keeps growing, while still bounding a wedged command at fifteen minutes.
+`references/finding_guard.py` bounds a git plumbing call at 60 s; that number is
+not transferable here, because that call should answer in milliseconds and this
+one legitimately takes minutes. A genuinely slower suite raises the bound with
+`--timeout`; removing it reinstates the measured failure above.
+"""
+
+TERMINATION_GRACE_SECONDS = 10.0
+"""Seconds a command killed for exceeding the bound may take to die.
+
+`SIGTERM` first, so a test runner gets to flush its output — the partial output
+is still read and reported. `SIGKILL` after this grace, because a command that
+ignores `SIGTERM` must not become the unbounded wait the bound exists to
+prevent.
+"""
+
+_SIGNAL_REAP_SECONDS = 1.0
+"""How long the signal path waits for a killed command before restoring anyway.
+
+`os.killpg` returns before the command has actually died, so a command that
+writes to the target could still land a write between the kill and the restore.
+Reaping first closes that race; the wait is bounded because a process wedged in
+an uninterruptible state must not stop the restore from happening at all.
+"""
 
 
 @dataclass(frozen=True)
@@ -120,6 +185,20 @@ class Result:
     @property
     def ok(self) -> bool:
         return self.verdict in {"match", "green-control"}
+
+
+@dataclass(frozen=True)
+class Run:
+    """One execution of a probe's command.
+
+    `error` is empty when the command completed on its own. When it is not, the
+    run produced no usable measurement and the caller turns it into a verdict
+    rather than raising — an exception thrown from inside the mutation window is
+    exactly what left a target destroyed once already.
+    """
+
+    output: str
+    error: str = ""
 
 
 @dataclass
@@ -297,24 +376,220 @@ def _divergence(content: str, payload: str) -> str:
     )
 
 
-def measure(probe: Probe, root: Path) -> Result:
+def _atomic_write(target: Path, data: bytes, mode: int) -> None:
+    """Replace the target's contents in one step, never truncating it in place.
+
+    `Path.write_bytes` opens the target for truncation, so between the open and
+    the write the file is empty on disk — and if the runner dies in that
+    interval, it stays empty. `os.replace` is atomic within a filesystem, so a
+    reader (including the probe's own command) sees either the whole old file or
+    the whole new one and never a partial state. The temporary file is created
+    in the target's own directory so the rename cannot cross a filesystem, and
+    the target's mode is carried over, because `mkstemp` creates `0600` and a
+    restore that silently disarmed an executable would be a state the runner
+    created just as much as wrong bytes would.
+    """
+    handle, temporary = tempfile.mkstemp(
+        dir=str(target.parent), prefix=f".{target.name}.", suffix=".probe"
+    )
+    path = Path(temporary)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(path, mode)
+        os.replace(path, target)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+class _MutationWindow:
+    """The interval in which the target carries bytes the runner wrote.
+
+    Every exit from the interval — normal completion, an exception, `SIGTERM`,
+    `SIGINT` — goes through `close`, which stops the command and then restores
+    the snapshot. `close` is idempotent, so the signal path and the `finally`
+    path cannot fight: whichever runs first does the work and the other returns.
+
+    Order inside `close` is load-bearing. The command is stopped **before** the
+    restore, because a command that writes to the target itself would otherwise
+    be free to overwrite the restored bytes a millisecond after they land. The
+    signal path kills with `SIGKILL` and reaps with raw `os.waitpid` rather than
+    `Popen.wait`/`communicate`: the handler runs on the main thread while that
+    same thread is blocked inside `communicate`, and re-entering either of those
+    can deadlock on `Popen`'s own lock — a deadlock here would mean the restore
+    never happens, which is the failure being fixed.
+
+    Installing handlers requires the main thread. Off it, `signal.signal` raises
+    `ValueError` and the window degrades to the `finally` path alone, which is
+    still bounded by the command timeout.
+    """
+
+    def __init__(self, target: Path, snapshot: bytes, mode: int) -> None:
+        self.target = target
+        self.snapshot = snapshot
+        self.mode = mode
+        self._process_group: int | None = None
+        self._previous: dict[int, Any] = {}
+        self._closed = False
+
+    def __enter__(self) -> _MutationWindow:
+        for number in (signal.SIGTERM, signal.SIGINT):
+            try:
+                self._previous[number] = signal.signal(number, self._on_signal)
+            except (ValueError, OSError):  # not the main thread
+                continue
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+        for number, original in self._previous.items():
+            with contextlib.suppress(ValueError, OSError, TypeError):
+                signal.signal(number, original)
+        self._previous.clear()
+
+    def track(self, process: subprocess.Popen[str]) -> None:
+        """Adopt the running command, so a signal can stop it before restoring."""
+        self._process_group = process.pid
+
+    def release(self) -> None:
+        self._process_group = None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_command()
+        self.restore()
+
+    def matches_snapshot(self) -> bool:
+        """Whether the target is already exactly what the snapshot holds."""
+        try:
+            return (
+                self.target.read_bytes() == self.snapshot
+                and stat.S_IMODE(self.target.stat().st_mode) == self.mode
+            )
+        except OSError:
+            return False
+
+    def restore(self) -> None:
+        """Put the snapshot back; never raise, because the caller verifies it.
+
+        A target that already matches the snapshot is left completely alone —
+        not rewritten with identical bytes. The window opens before the baseline
+        run, which mutates nothing, so most closes have nothing to undo, and a
+        restore that rewrote anyway would replace the file's inode and touch its
+        mtime for every probe: a state the runner created, in the weaker sense
+        this whole module exists to avoid.
+        """
+        if self.matches_snapshot():
+            return
+        try:
+            _atomic_write(self.target, self.snapshot, self.mode)
+        except OSError:
+            # A non-atomic rewrite is still better than leaving the runner's
+            # bytes in place. If this fails too, `measure` reports
+            # `restore-failed` from its own byte comparison.
+            with contextlib.suppress(OSError):
+                self.target.write_bytes(self.snapshot)
+                os.chmod(self.target, self.mode)
+
+    def _stop_command(self) -> None:
+        group = self._process_group
+        self._process_group = None
+        if group is None:
+            return
+        with contextlib.suppress(OSError):
+            os.killpg(group, signal.SIGKILL)
+        deadline = time.monotonic() + _SIGNAL_REAP_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                if os.waitpid(group, os.WNOHANG)[0]:
+                    return
+            except OSError:
+                return
+            time.sleep(0.01)
+
+    def _on_signal(self, number: int, frame: FrameType | None) -> None:
+        self.close()
+        with contextlib.suppress(ValueError, OSError, TypeError):
+            signal.signal(number, self._previous.get(number, signal.SIG_DFL))
+        os.kill(os.getpid(), number)
+
+
+def measure(
+    probe: Probe, root: Path, timeout: float = COMMAND_TIMEOUT_SECONDS
+) -> Result:
     """Run the baseline, mutate, run again, restore, and verify the restore."""
     target = root / probe.target_path
     snapshot = target.read_bytes()
-    baseline = failing_tests(_run(probe.command, root))
-    try:
-        target.write_text(
-            target.read_text(encoding="utf-8").replace(
-                probe.payload_old, probe.payload_new, 1
-            ),
-            encoding="utf-8",
+    mode = stat.S_IMODE(target.stat().st_mode)
+    # The window opens before the baseline run, not just around the mutation: the
+    # baseline runs the same command, and a command that writes to the target is
+    # the one case where even an unmutated run can leave the tree changed.
+    with _MutationWindow(target, snapshot, mode) as window:
+        baseline_run = _run(probe.command, root, timeout, window)
+        if baseline_run.error:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    f"{baseline_run.error}; this was the baseline run, so "
+                    f"{probe.target_path} carries no probe mutation",
+                ),
+            )
+        baseline = failing_tests(baseline_run.output)
+        # The replacement is done on bytes, not on decoded text. `validate` reads
+        # the target with universal newlines, so on a CRLF file a multi-line
+        # payload can match there and match nothing at all in the bytes actually
+        # on disk; writing the decoded text back would then either rewrite every
+        # line ending or apply no change while still reporting a measurement.
+        # Refusing here keeps the inert-payload rule true of what is written
+        # rather than of what was read.
+        mutated = snapshot.replace(
+            probe.payload_old.encode("utf-8"), probe.payload_new.encode("utf-8"), 1
         )
-        output = _run(probe.command, root)
-    finally:
-        target.write_bytes(snapshot)
-    if target.read_bytes() != snapshot:
+        if mutated == snapshot:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    "payload-inert: applying this payload leaves "
+                    f"{probe.target_path} byte-identical on disk, so the probe "
+                    "exercises neither the old rule nor the new one",
+                ),
+            )
+        try:
+            _atomic_write(target, mutated, mode)
+        except OSError as error:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    f"mutation-failed: {probe.target_path} could not be rewritten ({error})",
+                ),
+            )
+        run = _run(probe.command, root, timeout, window)
+    try:
+        restored = target.read_bytes()
+        restored_mode = stat.S_IMODE(target.stat().st_mode)
+    except OSError as error:
+        return Result(
+            probe.probe_id,
+            "restore-failed",
+            (f"the working tree differs: {probe.target_path} is unreadable ({error})",),
+        )
+    if restored != snapshot or restored_mode != mode:
         return Result(probe.probe_id, "restore-failed", ("the working tree differs",))
-    probed = failing_tests(output)
+    if run.error:
+        return Result(
+            probe.probe_id,
+            "refused",
+            (f"{run.error}; {probe.target_path} was restored byte-for-byte",),
+        )
+    probed = failing_tests(run.output)
     reddened = tuple(sorted(probed - baseline))
     healed = tuple(sorted(baseline - probed))
     predicted = {method_name(name) for name in probe.predicted}
@@ -328,23 +603,81 @@ def measure(probe: Probe, root: Path) -> Result:
         reddened=reddened,
         healed=healed,
         baseline=tuple(sorted(baseline)),
-        ran=ran_count(output),
+        ran=ran_count(run.output),
     )
 
 
-def _run(command: str, root: Path) -> str:
-    completed = subprocess.run(
-        command,
-        shell=True,
-        cwd=str(root),
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return f"{completed.stdout}\n{completed.stderr}"
+def _run(
+    command: str,
+    root: Path,
+    timeout: float = COMMAND_TIMEOUT_SECONDS,
+    window: _MutationWindow | None = None,
+) -> Run:
+    """Run one probe command under a bound, reporting failure rather than raising.
+
+    The command gets its own session so a wedged pipeline can be killed as a
+    group: with `shell=True` the direct child is a shell, and killing only that
+    leaves whatever it spawned running — still able to write to a target the
+    runner has already restored.
+    """
+    try:
+        process = subprocess.Popen(
+            command,
+            shell=True,
+            cwd=str(root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as error:
+        return Run(
+            "", f"command-unrunnable: {command!r} could not be started ({error})"
+        )
+    if window is not None:
+        window.track(process)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stdout, stderr = _terminate(process)
+        return Run(
+            f"{stdout}\n{stderr}",
+            f"command-timeout: {command!r} did not finish within the "
+            f"{timeout:g}s bound and was killed, so no measurement was taken",
+        )
+    finally:
+        if window is not None:
+            window.release()
+    return Run(f"{stdout}\n{stderr}")
 
 
-def execute(spec: Spec, root: Path, validate_only: bool = False) -> list[Result]:
+def _terminate(process: subprocess.Popen[str]) -> tuple[str, str]:
+    """Kill a command's whole process group and collect whatever it printed."""
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, number)
+        except OSError:
+            break
+        try:
+            return process.communicate(timeout=TERMINATION_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            continue
+    try:
+        return process.communicate(timeout=TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                with contextlib.suppress(OSError):
+                    stream.close()
+        return "", ""
+
+
+def execute(
+    spec: Spec,
+    root: Path,
+    validate_only: bool = False,
+    timeout: float = COMMAND_TIMEOUT_SECONDS,
+) -> list[Result]:
     results: list[Result] = []
     for probe in spec.probes:
         reasons = validate(probe, root)
@@ -354,7 +687,7 @@ def execute(spec: Spec, root: Path, validate_only: bool = False) -> list[Result]
         if validate_only:
             results.append(Result(probe.probe_id, "valid"))
             continue
-        results.append(measure(probe, root))
+        results.append(measure(probe, root, timeout))
     return results
 
 
@@ -384,13 +717,31 @@ def main() -> int:
         action="store_true",
         help="refuse a stale, inert or malformed payload without running anything",
     )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=COMMAND_TIMEOUT_SECONDS,
+        help=(
+            "seconds one probe command may run before it is killed and the probe "
+            f"refused (default {COMMAND_TIMEOUT_SECONDS:g}); raise it for a slower "
+            "suite rather than removing the bound, which is what keeps a wedged "
+            "command from holding a mutated target"
+        ),
+    )
     args = parser.parse_args()
     root = args.root.resolve()
     if not root.is_dir():
         print(f"ERROR: --root {root} is not an existing directory", file=sys.stderr)
         return 1
+    if args.timeout <= 0:
+        print(
+            f"ERROR: --timeout {args.timeout:g} must be a positive number of seconds; "
+            "the bound is what bounds the mutation window",
+            file=sys.stderr,
+        )
+        return 1
     spec = load_spec(args.spec)
-    results = execute(spec, root, args.validate_only)
+    results = execute(spec, root, args.validate_only, args.timeout)
     report(results, spec)
     return (
         0

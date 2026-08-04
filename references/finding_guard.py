@@ -36,6 +36,10 @@ PLAIN_REF = re.compile(
 GROUPED_REF = re.compile(
     r"`(?P<path>docs/(?:audits|impl-guides)/[^`]+\.md)#\{(?P<ids>[^}]+)\}`"
 )
+# The only finding identity that may license reopening a `verified` card, and
+# the residue test that separates a cell naming a card from prose mentioning it.
+DOWNGRADE_PREFIX = "IV-"
+WORD_CHARACTER = re.compile(r"\w")
 
 
 @dataclass(frozen=True)
@@ -49,7 +53,7 @@ class Artifact:
     path: str
     handoff: dict[str, str] = field(default_factory=dict)
     findings: list[str] = field(default_factory=list)
-    finding_refs: set[str] = field(default_factory=set)
+    downgrade_refs: set[str] = field(default_factory=set)
     cards: list[Card] = field(default_factory=list)
     projections: list[str] = field(default_factory=list)
     decisions: list[str] = field(default_factory=list)
@@ -97,7 +101,7 @@ class Analysis:
         }
 
 
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
+FENCE = re.compile(r"^ *(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
 
 
 def _visible_lines(lines: list[str]) -> list[str]:
@@ -107,15 +111,25 @@ def _visible_lines(lines: list[str]) -> list[str]:
     otherwise close a real card silently; quoted findings and Handoff blocks
     would mint identity and state the author never emitted. Line-level
     CommonMark basics only, deliberately narrower than the spec: a fence
-    opens with three or more backticks or tildes indented at most three
-    spaces followed by at most one backtick-free info token, closes only on a
+    opens with three or more backticks or tildes at **any** indentation
+    followed by at most one backtick-free info token, closes only on a
     matching-or-longer run of the same character with nothing else on the
-    line, and an unclosed fence swallows the rest of the file. The one-token
-    rule is load-bearing: a wrapped prose line that happens to start with
-    backticks (this repository commits such lines) must not open a fence and
-    silently disarm the rest of a live document. A fence marker inside an
-    inline code span is invisible to a line scan and stays out of scope on
-    purpose.
+    line, and an unclosed fence swallows the rest of the file.
+
+    Indentation is not part of the rule, because the rule is about *quoted
+    text*, not about columns. Matching only 0-3 spaces (CommonMark's opener
+    limit) left a 4+-space-indented fence fully visible, so a quoted table
+    nested in a list item — where four spaces is legitimate continuation —
+    parsed as live rows and closed a real finding in silence. A 4-space run
+    that is an indented code block rather than a fence is not live either,
+    so the widening only ever moves text from live to quoted.
+
+    The one-token rule is load-bearing and is *not* what was wrong: a wrapped
+    prose line that happens to start with backticks (this repository commits
+    such lines) must not open a fence and silently disarm the rest of a live
+    document. Neither is the matching-or-longer closer rule. A fence marker
+    inside an inline code span is invisible to a line scan and stays out of
+    scope on purpose.
     """
     visible: list[str] = []
     opener = ""
@@ -188,6 +202,10 @@ def _extract_refs(text: str) -> list[str]:
 
 
 def _bare_ids(text: str) -> set[str]:
+    return set(ANY_ID.findall(_masked_refs(text)))
+
+
+def _masked_refs(text: str) -> str:
     masked = text
     for match in (
         *GROUPED_REF.finditer(text),
@@ -195,7 +213,29 @@ def _bare_ids(text: str) -> set[str]:
         *PLAIN_REF.finditer(text),
     ):
         masked = masked.replace(match.group(0), " ")
-    return set(ANY_ID.findall(masked))
+    return masked
+
+
+def _naming_mentions(cell: str) -> set[str]:
+    """Refs and IDs a table cell *is*, not ones its prose merely contains.
+
+    A cell names a card when what remains after removing every ref and bare
+    ID from it carries no word character — so `` `docs/…/guide.md#IMPL-01` ``,
+    a bare `IMPL-01`, a grouped `` `docs/…/guide.md#{IMPL-01,IMPL-02}` ``, the
+    same wrapped in bold, and any of them with a trailing period or joined by
+    punctuation are all naming cells, while `unrelated typo; mentions IMPL-01
+    only in passing` is not. Reading the whole row instead let an incidental
+    mention anywhere in it license reopening a `verified` card: the regression
+    disappeared from `open` and the run exited 0. The residue rule is the
+    invariant stated directly — the cell names cards and nothing else — rather
+    than a list of the prose shapes seen so far.
+    """
+    residue = _masked_refs(cell)
+    for bare in ANY_ID.findall(residue):
+        residue = residue.replace(bare, " ")
+    if WORD_CHARACTER.search(residue):
+        return set()
+    return set(_extract_refs(cell)) | _bare_ids(cell)
 
 
 def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
@@ -215,23 +255,29 @@ def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
 
 
 def _parse_findings(lines: list[str], artifact: Artifact) -> None:
-    """Collect finding rows plus every ref or bare ID those rows mention.
+    """Collect finding rows plus the cards an `IV-nn` row actually names.
 
-    Only a row whose first cell is a valid finding ID creates identity, so
-    only those rows feed the mention set (`finding_refs`) that
-    `_silent_downgrades` checks — from every column, because committed reports
-    cite cards in Source and Location cells. Prose inside `## Findings`,
-    header and separator lines, and malformed rows create no identity, so a
-    mention there must carry nothing: a downgrade covered by prose alone
-    would leave `open` deriving the regression as closed.
+    Only a row whose first cell is a valid finding ID creates identity. Of
+    those, only an `IV-nn` row — the identity the contract has always required
+    for a reopening — feeds the mention set (`downgrade_refs`) that
+    `_silent_downgrades` checks, and only from a cell that *is* the card's ref
+    or bare ID rather than prose containing it. Any column still counts,
+    because committed reports name cards in a Card, Source or Location cell;
+    what no longer counts is a Problem cell that mentions the ID in a
+    sentence, or a `CR-nn` row that never claimed to be a regression at all.
+    Both used to license a silent reopening: `open` derives closure from rows,
+    so the downgrade simply vanished. Prose inside `## Findings`, header and
+    separator lines, and malformed rows create no identity and carry nothing.
     """
     for line in _finding_sections(lines):
         cells = _cells(line)
         if not cells or not FINDING_ID.fullmatch(cells[0]):
             continue
         artifact.findings.append(cells[0])
-        artifact.finding_refs.update(_extract_refs(line))
-        artifact.finding_refs.update(_bare_ids(line))
+        if not cells[0].startswith(DOWNGRADE_PREFIX):
+            continue
+        for cell in cells[1:]:
+            artifact.downgrade_refs.update(_naming_mentions(cell))
     duplicates = sorted(
         finding
         for finding in set(artifact.findings)
@@ -941,13 +987,29 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
     return paths, errors
 
 
-def _active_at_ref(root: Path, base: str, path: str) -> bool:
+def _active_at_ref(root: Path, base: str, path: str) -> tuple[bool, list[str]]:
+    """Was `path` an active lifecycle artifact at `base`?
+
+    Returns the answer plus any error that must fail the run, the shape
+    `_default_base` and `_changed_paths` already use. Three outcomes hide
+    behind one `git show` and only one of them is a safe "no": the path was
+    absent at `base` (git answered, non-zero), the path is there and readable,
+    and a *wedged* git that never answered at all. Collapsing the third into
+    "not active" disabled the immutability guard in silence — measured on the
+    same tree with the same tampered committed artifact, a healthy git exits 1
+    with the immutability ERROR and a wedged `git show` exits 0, prints `ok`,
+    and leaves stderr empty. A timeout is an error, never an answer; a
+    non-zero `returncode` from a git that did answer stays "not active", the
+    same line `_default_base` draws.
+    """
     shown = _git(root, "show", f"{base}:{path}")
-    if isinstance(shown, str) or shown.returncode:
-        return False
+    if isinstance(shown, str):
+        return False, [shown]
+    if shown.returncode:
+        return False, []
     artifact = Artifact(path)
     _parse_handoff(_visible_lines(shown.stdout.splitlines()), artifact)
-    return artifact.active
+    return artifact.active, []
 
 
 def _silent_downgrades(
@@ -960,15 +1022,18 @@ def _silent_downgrades(
     finding on its own. The base comparison supplies the order the union
     lacks: a changed report that downgrades a card an unchanged committed
     report marked `verified` must carry each regression in a `## Findings`
-    row — an identity-creating row naming the downgraded card in any column,
-    as an exact `path#IMPL-nn` ref or a bare ID, the forms committed reports
-    use. Accepting any finding row at all licensed a second, unnamed
-    regression; accepting prose mentions licensed a report with no `IV-nn`
-    identity at all — both losses are silent because `open` derives closure
-    from rows alone. A card ID is unique only within its own guide, so a bare
-    ID stops naming anything once a report's downgrades span more than one
-    guide: a single bare `IMPL-1` row would license `guideA#IMPL-1` and
-    `guideB#IMPL-1` together, one of the two always unnamed. The bare form is
+    row — an `IV-nn` row naming the downgraded card in a cell that *is* that
+    card's exact `path#IMPL-nn` ref or bare ID, the forms committed reports
+    use, in any column. Accepting any finding row at all licensed a second,
+    unnamed regression; accepting a mention anywhere in the row licensed a
+    report whose only tie to the regression was an incidental ID inside an
+    unrelated row's prose, and accepting any finding ID licensed a report
+    carrying no `IV-nn` identity at all — every loss is silent, because
+    `open` derives closure from rows alone. A card ID is unique only within
+    its own guide, so a bare ID stops naming anything once a report's
+    downgrades span more than one guide: a single bare `IMPL-1` row would
+    license `guideA#IMPL-1` and `guideB#IMPL-1` together, one of the two
+    always unnamed. The bare form is
     therefore accepted only for the single-guide case, which is what
     committed reports use today; a report downgrading cards across more than
     one guide must name each by its exact `path#IMPL-nn` ref. `not checked`
@@ -996,9 +1061,12 @@ def _silent_downgrades(
         )
         multi_guide = len({card_ref.rsplit("#", 1)[0] for card_ref in downgraded}) > 1
         for card_ref in downgraded:
-            if card_ref in artifact.finding_refs:
+            if card_ref in artifact.downgrade_refs:
                 continue
-            if not multi_guide and card_ref.rsplit("#", 1)[1] in artifact.finding_refs:
+            if (
+                not multi_guide
+                and card_ref.rsplit("#", 1)[1] in artifact.downgrade_refs
+            ):
                 continue
             suffix = (
                 " by exact ref — a bare ID collides across the guides this "
@@ -1018,7 +1086,9 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     current = {artifact.path: artifact for artifact in analysis.artifacts}
     errors.extend(_silent_downgrades(changed, current, analysis))
     for path in sorted(changed):
-        if _active_at_ref(root, base, path):
+        active, show_errors = _active_at_ref(root, base, path)
+        errors.extend(show_errors)
+        if active:
             errors.append(
                 f"{path}: committed lifecycle artifact is immutable; write a new file"
             )

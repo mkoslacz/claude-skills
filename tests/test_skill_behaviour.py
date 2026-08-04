@@ -19,6 +19,9 @@ review, delivery, experience (UX/product/legal/conversion), design, and memory.
    `## Findings` heading also document the `## Expected effects` section the lifecycle
    requires, and does `outcome-review` still carry the three detection classes with the
    cases actually measured, which are what keep it a measurement rather than a ritual?
+7. **Untrusted-content wiring** — does every skill whose procedure instructs reading a path
+   the operator did not author carry `references/untrusted-content.md` on its mandatory
+   path, so the data-not-commands boundary reaches the reader before the first such read?
 
 Boundary — read this before quoting the tier as evidence
 --------------------------------------------------------
@@ -1464,6 +1467,413 @@ class ExpectedEffectWiringTests(unittest.TestCase):
                     {name},
                     f"class {name} passed the pin with {case} paraphrased away",
                 )
+
+
+# --- CR-38: an ineligible outcome-review run must leave a trace the graph can see -----
+
+EMPTY_RUNS_HEADING = "## Empty runs"
+SUBSECTION_HEADING = re.compile(r"^###\s+(.+?)\s*$")
+
+
+def subsections(text: str, heading: str) -> dict[str, str]:
+    """`### ` title -> whitespace-normalized body, under one `## ` heading.
+
+    The generic form of `detection_classes` above. Bodies are normalized because a
+    Markdown soft wrap renders as one line: where an author breaks a sentence must not
+    decide whether a rule holds, the same reason `citation_paragraphs` reads paragraphs.
+    Emphasis is stripped for the same reason it is stripped in `mandatory_references`.
+    """
+    collected: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in section(text, heading):
+        match = SUBSECTION_HEADING.match(line.strip())
+        if match:
+            current = match.group(1)
+            collected.setdefault(current, [])
+            continue
+        if current is not None:
+            collected[current].append(line)
+    return {
+        title: " ".join(EMPHASIS.sub("", "\n".join(body)).split())
+        for title, body in collected.items()
+    }
+
+
+class OutcomeReviewEmptyRunTests(unittest.TestCase):
+    """CR-38 — the two ways a run measures nothing are opposite outcomes, not one shape.
+
+    `outcome-review` has run twice and measured zero effects both times. Both deferred
+    because their source findings were still open, both wrote `Scope: none`, and the
+    distinction between "every observable moved" and "nothing was eligible to measure
+    yet" survived only as prose — which is exactly where this toolkit says state must not
+    live. The consequence is not cosmetic: `finding_guard.py open` reports 0 while a
+    measurement is owed, and that open **set** is the progress measure `review-cycle`'s
+    termination contract uses, so an autonomous loop ends declaring success. The remedy
+    keeps the state where the toolkit allows it — a deferral is a finding row, emitted
+    with machinery the skill already has, closing and reopening nothing.
+    """
+
+    def cases(self) -> dict[str, str]:
+        return subsections(read(skill_files()[OUTCOME_SKILL]), EMPTY_RUNS_HEADING)
+
+    def split(self) -> tuple[str, str]:
+        """(the `Scope: none` case's body, the deferral case's body)."""
+        cases = self.cases()
+        self.assertEqual(
+            len(cases),
+            2,
+            f"{OUTCOME_SKILL}/SKILL.md documents {len(cases)} empty-run case(s) under "
+            f"'{EMPTY_RUNS_HEADING}'; a run that measures nothing is either success or "
+            "owed work, and collapsing the two back into one shape is CR-38 itself",
+        )
+        moved = [body for body in cases.values() if "Scope: none" in body]
+        deferred = [body for body in cases.values() if "EFF-nn" in body]
+        self.assertEqual(len(moved), 1, f"cases claiming `Scope: none`: {len(moved)}")
+        self.assertEqual(
+            len(deferred), 1, f"cases emitting an EFF-nn row: {len(deferred)}"
+        )
+        self.assertIsNot(
+            moved[0], deferred[0], "one case carries both shapes; they are not split"
+        )
+        return moved[0], deferred[0]
+
+    def test_the_two_empty_cases_carry_different_handoff_shapes(self) -> None:
+        moved, deferred = self.split()
+        self.assertNotIn(
+            "EFF-nn",
+            moved,
+            "the 'every observable moved' case emits a row; nothing is owed there",
+        )
+        self.assertNotIn(
+            "Scope: none",
+            deferred,
+            "the ineligible case writes `Scope: none`, which is the exact prose-only "
+            "deferral CR-38 measured: the graph reports zero open work while a "
+            "measurement is owed",
+        )
+
+    def test_a_deferral_is_a_row_rather_than_prose(self) -> None:
+        """The substance of the fix: the owed re-run must be addressable by the guard,
+        which means a `## Findings` row with a matching `## Expected effects` row whose
+        observable is the open set itself — not a sentence a later reader has to notice."""
+        _, deferred = self.split()
+        for required in ("`EFF-nn` row", "## Findings", "## Expected effects", "open"):
+            with self.subTest(required=required):
+                self.assertIn(required, deferred)
+        self.assertIn(
+            "open --root .",
+            deferred,
+            "the deferral's expected effect must name the command that reads the open "
+            "set, or it is an observable nobody can re-read",
+        )
+
+    def test_the_deferral_closes_and_reopens_nothing(self) -> None:
+        """`outcome-review` mutates no prior outcome, and the new row is no exception —
+        it travels forward as open work, the same mechanic as an `IV-nn` downgrade."""
+        _, deferred = self.split()
+        self.assertIn("closes nothing and reopens nothing", deferred)
+
+    def test_a_partial_run_is_not_a_deferral(self) -> None:
+        """The boundary that keeps the row meaningful: a run measuring some findings and
+        excluding others owes nothing extra, so a deferral row there would be noise the
+        open set can never clear."""
+        _, deferred = self.split()
+        self.assertIn("not a deferral", deferred)
+
+    def test_the_empty_run_split_is_reachable_from_the_procedure(self) -> None:
+        """A section nothing routes to is documentation, not a rule: Step 5 is where the
+        Handoff gets written, so that is where the branch has to be taken."""
+        text = read(skill_files()[OUTCOME_SKILL])
+        step = " ".join(EMPTY_RUNS_HEADING.split())
+        self.assertIn(
+            step,
+            " ".join(section(text, "### Step 5 — write the report")),
+            "Step 5 no longer routes an empty run to the two-case split",
+        )
+
+
+# --- Property 7: untrusted-content boundary wiring -----------------------------------
+# One self-contained block — constants, helpers, tests — for the boundary
+# `references/untrusted-content.md` puts on every skill that opens content it did not
+# author. The sweep is the deliverable, not the citations: `CR-10` (v10) fixed the two
+# vault readers it happened to find and never asked the general question, which is how
+# ten skills — including all three code-review skills, which fan agents over a
+# third-party repository — reached v11 with no data-not-commands instruction at all.
+
+UNTRUSTED_CONTENT = "untrusted-content.md"
+OPERATOR_SIDE_SENTENCE = re.compile(
+    r"The operator's own configuration sits on the other side of that line —(.*?)\.\s",
+    re.DOTALL,
+)
+BACKTICKED_TOKEN = re.compile(r"`([^`\n]+)`")
+# A path-shaped token: something with a directory separator, or a bare file name whose
+# extension is one this toolkit's skills actually name. This recognizes a *shape*, not a
+# subject vocabulary — a synonym list ("codebase", "repo", "vault") is exactly the kind
+# of hand-written enumeration that let CR-04 through, and it silently misses
+# `learn-project`, whose whole job is reading a project it never calls a "repository".
+PATH_SHAPED = re.compile(
+    r"^[~.]?/?[\w.*@-]+(?:/[\w.*@{}-]*)+$"
+    r"|^[\w.-]+\.(?:md|json|ts|js|py|toml|yml|yaml|txt|lock|sh|fig)$"
+)
+# `untrusted-content.md` puts `CLAUDE.md` and `references/` on the operator's side in
+# backticks, and "project and global memory" in prose. The backticked half is derived
+# below; the memory half cannot be, because the reference names no path for it, so the
+# two locations are written here and tethered by
+# `test_the_operator_side_allowlist_is_derived_from_the_boundary_itself`.
+MEMORY_LOCATIONS = ("~/.claude/", ".claude/", "~/.config/")
+# The ten skills `docs/audits/code-review-report-v11.md#CR-04` named as absent, the one
+# it named as citing (`merge-reviews`), and the two whose citation it did not check for
+# mandatoriness (`open-threads`, `outcome-review`). A floor, never an equality:
+# the obligated set grows every time a skill gains a read step, and what a floor still
+# catches is a predicate that quietly stops matching and collapses toward zero subjects.
+OBLIGATED_FLOOR = frozenset(
+    {
+        "extended-code-review",
+        "redo-code-review",
+        "latest-changes-review",
+        "product-review",
+        "learn-project",
+        "kickstart",
+        "impl-guide",
+        "start-impl",
+        "impl-verify",
+        "session-wrap-up",
+        "open-threads",
+        "outcome-review",
+        "merge-reviews",
+    }
+)
+
+
+def operator_side_prefixes(reference_text: str) -> frozenset[str]:
+    """Paths the boundary itself places on the operator's side of the authorship line.
+
+    Read out of `untrusted-content.md`'s own sentence rather than restated here: the
+    reference decides what counts as operator configuration, and a rewording that moves
+    something across that line must move this predicate with it.
+    """
+    match = OPERATOR_SIDE_SENTENCE.search(reference_text)
+    if not match:
+        return frozenset()
+    return frozenset(BACKTICKED_TOKEN.findall(" ".join(match.group(1).split())))
+
+
+def unauthored_paths(text: str, operator_prefixes: frozenset[str]) -> set[str]:
+    """Path-shaped subjects a skill's procedure names that the operator did not author.
+
+    The condition is naming, not a read verb, and the looseness is deliberate in one
+    direction only. Two measured attempts at the tighter rule — require a reading verb in
+    the same sentence — both failed, and failed *silently*: `docs/audits/report.md`
+    supplies its own "audits" so every sentence naming that directory read as a read
+    instruction, and masking the backticks to fix that dropped `impl-guide`, whose source
+    reports are bare list items under a lead-in ("- `docs/audits/code-review-report-v3.md`")
+    with no verb anywhere in the sentence. For an injection boundary the safe error
+    direction is over-inclusion: a skill that only writes to a path it names owes a rule
+    it will not need, while a missed skill fans agents over attacker-authorable text with
+    nothing telling it the text is data. That the predicate still discriminates is proved
+    on synthetic documents rather than assumed — a procedure naming only `CLAUDE.md` and
+    `references/` is not obligated.
+    """
+    found: set[str] = set()
+    for _, _, block in blocks(text):
+        for token in BACKTICKED_TOKEN.findall(EMPHASIS.sub("", block)):
+            if not PATH_SHAPED.match(token):
+                continue
+            if any(
+                token == prefix or token.startswith(prefix)
+                for prefix in (*operator_prefixes, *MEMORY_LOCATIONS)
+            ):
+                continue
+            found.add(token)
+    return found
+
+
+def untrusted_content_defects(
+    skills: dict[str, str], reference_text: str
+) -> dict[str, str]:
+    """One message per skill that reads unauthored content without the boundary.
+
+    Same shape as `version_display_defects`: derived from the procedure, never from a
+    list of today's skills, so a skill added tomorrow is covered the moment it exists.
+    The citation must be on the **mandatory** path — `open-threads` and `outcome-review`
+    both cited the boundary behind a "when the root/report is not the current workspace"
+    condition, which is the case where an attacker's text is least likely to be labelled
+    as foreign, so a conditional citation is exactly the wiring this predicate refuses.
+    """
+    prefixes = operator_side_prefixes(reference_text)
+    defects: dict[str, str] = {}
+    for skill, text in sorted(skills.items()):
+        subjects = unauthored_paths(text, prefixes)
+        if not subjects:
+            continue
+        if UNTRUSTED_CONTENT in mandatory_references(text):
+            continue
+        cited = f"references/{UNTRUSTED_CONTENT}" in text
+        defects[skill] = (
+            f"{skill}/SKILL.md handles "
+            f"{', '.join(sorted(subjects)[:3])} — content it did not author — and "
+            + (
+                "names references/untrusted-content.md only on a conditional path"
+                if cited
+                else "never names references/untrusted-content.md"
+            )
+            + "; untrusted-content.md:3 calls itself the shared boundary for every "
+            "skill that opens content it did not author, and a boundary reached "
+            "conditionally is not reached before the first such read"
+        )
+    return defects
+
+
+class UntrustedContentWiringTests(unittest.TestCase):
+    """Property 7 — the data-not-commands boundary reaches every skill that needs it.
+
+    `CR-04` is the narrow-fix shape this repository keeps paying for, one level up from a
+    narrow guard: v10's `CR-10` wired the boundary into the two vault readers it found and
+    stopped there, so ten skills — every code-review skill, `product-review`,
+    `learn-project` and all three delivery skills — kept fanning agents over
+    attacker-authorable content with nothing telling them it was data. Nothing here
+    enumerates the obligated skills: the predicate reads each procedure and names the set,
+    which is the only form that covers the skill nobody thought about.
+    """
+
+    def reference_text(self) -> str:
+        return read(REFERENCES / UNTRUSTED_CONTENT)
+
+    def obligated(self, skills: dict[str, str]) -> set[str]:
+        prefixes = operator_side_prefixes(self.reference_text())
+        return {
+            skill for skill, text in skills.items() if unauthored_paths(text, prefixes)
+        }
+
+    def test_every_skill_that_reads_unauthored_content_cites_the_boundary(self) -> None:
+        texts = skill_texts()
+        self.assertTrue(texts, "no SKILL.md discovered; the sweep would be vacuous")
+        defects = untrusted_content_defects(texts, self.reference_text())
+        self.assertEqual(defects, {}, "\n".join(defects.values()))
+
+    def test_the_obligated_set_covers_every_skill_the_audit_named(self) -> None:
+        """A floor on the subject set, for the reason `POST_RULE_REPORT_FLOOR` carries one:
+        a predicate that quietly stops matching would leave the sweep above passing with
+        nothing to judge, and `CR-04`'s own list is the smallest honest floor available."""
+        obligated = self.obligated(skill_texts())
+        self.assertLessEqual(
+            OBLIGATED_FLOOR,
+            obligated,
+            "the untrusted-content predicate no longer names skills CR-04 measured as "
+            f"reading unauthored content: {sorted(OBLIGATED_FLOOR - obligated)}",
+        )
+
+    def test_dropping_the_citation_from_any_one_obligated_skill_reddens_the_sweep(
+        self,
+    ) -> None:
+        """Non-vacuity, once per obligated skill: every citation is load-bearing alone.
+
+        Probing one skill would prove only that one line matters — the narrow-guard shape
+        recorded five times in this repository's Gotchas. Deleting the single live
+        citation (`merge-reviews`) left the whole suite green before this class existed,
+        which is how the wiring stayed unguarded in both directions at once.
+        """
+        texts = skill_texts()
+        reference = self.reference_text()
+        obligated = self.obligated(texts)
+        self.assertGreaterEqual(
+            len(obligated), len(OBLIGATED_FLOOR), "nothing to probe"
+        )
+        for skill in sorted(obligated):
+            with self.subTest(skill=skill):
+                probed = dict(texts)
+                probed[skill] = re.sub(
+                    rf"references/{re.escape(UNTRUSTED_CONTENT)}",
+                    "references/review-lifecycle.md",
+                    texts[skill],
+                )
+                self.assertEqual(
+                    set(untrusted_content_defects(probed, reference)),
+                    {skill},
+                    f"removing the boundary citation from {skill} left the sweep quiet, "
+                    "or moved another skill with it",
+                )
+
+    def test_a_skill_that_reads_only_operator_configuration_is_never_obligated(
+        self,
+    ) -> None:
+        """The other direction, and the reason the predicate is not simply "every skill":
+        `CLAUDE.md` and `references/` are written to steer the reader, so a procedure
+        that reads nothing else opens no unauthored content and owes no boundary."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `CLAUDE.md` and `references/review-lifecycle.md` before planning.\n"
+        )
+        self.assertEqual(
+            untrusted_content_defects({"probe": text}, self.reference_text()), {}
+        )
+
+    def test_a_skill_that_reads_a_path_it_did_not_author_is_obligated(self) -> None:
+        """The positive discrimination, on a document small enough to read at a glance."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `docs/audits/report.md` and every file under `src/` before judging.\n"
+        )
+        defect = untrusted_content_defects({"probe": text}, self.reference_text())
+        self.assertIn("probe", defect)
+        self.assertIn("never names references/untrusted-content.md", defect["probe"])
+
+    def test_a_conditional_citation_does_not_satisfy_the_boundary(self) -> None:
+        """The measured shape in `open-threads` and `outcome-review`: the boundary was
+        cited only for a root or report outside the current workspace, so a run that
+        never made that judgement never reached the rule at all."""
+        text = (
+            "# Probe\n\n## Step\n\n"
+            "Read `docs/audits/report.md` before judging.\n\n"
+            "When the report was not authored here, follow "
+            "`references/untrusted-content.md`.\n"
+        )
+        defect = untrusted_content_defects({"probe": text}, self.reference_text())
+        self.assertIn("probe", defect)
+        self.assertIn("only on a conditional path", defect["probe"])
+
+    def test_the_operator_side_allowlist_is_derived_from_the_boundary_itself(
+        self,
+    ) -> None:
+        """Probe the constant, not just the files: `unauthored_reads` skips a token that
+        matches the allowlist, so an allowlist that silently widened would empty the
+        obligated set. The backticked half is re-read from the reference on every run,
+        and the prose half (`MEMORY_LOCATIONS`) is tethered to the phrase that licenses
+        it, so deleting either from the reference fails here instead of passing quietly.
+        """
+        reference = self.reference_text()
+        prefixes = operator_side_prefixes(reference)
+        self.assertEqual(
+            prefixes,
+            {"CLAUDE.md", "references/"},
+            "untrusted-content.md's operator-side sentence no longer names exactly the "
+            "two paths this allowlist is derived from; re-read it and re-derive",
+        )
+        self.assertIn(
+            "project and global memory",
+            reference,
+            "MEMORY_LOCATIONS is allowed only because the boundary puts project and "
+            "global memory on the operator's side; that phrase is gone",
+        )
+
+    def test_no_installed_skill_currently_escapes_the_obligation(self) -> None:
+        """A recorded measurement, not a rule: every one of the 20 installed skills names
+        at least one path outside the operator's configuration, `kickstart` included — it
+        names `src/config/`, `models/` and `services/` in the project it bootstraps, and
+        its Phase 0 guard inspects a directory whose contents it did not write.
+
+        This is asserted rather than left implicit so that the day a skill legitimately
+        reads nothing unauthored, the exclusion has to be written down here with its
+        reason instead of quietly shrinking the sweep's subject set. That the predicate
+        *can* exclude is proved on synthetic documents above, not on the installed corpus.
+        """
+        texts = skill_texts()
+        self.assertEqual(
+            set(texts) - self.obligated(texts),
+            set(),
+            "a skill stopped naming any unauthored path; record the exclusion and its "
+            "reason here, or restore the read step the predicate was measuring",
+        )
 
 
 # --- CR-26 / CR-30 / CR-31 / CR-34: instructions-and-contracts vocabulary and obligation checks --

@@ -81,6 +81,7 @@ Save the full report and show the decision-useful summary:
 ## UX invariants to protect
 ## Findings
 | ID | Job/screen/state | Severity | Evidence | User consequence | Target behavior | Acceptance checks |
+| UX-01 | checkout / place order / submitting | ❌ crit. | network log | double charge | disable the button while the request is in flight | click twice, expect one POST |
 
 ## Expected effects
 

@@ -32,7 +32,7 @@ jobs:
       - name: Python coverage floor — finding_guard.py
         run: python -m coverage report --include='references/finding_guard.py' --fail-under=91
       - name: Python coverage floor — tools/
-        run: python -m coverage report --include='tools/*' --fail-under=81
+        run: python -m coverage report --include='tools/*' --fail-under=83
       - name: Compute lossless guard base
         id: guard-base
         run: |

@@ -64,9 +64,9 @@ this ref` does not close it.
 Closure is optimistic: outcomes union across reports, so one `verified` holds even when another
 disagrees. A verification that downgrades a card an earlier committed report marked `verified` to
 `failed`, `partial`, or `blocked` MUST emit an `IV-nn` finding whose row names the downgraded card
-(exact ref or bare ID, in any column); prose in `## Findings` creates no identity and never
-counts. The checker enforces it per card. `not checked` abstains from the card and is not a
-downgrade.
+in a cell that *is* that ref or ID by itself — any column, never a sentence containing it, and
+never a row whose own ID is not `IV-nn`. The checker enforces it per card. `not checked` abstains
+from the card and is not a downgrade.
 
 A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.

@@ -175,7 +175,7 @@ Local vault availability never implies MCP/network health.
 ```bash
 python3 -m coverage run --branch -m unittest discover -s tests -t .
 python3 -m coverage report --include='references/finding_guard.py' --fail-under=91
-python3 -m coverage report --include='tools/*' --fail-under=81
+python3 -m coverage report --include='tools/*' --fail-under=83
 python3 references/finding_guard.py check --root . --base HEAD
 python3 tools/skill_payload_budget.py
 python3 -m ruff format --check .
@@ -272,6 +272,18 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   mention anywhere in a row, no code-review skill cites `references/untrusted-content.md`, four
   documented report templates fail the check their own skill mandates, and `refresh.js` executes a
   program named by `prototype.json`. Detail and the delta conventions: `docs/pipeline-notes.md`.
+  **All six of those, plus ten mediums, are implemented by the operator-scoped round of
+  `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951.md` (17 cards)** and await
+  independent verification — nothing in that round closes a finding, because only `impl-verify` may.
+  What that round changed, in one line each: `FENCE` matches any indentation; only a cell that *is*
+  an `IV-` ref licenses reopening a `verified` card (`Artifact.finding_refs` is now
+  `downgrade_refs`, matching its narrowed meaning); `_active_at_ref` returns `(value, errors)` and a
+  wedged `git show` exits 1; an empty `--base` is rejected; `probe_runner` bounds its command and
+  restores through `os.replace` plus a signal handler; `refresh.js` forces `process.execPath` on a
+  contained script and names the command it ran; `esc` escapes quotes and eleven numeric CSS sites
+  go through `cssNum`; `[tool.coverage.run] source` keeps an untested module in the denominator;
+  the CI guard base can no longer be a single commit; `EFF-nn` is in the shared vocabulary;
+  `TEMPLATE_SKILLS` is derived; and `outcome-review` emits a deferral row instead of prose.
 - Persisting at medium across v10 and v11: the `comments.js` split (deferred by triage, still
   1,403 LOC) and the `.claude/settings.json` breadth (`cp *`, `find *`, `cd *` — the stale-entry
   half was fixed, the breadth half was never in scope).
@@ -430,3 +442,37 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - The npm-audit policy CLI tests use a temp empty-policy fixture, never the live
   `npm-audit-policy.json` — a real reviewed exception is UNMATCHED against fixture audits, so
   coupling the tests to the live file reddens the suite exactly when the policy is doing its job.
+- A revert probe whose target sits on a **mandatory invocation path** also reddens
+  `test_the_recorded_family_maximum_matches_a_live_remeasure`, because that test compares
+  `invocation_bytes()` against the recorded fixture byte-exactly and the probe's own mutation moves
+  the bytes. A prediction naming only the guard under test is therefore *incomplete*, and the runner
+  reports it as a `mismatch` — measured: `PROBE-B2` reverting `references/review-lifecycle.md`
+  predicted one test and reddened two. Two ways out, and the second is better: include the budget
+  test in the predicted set, or **scope the probe's command** to the module that carries the guard,
+  which is what the same round's `ran=68` and `ran=20` probes did and why they matched. The guard
+  itself was proven either way; only the prediction was wrong.
+- `tools/probe_runner.py` resolves predicted test names **only under `tests/`** — it is
+  Python/unittest-only. A Node-side card's probe is `refused` with `predicted-test-unknown`, and the
+  refusal is correct rather than a bug to route around: do not fabricate a Python test name to get
+  the spec accepted. Measure it by hand instead — snapshot, apply the byte-exact payload, run the
+  Node command, record the reddened set, restore, and `cmp` the restore — and say in the report that
+  the runner could not validate it. Both `design-prototype` cards in the v11 round were measured
+  that way and matched.
+- The quality-gate block is mirrored in **three** files — `CLAUDE.md`, `AGENTS.md` and `README.md` —
+  and `test_quality_gate_blocks_agree` requires them byte-identical. Changing a coverage floor in
+  one is a red suite, not a doc nit; `.github/workflows/tests.yml` is the fourth copy and
+  `test_ci_runs_the_coverage_commands_the_docs_publish` ties it to the other three.
+- A CLI exercised **only through a real subprocess is invisible to coverage**, so it scores as dead
+  code while being fully tested. `tools/probe_runner.py` grew a CLI and kept only the subprocess
+  harness, and `main()`/`report()` read as uncovered — which is what pushed `tools/*` from 83% to
+  77% and breached the floor after the round added code. The fix is the second harness, not a lower
+  floor: an in-process runner that patches `sys.argv` and redirects stdout/stderr, exactly the shape
+  `run_guard_in_process` already has for the guard. Both shapes stay — the subprocess tests prove
+  the shipped entry point runs, the in-process ones prove what it returns and prints.
+- `git merge-base origin/main HEAD` is **not** a safe universal CI base: on a push to `main` the
+  remote-tracking ref already equals `HEAD`, so the base resolves to `HEAD`, the diff is empty, and
+  every Git-backed guard has no subject. Keep `github.event.before` as the push path and use
+  merge-base only for the cases where `before` is unavailable (branch creation's all-zero SHA, a
+  force-push, `workflow_dispatch`). A base that does equal `HEAD` is announced with a `::notice::`
+  rather than passing silently — an unannounced empty range is indistinguishable from a guard that
+  ran and found nothing.

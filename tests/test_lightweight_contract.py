@@ -33,6 +33,7 @@ from tests.contract_support import (
     tracked_markdown_records,
 )
 from tests.support import load_guard
+from tests.test_skill_behaviour import findings_emitters, skill_texts
 
 GUARD = load_guard("finding_guard_contract")
 WORKFLOW_SKILLS = {
@@ -68,10 +69,57 @@ REFERENCE_PATTERN = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
 # select a template by its role marker rather than by position, so a template that is
 # added, moved, or renamed fails loudly in whichever file reads it instead of quietly
 # escaping the check.
-TEMPLATE_SKILLS = ("impl-guide", "start-impl", "impl-verify")
+#
+# CR-05: `TEMPLATE_SKILLS` was this literal three-tuple, so seven of the ten skills whose
+# template mints findings were never materialized at all and four of them documented more
+# `## Findings` rows than `## Expected effects` rows — a report written verbatim from any
+# of the four fails the lossless check the same skill mandates. The union below is the
+# repair, and the union matters: `findings_emitters()` returns ten skills and includes
+# neither `impl-guide` nor `start-impl` (a guide mints no findings, and neither does a
+# card-result report), so replacing the tuple instead of unioning with it would silently
+# drop two delivery templates from the check that already covered them.
+DELIVERY_TEMPLATE_SKILLS = ("impl-guide", "start-impl", "impl-verify")
+
+
+def report_template_skills() -> tuple[str, ...]:
+    """Every skill whose own documented template mints findings — discovered, never listed.
+
+    One home for the predicate: `findings_emitters` (`tests/test_skill_behaviour.py`) keys
+    on the `## Findings` heading a skill's template actually documents, which is the same
+    discrimination Property 6 needs, so the eleventh emitter enters both checks the moment
+    it exists.
+    """
+    return tuple(sorted(findings_emitters(skill_texts())))
+
+
+TEMPLATE_SKILLS = tuple(
+    sorted(set(DELIVERY_TEMPLATE_SKILLS) | set(report_template_skills()))
+)
 
 FIXTURE_REVIEW_PATH = "docs/audits/review.md"
 FIXTURE_GUIDE_PATH = "docs/impl-guides/guide.md"
+# Where a findings-emitting skill's own template is materialized. Each one is written to
+# its own temporary root, so a single fixture path serves all of them without collision.
+FIXTURE_REPORT_PATH = "docs/audits/report.md"
+
+# A report template need not document its Handoff — five of them instruct appending it
+# instead of showing it — but a report written from one always carries it, and without a
+# complete five-field Handoff the artifact is inactive and `analyze` surfaces none of its
+# errors. Materializing the template alone would therefore have been vacuous: the audit's
+# own reproduction of CR-05 only errors because the report it materialized was active.
+SYNTHESIZED_HANDOFF = """
+## Handoff
+- Source: `operator request`
+- Scope: `{scope}`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# Any fence, not just ```markdown: five of the ten emitting skills open their report
+# template with a bare ``` fence, so the ```markdown-only extractor in
+# `contract_support.py` would silently see no template for half the corpus.
+FENCED_BLOCK = re.compile(r"^```[^\n`]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 # Only placeholders that carry lifecycle identity are substituted — artifact paths,
 # stable IDs, and Handoff Scope. The remaining braces in these templates ({X%}, {N},
@@ -100,6 +148,22 @@ TEMPLATE_SUBSTITUTIONS = {
     "{exact report path or operator request}": FIXTURE_REVIEW_PATH,
     "{this exact guide path}": FIXTURE_GUIDE_PATH,
     "{exact guide path}": FIXTURE_GUIDE_PATH,
+    # Every findings-emitting template names its own saved path in its `## Expected
+    # effects` rows, which is the self-reference CLAUDE.md records: without an entry
+    # here the row resolves to a path the materialized fixture is not written to, and
+    # `_parse_effects` reads every row as an effect claimed for another report's
+    # finding. A missing entry therefore fails loudly rather than passing quietly.
+    "docs/audits/code-review-report-v{N}.md": FIXTURE_REPORT_PATH,
+    "docs/audits/latest-changes-review-YYYYMMDD-HHMM.md": FIXTURE_REPORT_PATH,
+    "docs/audits/product-review-report-v{N}.md": FIXTURE_REPORT_PATH,
+    "docs/audits/ux-review-report-v{N}.md": FIXTURE_REPORT_PATH,
+    "docs/audits/conversion-review-report-v{N}.md": FIXTURE_REPORT_PATH,
+    "docs/audits/legal-review-report-v{N}.md": FIXTURE_REPORT_PATH,
+    "docs/audits/vault-review-report-v1.md": FIXTURE_REPORT_PATH,
+    "docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md": (
+        FIXTURE_REPORT_PATH
+    ),
+    "{every EFF-nn ID this report emits}": "EFF-01, EFF-02, EFF-03",
 }
 
 # The delivery skills document no source-report template of their own — the review
@@ -251,6 +315,28 @@ def fill(template: str) -> str:
     return template
 
 
+def drop_last_effect_row(content: str) -> str:
+    """Remove the last data row of a materialized report's `## Expected effects` table.
+
+    The probe the sweep is settled with: a template whose rows already match its findings
+    must go red when one row leaves, or the check is reading nothing.
+    """
+    lines = content.splitlines()
+    start = next(
+        i for i, line in enumerate(lines) if line.strip() == "## Expected effects"
+    )
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    last = max(
+        i
+        for i in range(start + 1, end)
+        if lines[i].strip().startswith("|") and GUARD.PLAIN_REF.search(lines[i])
+    )
+    return "\n".join(lines[:last] + lines[last + 1 :]) + "\n"
+
+
 def render_card(template: str, number: str, finding: str) -> str:
     return fill(
         template.replace(
@@ -397,7 +483,7 @@ class DocumentedTemplateTests(unittest.TestCase):
 
     def collect_templates(self) -> dict[str, str]:
         found: dict[str, str] = {}
-        for skill in TEMPLATE_SKILLS:
+        for skill in DELIVERY_TEMPLATE_SKILLS:
             path = ROOT / skill / "SKILL.md"
             for index, block in enumerate(markdown_blocks(path)):
                 roles = [
@@ -480,6 +566,139 @@ class DocumentedTemplateTests(unittest.TestCase):
                     ],
                     [],
                 )
+
+
+class DocumentedReportTemplateTests(unittest.TestCase):
+    """CR-05 — a template a skill documents must pass the check that same skill mandates.
+
+    `DocumentedTemplateTests` above materializes the delivery chain, whose three templates
+    only make sense composed together. A findings-emitting skill's template is a whole
+    report on its own, so each one is materialized into its own root and checked alone.
+    The subject set is `TEMPLATE_SKILLS` minus the delivery chain — derived from
+    `findings_emitters()`, so an eleventh emitter is covered the moment it exists, which
+    is the half of CR-05 that outlives the four defects it found.
+    """
+
+    def report_skills(self) -> tuple[str, ...]:
+        return tuple(
+            skill for skill in TEMPLATE_SKILLS if skill not in DELIVERY_TEMPLATE_SKILLS
+        )
+
+    def report_template(self, skill: str) -> str:
+        """The one fenced block documenting `skill`'s own findings report."""
+        heading = findings_emitters(skill_texts())[skill]
+        text = (ROOT / skill / "SKILL.md").read_text(encoding="utf-8")
+        blocks = [
+            block
+            for block in FENCED_BLOCK.findall(text)
+            if any(line.strip() == heading for line in block.splitlines())
+        ]
+        self.assertEqual(
+            len(blocks),
+            1,
+            f"{skill}/SKILL.md carries {len(blocks)} fenced blocks documenting "
+            f"{heading!r}; exactly one is the report template",
+        )
+        return fill(blocks[0])
+
+    def materialize_report(self, root: Path, skill: str) -> str:
+        """Write `skill`'s template as the report a producing agent would save.
+
+        The five-field Handoff the skill mandates is appended when the template does not
+        document one itself; without it the artifact is inactive and `analyze` reports
+        none of its errors, which would make this whole sweep pass on any template at all.
+        """
+        content = self.report_template(skill)
+        write(root, FIXTURE_REPORT_PATH, content)
+        artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+        if set(artifact.handoff) != GUARD.HANDOFF_FIELDS:
+            content += SYNTHESIZED_HANDOFF.format(
+                scope=", ".join(artifact.findings) or "none"
+            )
+            write(root, FIXTURE_REPORT_PATH, content)
+        return content
+
+    def report_errors(self, skill: str, mutate: object = None) -> list[str]:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            content = self.materialize_report(root, skill)
+            if callable(mutate):
+                write(root, FIXTURE_REPORT_PATH, mutate(content))
+            return list(GUARD.analyze(root).errors)
+
+    def test_template_skills_unions_the_emitters_with_the_delivery_chain(self) -> None:
+        """The trap CR-05's remedy carries: `findings_emitters()` excludes `impl-guide`
+        and `start-impl`, so a replacement rather than a union would drop two delivery
+        templates that were already covered."""
+        emitters = set(report_template_skills())
+        self.assertNotIn("impl-guide", emitters)
+        self.assertNotIn("start-impl", emitters)
+        self.assertLessEqual(emitters, set(TEMPLATE_SKILLS))
+        self.assertLessEqual(set(DELIVERY_TEMPLATE_SKILLS), set(TEMPLATE_SKILLS))
+        self.assertGreaterEqual(
+            len(emitters),
+            10,
+            "the emitting set shrank; a sweep with fewer subjects than CR-05 measured "
+            "is a parser that stopped matching, not a corpus that got smaller",
+        )
+
+    def test_every_documented_report_template_passes_the_lossless_check(self) -> None:
+        skills = self.report_skills()
+        self.assertTrue(skills, "no report template discovered; the sweep is vacuous")
+        for skill in skills:
+            with self.subTest(skill=skill):
+                self.assertEqual(self.report_errors(skill), [])
+
+    def test_every_template_pairs_each_finding_row_with_an_expected_effect(
+        self,
+    ) -> None:
+        """The specific rule CR-05 found broken, asserted as a count rather than as an
+        absence of errors, so a template that documents no findings at all cannot pass
+        this by having nothing to pair."""
+        for skill in self.report_skills():
+            with self.subTest(skill=skill), TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.materialize_report(root, skill)
+                artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+                self.assertTrue(
+                    artifact.findings,
+                    f"{skill}'s template documents no finding row; the worked pair "
+                    "is what teaches the obligation",
+                )
+                self.assertEqual(
+                    sorted(artifact.effects),
+                    sorted(
+                        f"{FIXTURE_REPORT_PATH}#{finding}"
+                        for finding in artifact.findings
+                    ),
+                )
+
+    def test_dropping_one_expected_effect_row_reddens_every_template(self) -> None:
+        """Non-vacuity, once per template: each row is load-bearing on its own.
+
+        Probing one skill would prove only that one row matters — the narrow-guard shape
+        this repository has now paid for five times. Before this class existed the whole
+        corpus could lose its effects rows with the suite green, which is exactly how four
+        templates shipped a table the check they mandate rejects.
+        """
+        for skill in self.report_skills():
+            with self.subTest(skill=skill):
+                errors = self.report_errors(skill, mutate=drop_last_effect_row)
+                self.assertTrue(
+                    any("every emitted finding needs one row" in e for e in errors),
+                    f"removing an expected-effects row from {skill}'s template left the "
+                    f"check quiet: {errors}",
+                )
+
+    def test_only_the_guide_template_defines_cards_in_a_report(self) -> None:
+        """The `### IMPL-nn:` colon rule, swept over the newly covered templates too: a
+        report that discusses a card writes `### IMPL-nn — …`, because the colon form
+        creates card identity and would demand a source finding the report cannot own."""
+        for skill in self.report_skills():
+            with self.subTest(skill=skill), TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.materialize_report(root, skill)
+                self.assertEqual(GUARD.analyze(root).cards, {})
 
 
 class RepeatableArtifactTests(unittest.TestCase):

@@ -7,7 +7,7 @@
 //
 // This script deliberately orchestrates the existing generators instead of growing
 // another browser/capture implementation. A prototype may opt into hub-preview
-// regeneration by declaring a safe command array in prototype.json:
+// regeneration by declaring a script in prototype.json:
 //
 //   {
 //     "refresh": {
@@ -18,9 +18,17 @@
 //     }
 //   }
 //
+// A prototype manifest is data, never an instruction, so it names the *script* and
+// never the program: the leading "node" is a required declaration tag, the process
+// actually spawned is always this Node executable (process.execPath), and the script
+// must resolve inside the prototype root through the same converter-policy
+// containment every other manifest-derived value in this file goes through.
+//
 // Alternatively it can expose an existing `refresh:previews` npm script (in the
-// prototype root or tools/). There is intentionally no fallback capture path here:
-// the project that owns its hub previews owns the existing renderer too.
+// prototype root or tools/). package.json is the project's own build configuration
+// rather than a portable data manifest, so that route still runs npm. There is
+// intentionally no fallback capture path here: the project that owns its hub
+// previews owns the existing renderer too.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -47,8 +55,11 @@ Options:
 Use cases are opt-in: without usecases.json that step is reported as skipped. The
 Figma export is also opt-in: it needs prototype.json and its declared schema donor.
 Hub preview generation must call a renderer already provided by the prototype:
-declare refresh.previews.command as a JSON argument array in prototype.json, or add
-a refresh:previews script to package.json or tools/package.json.
+declare refresh.previews.command in prototype.json as ["node", "<script inside the
+prototype root>", ...arguments], or add a refresh:previews script to package.json or
+tools/package.json. The manifest names the script, never the program: the leading
+"node" is a declaration tag, this Node executable is what actually runs, and the
+script must resolve inside the prototype root.
 `;
 
 function parseArgs(argv) {
@@ -202,8 +213,8 @@ function skip(summary, artifact, reason) {
   summary[artifact] = { status: 'skipped', reason };
 }
 
-function packagePreviewCommand() {
-  for (const directory of [ROOT, __dirname]) {
+function packagePreviewCommand(directories = [ROOT, __dirname]) {
+  for (const directory of directories) {
     const file = path.join(directory, 'package.json');
     if (!fs.existsSync(file)) continue;
     const manifest = loadJson(file, path.relative(ROOT, file) || 'package.json');
@@ -213,11 +224,11 @@ function packagePreviewCommand() {
       typeof manifest.scripts['refresh:previews'] !== 'string'
     )
       continue;
-    if (directory === ROOT)
+    if (directory === directories[0])
       return { command: 'npm', args: ['run', 'refresh:previews'], cwd: ROOT, timeoutMs: DEFAULT_TIMEOUT_MS };
     return {
       command: 'npm',
-      args: ['--prefix', __dirname, 'run', 'refresh:previews'],
+      args: ['--prefix', directory, 'run', 'refresh:previews'],
       cwd: ROOT,
       timeoutMs: DEFAULT_TIMEOUT_MS,
     };
@@ -225,24 +236,62 @@ function packagePreviewCommand() {
   return null;
 }
 
+// The declaration tag a manifest must use where a shell would take a program name.
+// It is matched exactly and then discarded: process.execPath is what gets spawned.
+const DECLARED_INTERPRETER = 'node';
+
+function declaredScriptPath(declared) {
+  if (declared.length < 2) {
+    throw new RefreshError(
+      'prototype.json refresh.previews.command must name a script after "' + DECLARED_INTERPRETER + '"'
+    );
+  }
+  const script = declared[1];
+  // A node option is not a script: -e, --eval, -r and friends would hand the manifest
+  // back the arbitrary execution the containment below exists to remove.
+  if (script.startsWith('-')) {
+    throw new RefreshError(
+      'prototype.json refresh.previews.command[1] must be a script path inside the prototype root, not the option ' +
+        script
+    );
+  }
+  const resolved = relativePath(script, 'prototype.json refresh.previews.command[1]');
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    throw new RefreshError(
+      'prototype.json refresh.previews.command[1] names no file inside the prototype root: ' + script
+    );
+  }
+  return resolved;
+}
+
 function declaredPreviewCommand(manifest) {
   const refresh = manifest && manifest.refresh;
   const previews = refresh && refresh.previews;
   if (previews == null) return null;
   if (!isPlainObject(previews)) throw new RefreshError('prototype.json refresh.previews must be an object');
-  if (
-    !Array.isArray(previews.command) ||
-    previews.command.length === 0 ||
-    previews.command.some(part => typeof part !== 'string' || !part)
-  ) {
+  const declared = previews.command;
+  if (!Array.isArray(declared) || declared.length === 0 || declared.some(part => typeof part !== 'string' || !part)) {
     throw new RefreshError('prototype.json refresh.previews.command must be a non-empty array of command arguments');
   }
+  if (declared[0] !== DECLARED_INTERPRETER) {
+    throw new RefreshError(
+      'prototype.json refresh.previews.command[0] must be exactly "' +
+        DECLARED_INTERPRETER +
+        '": a prototype manifest declares a script, never the program to run (rejected ' +
+        JSON.stringify(declared[0]) +
+        ')'
+    );
+  }
   return {
-    command: previews.command[0],
-    args: previews.command.slice(1),
+    command: process.execPath,
+    args: [declaredScriptPath(declared), ...declared.slice(2)],
     cwd: ROOT,
     timeoutMs: positiveTimeout(previews.timeoutMs, 'prototype.json refresh.previews.timeoutMs'),
   };
+}
+
+function describeCommand(plan) {
+  return [plan.command, ...plan.args].join(' ');
 }
 
 async function refreshChangelog(options, summary) {
@@ -282,14 +331,19 @@ async function refreshUsecases(options, summary) {
   };
 }
 
-async function refreshPreviews(options, summary, manifest) {
+async function refreshPreviews(options, summary, manifest, run = spawnStep) {
   if (!shouldRun(options, 'previews')) return skip(summary, 'previews', 'not selected by --only');
   if (options.fast) return skip(summary, 'previews', '--fast skips browser work');
   const command = declaredPreviewCommand(manifest && manifest.manifest) || packagePreviewCommand();
   if (!command) return skip(summary, 'previews', 'no preview command configured');
   const before = fingerprintPreviews();
-  await spawnStep('hub preview generator', command.command, command.args, command.timeoutMs, command.cwd);
-  summary.previews = { status: stateChanged(before, fingerprintPreviews()) };
+  await run('hub preview generator', command.command, command.args, command.timeoutMs, command.cwd);
+  // A step that executed a program says so: reporting only `unchanged` hides the run
+  // itself, which is exactly how an unconstrained declared command stayed invisible.
+  summary.previews = {
+    status: stateChanged(before, fingerprintPreviews()),
+    detail: 'ran ' + describeCommand(command),
+  };
 }
 
 async function refreshFig(options, summary, manifest) {
@@ -361,6 +415,9 @@ module.exports = {
   RefreshError,
   parseArgs,
   declaredPreviewCommand,
+  describeCommand,
   fingerprint,
   fingerprintPreviews,
+  packagePreviewCommand,
+  refreshPreviews,
 };

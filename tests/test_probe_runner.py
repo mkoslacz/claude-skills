@@ -23,16 +23,25 @@ refuses everything.
 
 from __future__ import annotations
 
+import ast
+import contextlib
+import io
 import json
+import os
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import probe_runner
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNNER = ROOT / "tools" / "probe_runner.py"
 GUARD_FILE = "references/finding_guard.py"
 
 # Verbatim from the impl report quoted above: the method names the stale spec
@@ -66,6 +75,85 @@ print("Ran 2 tests")
 """
 
 TARGET = "GUARD\nRED\nNOTE: nothing reads this line\n"
+
+# --- the mutation window ----------------------------------------------------
+#
+# The invariant the fixtures below are derived from, in one sentence: the runner
+# never leaves the working tree in a state it created, however the run ends. The
+# reproduction in `docs/audits/code-review-report-v11.md#CR-09` is one member of
+# that class (a wedged command plus `kill -TERM`, which left the target `[]`
+# permanently); the class also holds a command that hangs before anything is
+# mutated, a command that writes to the target itself, a command that cannot be
+# started at all, and the ordinary endings the tests above already cover. Each
+# fixture below is one member, not one reproduction.
+#
+# A command that hangs is written to hang for a fixed span rather than forever,
+# so that reverting the bound makes the assertions fail in bounded time instead
+# of wedging the suite that is measuring the revert.
+HANG_SECONDS = 10.0
+# Far below `HANG_SECONDS`, so a probe cut off by the bound is distinguishable
+# from one whose command simply finished. The commands that hang are shell, not
+# Python: at a bound this short a Python interpreter's own start-up is a real
+# fraction of it, and a loaded machine could time out the *baseline* run and
+# report a different — still correct — refusal than the test is asking about.
+TEST_BOUND_SECONDS = 1.0
+# The slowest full-suite probe this repository has actually measured, at
+# `ran=314`. The shipped bound is sized against it, and must never fall below
+# it, or the runner would refuse the repository's own probes.
+SLOWEST_MEASURED_PROBE_SECONDS = 105.0
+
+# Hangs only once the mutation is on disk, and reports the window is open before
+# it does. `sh` forks `sleep`, so killing this one also exercises the rule that
+# the command's whole process group is what gets killed.
+HANGING_WHEN_MUTATED = f"""if grep -q GUARD target.txt; then
+  echo "Ran 1 test"
+else
+  cp target.txt inside-window
+  sleep {HANG_SECONDS:g}
+  echo "Ran 1 test"
+fi
+"""
+HANGING_COMMAND = "sh fake_suite.sh"
+# The audit's own wedged command, verbatim.
+ALWAYS_HANGING_COMMAND = f"sleep {HANG_SECONDS:g}"
+
+# Records the inode the target had while each run observed it, so a mutation
+# applied in place is distinguishable from one applied by `os.replace`.
+INODE_RECORDING = """import os
+import pathlib
+
+target = pathlib.Path("target.txt")
+text = target.read_text()
+state = "guarded" if "GUARD" in text else "mutated"
+pathlib.Path("inode-" + state).write_text(str(os.stat(target).st_ino))
+if "GUARD" not in text:
+    print("FAIL: test_guard_present (fake.Suite.test_guard_present)")
+print("Ran 1 test")
+"""
+
+# Deletes the probe's own target, on both runs.
+DELETING = """import pathlib
+
+target = pathlib.Path("target.txt")
+text = target.read_text()
+target.unlink()
+if "GUARD" not in text:
+    print("FAIL: test_guard_present (fake.Suite.test_guard_present)")
+print("Ran 1 test")
+"""
+
+# Writes to the probe's own target, on both runs.
+CLOBBERING = """import pathlib
+
+target = pathlib.Path("target.txt")
+text = target.read_text()
+state = "guarded" if "GUARD" in text else "mutated"
+pathlib.Path("clobbered-" + state).write_text(text)
+target.write_text("CLOBBERED BY THE COMMAND\\n")
+if "GUARD" not in text:
+    print("FAIL: test_guard_present (fake.Suite.test_guard_present)")
+print("Ran 1 test")
+"""
 
 
 def shipped_location_check() -> str:
@@ -352,6 +440,344 @@ class ExecutionTests(unittest.TestCase):
             self.assertFalse((root / "ran").exists())
 
 
+class MutationWindowTests(unittest.TestCase):
+    """One test per way a run can end, all measuring the same invariant.
+
+    The tree state after the run is asserted every time, because "the runner
+    never leaves the working tree in a state it created" is the rule; the
+    verdict assertions are what keep a runner that simply refuses everything
+    from satisfying it.
+    """
+
+    def tree(self, root: Path, suite: str, name: str = "fake_suite.py") -> Path:
+        target = root / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        (root / name).write_text(suite, encoding="utf-8")
+        return target
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": f"{sys.executable} fake_suite.py",
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def test_a_command_hanging_inside_the_mutation_window_is_refused_and_restores(
+        self,
+    ) -> None:
+        """The reproduction from CR-09, bounded.
+
+        The audit wedged a probe whose `payload_new` was empty, read the target
+        as `[]` at t=13 s, and killed the runner — which left it `[]` forever.
+        With a bound the command is killed instead of the runner, so the verdict
+        is reported and the restore still runs.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, HANGING_WHEN_MUTATED, "fake_suite.sh")
+            before = target.read_bytes()
+
+            started = time.monotonic()
+            result = probe_runner.measure(
+                self.probe(command=HANGING_COMMAND), root, timeout=TEST_BOUND_SECONDS
+            )
+            elapsed = time.monotonic() - started
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("command-timeout", result.reasons[0])
+            self.assertIn("restored byte-for-byte", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+            # The bound cut the command off; it did not merely outlast it.
+            self.assertLess(elapsed, HANG_SECONDS)
+
+    def test_a_baseline_command_that_hangs_is_refused_before_anything_is_written(
+        self,
+    ) -> None:
+        """The same bound one run earlier, where nothing has been mutated yet.
+
+        The inode is the assertion that separates "restored" from "never
+        touched": every write this runner makes goes through `os.replace`, so an
+        unchanged inode is proof the target was not written at all.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, FAKE_SUITE)
+            before = target.read_bytes()
+            inode = target.stat().st_ino
+
+            started = time.monotonic()
+            result = probe_runner.measure(
+                self.probe(command=ALWAYS_HANGING_COMMAND),
+                root,
+                timeout=TEST_BOUND_SECONDS,
+            )
+            elapsed = time.monotonic() - started
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("command-timeout", result.reasons[0])
+            self.assertIn("baseline run", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(target.stat().st_ino, inode)
+            self.assertLess(elapsed, HANG_SECONDS)
+
+    def test_the_mutation_arrives_on_a_new_inode_rather_than_in_place(self) -> None:
+        """`os.replace`, not a truncating rewrite, so nothing observes it empty.
+
+        A reader cannot be scheduled inside a truncation window on demand, so
+        the property is asserted through its cause: the command reports the
+        inode it saw on each run, and a mutation written in place would have
+        reported the same one twice.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, INODE_RECORDING)
+            before = target.read_bytes()
+            inode = target.stat().st_ino
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            guarded = (root / "inode-guarded").read_text(encoding="utf-8")
+            mutated = (root / "inode-mutated").read_text(encoding="utf-8")
+            # The baseline read the file the probe was handed; the mutated run
+            # read a different file at the same path, which is what `os.replace`
+            # means and what an in-place rewrite would not have produced.
+            self.assertEqual(guarded, str(inode))
+            self.assertNotEqual(mutated, guarded)
+            self.assertEqual(target.read_bytes(), before)
+            self.assertNotEqual(str(target.stat().st_ino), mutated)
+
+    def test_a_command_that_writes_to_the_target_itself_loses_to_the_restore(
+        self,
+    ) -> None:
+        """The restore runs after the command is stopped, so it writes last."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, CLOBBERING)
+            before = target.read_bytes()
+
+            result = probe_runner.measure(self.probe(), root)
+
+            # Both runs really did overwrite the target: the markers hold what
+            # each one read before clobbering it.
+            self.assertEqual(
+                (root / "clobbered-guarded").read_text(encoding="utf-8"), TARGET
+            )
+            self.assertIn("RED", (root / "clobbered-mutated").read_text("utf-8"))
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_command_that_deletes_the_target_still_ends_with_it_restored(
+        self,
+    ) -> None:
+        """Restoring a file that is no longer there is still restoring it.
+
+        The snapshot is bytes the runner holds, not a handle to an inode, so a
+        deleted target is recreated rather than reported as unrecoverable.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, DELETING)
+            before = target.read_bytes()
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_command_that_cannot_be_started_is_refused_rather_than_raised(
+        self,
+    ) -> None:
+        """A failure inside the window becomes a verdict, never an escape."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, FAKE_SUITE)
+            before = target.read_bytes()
+
+            with mock.patch.object(
+                probe_runner.subprocess, "Popen", side_effect=OSError("no fork")
+            ):
+                result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("command-unrunnable", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_the_restore_preserves_the_target_s_mode(self) -> None:
+        """`mkstemp` creates `0600`; a restore that shipped that would disarm a
+        target the probe found executable."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, FAKE_SUITE)
+            target.chmod(0o755)
+            before = target.read_bytes()
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_payload_inert_in_the_bytes_on_disk_is_refused_at_measurement(
+        self,
+    ) -> None:
+        """The vacuous-probe rule, restated over what is written rather than read.
+
+        `validate` reads the target with universal newlines, so on a CRLF file a
+        multi-line payload can match there and match nothing in the bytes on
+        disk. Refusing only in `validate` would let such a probe run its command
+        twice against an unchanged file and report the result as a measurement.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target.txt"
+            target.write_bytes(b"GUARD\r\nRED\r\n")
+            (root / "fake_suite.py").write_text(FAKE_SUITE, encoding="utf-8")
+            before = target.read_bytes()
+            probe = self.probe(payload_old="GUARD\nRED\n")
+
+            self.assertEqual(probe_runner.validate(probe, root), [])
+            result = probe_runner.measure(probe, root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("payload-inert", result.reasons[0])
+            self.assertIn("byte-identical on disk", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+
+class SignalledRunTests(unittest.TestCase):
+    """A signal delivered while the target carries the runner's bytes.
+
+    This is the audit's own evidence — `kill -TERM` left the target empty
+    permanently — so it is measured on a real process rather than by calling a
+    handler directly: installing the handler, delivering the signal to a process
+    blocked inside `communicate`, and restoring before the process dies are
+    three separate things, and only a real signal exercises all three. `SIGINT`
+    is covered alongside `SIGTERM` because the rule is about the class, and an
+    operator interrupting a probe run at the keyboard is the likelier member.
+    """
+
+    def spec(self, root: Path) -> Path:
+        (root / "target.txt").write_text(TARGET, encoding="utf-8")
+        (root / "fake_suite.sh").write_text(HANGING_WHEN_MUTATED, encoding="utf-8")
+        path = root / "probes.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "probes": [
+                        {
+                            "probe_id": "P",
+                            "target_path": "target.txt",
+                            "payload_old": "GUARD\n",
+                            "payload_new": "",
+                            "command": HANGING_COMMAND,
+                            "predicted_reddened_tests": ["test_guard_present"],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def wait_for_the_window(self, root: Path, runner: subprocess.Popen[str]) -> None:
+        """Block until the command reports the mutation is live on disk."""
+        marker = root / "inside-window"
+        deadline = time.monotonic() + HANG_SECONDS
+        while time.monotonic() < deadline:
+            if marker.exists():
+                return
+            if runner.poll() is not None:
+                break
+            time.sleep(0.02)
+        runner.kill()
+        stdout, stderr = runner.communicate(timeout=HANG_SECONDS)
+        self.fail(f"the mutation window never opened: {stdout}\n{stderr}")
+
+    def test_a_signal_inside_the_mutation_window_leaves_the_target_byte_identical(
+        self,
+    ) -> None:
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with (
+                self.subTest(signal=number),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                spec = self.spec(root)
+                target = root / "target.txt"
+                before = target.read_bytes()
+                runner = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(RUNNER),
+                        "--spec",
+                        str(spec),
+                        "--root",
+                        str(root),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+
+                self.wait_for_the_window(root, runner)
+                # The window is provably open: the target on disk is not what it
+                # was, so a runner that exits without restoring destroys it.
+                self.assertNotEqual(target.read_bytes(), before)
+                os.kill(runner.pid, number)
+                runner.communicate(timeout=HANG_SECONDS)
+
+                self.assertEqual(target.read_bytes(), before)
+                self.assertNotEqual(runner.returncode, 0)
+
+
+class BoundRationaleTests(unittest.TestCase):
+    def rationale(self, name: str) -> str:
+        """The attribute docstring following a module-level constant, or ''."""
+        body = ast.parse(RUNNER.read_text(encoding="utf-8")).body
+        for node, following in zip(body, body[1:], strict=False):
+            named = isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == name
+                for target in node.targets
+            )
+            if (
+                named
+                and isinstance(following, ast.Expr)
+                and isinstance(following.value, ast.Constant)
+                and isinstance(following.value.value, str)
+            ):
+                return following.value.value
+        return ""
+
+    def test_the_bound_is_not_shorter_than_this_repository_s_own_probe_commands(
+        self,
+    ) -> None:
+        """A bound below the suite it must accommodate refuses honest probes."""
+        self.assertGreaterEqual(
+            probe_runner.COMMAND_TIMEOUT_SECONDS, SLOWEST_MEASURED_PROBE_SECONDS
+        )
+
+    def test_each_bound_carries_a_written_rationale(self) -> None:
+        """`references/finding_guard.py` states why its 60 s is 60 s; so must these.
+
+        A bare number invites the next reader to raise it, lower it, or delete
+        it without knowing what it was measured against.
+        """
+        for name in (
+            "COMMAND_TIMEOUT_SECONDS",
+            "TERMINATION_GRACE_SECONDS",
+            "_SIGNAL_REAP_SECONDS",
+        ):
+            with self.subTest(constant=name):
+                self.assertGreaterEqual(len(self.rationale(name).split()), 20)
+
+
 class SpecLoadingTests(unittest.TestCase):
     def load(self, root: Path, payload: object) -> probe_runner.Spec:
         path = root / "probes.json"
@@ -499,6 +925,144 @@ class CommandLineTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 1)
             self.assertIn("is not an existing directory", result.stderr)
+
+
+class InProcessCommandLineTests(unittest.TestCase):
+    """The same CLI surface, driven in-process so the assertions are observable.
+
+    `CommandLineTests` above launches the runner as a real subprocess, which is
+    the right shape wherever a real subprocess is what is being tested — but a
+    coverage run cannot see inside one, so `main()` and `report()` scored as
+    dead code while being exercised on every run. That is the distinction
+    CLAUDE.md already records for the guard's `run_guard` and
+    `run_guard_in_process`, reproduced here because `probe_runner` grew a CLI
+    and never grew the second harness. Both shapes stay: the subprocess tests
+    prove the shipped entry point runs, these prove what it prints and returns.
+    """
+
+    def run_in_process(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["probe_runner.py", *args]),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = probe_runner.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def spec_file(self, directory: str, payload: dict[str, object]) -> Path:
+        path = Path(directory) / "probes.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_an_empty_spec_prints_the_nothing_to_measure_line_and_succeeds(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.spec_file(directory, {"probes": []})
+
+            code, stdout, _ = self.run_in_process(
+                "--spec", str(path), "--root", str(ROOT)
+            )
+
+            self.assertEqual(code, 0)
+            self.assertIn("no probes specified", stdout)
+
+    def test_a_non_positive_timeout_is_refused_before_anything_is_read(self) -> None:
+        """The bound is what bounds the mutation window, so `--timeout 0` is not
+        a way to ask for an unbounded run — it is the one argument whose removal
+        reinstates the exact defect CR-09 recorded."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.spec_file(directory, {"probes": []})
+
+            for value in ("0", "-1"):
+                with self.subTest(timeout=value):
+                    code, _, stderr = self.run_in_process(
+                        "--spec", str(path), "--root", str(ROOT), "--timeout", value
+                    )
+
+                    self.assertEqual(code, 1)
+                    self.assertIn("must be a positive number of seconds", stderr)
+
+    def test_a_root_that_is_not_a_directory_returns_one_in_process(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.spec_file(directory, {"probes": []})
+
+            code, _, stderr = self.run_in_process(
+                "--spec", str(path), "--root", str(Path(directory) / "absent")
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("is not an existing directory", stderr)
+
+    def test_a_refusal_renders_its_reason_in_the_table_and_returns_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.spec_file(
+                directory,
+                {
+                    "probes": [
+                        {
+                            "probe_id": "PROBE-STALE",
+                            "target_path": GUARD_FILE,
+                            "payload_old": "a payload that is not in the file at all",
+                            "payload_new": "",
+                            "command": "python3 -m unittest tests.test_finding_guard",
+                            "predicted_reddened_tests": list(REAL_PREDICTION),
+                        }
+                    ]
+                },
+            )
+
+            code, stdout, _ = self.run_in_process(
+                "--spec", str(path), "--root", str(ROOT), "--validate-only"
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("| `PROBE-STALE` | refused |", stdout)
+            self.assertIn(
+                "| Probe | Verdict | Reddened (set difference) | Detail |", stdout
+            )
+
+    def test_a_spec_error_reaches_stderr_and_fails_the_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "probes.json"
+            path.write_text("{not json at all", encoding="utf-8")
+
+            code, _, stderr = self.run_in_process(
+                "--spec", str(path), "--root", str(ROOT)
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("ERROR:", stderr)
+
+    def test_the_table_renders_a_reddened_set_and_an_em_dash_for_an_empty_one(
+        self,
+    ) -> None:
+        """`report()` is the runner's whole output contract: a set difference per
+        probe, never a count. An empty set must read as an em dash rather than as
+        a blank cell that a reader could mistake for a missing measurement."""
+        out = io.StringIO()
+        results = [
+            probe_runner.Result("PROBE-SET", "match", reddened=("test_b", "test_a")),
+            probe_runner.Result("PROBE-GREEN", "green-control", ran="42"),
+        ]
+        # `report` short-circuits on an empty spec, so the spec must carry the
+        # probes these results came from — otherwise the assertion would pass
+        # against the "nothing to measure" line instead of against the table.
+        measured = probe_runner.Probe(
+            probe_id="PROBE-SET",
+            target_path=GUARD_FILE,
+            payload_old="x",
+            payload_new="y",
+            command="true",
+            predicted=("test_a",),
+        )
+        with contextlib.redirect_stdout(out):
+            probe_runner.report(results, probe_runner.Spec(probes=[measured]))
+        rendered = out.getvalue()
+
+        self.assertIn("| `PROBE-SET` | match | test_b, test_a |", rendered)
+        self.assertIn("| `PROBE-GREEN` | green-control | — | ran=42 |", rendered)
 
 
 if __name__ == "__main__":

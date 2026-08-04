@@ -86,6 +86,7 @@ Save the report and show the executive summary:
 ## Journey and data-flow inventory
 ## Findings
 | ID | Market/step | Exposure | Rule/source | Product evidence | Confidence | Remediation/proof | Counsel question |
+| LEG-01 | EU / first visit | consent asymmetry | ePrivacy + GDPR | reject-all costs 3 clicks | high | one-click reject-all | is symmetry required in this market? |
 
 ## Expected effects
 

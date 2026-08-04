@@ -372,6 +372,8 @@ Severity levels:
 | Finding | Observable | Read how | Value at emission |
 |---|---|---|---|
 | `docs/audits/vault-review-report-v1.md#VAULT-01` | YAML quote-escalation matches in fact ledgers | `rg -l "'''" --glob '*.md'` | 3 files |
+| `docs/audits/vault-review-report-v1.md#VAULT-02` | person notes under `People_profiles/` | `rg -c "^type: person" People_profiles` | 14 notes, 9 people |
+| `docs/audits/vault-review-report-v1.md#VAULT-03` | unresolved links in `Projects/foo.md` | `rg -c "\[\[" Projects/foo.md` | 3 |
 
 A finding with no admissible expected effect is a defect of the finding, per
 `references/review-lifecycle.md`.

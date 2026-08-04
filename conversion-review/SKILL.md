@@ -90,6 +90,7 @@ Save `docs/audits/conversion-review-report-v{N}.md` and show the decision-useful
 ## Funnel invariants to protect
 ## Findings
 | ID | Step | KPI mechanism | Evidence | Reach/confidence | Effort | Recommendation | Validation |
+| CONV-01 | shipping → payment | step completion rate | analytics funnel | high / high | M | pre-fill the saved address | A/B test on that step |
 
 ## Expected effects
 

@@ -114,17 +114,39 @@ REVERIFIED = """# Re-verification
 - Next: `/impl-guide docs/impl-guides/reverify.md`
 """
 
+# A downgrade is licensed by a cell that *is* the card's ref or bare ID, so
+# every fixture below carries a dedicated Card column and leaves the prose in
+# Problem — the shape committed reports already use. Putting the ref inside the
+# Problem sentence is now the rejected form, and has its own fixtures below.
 REGRESSION_ROW = """## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` | regressed |
 
 ## Handoff"""
 
-IV_ROW_FULL_REF = "| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |"
-IV_ROW_BARE_ID = "| IV-02 | medium | IMPL-02 regressed too |"
+IV_ROW_FULL_REF = (
+    "| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` | regressed |"
+)
+IV_ROW_BARE_ID = "| IV-02 | medium | IMPL-02 | regressed too |"
 IV_ROW_GROUPED = (
-    "| IV-01 | critical | `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}` regressed |"
+    "| IV-01 | critical | `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}` | regressed |"
+)
+IV_ROW_TRAILING_PERIOD = (
+    "| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01`. | regressed |"
+)
+# The rejected halves, each the exact shape a probe closed a real regression
+# with: an incidental mention inside a sentence, a sentence built around the
+# ref, and a naming cell on a row that is not an `IV-nn` finding at all.
+IV_ROW_MENTION_IN_PROSE = (
+    "| IV-01 | low | README.md:1 | unrelated typo; mentions IMPL-01 only in passing |"
+)
+IV_ROW_REF_INSIDE_A_SENTENCE = (
+    "| IV-01 | critical | README.md:1 | the fix for "
+    "`docs/impl-guides/guide.md#IMPL-01` did not hold |"
+)
+NON_IV_ROW_NAMING_THE_CARD = (
+    "| CR-99 | critical | `docs/impl-guides/guide.md#IMPL-01` | regressed |"
 )
 
 DOUBLE_DOWNGRADE = """# Re-verification
@@ -136,9 +158,9 @@ DOUBLE_DOWNGRADE = """# Re-verification
 | `docs/impl-guides/guide.md#IMPL-02` | partial | regression in test:second |
 
 ## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` regressed |
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guide.md#IMPL-01` | regressed |
 
 ## Handoff
 - Source: `docs/impl-guides/guide.md`, `docs/impl-guides/verify.md`
@@ -222,9 +244,9 @@ CROSS_GUIDE_REVERIFIED_BARE = """# Re-verification across two guides
 | `docs/impl-guides/guideB.md#IMPL-01` | failed | regression in test:b |
 
 ## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| IV-01 | critical | IMPL-01 regressed across guides |
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | IMPL-01 | regressed across guides |
 
 ## Handoff
 - Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
@@ -243,10 +265,10 @@ CROSS_GUIDE_REVERIFIED_EXACT = """# Re-verification across two guides
 | `docs/impl-guides/guideB.md#IMPL-01` | failed | regression in test:b |
 
 ## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| IV-01 | critical | `docs/impl-guides/guideA.md#IMPL-01` regressed |
-| IV-02 | critical | `docs/impl-guides/guideB.md#IMPL-01` regressed |
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | `docs/impl-guides/guideA.md#IMPL-01` | regressed |
+| IV-02 | critical | `docs/impl-guides/guideB.md#IMPL-01` | regressed |
 
 ## Handoff
 - Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
@@ -265,9 +287,9 @@ MIXED_GUIDE_SINGLE_DOWNGRADE = """# Re-verification, only one guide regresses
 | `docs/impl-guides/guideB.md#IMPL-01` | verified | test:b |
 
 ## Findings
-| ID | Severity | Problem |
-|---|---|---|
-| IV-01 | critical | IMPL-01 regressed |
+| ID | Severity | Card | Problem |
+|---|---|---|---|
+| IV-01 | critical | IMPL-01 | regressed |
 
 ## Handoff
 - Source: `docs/impl-guides/guideA.md`, `docs/impl-guides/guideB.md`, `docs/impl-guides/verify.md`
@@ -375,6 +397,81 @@ TILDE_FENCE = """# Tilde quote
 ## Handoff
 - Source: `operator request`
 - Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# CR-01 fixtures. The fence rule is about *quoted text*, not about columns, so
+# the class it must cover is every indentation — not the 0-3 spaces CommonMark
+# allows an opener. A 6-space-indented block marked "EXAMPLE ONLY" closed a
+# real critical finding while the parser reported `ok`, exit 0.
+#
+# The fence markers are indented and the quoted content is not, which is the
+# shape that actually leaks state: every lifecycle heading is column-anchored,
+# so a block indented *throughout* is inert for a second reason and would make
+# this fixture pass with the fence rule reverted. CommonMark keeps dedented
+# content inside the fence until the closer, so this document is a quotation
+# by the spec and was live lifecycle state to this parser.
+INDENTED_FENCE = """# Indented quote
+
+The block below is documentation, not state:
+
+{pad}{marker}markdown
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+{pad}{marker}
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# Four-space indentation inside a list item is legitimate continuation, which
+# is why this case is not hypothetical: every documented template in this
+# repository is quoted from inside a numbered step.
+LIST_ITEM_FENCE = """# Fence nested in a list item
+
+1. Copy the template below into the report:
+
+    ```markdown
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+    ```
+
+2. Replace the outcome with the one you measured.
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# The negative half of the widening: indentation stopped mattering, the
+# one-info-token rule did not.
+INDENTED_WRAPPED_PROSE = """# Indented wrapped prose
+
+1. A wrapped prose line inside a list item that begins with a backtick run:
+
+    ``` and more words follow on the same line, so this opens no fence at all.
+
+## Findings
+| ID | Severity | Problem |
+|---|---|---|
+| CR-77 | critical | real finding |
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-77`
 - State: `reviewed`
 - Evidence: `uncommitted`
 - Next: `none`
@@ -1259,6 +1356,114 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.findings, set())
             self.assertTrue(analysis.artifacts[0].active)
 
+    def test_visible_lines_strips_a_fence_at_every_indentation(self) -> None:
+        """The invariant is that fenced text creates no identity — at any indent.
+
+        `^ {0,3}` was CommonMark's opener limit read as though it were the rule,
+        so a fence indented four or more spaces was invisible to the stripper
+        and its rows parsed as live lifecycle state. The class is every
+        indentation and both fence characters; indent 0 is in the loop so the
+        column-0 behaviour the widening must preserve is asserted here too.
+        """
+        for marker in ("```", "~~~"):
+            for indent in range(8):
+                with self.subTest(marker=marker, indent=indent):
+                    pad = " " * indent
+                    block = [
+                        f"{pad}{marker}markdown",
+                        f"{pad}## Card verification",
+                        f"{pad}| `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+                        f"{pad}{marker}",
+                    ]
+                    self.assertEqual(GUARD._visible_lines(block), [])
+
+    def test_a_card_verification_fenced_at_four_to_seven_spaces_closes_nothing(
+        self,
+    ) -> None:
+        """The reported reproduction, widened to the class it belongs to.
+
+        Both fence characters at each of the four indents the operator named;
+        the Handoff stays outside the fence, so the artifact is active and its
+        *only* card verification is the quoted one.
+        """
+        for marker in ("```", "~~~"):
+            for indent in (4, 5, 6, 7):
+                with (
+                    self.subTest(marker=marker, indent=indent),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    self.write(
+                        root,
+                        "docs/impl-guides/quote.md",
+                        INDENTED_FENCE.format(pad=" " * indent, marker=marker),
+                    )
+                    artifact = GUARD.parse_artifact(
+                        root, root / "docs/impl-guides/quote.md"
+                    )
+
+                    self.assertEqual(artifact.verifications, {})
+                    self.assertTrue(artifact.active)
+
+    def test_a_fence_nested_in_a_list_item_closes_nothing(self) -> None:
+        """Four spaces under a list item is continuation, not a code block.
+
+        Every documented template in this repository is quoted from inside a
+        numbered step, so this indentation is the ordinary case rather than an
+        exotic one.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/impl-guides/quote.md", LIST_ITEM_FENCE)
+
+            artifact = GUARD.parse_artifact(root, root / "docs/impl-guides/quote.md")
+
+            self.assertEqual(artifact.verifications, {})
+            self.assertTrue(artifact.active)
+
+    def test_an_indented_wrapped_prose_line_still_opens_no_fence(self) -> None:
+        """Indentation stopped mattering; the one-info-token rule did not.
+
+        A wrapped prose line beginning with a backtick run — this repository
+        commits such lines — must not disarm the rest of a live document, and
+        the widening put every indent of that shape newly in reach of the
+        pattern. Asserted at both levels: the line scan, and a real artifact
+        whose finding survives it.
+        """
+        for indent in range(8):
+            with self.subTest(indent=indent):
+                pad = " " * indent
+                line = f"{pad}```markdown and more words follow here"
+                self.assertEqual(GUARD._visible_lines([line]), [line])
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/prose.md", INDENTED_WRAPPED_PROSE)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.findings, {"docs/audits/prose.md#CR-77"})
+
+    def test_an_indented_closer_must_still_match_and_be_long_enough(self) -> None:
+        """The other rule the widening had to leave alone.
+
+        A shorter run, or the other fence character, closes nothing — so a
+        `~~~` line inside an indented four-backtick fence leaves the quoted
+        rows quoted rather than reopening the document mid-block.
+        """
+        block = [
+            "      ````markdown",
+            "      ## Card verification",
+            "      ~~~",
+            "      ```",
+            "      | `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+            "      ````",
+            "## Handoff",
+        ]
+
+        self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
+
     def test_check_without_a_base_guards_against_git_head(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1750,6 +1955,159 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    def reverification_with_rows(self, *rows: str, scope: str = "`IV-01`") -> str:
+        """`REVERIFIED` carrying an arbitrary `## Findings` table.
+
+        Scope must list every finding ID the report emits, so the caller names
+        it — a `CR-nn` row needs `CR-99` there, not `IV-01`.
+        """
+        block = "\n".join(
+            [
+                "## Findings",
+                "| ID | Severity | Card | Problem |",
+                "|---|---|---|---|",
+                *rows,
+                "",
+                "## Handoff",
+            ]
+        )
+        return REVERIFIED.replace("## Handoff", block).replace(
+            "#{IMPL-01,IMPL-02}`", f"#{{IMPL-01,IMPL-02}}`, {scope}"
+        )
+
+    def assert_downgrade_rejected(self, root: Path, report: str) -> None:
+        self.write(root, "docs/impl-guides/reverify.md", report)
+        analysis = GUARD.analyze(root)
+
+        self.assertEqual(analysis.errors, [])
+        self.assertEqual(
+            GUARD.guard_changes(root, "HEAD", analysis),
+            [
+                "docs/impl-guides/reverify.md: downgrades verified "
+                "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+                "requires an IV finding row naming it"
+            ],
+        )
+
+    def test_an_incidental_in_prose_mention_does_not_license_a_downgrade(self) -> None:
+        """The probed defect: a row about an unrelated typo closed a regression.
+
+        `| IV-01 | low | README.md:1 | unrelated typo; mentions IMPL-01 only in
+        passing |` was the whole licence — collection unioned refs and bare IDs
+        over the *whole row*, so any incidental mention anywhere in it counted.
+        `check` exited 0 and `open` listed only the typo; the `verified` →
+        `failed` regression simply vanished.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+
+            self.assert_downgrade_rejected(
+                root, self.reverification_with_rows(IV_ROW_MENTION_IN_PROSE)
+            )
+
+    def test_a_ref_inside_a_sentence_is_not_a_naming_cell(self) -> None:
+        """The far side of the boundary this card had to decide.
+
+        An exact ref carries no more authority than a bare ID when it sits
+        inside a sentence: the cell has to *be* the name. The near side — the
+        same ref alone in a cell with a trailing period — is asserted by
+        `test_a_naming_cell_with_a_trailing_period_still_licenses_a_downgrade`.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+
+            self.assert_downgrade_rejected(
+                root, self.reverification_with_rows(IV_ROW_REF_INSIDE_A_SENTENCE)
+            )
+
+    def test_a_non_iv_finding_row_does_not_license_a_downgrade(self) -> None:
+        """The `IV-` prefix the contract always required and nothing checked.
+
+        Probed with `CR-99` in place of `IV-01`: the downgrade passed exactly as
+        before, so the documented "`IV-nn` row" requirement was not enforced at
+        all. The row here names the card in its own cell, so only the prefix
+        rule can reject it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+
+            self.assert_downgrade_rejected(
+                root,
+                self.reverification_with_rows(
+                    NON_IV_ROW_NAMING_THE_CARD, scope="`CR-99`"
+                ),
+            )
+
+    def test_a_naming_cell_with_a_trailing_period_still_licenses_a_downgrade(
+        self,
+    ) -> None:
+        """A cell may end a sentence and still be a name, and must keep working.
+
+        The narrowing has to reject prose without rejecting ordinary
+        punctuation, or the next report writes a legitimate `IV-nn` row that
+        the guard refuses for a full stop.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(
+                root,
+                "docs/impl-guides/reverify.md",
+                self.reverification_with_rows(IV_ROW_TRAILING_PERIOD),
+            )
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.guard_changes(root, "HEAD", analysis), [])
+
+    def test_a_naming_cell_holds_the_card_and_nothing_else(self) -> None:
+        """The rule itself, one cell at a time.
+
+        A cell names the cards left once every ref and bare ID is removed from
+        it and no word character remains — so backticks, bold, a trailing
+        period and punctuation between two refs are all still naming, and any
+        surviving prose is not. This pins the boundary independently of the
+        report-level assertions above, which is where a future widening would
+        show up first.
+        """
+        naming = {
+            "`docs/impl-guides/guide.md#IMPL-01`": {
+                "docs/impl-guides/guide.md#IMPL-01"
+            },
+            "docs/impl-guides/guide.md#IMPL-01": {"docs/impl-guides/guide.md#IMPL-01"},
+            "`docs/impl-guides/guide.md#IMPL-01`.": {
+                "docs/impl-guides/guide.md#IMPL-01"
+            },
+            "**`docs/impl-guides/guide.md#IMPL-01`**": {
+                "docs/impl-guides/guide.md#IMPL-01"
+            },
+            "`docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`": {
+                "docs/impl-guides/guide.md#IMPL-01",
+                "docs/impl-guides/guide.md#IMPL-02",
+            },
+            "IMPL-01": {"IMPL-01"},
+            "`IMPL-01`": {"IMPL-01"},
+            "IMPL-01, IMPL-02": {"IMPL-01", "IMPL-02"},
+            "IMPL-01 + IMPL-02": {"IMPL-01", "IMPL-02"},
+        }
+        for cell, expected in naming.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(GUARD._naming_mentions(cell), expected)
+
+        for cell in (
+            "unrelated typo; mentions IMPL-01 only in passing",
+            "the fix for `docs/impl-guides/guide.md#IMPL-01` did not hold",
+            "`docs/impl-guides/guide.md#IMPL-01` regressed",
+            "IMPL-01 regressed",
+            "see IMPL-01",
+            "holistic / IMPL-01",
+        ):
+            with self.subTest(cell=cell):
+                self.assertEqual(GUARD._naming_mentions(cell), set())
+
     def test_rejects_a_downgrade_named_only_outside_finding_rows(self) -> None:
         """Prose and malformed rows create no identity, so they carry nothing.
 
@@ -1945,6 +2303,71 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git diff timed out (60s)", stderr)
+
+    def test_check_fails_when_the_immutability_lookup_times_out(self) -> None:
+        """A wedged `git show` must fail the run, not answer "not committed".
+
+        Measured before the fix on this exact tree: with a tampered committed
+        artifact, a healthy git exits 1 with the immutability ERROR and a wedged
+        `git show` exits 0, prints `ok`, and leaves stderr empty — every
+        committed artifact silently editable. It is the failure `_default_base`
+        already had fixed, in the one call site that fix did not route.
+
+        In-process on purpose: `run_guard` launches a real subprocess, so a
+        `patch.object` made here would never reach it and the exit code could
+        not be asserted at all.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "tampered")
+            )
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", "--base", "HEAD", wedge=self.wedged_git("show")
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git show timed out (60s)", stderr)
+
+    def test_active_at_ref_separates_an_absent_path_from_a_wedged_git(self) -> None:
+        """The distinction the fix exists for, at the unit the CLI rests on.
+
+        Three outcomes hid behind one `return False`. A path absent at the base
+        is the only safe "no"; a git that never answered is an error. Keeping
+        them apart is the whole fix, so both halves are asserted here — an
+        absent path must stay quiet, or the guard would fail every legitimately
+        new artifact.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+
+            self.assertEqual(
+                GUARD._active_at_ref(root, "HEAD", "docs/audits/review.md"),
+                (True, []),
+            )
+            self.assertEqual(
+                GUARD._active_at_ref(root, "HEAD", "docs/audits/absent.md"),
+                (False, []),
+            )
+
+            with patch.object(
+                GUARD.subprocess, "run", side_effect=self.wedged_git("show")
+            ):
+                active, errors = GUARD._active_at_ref(
+                    root, "HEAD", "docs/audits/review.md"
+                )
+
+            self.assertFalse(active)
+            self.assertEqual(errors, ["git show timed out (60s)"])
 
     def open_refs(self, analysis: object) -> list[str]:
         return [finding for _, finding, _ in GUARD.open_findings(analysis)]
@@ -2629,6 +3052,27 @@ class FindingGuardTests(unittest.TestCase):
             "No checker reads this cell's content, so that rule is yours, "
             "like `Revisit when` below — it only enforces that the cell is "
             "filled.",
+            lifecycle,
+        )
+
+    def test_the_contract_states_the_naming_cell_rule(self) -> None:
+        """The contract half of the narrowed downgrade rule, pinned.
+
+        `in any column`, full stop, is the wording that licensed a regression
+        to vanish behind an incidental prose mention — the parser was narrowed
+        to match, and a shared reference's sentence deletes with the suite
+        green unless something names it. The parser half is pinned by the
+        downgrade tests above; this is the text half.
+        """
+        lifecycle = " ".join(
+            (ROOT / "references" / "review-lifecycle.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn(
+            "in a cell that *is* that ref or ID by itself — any column, never "
+            "a sentence containing it, and never a row whose own ID is not "
+            "`IV-nn`.",
             lifecycle,
         )
 
