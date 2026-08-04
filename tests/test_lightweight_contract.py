@@ -554,9 +554,13 @@ POST_RULE_REPORT_FLOOR = 8
 POST_RULE_TIER_ROW_FLOOR = 16
 PRE_RULE_REPORT_FLOOR = 8
 
-# Known-defective, committed, and therefore unrepairable. `row` is the exempted row's
-# leading label, so a *second* defect appearing in the same file is not absorbed by the
-# entry; `finding` is the open finding that carries the defect forward as work.
+# Known-defective, committed, and therefore unrepairable. `row` is asserted non-blank and
+# a prefix of exactly one row of the report's whole tier field — checked over all rows,
+# not merely the defective ones, so an entry cannot silently widen to absorb a *second*
+# defect in the same file as the report gains rows (IV-03: `"row": ""` used to satisfy
+# `startswith` for every row and heal both red tests without reddening anything —
+# `IV-P8`, a green control). `finding` is the open finding that carries the defect
+# forward as work.
 TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
     "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
     "-impl-report-20260804-1017.md": {
@@ -1365,28 +1369,29 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         # OP-01: told to ask the operator for the live effort, the adapter carried no
         # branch for an answer outside the chosen call's effort scale — the one
         # measured run wrote the raw answer into the effort half and left the model
-        # half a description. Pin the four things the fix states.
+        # half a description.
+        # IV-05: the original four pins here were 437 of the addition's 470 bytes
+        # verbatim (93%) — the whole paragraph, not the distinguishing clause the
+        # card asked for. Each pin below is instead the shortest label no other
+        # sentence in the file could satisfy, and uniqueness is asserted rather than
+        # assumed — a fragment that also matches a second sentence is not a pin.
         reference = " ".join(self.runtime_reference().split())
-        self.assertIn(
-            "An operator answer that is not a value the chosen call's effort "
-            "parameter accepts is not a resolution",
-            reference,
+        off_scale_labels = (
+            "is not a resolution",
+            "named explicitly as **off-scale**",
+            "resolves to the strongest available option",
+            "never folded into the model half",
         )
-        self.assertIn(
-            "recorded verbatim and named explicitly as **off-scale**", reference
-        )
-        self.assertIn(
-            "the effort half then resolves to the strongest available option with "
-            "the degradation stated — the same treatment an unmappable tier already "
-            "gets",
-            reference,
-        )
-        self.assertIn(
-            "the model half is resolved and named independently; an off-scale "
-            "answer is never folded into the model half to make the row look "
-            "resolved",
-            reference,
-        )
+        for label in off_scale_labels:
+            with self.subTest(label=label):
+                occurrences = reference.count(label)
+                self.assertEqual(
+                    occurrences,
+                    1,
+                    f"{label!r} matches {occurrences} places in "
+                    "references/runtime-execution.md, not one — it no longer pins "
+                    "a single sentence",
+                )
 
     def test_the_effort_coordinate_resolves_per_card_or_states_its_fallback(
         self,
@@ -1521,6 +1526,28 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn(
             "After completing each card (or merged group), and again at every "
             "round boundary, print:",
+            executor,
+        )
+
+    def test_start_impl_stages_its_own_report_before_re_running_gates(self) -> None:
+        # IV-06: the previous round ran its gate block, then wrote and committed its
+        # report, and nothing re-ran — `tracked_markdown_records()` reads
+        # `git ls-files`, so an unstaged report is invisible to that content-level
+        # gate and a defect inside the report itself ships uncaught. Two sentences —
+        # the ordering rule and its one-line generalization — probed separately per
+        # the convention above, because one probe covering both cannot show that
+        # either half alone is guarded.
+        executor = " ".join(
+            (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8").split()
+        )
+        self.assertIn(
+            "Before this report is committed, stage it (`git add`) and re-run the "
+            "full test suite with it staged",
+            executor,
+        )
+        self.assertIn(
+            "Any gate whose input includes the round's own artifacts is measured "
+            "with those artifacts staged, never only before they exist on disk.",
             executor,
         )
 
@@ -1918,7 +1945,25 @@ class NamedModelInReportsTests(unittest.TestCase):
         )
         for record, waiver in TIER_ROW_EXCEPTIONS.items():
             with self.subTest(report=record):
-                defective = rows_naming_no_model(rows_by_report[record])
+                # IV-03: `row` used to be checked only with `startswith`, which `""`
+                # satisfies for every row (`IV-P8`, a green control). `row` is now
+                # asserted non-blank, and a prefix of exactly one row of the report's
+                # *whole* tier field — over all rows, not only the defective ones, so
+                # a prefix that grows ambiguous as the report gains rows is caught
+                # too, not only a prefix that starts out blank.
+                self.assertTrue(
+                    waiver["row"].strip(), f"{record}: blank waiver row prefix"
+                )
+                all_rows = rows_by_report[record]
+                identified = [row for row in all_rows if row.startswith(waiver["row"])]
+                self.assertEqual(
+                    len(identified),
+                    1,
+                    f"{record}: {waiver['row']!r} is a prefix of {len(identified)} "
+                    "rows of the field, not exactly one — a waiver must identify one "
+                    "row unambiguously",
+                )
+                defective = rows_naming_no_model(all_rows)
                 self.assertTrue(
                     any(row.startswith(waiver["row"]) for row in defective),
                     f"{record}: no defective row starts with {waiver['row']!r}; the "
