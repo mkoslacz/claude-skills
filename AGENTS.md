@@ -1,6 +1,6 @@
 # Codex Skills
 
-This is the Codex entry point for a 19-skill, Markdown-first review toolkit. Read
+This is the Codex entry point for a 20-skill, Markdown-first review toolkit. Read
 [`CLAUDE.md`](CLAUDE.md) for full project intelligence.
 
 ## Architecture
@@ -26,7 +26,7 @@ second state store. `.review-lineage-archive/` is inert history.
 | Review | extended-code-review, redo-code-review, latest-changes-review, product-review, ux-review, conversion-review, legal-review, vault-review |
 | Design | design-prototype |
 | Consolidation | merge-reviews, open-threads |
-| Delivery | impl-guide, start-impl, impl-verify |
+| Delivery | impl-guide, start-impl, impl-verify, outcome-review, review-cycle |
 | Context | session-wrap-up, brain-memory |
 
 ## Working conventions

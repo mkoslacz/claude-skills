@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This repository is a 19-skill, review-driven toolkit for Claude Code and Codex. Review state is
+This repository is a 20-skill, review-driven toolkit for Claude Code and Codex. Review state is
 plain Markdown linked by exact paths and stable IDs. A dependency-free checker derives the graph
 in memory and rejects silent loss; there is no persisted graph, event store, sidecar, or receipt.
 
@@ -69,6 +69,7 @@ prior outcome.
 | open-threads | derived snapshot of work still open in text artifacts |
 | impl-guide / start-impl / impl-verify | plan, implement, independently verify |
 | outcome-review | verify that a closed finding's expected effect actually landed |
+| review-cycle | emit the review-to-delivery cycle as a bounded plan; invokes no skill itself |
 | session-wrap-up / brain-memory | preserve project and personal operational context |
 
 Ownership boundaries matter: product asks whether a capability exists; UX whether it is understandable
@@ -95,7 +96,7 @@ Local vault availability never implies MCP/network health.
 - Skill instructions and repository-facing artifacts are English. Product copy may use its product language.
 - Read shared references before duplicating cross-skill rules.
 - A skill citing `references/version-display.md` must name its display target on that citation —
-  the reference requires it, and a Markdown soft wrap counts as one line. All 19 now do;
+  the reference requires it, and a Markdown soft wrap counts as one line. All 20 now do;
   `tests/test_skill_behaviour.py` sweeps every `SKILL.md` that cites the reference, so a skill
   added later is covered the moment it exists.
 - Reports live in `docs/audits/`; plans and delivery evidence in `docs/impl-guides/`.
@@ -130,6 +131,14 @@ Local vault availability never implies MCP/network health.
   reason above). An impossible card (missing dependency, an API that doesn't exist) never
   escalates and stays terminal. `start-impl/SKILL.md` and `references/runtime-execution.md` own
   the ladder.
+- An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
+  is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
+  the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
+  because a round can close as much work as it opens; a stall condition (K consecutive iterations
+  with no ref leaving the open set) ends the loop rather than iterating on a set that will not
+  move; a hard round bound stops it regardless; and an optional severity floor makes the loop
+  reachable at all. "Until zero" is not the default terminator because it is unreachable by
+  construction — measured: the 2140 round closed 13 cards and emitted 7 new findings.
 - A CLI assertion that needs a patched `subprocess.run` uses the in-process harness
   `run_guard_in_process` in `tests/test_finding_guard.py`, not `run_guard`. `run_guard` launches the
   guard as a real subprocess, so a `patch.object(GUARD.subprocess, "run", …)` made in the test
@@ -175,7 +184,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 ## Current state
 
 - Version: `5.9.0`.
-- 19 discovered skills.
+- 20 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
   graph remains recoverable from Git history.
@@ -193,10 +202,33 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `Confirmed by` on a decision row names the operator only; the conversation identity is the
   containing minute-stamped decision report itself — unique per round, immutable, already the
   artifact `impl-guide/SKILL.md` mandates for a confirmed row — not a second value inside the cell.
-  The checker enforces the row's location, its ref shape, the five-cell and `rejected`-vocabulary
-  presence, and the no-override-of-a-planned-card rule; it never reads what a filled cell says, so
-  `Confirmed by` naming the operator and `Revisit when` naming a fact rather than a date are both
-  the author's rule, not the checker's.
+  The checker enforces the row's location, its ref shape, the five-cell (six for `discharged`) and
+  two-word vocabulary presence, and the no-override-of-a-planned-card rule; it never reads what a
+  filled cell says, so `Confirmed by` naming the operator and `Revisit when` naming a fact rather
+  than a date are both the author's rule, not the checker's.
+- `discharged` is the decision vocabulary's second word and the only exception to "a rejection
+  closes only work no active guide plans" — narrower than that rule, not weaker. It requires a
+  mandatory sixth `Convergence evidence` cell naming exactly two exact card refs: the `verified`
+  card that carries the finding's substance, and the card that cannot converge. The checker
+  re-derives every structural half from the graph — both cards plan the finding, exactly one is
+  `verified`, and every other card planning it is `verified` too. A card that could still converge
+  and merely awaits re-verification is refused as ordinary open work; a finding no guide plans
+  takes `rejected` instead. A refused discharge is dropped from decisions, so a refusal never
+  doubles as the closure it refuses. First real use:
+  `docs/impl-guides/code-review-report-v10-impl-guide-20260803-1455-verify-report-20260803-2053.md#IV-01`,
+  taking the open count from 8 to 7.
+- A probe's spec lives with the sibling rubric, `references/review-lifecycle.md`'s
+  `## Expected effects`: the target path, a byte-exact payload (old → new, or an empty new for a
+  delete), the command, and the predicted reddened set — no prose inside the payload.
+  `tools/probe_runner.py` is the validating runner: before measuring anything it refuses a
+  target-missing, payload-absent, payload-ambiguous, payload-inert, or predicted-test-unknown
+  payload, and an undeclared-green prediction. It restores from a **working-tree** snapshot rather
+  than `HEAD` — the round is uncommitted while probes run — and verifies the restore byte-for-byte,
+  then reports the reddened set as a difference against that command's own baseline. Results are
+  recorded under `## Probe results` in both delivery templates (`start-impl`, `impl-verify`),
+  retiring the ad-hoc `## Integrator probe execution` heading. Measured this round: 10 probes, 10
+  match, tree restored byte-for-byte every time, three of them on scoped commands
+  (`ran=103`, `ran=103`, `ran=23`).
 - Every emitted finding carries an expected effect: the observable, how to read it, and its value
   at emission (`references/review-lifecycle.md` `## Expected effects`). The guard enforces the
   shape **only where the section is present** — presence-gating is deliberate and load-bearing,
@@ -255,6 +287,9 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   `docs/` corpus enters the format gate. `"./docs"` is the form that anchors.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
+  `review-cycle` is the skill whose entire job is that sequence, and it holds the boundary by
+  emitting a goal-loop plan the *harness* executes — it invokes no skill itself. That is what keeps
+  this line true with a cycle orchestrator installed, not an exception to it.
 - A missing finding in a later review is not evidence of resolution.
 - A quick review with actionable findings must save them; clean quick reviews stay chat-only.
 - `### IMPL-nn:` with a colon creates card identity, so only a guide may use it. A report that
