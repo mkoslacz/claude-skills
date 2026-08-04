@@ -743,6 +743,37 @@ class ContextCostTests(unittest.TestCase):
                         "mandatory path",
                     )
 
+    def test_the_recorded_family_maximum_matches_a_live_remeasure(self) -> None:
+        """IV-02: measured_max_bytes/measured_max_skill are re-recorded by hand every
+        integration round and were compared to nothing — a stale or wrong figure shipped
+        green. Recompute each family's live maximum with invocation_bytes() and require
+        byte-exact and skill-exact equality against the fixture, not a floor: this number
+        is supposed to be re-recorded whenever a mandatory-path file moves, and an
+        equality is what makes a skipped re-record fail loudly instead of shipping a
+        stale rationale (see IV2-P14 in the merged-review-v1 round 2 verification)."""
+        for family, spec in self.families.items():
+            with self.subTest(family=family):
+                live = {skill: invocation_bytes(skill) for skill in spec["skills"]}
+                live_max_skill = max(live, key=live.__getitem__)
+                live_max_bytes = live[live_max_skill]
+                recorded = self.budget["families"][family]
+                self.assertEqual(
+                    live_max_bytes,
+                    recorded["measured_max_bytes"],
+                    f"{family}'s live invocation maximum is {live_max_bytes} B "
+                    f"({live_max_skill}); context-budget.json records "
+                    f"{recorded['measured_max_bytes']} B. Re-measure with "
+                    "invocation_bytes() and record the new figure with its rationale.",
+                )
+                self.assertEqual(
+                    live_max_skill,
+                    recorded["measured_max_skill"],
+                    f"{family}'s live invocation maximum is now carried by "
+                    f"{live_max_skill} ({live_max_bytes} B), but context-budget.json "
+                    f"still records measured_max_skill as "
+                    f"{recorded['measured_max_skill']}.",
+                )
+
     def test_the_mandatory_path_excludes_conditional_references(self) -> None:
         """Non-vacuity: the classifier must actually separate the two kinds of mention."""
         text = read(skill_files()["latest-changes-review"])

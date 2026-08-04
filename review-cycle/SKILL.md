@@ -312,13 +312,19 @@ from a previous round. `delivery` needs no opt-in, and its plan still prints the
 ## Cost
 {sessions per iteration} × {bound} = {total}, on the entry guide's own agent count.
 
-## Iteration ledger — one row per iteration, appended as the loop runs
+## Iteration ledger — one row per iteration, printed into the reply as it runs
 | Iter | left | entered | open | Progress | Gate | Terminator |
 |---|---|---|---|---|---|---|
 ```
 
-The ledger is printed into the reply on every iteration, not only into the file: a goal-loop
-evaluator reads the transcript and cannot see a file it was never shown.
+The ledger is printed into the reply on every iteration: a goal-loop evaluator reads the
+transcript and cannot see a file it was never shown. It is never appended to this plan file — the
+plan is a committed lifecycle artifact and the immutability guard forbids rewriting one, so an
+instruction to append to it could never be carried out. When the loop reaches a terminator (floor
+met, stall, bound, or gate), write the accumulated rows once to a new, separate ledger artifact,
+`docs/impl-guides/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md` — minute-stamped per
+this repository's repeatable-artifact convention, never a day stamp, and itself never appended to
+again.
 
 ## Edge cases
 

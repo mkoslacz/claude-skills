@@ -794,6 +794,70 @@ class ReviewCycleTerminationContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(gate_items), 1, "the operator-gate list is empty")
 
 
+class IterationLedgerContractTests(unittest.TestCase):
+    """FIX 2 (closeout round, `b3c276b`): the emitted plan's `## Iteration ledger`
+    heading used to read "appended as the loop runs" — instructing an append against the
+    plan file itself, a committed lifecycle artifact the immutability guard forbids
+    rewriting. The instruction could never be carried out; CLAUDE.md's sixth
+    vacuous-guard shape (text that ships with no guard at all) is exactly this pattern
+    one level up — a rule that cannot work, shipped with nothing checking it. Pinned on
+    the two claims that make the fix real: the heading no longer names the plan file as
+    the append target, and the prose both states why (the guard) and names where the
+    rows actually go — a separate, minute-stamped ledger artifact, the naming convention
+    CLAUDE.md requires for any repeatable artifact (a minute stamp, never a day stamp, so
+    a same-day rerun cannot collide with and rewrite a committed file)."""
+
+    def ledger_heading(self) -> str:
+        # The heading lives inside the fenced `## Cycle plan format` template, not
+        # under a real standalone heading of its own — `section_body` would stop at
+        # the template's first nested `## ` line (`## Steps`) and never reach it, so
+        # this locates it the same way `test_the_emitted_plan_carries_the_recurrence_row`
+        # locates the template block: by the fence content itself.
+        blocks = [
+            block
+            for block in markdown_blocks(REVIEW_CYCLE_SKILL)
+            if "## Iteration ledger" in block
+        ]
+        self.assertEqual(len(blocks), 1, "the cycle plan format template is not unique")
+        headings = [
+            line
+            for line in blocks[0].splitlines()
+            if line.startswith("## Iteration ledger")
+        ]
+        self.assertEqual(
+            len(headings),
+            1,
+            "the fenced template must carry exactly one Iteration ledger heading",
+        )
+        return headings[0]
+
+    def test_the_ledger_heading_no_longer_targets_the_plan_file(self) -> None:
+        heading = self.ledger_heading()
+        self.assertNotIn(
+            "appended as the loop runs",
+            heading,
+            "the heading still instructs appending to the committed plan file",
+        )
+
+    def test_the_ledger_prose_names_the_guard_and_the_separate_artifact(self) -> None:
+        # The explanatory prose sits after the fence closes, in the same `## Cycle
+        # plan format` section as the template — read the whole file rather than
+        # trying to scope it, for the same reason the heading needs the fence-block
+        # lookup above: the section itself is not `section_body`-addressable here.
+        normalized = " ".join(REVIEW_CYCLE_SKILL.read_text(encoding="utf-8").split())
+        # Why the file itself can never be the append target.
+        self.assertIn("It is never appended to this plan file", normalized)
+        self.assertIn("the immutability guard forbids rewriting one", normalized)
+        # Where the rows go instead, and the naming convention that makes the file
+        # itself never collide with a same-day rerun.
+        self.assertIn(
+            "docs/impl-guides/{this plan's own filename stem}-ledger-YYYYMMDD-HHMM.md",
+            normalized,
+        )
+        self.assertIn("minute-stamped", normalized)
+        self.assertIn("never a day stamp", normalized)
+
+
 class SubjectRecurrenceContractTests(unittest.TestCase):
     """The signal no measurement in this toolkit carried: a *subject* that keeps
     re-entering the open set under a fresh finding ID every round.
