@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -60,6 +61,51 @@ REMOVED_RUNTIME_TERMS = (
     "sidecar-fetch",
 )
 REFERENCE_PATTERN = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
+
+# --- CI guard-base step ---------------------------------------------------------------
+#
+# IV-07: `test_ci_runs_the_lossless_guard` used to forbid a four-element denylist of
+# single-commit spellings while its own comment claimed to assert the absence "as a
+# class". `HEAD~`, `HEAD@{1}`, and any subshell-computed single commit all passed it.
+# The class is closed by inversion: extract the guard-base step's own lines and require
+# every `base=` assignment inside it to be one of the three expressions the step's
+# design actually uses — any other spelling, literal or computed, is rejected by
+# construction because it is not a member of this set.
+GUARD_BASE_STEP_NAME = "Compute lossless guard base"
+APPROVED_GUARD_BASE_ASSIGNMENTS = {
+    "",  # the step's own initialization, before any branch runs
+    "${{ github.event.pull_request.base.sha }}",
+    "$before",
+    "$merged",
+}
+GUARD_BASE_ASSIGNMENT = re.compile(r'^\s*base="([^"]*)"\s*$', re.MULTILINE)
+
+
+def extract_workflow_step(workflow: str, step_name: str) -> str:
+    """The `- name: {step_name}` step's own lines, stopping before the next step at
+    the same or a shallower indentation.
+
+    Scoping an assertion to this block (rather than the whole file) is the second half
+    of IV-07: `assertIn("exit 1", workflow)` over the whole file cannot see the
+    guard-base step's own fail-loud branch being deleted, as long as some unrelated
+    step happens to contain the same substring.
+    """
+    lines = workflow.splitlines()
+    start = next(
+        i for i, line in enumerate(lines) if line.strip() == f"- name: {step_name}"
+    )
+    indent = len(lines[start]) - len(lines[start].lstrip(" "))
+    end = next(
+        (
+            i
+            for i in range(start + 1, len(lines))
+            if lines[i].strip().startswith("- name:")
+            and len(lines[i]) - len(lines[i].lstrip(" ")) <= indent
+        ),
+        len(lines),
+    )
+    return "\n".join(lines[start:end])
+
 
 # --- documented lifecycle templates -------------------------------------------------
 #
@@ -120,6 +166,50 @@ SYNTHESIZED_HANDOFF = """
 # template with a bare ``` fence, so the ```markdown-only extractor in
 # `contract_support.py` would silently see no template for half the corpus.
 FENCED_BLOCK = re.compile(r"^```[^\n`]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
+
+# IV-22: three templates gained a worked `## Findings` row with no GFM separator row
+# after it, so a report written verbatim renders as two lines of pipe-delimited text
+# rather than a table — and `finding_guard` skips separator lines and never requires
+# one, so the sweep the same card added is blind to the malformation it introduced.
+# These two headings are the ones `references/review-lifecycle.md` obligates every
+# findings-emitting template to carry, independent of `test_skill_behaviour.py`'s own
+# heading patterns, the same way this file's `FENCED_BLOCK` above already stays
+# independent of `contract_support.MARKDOWN_BLOCK` (IV-24's still-open half).
+REPORT_TABLE_HEADINGS = (
+    re.compile(r"^##\s+Findings\b"),
+    re.compile(r"^##\s+Expected effects\b"),
+)
+
+
+def header_row_and_separator(
+    content: str, heading: re.Pattern[str]
+) -> tuple[str, str] | None:
+    """The first `|`-led header row under `heading`, and the line right after it.
+
+    Returns `None` when the heading, or a header row under it, is missing — the
+    caller treats that as its own failure rather than skipping the heading silently.
+    """
+    lines = content.splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if heading.match(line.strip())), None
+    )
+    if start is None:
+        return None
+    header = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("|")),
+        None,
+    )
+    if header is None or header + 1 >= len(lines):
+        return None
+    return lines[header], lines[header + 1]
+
+
+def is_gfm_separator_row(line: str) -> bool:
+    """A GFM table separator: pipe-delimited cells holding only `-`, an optional
+    leading/trailing `:`, and whitespace — nothing else."""
+    cells = line.strip().strip("|").split("|")
+    return bool(cells) and all(re.fullmatch(r"\s*:?-+:?\s*", cell) for cell in cells)
+
 
 # Only placeholders that carry lifecycle identity are substituted — artifact paths,
 # stable IDs, and Handoff Scope. The remaining braces in these templates ({X%}, {N},
@@ -449,33 +539,84 @@ class LightweightContractTests(unittest.TestCase):
         self.assertIn("github.event.before", workflow)
         self.assertIn("0000000000000000000000000000000000000000", workflow)
         self.assertIn('base="$before"', workflow)
-        # CR-25: no code path may resolve the base to a single commit. `HEAD^`
-        # was the fallback for every event that is not a push with a reachable
-        # `before` — workflow_dispatch, a branch's first push (all-zero before),
-        # and any push after a force-push — and on those runs the immutability
-        # guard inspected only the last commit. A two-commit tampering sequence
-        # therefore passed with the deleted finding gone from `open`. Assert the
-        # absence as a class rather than the one spelling that was there: any
-        # single-commit ancestry expression is the defect.
-        for single_commit in ("HEAD^", "HEAD~1", 'HEAD~"1"', "HEAD^1"):
-            self.assertNotIn(
-                single_commit,
-                workflow,
-                f"the guard base must never be a single commit; {single_commit} "
-                "narrows the immutability guard to one commit on every event "
-                "that is not a push with a reachable github.event.before",
-            )
         # The `before`-unavailable cases resolve to a merge-base, which spans a
         # range, and a base that cannot be resolved at all fails the step rather
         # than silently narrowing it.
         self.assertIn("git merge-base origin/main HEAD", workflow)
         self.assertIn("github.event.pull_request.base.sha", workflow)
-        self.assertIn("exit 1", workflow)
-        # A base that resolves to HEAD compares an empty range. That is a real
-        # outcome on a re-run of an already-pushed commit, but it must be
-        # announced — an unannounced empty range is indistinguishable from a
-        # guard that ran and found nothing.
-        self.assertIn('"$(git rev-parse "$base")" = "$(git rev-parse HEAD)"', workflow)
+
+        step = extract_workflow_step(workflow, GUARD_BASE_STEP_NAME)
+
+        # IV-07: assert the absence of a single-commit base AS A CLASS. The former
+        # test forbade a four-element denylist of spellings ('HEAD^', 'HEAD~1',
+        # 'HEAD~"1"', 'HEAD^1') while its own comment claimed to assert the class;
+        # `HEAD~`, `HEAD@{1}`, and any subshell-computed single commit all passed it,
+        # because a denylist can only ever name the spellings someone already thought
+        # of. An allowlist derived from the invariant closes every spelling at once:
+        # collect every `base=` assignment the step actually makes and require each
+        # right-hand side to be one of the three the design uses. Any other value —
+        # literal or computed — fails by construction, because it is absent from the
+        # set rather than present on a list.
+        assignments = GUARD_BASE_ASSIGNMENT.findall(step)
+        self.assertTrue(assignments, "no base= assignment found in the guard-base step")
+        for value in assignments:
+            with self.subTest(assignment=value):
+                self.assertIn(
+                    value,
+                    APPROVED_GUARD_BASE_ASSIGNMENTS,
+                    f'base="{value}" is not one of the three approved guard-base '
+                    "expressions (the PR base sha, $before, or $merged); any other "
+                    "right-hand side narrows the immutability guard to fewer commits "
+                    "than the pushed range on some event",
+                )
+        # Scoped to the guard-base step itself, not the whole file: a fail-loud
+        # branch elsewhere in the workflow must not satisfy this by accident, which
+        # is how the old `assertIn("exit 1", workflow)` stayed green with the guard
+        # step's own fail-loud branch deleted.
+        self.assertIn("exit 1", step)
+
+        # IV-06/IV-11: on `main`, a push whose `before` is unavailable — a
+        # force-push, or the branch's first push — resolves to the merge-base, which
+        # after checkout already equals HEAD. That empty range has no guarded
+        # subject at all and must fail the step on a push, while workflow_dispatch's
+        # own empty range is an honest re-run of an already-guarded commit and stays
+        # a notice. Assert the structure, not just the vocabulary: the push check
+        # must sit inside the HEAD-equality branch, before the notice, with its own
+        # `exit 1` between the two — otherwise a push could fall through to the same
+        # notice-and-pass path dispatch uses.
+        head_equal_index = step.index(
+            '"$(git rev-parse "$base")" = "$(git rev-parse HEAD)"'
+        )
+        push_check_index = step.index(
+            '"${{ github.event_name }}" = "push"', head_equal_index
+        )
+        notice_index = step.index("::notice::", head_equal_index)
+        self.assertLess(head_equal_index, push_check_index)
+        self.assertLess(push_check_index, notice_index)
+        self.assertIn(
+            "exit 1",
+            step[push_check_index:notice_index],
+            "a push event whose base resolves to HEAD must fail the step before "
+            "the workflow_dispatch notice-and-pass branch is reached",
+        )
+
+    def test_coverage_source_pins_tools_and_references(self) -> None:
+        """IV-08: nothing in the suite pinned `[tool.coverage.run] source`, so
+        deleting those two lines left all 362 tests AND both coverage-floor gates
+        green — a full run's percentages are identical with and without `source`,
+        because only the `--include=` exclusion the floors use can tell the two
+        configs apart, and nothing exercises that comparison. `pyproject.toml`'s
+        sibling config file (`.github/workflows/tests.yml`) is already pinned by
+        `test_ci_runs_the_lossless_guard`; this is the same obligation for the file
+        that names it. Parsed with `tomllib`, never grepped, so a reordering or an
+        added comment cannot defeat the assertion.
+        """
+        config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        source = (
+            config.get("tool", {}).get("coverage", {}).get("run", {}).get("source", [])
+        )
+        self.assertIn("tools", source)
+        self.assertIn("references", source)
 
 
 class DocumentedTemplateTests(unittest.TestCase):
@@ -672,6 +813,36 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                         for finding in artifact.findings
                     ),
                 )
+
+    def test_every_findings_and_effects_table_has_a_separator_row(self) -> None:
+        """IV-22: three templates gained a worked `## Findings` row with no GFM
+        separator, so a report written verbatim from them renders as two lines of
+        pipe-delimited text rather than a table — and `finding_guard` skips
+        separator lines and never requires one, so the sweep the same card added is
+        blind to the malformation it introduced. One predicate over both obligated
+        headings, run across every report template this class materializes, so the
+        templates that are correct today do not pass only by accident either.
+        """
+        for skill in self.report_skills():
+            with self.subTest(skill=skill), TemporaryDirectory() as directory:
+                root = Path(directory)
+                content = self.materialize_report(root, skill)
+                for heading in REPORT_TABLE_HEADINGS:
+                    with self.subTest(skill=skill, heading=heading.pattern):
+                        found = header_row_and_separator(content, heading)
+                        self.assertIsNotNone(
+                            found,
+                            f"{skill}: no header row found under {heading.pattern!r}",
+                        )
+                        assert found is not None
+                        header, separator = found
+                        self.assertTrue(
+                            is_gfm_separator_row(separator),
+                            f"{skill}'s table under {heading.pattern!r} has no GFM "
+                            f"separator row immediately after its header row "
+                            f"{header!r}; it renders as pipe-delimited text, not a "
+                            "table",
+                        )
 
     def test_dropping_one_expected_effect_row_reddens_every_template(self) -> None:
         """Non-vacuity, once per template: each row is load-bearing on its own.

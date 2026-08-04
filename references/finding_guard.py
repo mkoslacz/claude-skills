@@ -40,6 +40,12 @@ GROUPED_REF = re.compile(
 # the residue test that separates a cell naming a card from prose mentioning it.
 DOWNGRADE_PREFIX = "IV-"
 WORD_CHARACTER = re.compile(r"\w")
+# Markup that hides or negates an ID without deleting its characters: an HTML
+# comment renders invisibly and a strikethrough renders crossed out. Neither
+# is a live reference, so both are removed — marker and content together —
+# before a cell is read for naming or for residue.
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+STRIKETHROUGH = re.compile(r"~~.*?~~", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -229,13 +235,28 @@ def _naming_mentions(cell: str) -> set[str]:
     disappeared from `open` and the run exited 0. The residue rule is the
     invariant stated directly — the cell names cards and nothing else — rather
     than a list of the prose shapes seen so far.
+
+    An HTML comment and a strikethrough span are stripped, marker and content
+    together, before any of that runs. An ID a rendered reader cannot see
+    (`<!-- IMPL-01 -->`) or one shown crossed out (`~~IMPL-01~~`) must not
+    license reopening a `verified` card on the strength of characters no
+    reader is shown — the same reader-facing principle CR-02 named, applied to
+    the naming cell itself rather than to a mention buried in prose. A cell
+    naming a card outside the stripped span still licenses via that ref: only
+    the hidden or struck span is removed, not the whole cell.
+
+    A naming cell may hold refs, IDs, and punctuation only — no descriptive
+    word (see `references/review-lifecycle.md`'s naming-cell rule). `holistic
+    / IMPL-4` is therefore prose, not a naming cell, by the same residue test;
+    write the bare ref instead.
     """
-    residue = _masked_refs(cell)
+    visible = STRIKETHROUGH.sub(" ", HTML_COMMENT.sub(" ", cell))
+    residue = _masked_refs(visible)
     for bare in ANY_ID.findall(residue):
         residue = residue.replace(bare, " ")
     if WORD_CHARACTER.search(residue):
         return set()
-    return set(_extract_refs(cell)) | _bare_ids(cell)
+    return set(_extract_refs(visible)) | _bare_ids(visible)
 
 
 def _parse_handoff(lines: list[str], artifact: Artifact) -> None:
@@ -867,6 +888,27 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
 
     Returns a CompletedProcess on success or a timeout error string on
     TimeoutExpired, which is routed through the normal error channel.
+
+    THE INVARIANT: no caller may touch `.returncode` or `.stdout` on this
+    return value without first ruling out the `str` case — a caller that
+    skips the check reads a wedged git as a clean answer, silently disabling
+    whichever guard depends on it. Three rounds have each found one unrouted
+    call site at a time (the timeout itself, then two sites, then a third),
+    so the enumeration now lives here instead of in a report a fourth round
+    could not check against:
+
+    - `_default_base`: `rev-parse --is-inside-work-tree`, then
+      `rev-parse --verify --quiet HEAD`.
+    - `_changed_paths`: `diff --name-only … <base> …`, then
+      `status --porcelain=v1 …`.
+    - `_active_at_ref`: `show <base>:<path>`.
+
+    Each site binds its result to one name and isinstance-checks that name
+    against `str` before doing anything else with it. That shape is not just
+    documented: `tests/test_finding_guard.py`'s `git_call_sites` walks this
+    module's own AST for every `_git(` call and asserts each one is routed,
+    so a sixth site that skips the check fails that test instead of shipping
+    silently a fourth time.
     """
     try:
         return subprocess.run(

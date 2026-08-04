@@ -361,11 +361,12 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `### IMPL-nn:` with a colon creates card identity, so only a guide may use it. A report that
   discusses a card writes `### IMPL-nn — …`; the colon form made the documented `impl-verify`
   template fail the check that same skill mandates. The template test now pins this both ways.
-- A downgrade is `failed`, `partial`, or `blocked` and needs an `IV-nn` row that itself names the
-  downgraded card (exact ref or bare ID, any column) — the guard checks coverage per card, so an
-  unrelated finding row does not lift it, and prose inside `## Findings` creates no identity and
-  never counts. `not checked` is an abstention, not a contradiction, and is deliberately outside
-  the rule.
+- A downgrade is `failed`, `partial`, or `blocked` and needs an `IV-nn` row that names the
+  downgraded card in a cell that *is* that ref or ID by itself — any column, never a sentence
+  containing it — on a row whose own ID carries the `IV-` prefix; the guard checks coverage per
+  card, so an unrelated finding row does not lift it, and prose inside `## Findings` creates no
+  identity and never counts. `not checked` is an abstention, not a contradiction, and is
+  deliberately outside the rule.
 - The skill payload budget caps one file; `tests/test_skill_behaviour.py` caps what one invocation
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.

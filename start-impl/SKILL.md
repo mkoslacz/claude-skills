@@ -342,14 +342,15 @@ Fix level: inline (1 occ.) | inline+warning (2 occ.) | shared mechanism (3+ occ.
 
 ## Probe results
 
-| Probe | Card | Verdict | Reddened (set difference) |
-|-------|------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | match | `test_name` |
+| Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
+|-------|------|--------|----------------------|---------|---------|---------------------------|
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 tools/probe_runner.py --spec {file}.json` | match | `test_name` |
 
 One row per probe a card specified; omit the whole section when no card specified one — most do
 not. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Record the
 **set difference** against that same command's baseline, never a raw failure total, and report a
-mismatch rather than rounding it up.
+mismatch rather than rounding it up. Record each probe's exact command, not only `ran=`. A
+literal `|` inside Target or Payload is escaped as `\|` so it does not split the row.
 
 ## Architectural changes
 [Shared mechanisms introduced, patterns extracted, layers added/changed — with rationale]

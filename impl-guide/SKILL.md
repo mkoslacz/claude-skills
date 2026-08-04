@@ -319,6 +319,7 @@ unmet requirement forces the card into its own round rather than silently overla
 - **Workstreams must be TRULY independent.** Same file = same workstream. Merge conflicts between agents are a disaster.
 - **Estimate complexity, not time.** S/M/L/XL.
 - **DoD must be verifiable.** "Code is cleaner" is not a DoD. "All endpoints return consistent error format" is.
+- **A DoD bullet that compresses a finding's recommendation must keep the recommendation's qualifier.** The DoD is what the implementer is measured against, not the finding's prose — dropping a qualifier like "for the before-unavailable cases" turned a narrow, correct fix into an instruction to apply it everywhere, and the implementer who built to the DoD literally shipped the regression that had to be backed out at integration.
 
 ## NEXT STEP
 

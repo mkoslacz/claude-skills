@@ -68,6 +68,17 @@ in a cell that *is* that ref or ID by itself — any column, never a sentence co
 never a row whose own ID is not `IV-nn`. The checker enforces it per card. `not checked` abstains
 from the card and is not a downgrade.
 
+A naming cell — the one the previous paragraph requires — may hold refs, IDs, and the punctuation
+joining them only; no descriptive word. `holistic / IMPL-4` is prose, not a naming cell, by that
+rule; write the bare ref (`IMPL-4`) instead so the row licenses cleanly. This is a decision, not a
+gap: the rejection direction is fail-safe, and the alternative — naming the offending cell in a
+refusal error — was considered and declined, because the rule is simpler to state than to detect
+generically. Before that rule is applied, an HTML comment and a Markdown strikethrough span are
+each stripped, marker and content together: an ID a rendered reader cannot see (`<!-- IMPL-01 -->`)
+or one shown crossed out (`~~IMPL-01~~`) must not license reopening a `verified` card on the
+strength of characters no reader is shown. A cell naming a card outside the stripped span still
+licenses via that ref.
+
 A merge or open-work snapshot creates no new finding. Its `## Finding projection` table puts every
 original exact `path#ID` in the first cell exactly once; Handoff Scope contains the same refs.
 
@@ -126,6 +137,9 @@ converge are all content, and all the author's.
 Every report emitting `## Findings` rows carries one row here per emitted row; a missing section, or
 a finding without a row, is a defect of the report. A merge or open-work snapshot mints no finding,
 so it carries none.
+
+"No rows, no obligation" describes a report, not a template: an emitting skill's documented template
+carries a worked findings row and its matching effects row.
 
 ```markdown
 ## Expected effects

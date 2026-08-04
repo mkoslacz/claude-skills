@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import io
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
@@ -709,6 +711,98 @@ OUTCOME_FINDINGS = """# Outcome review
 - Evidence: `uncommitted`
 - Next: `/impl-guide docs/audits/outcome.md`
 """
+
+
+@dataclass(frozen=True)
+class GitCallSite:
+    lineno: int
+    routed: bool
+
+
+def _isinstance_str_checked_names(node: ast.AST) -> set[str]:
+    """Names that are the subject of an `isinstance(name, str)`-shaped check.
+
+    Matches `isinstance(name, str)` and `isinstance(name, (str, ...))`, the
+    only two shapes any function in the module needs; a name reaching either
+    shape is one whose caller can tell a timeout string apart from a
+    `CompletedProcess` before touching `.returncode` or `.stdout`.
+    """
+    names: set[str] = set()
+    for sub in ast.walk(node):
+        if not (
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Name)
+            and sub.func.id == "isinstance"
+            and len(sub.args) >= 2
+            and isinstance(sub.args[0], ast.Name)
+        ):
+            continue
+        type_arg = sub.args[1]
+        if _mentions_str_type(type_arg):
+            names.add(sub.args[0].id)
+    return names
+
+
+def _mentions_str_type(type_arg: ast.expr) -> bool:
+    if isinstance(type_arg, ast.Name):
+        return type_arg.id == "str"
+    if isinstance(type_arg, ast.Tuple):
+        return any(_mentions_str_type(element) for element in type_arg.elts)
+    return False
+
+
+def _is_git_call(value: ast.expr | None) -> bool:
+    return (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id == "_git"
+    )
+
+
+def git_call_sites(source: str) -> list[GitCallSite]:
+    """Every `_git(` call site in `source`, and whether its result is routed.
+
+    Derived from the AST rather than a hand-written line list — the shape
+    that fails silently as the module grows, per CLAUDE.md's Gotchas — so a
+    sixth call site is included automatically the moment it exists. A site is
+    "routed" when its result is bound to exactly one name and that name is
+    the subject of an `isinstance(name, str)` check somewhere in the same
+    enclosing function, the shape every one of today's five sites uses. A
+    result that is discarded outright (a bare expression statement),
+    returned raw, unpacked into more than one target, or bound but never
+    checked is unrouted — deliberately conservative, since none of the five
+    known-good sites takes any of those shapes.
+    """
+    tree = ast.parse(source)
+    parents: dict[int, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[id(child)] = parent
+
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+    enclosing_func: dict[int, ast.FunctionDef] = {}
+    checked_by_func: dict[int, set[str]] = {}
+    for func in functions:
+        checked_by_func[id(func)] = _isinstance_str_checked_names(func)
+        for node in ast.walk(func):
+            enclosing_func.setdefault(id(node), func)
+
+    sites: list[GitCallSite] = []
+    for node in ast.walk(tree):
+        if not _is_git_call(node):
+            continue
+        parent = parents.get(id(node))
+        routed = False
+        if (
+            isinstance(parent, ast.Assign)
+            and len(parent.targets) == 1
+            and isinstance(parent.targets[0], ast.Name)
+        ):
+            func = enclosing_func.get(id(node))
+            checked = checked_by_func.get(id(func), set()) if func else set()
+            routed = parent.targets[0].id in checked
+        sites.append(GitCallSite(lineno=node.lineno, routed=routed))
+    return sites
 
 
 class FindingGuardTests(unittest.TestCase):
@@ -2072,6 +2166,11 @@ class FindingGuardTests(unittest.TestCase):
         surviving prose is not. This pins the boundary independently of the
         report-level assertions above, which is where a future widening would
         show up first.
+
+        An HTML comment and a strikethrough span are stripped, marker and
+        content together, before the residue is read — so an ID hidden inside
+        either contributes nothing, and a cell that pairs a real ref with a
+        comment still licenses via the real ref alone.
         """
         naming = {
             "`docs/impl-guides/guide.md#IMPL-01`": {
@@ -2092,6 +2191,7 @@ class FindingGuardTests(unittest.TestCase):
             "`IMPL-01`": {"IMPL-01"},
             "IMPL-01, IMPL-02": {"IMPL-01", "IMPL-02"},
             "IMPL-01 + IMPL-02": {"IMPL-01", "IMPL-02"},
+            "IMPL-01 <!-- was IMPL-00 -->": {"IMPL-01"},
         }
         for cell, expected in naming.items():
             with self.subTest(cell=cell):
@@ -2104,6 +2204,8 @@ class FindingGuardTests(unittest.TestCase):
             "IMPL-01 regressed",
             "see IMPL-01",
             "holistic / IMPL-01",
+            "<!-- IMPL-01 -->",
+            "~~IMPL-01~~",
         ):
             with self.subTest(cell=cell):
                 self.assertEqual(GUARD._naming_mentions(cell), set())
@@ -2304,6 +2406,28 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(code, 1, stderr)
             self.assertIn("ERROR: git diff timed out (60s)", stderr)
 
+    def test_check_with_an_explicit_base_fails_when_status_times_out(self) -> None:
+        """The sixth `_git` call site — `status` inside `_changed_paths` — wedged.
+
+        `rev-parse`, `diff` and `show` each already had a wedge test; `status`
+        did not, so a regression narrowing its `isinstance` check back to a
+        silent skip had nothing to catch it. Same shape as the `diff` wedge
+        one level up: the exit code, not just the message, is the contract.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.complete_fixture(root)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add lifecycle")
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", "--base", "HEAD", wedge=self.wedged_git("status")
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git status timed out (60s)", stderr)
+
     def test_check_fails_when_the_immutability_lookup_times_out(self) -> None:
         """A wedged `git show` must fail the run, not answer "not committed".
 
@@ -2368,6 +2492,36 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertFalse(active)
             self.assertEqual(errors, ["git show timed out (60s)"])
+
+    def test_every_git_call_site_is_isinstance_checked(self) -> None:
+        """Site six, and any site after it: derived from source, not a list.
+
+        Three rounds have each found one unrouted `_git` call site at a time
+        (the timeout itself, then two call sites, then a third), and the
+        report meant to end the cycle asserted a count without naming any
+        site a reader could check. `git_call_sites` walks the module's OWN
+        source via `ast` instead — the AST is the artifact, so a call site
+        added later is swept in automatically and a discarded result fails
+        this test rather than shipping silently a fourth time.
+
+        `assertGreaterEqual(..., 5)` is the guard against the vacuous-sweep
+        shape CLAUDE.md's Gotchas records: if the AST walk ever stopped
+        finding call sites — a rename, a parser change — the loop below would
+        iterate zero times and pass with nothing checked. The five sites this
+        repository has already found and fixed (`_default_base` ×2,
+        `_changed_paths` ×2, `_active_at_ref` ×1) can never legitimately
+        disappear, so a count under five is itself a failure.
+        """
+        source = (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
+        sites = git_call_sites(source)
+
+        self.assertGreaterEqual(
+            len(sites), 5, "the AST walk must find at least the five known sites"
+        )
+        unrouted = [site.lineno for site in sites if not site.routed]
+        self.assertEqual(
+            unrouted, [], f"unrouted _git call site(s) at line(s): {unrouted}"
+        )
 
     def open_refs(self, analysis: object) -> list[str]:
         return [finding for _, finding, _ in GUARD.open_findings(analysis)]
@@ -3075,6 +3229,26 @@ class FindingGuardTests(unittest.TestCase):
             "`IV-nn`.",
             lifecycle,
         )
+
+    def test_the_contract_decides_what_a_naming_cell_may_hold(self) -> None:
+        """The `holistic / IMPL-4` decision, pinned in the contract text.
+
+        The parser rejects that shape today (pinned above by the negative
+        half of `test_a_naming_cell_holds_the_card_and_nothing_else`); this
+        asserts the decision is recorded, not merely true by accident of the
+        regex, and states the alternative that was declined.
+        """
+        lifecycle = " ".join(
+            (ROOT / "references" / "review-lifecycle.md")
+            .read_text(encoding="utf-8")
+            .split()
+        )
+        self.assertIn(
+            "may hold refs, IDs, and the punctuation joining them only; no "
+            "descriptive word.",
+            lifecycle,
+        )
+        self.assertIn("`holistic / IMPL-4` is prose, not a naming cell", lifecycle)
 
     def effects(self, root: Path, relative: str) -> list[str]:
         """The subject refs the parser actually registered for one artifact.

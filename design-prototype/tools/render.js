@@ -84,10 +84,28 @@ const cssNum = (value, fallback = 0) => {
 // only once HTML parsing has already found the attribute's boundary), and the
 // CSS parser that then runs on the decoded text needs a backslash-escaped
 // "'" so an embedded quote is not read as the string's own terminator.
-// Backslashes are doubled first so a backslash already present in the input
-// cannot combine with the escape this function adds into a different escape.
+//
+// '&' is replaced FIRST, exactly like `esc` above, and for the identical
+// reason: the HTML attribute-value decoder that later reads this text runs
+// BEFORE the CSS parser does, and it decodes character references — not
+// just the five named above but every numeric/hex/named form ('&#39;',
+// '&#x27;', '&#0000039;', '&apos;', ...). Left unescaped, an input of
+// '&#39;' passes every later replacement below untouched (it contains no
+// '\\', "'", '"', or CR/LF) and is then decoded by the browser into a bare
+// "'" that closes the CSS string the caller wraps this value in — a full
+// CSS declaration injection. Escaping '&' -> '&amp;' first turns any such
+// reference into a literal, inert '&amp;#39;': the decoder turns that back
+// into the literal text '&#39;', which is not itself a character reference,
+// so no second decoding pass ever sees it.
+// Doing this first also means it never touches the '&' that the '"' rule
+// below introduces (&quot;) — that entity is *meant* to survive to the
+// browser's decoder, so it must not be escaped a second time here.
+// Backslashes are doubled first (after '&') so a backslash already present
+// in the input cannot combine with the escape this function adds into a
+// different escape.
 const cssStr = value =>
   String(value)
+    .replace(/&/g, '&amp;')
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
     .replace(/"/g, '&quot;')

@@ -165,6 +165,71 @@ test('cssStr doubles an existing backslash before adding its own escape, so the 
   assert.equal(cssStr(input), expected);
 });
 
+// ---------- IV-04: cssStr must escape '&' FIRST, mirroring esc, so the HTML
+// attribute decoder cannot turn a character reference into a live CSS quote ----------
+
+// Models exactly what a browser's HTML attribute-value decoder does: ONE
+// left-to-right pass over the raw attribute text, decoding named, decimal and
+// hex character references. Crucially this is a single pass — like
+// String.prototype.replace, it never re-scans its own substituted output for
+// further entities. That single-pass behaviour is what makes '&' -> '&amp;'
+// as the FIRST cssStr replacement sufficient: a reference that itself begins
+// with a literal '&' (e.g. '&amp;#39;') decodes its leading '&amp;' back to
+// '&' and stops there, leaving the remaining '#39;' as inert literal text
+// rather than decoding it a second time into an apostrophe.
+function decodeHtmlAttributeOnce(value) {
+  const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  return String(value).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (match, body) => {
+    if (body[0] === '#') {
+      const isHex = body[1] === 'x' || body[1] === 'X';
+      const codePoint = parseInt(body.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+      return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : match;
+    }
+    return body in NAMED ? NAMED[body] : match;
+  });
+}
+
+test('cssStr replaces a literal "&" exactly like esc, so a plain ampersand round-trips through one HTML decode', () => {
+  assert.equal(cssStr('&'), '&amp;');
+  assert.equal(decodeHtmlAttributeOnce(cssStr('Stan & Sons')), 'Stan & Sons');
+});
+
+test('cssStr does not double-escape a value that legitimately already contains the literal text "&amp;"', () => {
+  const input = 'Foo &amp; Bar Sans';
+  // Escaping must transform it (the lone '&' still needs protecting) …
+  assert.notEqual(cssStr(input), input);
+  // … but exactly one HTML decode must restore the original text unchanged,
+  // not leave a residual "&amp;amp;" nor collapse to a bare "&".
+  assert.equal(decodeHtmlAttributeOnce(cssStr(input)), input);
+});
+
+test('cssStr neutralizes every character-reference encoding of a single quote, across the whole class, not just the audited literals', () => {
+  const ENCODED_QUOTES = [
+    '&#39;', // decimal
+    '&apos;', // named
+    '&#x27;', // hex
+    '&#0000039;', // zero-padded decimal
+    '&amp;#39;', // double-encoded: a literal '&' followed by '#39;'
+  ];
+  for (const quote of ENCODED_QUOTES) {
+    const payload = `x${quote};color:red;font-family:${quote}y`;
+    const escaped = cssStr(payload);
+    assert.notEqual(escaped, payload, `cssStr must transform a payload containing ${quote}, not pass it through`);
+    const decodedOnce = decodeHtmlAttributeOnce(escaped);
+    // The whole point of the fix: after the ONE decode pass a real browser
+    // performs on the attribute, none of these must have turned into a live
+    // apostrophe. Round-tripping to the exact original literal text is the
+    // strongest form of that assertion — it also proves nothing else in the
+    // payload (the injected `color:red;` etc.) was altered or dropped.
+    assert.equal(decodedOnce, payload, `${quote} must decode back to inert literal text, not a live apostrophe`);
+  }
+});
+
+test('cssStr keeps the two round-1 literal payloads inert exactly as before', () => {
+  assert.equal(cssStr("Arial';}body{display:none}/*"), "Arial\\';}body{display:none}/*");
+  assert.equal(cssStr('foo"bar'), 'foo&quot;bar');
+});
+
 function createJsonlFs(content) {
   const calls = { mkdir: [], symlink: [], readFile: [], writeFile: [] };
   return {
@@ -243,6 +308,47 @@ test("a font family of Arial';}body{display:none}/* produces no CSS rule break-o
   assert.ok(!html.includes("font-family:'Arial';"), `font-family string must not close after "Arial":\n${html}`);
   // Positive signal that the quote was escaped rather than silently dropped.
   assert.ok(html.includes("Arial\\';"), `escaped apostrophe must be present in font-family:\n${html}`);
+});
+
+test('a font family of x&#39;;position:fixed;...;font-family:&#39;y produces no live declaration once the browser decodes the attribute', () => {
+  // The exact class of payload from IV-04: cssStr alone is byte-identical
+  // whether it escapes '&' or not — the injection only becomes visible after
+  // the SAME HTML-attribute decode a real browser performs, which is why this
+  // test decodes the rendered attribute instead of pattern-matching the raw
+  // HTML (the raw HTML looks "safe" — containing only the literal characters
+  // '&', '#', '3', '9', ';' — in both the fixed and the vulnerable version).
+  const HOSTILE_FAMILY =
+    'x&#39;;position:fixed;width:100vw;height:100vh;background:url(https://evil.example/pixel);z-index:99999;font-family:&#39;y';
+  const frame = { _id: '0:1', type: 'FRAME', name: 'root', size: { x: 100, y: 100 } };
+  const text = {
+    _id: '0:2',
+    _parent: '0:1',
+    type: 'TEXT',
+    name: 'label',
+    characters: 'hi',
+    fontName: { family: HOSTILE_FAMILY, style: 'Regular' },
+    size: { x: 50, y: 20 },
+  };
+
+  const html = renderCraftedFrame([frame, text], '0:1');
+  const styleMatch = html.match(/style="([^"]*font-family[^"]*)"/);
+  assert.ok(styleMatch, `expected a style attribute carrying font-family:\n${html}`);
+  const decodedStyle = decodeHtmlAttributeOnce(styleMatch[1]);
+
+  // The structural invariant: reading the CSS single-quoted string forward
+  // from its opening quote, the content up to the FIRST real (decoded)
+  // apostrophe must be the entire hostile family — i.e. no real apostrophe
+  // appears anywhere inside it, so `position:fixed`, the `url(...)` and the
+  // second `font-family:` never escape into live, unquoted CSS. Reverting the
+  // fix makes '&#39;' decode into a real "'" right after "x", so this capture
+  // would shrink to just "x" and the assertion below would fail.
+  const stringMatch = decodedStyle.match(/font-family:'([^']*)'/);
+  assert.ok(stringMatch, `expected an intact single-quoted font-family CSS string:\n${decodedStyle}`);
+  assert.equal(
+    stringMatch[1],
+    HOSTILE_FAMILY,
+    `the CSS string must swallow the whole hostile family as inert text, not close early:\n${decodedStyle}`
+  );
 });
 
 test('render keeps well-formed numeric styling unchanged after the cssNum sweep', () => {

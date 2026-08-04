@@ -204,15 +204,17 @@ Use exactly one row per guide card. Allowed outcomes: `verified`, `partial`, `fa
 
 ## Probe results
 
-| Probe | Card | Verdict | Reddened (set difference) |
-|-------|------|---------|---------------------------|
-| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | match | `test_name` |
+| Probe | Card | Target | Payload (old → new) | Command | Verdict | Reddened (set difference) |
+|-------|------|--------|----------------------|---------|---------|---------------------------|
+| `PROBE-01` | `docs/impl-guides/{guide}.md#IMPL-01` | `file.py:42` | `old` → `new` | `python3 tools/probe_runner.py --spec {file}.json` | match | `test_name` |
 
 One row per probe you re-executed independently; omit the whole section when the guide specified
 none. Verdicts: `match`, `mismatch`, `green-control`, `refused`, `restore-failed`. Run each with
 `python3 tools/probe_runner.py --spec {file}.json` rather than by hand — a hand-written driver is
 what turned six of one round's eighteen probes on the driver instead of the invariant. Record the
-**set difference** against that same command's baseline, never a raw failure total.
+**set difference** against that same command's baseline, never a raw failure total. Record each
+probe's exact command, not only `ran=`. A literal `|` inside Target or Payload is escaped as `\|`
+so it does not split the row.
 
 ---
 

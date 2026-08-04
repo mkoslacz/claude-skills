@@ -1734,6 +1734,12 @@ class UntrustedContentWiringTests(unittest.TestCase):
     attacker-authorable content with nothing telling them it was data. Nothing here
     enumerates the obligated skills: the predicate reads each procedure and names the set,
     which is the only form that covers the skill nobody thought about.
+
+    IV-20: on the installed corpus this predicate resolves to all 20 of 20 skills today
+    (`test_no_installed_skill_currently_escapes_the_obligation`), so its discrimination
+    between a reader and a writer is exercised only on the synthetic documents below —
+    a real subject's presence in `obligated` is not evidence that skill was *measured* to
+    read unauthored content, only that the sweep has not yet found one that escapes it.
     """
 
     def reference_text(self) -> str:
@@ -1987,7 +1993,7 @@ def step_1_item_1(text: str) -> str:
     return match.group(1) if match else ""
 
 
-BYTE_LITERAL = re.compile(r"\b[\d,]+\s*B\b")
+BYTE_LITERAL = re.compile(r"\b[\d,]+\s*b(?:ytes)?\b", re.IGNORECASE)
 
 
 def context_budget_gotcha(text: str) -> str:
@@ -2138,6 +2144,238 @@ class ContextBudgetGotchaTests(unittest.TestCase):
             bullet,
             BYTE_LITERAL,
             "the gotcha carries an inlined headroom byte literal again — CR-34's exact staleness",
+        )
+
+
+class ByteLiteralCaseTests(unittest.TestCase):
+    """IV-17 — `BYTE_LITERAL` must catch every unit spelling this repository's own prose
+    actually uses, not just the upper-case 'B' the original CR-34 fixture happened to
+    write. Measured against mutated CLAUDE.md copies before the widening:
+    '(currently 3,328 B)' reddened `test_the_gotcha_carries_no_inlined_headroom_byte_literal`,
+    but '— today 2801 bytes —' and '— today 2801b —' both stayed green — the same house
+    style, two unit spellings the case-sensitive unit did not reach.
+    """
+
+    def test_widened_unit_matches_every_spelling_the_house_style_uses(self) -> None:
+        for literal in ("3,328 B", "2801 bytes", "2801b", "2,801 Bytes"):
+            with self.subTest(literal=literal):
+                self.assertRegex(literal, BYTE_LITERAL)
+
+    def test_inserting_any_spelling_into_the_live_gotcha_would_redden_the_real_assertion(
+        self,
+    ) -> None:
+        """Not a synthetic fixture: the exact bullet the real assertion reads, with each
+        of the three measured spellings appended, must still fail the same
+        `assertNotRegex` the real test above uses — otherwise widening the pattern here
+        would be decoration rather than a guard that can fail."""
+        text = read(CLAUDE_MD)
+        bullet = context_budget_gotcha(text)
+        self.assertTrue(bullet, "CLAUDE.md no longer carries the context-budget gotcha")
+        for literal in (
+            "(currently 3,328 B)",
+            "— today 2801 bytes —",
+            "— today 2801b —",
+        ):
+            with self.subTest(literal=literal):
+                self.assertRegex(
+                    bullet + " " + literal,
+                    BYTE_LITERAL,
+                    f"a gotcha carrying {literal!r} must be caught by the widened unit",
+                )
+
+
+DOWNGRADE_PREFIX_NAME = "DOWNGRADE_PREFIX"
+NAMING_CELL_GOTCHA_MARKER = "- A downgrade is `failed`, `partial`, or `blocked`"
+
+
+def guard_downgrade_prefix() -> str:
+    """The literal prefix a downgrade row's own ID must carry, read from the guard's own
+    `DOWNGRADE_PREFIX` assignment via AST — the same technique `guard_finding_prefixes()`
+    uses above — so a prefix change moves this expectation instead of leaving CLAUDE.md's
+    hand-copied restatement to drift. This is exactly how IV-21 happened: the guard
+    narrowed the naming-cell rule to a cell that *is* the ref/ID, on a row whose own ID
+    carries this prefix, and CLAUDE.md's gotcha kept the pre-fix wording ("exact ref or
+    bare ID, any column") with no row-identity test and no mention of the prefix at all.
+    """
+    tree = ast.parse(read(REFERENCES / "finding_guard.py"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == DOWNGRADE_PREFIX_NAME
+            for target in node.targets
+        ):
+            continue
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            return node.value.value
+    raise AssertionError(
+        f"{DOWNGRADE_PREFIX_NAME} assignment not found in finding_guard.py"
+    )
+
+
+def naming_cell_gotcha(text: str) -> str:
+    """Raw text of the CLAUDE.md gotcha describing the downgrade naming-cell rule.
+
+    Marker-anchored to the gotcha bullet itself, not the whole file — the same shape as
+    `context_budget_gotcha` above — so the assertion cannot drift onto an unrelated
+    mention of 'IV-nn' elsewhere in CLAUDE.md's Gotchas section.
+    """
+    start = text.find(NAMING_CELL_GOTCHA_MARKER)
+    if start == -1:
+        return ""
+    next_bullet = text.find("\n- ", start + 1)
+    return text[start : next_bullet if next_bullet != -1 else len(text)]
+
+
+class NamingCellGotchaTests(unittest.TestCase):
+    """IV-21 — CLAUDE.md's downgrade gotcha must state the shipped cell-level naming rule
+    (a cell that *is* the ref/ID by itself, on a row whose own ID carries the guard's
+    `IV-` prefix), not the pre-IMPL-2 wording ("exact ref or bare ID, any column") it was
+    still carrying — CLAUDE.md's own v11 paragraph a few dozen lines above already states
+    the narrowed rule, so the two halves of the same file contradicted each other. Tied to
+    the guard's own `DOWNGRADE_PREFIX` constant so the restatement and the guard cannot
+    drift apart again: today `DowngradeVocabularyTests` above compares only
+    `impl-verify/SKILL.md`'s restatement to the guard, never this file's.
+    """
+
+    def test_the_gotcha_states_the_cell_level_naming_rule(self) -> None:
+        text = read(CLAUDE_MD)
+        bullet = naming_cell_gotcha(text)
+        self.assertTrue(
+            bullet,
+            "CLAUDE.md no longer carries the downgrade naming-cell gotcha",
+        )
+        self.assertIn(
+            "by itself",
+            bullet,
+            "the gotcha must state that a naming cell IS the ref/ID by itself, not "
+            "merely that the row mentions one somewhere",
+        )
+        self.assertIn(
+            "sentence",
+            bullet,
+            "the gotcha must exclude a sentence that merely contains the ref/ID",
+        )
+
+    def test_the_gotcha_names_the_guards_own_downgrade_prefix(self) -> None:
+        text = read(CLAUDE_MD)
+        bullet = naming_cell_gotcha(text)
+        self.assertTrue(
+            bullet,
+            "CLAUDE.md no longer carries the downgrade naming-cell gotcha",
+        )
+        prefix = guard_downgrade_prefix()
+        self.assertIn(
+            f"`{prefix}`",
+            bullet,
+            "the gotcha's row-identity prefix has drifted from the guard's own "
+            f"{DOWNGRADE_PREFIX_NAME}",
+        )
+
+    def test_a_bare_id_cell_and_a_sentence_mentioning_it_are_not_the_same_to_the_guard(
+        self,
+    ) -> None:
+        """Ground truth for the two assertions above, run against the guard's real
+        behaviour rather than only its docstring — the exact CR-26 regression shape is a
+        cell whose residue, after removing every ref and bare ID, still carries a word
+        character."""
+        self.assertTrue(GUARD._naming_mentions("IMPL-01"))
+        self.assertEqual(
+            GUARD._naming_mentions("unrelated typo; mentions IMPL-01 only in passing"),
+            set(),
+        )
+
+
+PROBE_TABLE_HEADER = re.compile(r"## Probe results\n\n\|(.+)\|\n\|[-|: ]+\|\n")
+PROBE_TABLE_REQUIRED_COLUMNS = (
+    "Probe",
+    "Card",
+    "Target",
+    "Payload",
+    "Command",
+    "Verdict",
+    "Reddened",
+)
+
+
+def probe_results_header(text: str) -> list[str]:
+    """Column names of the `## Probe results` table's header row in a delivery template.
+
+    Anchored to the heading immediately followed by its own table (header line, then the
+    separator line), so a stray later mention of the same heading text, or a table with
+    no separator row, is invisible here rather than silently matched against something
+    else.
+    """
+    match = PROBE_TABLE_HEADER.search(text)
+    return [cell.strip() for cell in match.group(1).split("|")] if match else []
+
+
+class ProbeResultsTemplateTests(unittest.TestCase):
+    """IV-10 — a revert probe is specified, never prose: `references/review-lifecycle.md`
+    requires a target path, a byte-exact payload and the command, and the `## Probe
+    results` table in both delivery templates carried none of the three. For
+    `PROBE-F-11` this was load-bearing: the round's guide said "delete the citation from
+    one obligated skill", 20 skills qualified, and the recorded reddened set was only
+    correct if the chosen skill was not the family maximum — something the artifact gave
+    no way to check, which is precisely the property the recorded set is supposed to buy.
+    """
+
+    def _assert_all_columns_present(self, skill: str) -> None:
+        header = probe_results_header(read(skill_files()[skill]))
+        self.assertTrue(
+            header,
+            f"{skill}/SKILL.md no longer documents a '## Probe results' table",
+        )
+        for column in PROBE_TABLE_REQUIRED_COLUMNS:
+            with self.subTest(skill=skill, column=column):
+                self.assertTrue(
+                    any(column in cell for cell in header),
+                    f"{skill}/SKILL.md's Probe results table lost its {column} column",
+                )
+
+    def test_start_impl_probe_table_carries_target_payload_and_command(self) -> None:
+        self._assert_all_columns_present("start-impl")
+
+    def test_impl_verify_probe_table_carries_target_payload_and_command(self) -> None:
+        self._assert_all_columns_present("impl-verify")
+
+    def test_the_extractor_detects_a_column_dropped_from_a_synthetic_table(
+        self,
+    ) -> None:
+        """Unit-level check of the extractor itself, independent of either real skill's
+        current wording: dropping Target from a synthetic table must be visible in the
+        parsed header, so the two tests above are exercising a real predicate rather than
+        one that always returns something truthy."""
+        text = (
+            "## Probe results\n\n"
+            "| Probe | Card | Payload | Command | Verdict | Reddened |\n"
+            "|-------|------|---------|---------|---------|----------|\n"
+            "| `P-1` | `g.md#IMPL-01` | `a` → `b` | `cmd` | match | `t` |\n"
+        )
+        header = probe_results_header(text)
+        self.assertTrue(header)
+        self.assertFalse(any("Target" in cell for cell in header))
+
+
+class DoDQualifierGuidelineTests(unittest.TestCase):
+    """IV-18 — `impl-guide`'s own guidance must warn against the compression that shipped
+    a regression this round had to back out: the source finding said 'merge-base for the
+    before-unavailable cases', the compressed DoD bullet said 'push/dispatch runs use the
+    merge-base', and the implementer who built to the DoD literally shipped a zero-diff
+    base for every push to main. The DoD is what the implementer is measured against, so
+    a dropped qualifier is not a wording nit — it is the defect's proximate cause.
+    """
+
+    def test_impl_guide_warns_against_dropping_a_recommendations_qualifier(
+        self,
+    ) -> None:
+        text = read(skill_files()["impl-guide"])
+        self.assertIn(
+            "keep the recommendation's qualifier",
+            text,
+            "impl-guide/SKILL.md no longer warns that a DoD bullet compressing a "
+            "finding's recommendation must keep its qualifier — the CR-25 class "
+            "regression this rule exists to prevent",
         )
 
 

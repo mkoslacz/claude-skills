@@ -55,7 +55,11 @@ jobs:
             exit 1
           fi
           if [ "$(git rev-parse "$base")" = "$(git rev-parse HEAD)" ]; then
-            echo "::notice::The guard base resolves to HEAD itself on event '${{ github.event_name }}', so this run compares an empty range and the immutability guard has no subject. That is announced, never silent: the pushed range was already guarded by the push event that created it."
+            if [ "${{ github.event_name }}" = "push" ]; then
+              echo "::error::The guard base resolves to HEAD itself on a push event (checked out ref ${{ github.sha }}), so this run compares an empty range and the immutability guard has no subject at all. A force-push to main, or any push whose before-commit is unreachable, must fail loudly here rather than pass with zero commits guarded." >&2
+              exit 1
+            fi
+            echo "::notice::The guard base resolves to HEAD itself on event '${{ github.event_name }}', so this run compares an empty range and the immutability guard has no subject. That is announced, never silent: workflow_dispatch is an honest re-run of an already-guarded commit."
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Lossless finding lifecycle
