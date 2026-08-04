@@ -263,6 +263,18 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   travels forward as a new finding, the same mechanic as the `IV-nn` downgrade rule.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
+- Audit v11 (`docs/audits/code-review-report-v11.md`, 6 critical / 38 medium / 35 low) closed all
+  45 v10 findings — 40 verified, 5 decided, **zero regressions** — and opened 79. Four of the six
+  criticals are in code the remediation itself wrote, three of those being a fix narrower than the
+  invariant it was written for. Before touching these, read the finding: `finding_guard.py`'s fence
+  stripper misses a 4+-space-indented fence (still closes real findings silently), `_active_at_ref`
+  fails open on a wedged `git show`, the `IV-nn` downgrade rule is satisfied by an incidental prose
+  mention anywhere in a row, no code-review skill cites `references/untrusted-content.md`, four
+  documented report templates fail the check their own skill mandates, and `refresh.js` executes a
+  program named by `prototype.json`. Detail and the delta conventions: `docs/pipeline-notes.md`.
+- Persisting at medium across v10 and v11: the `comments.js` split (deferred by triage, still
+  1,403 LOC) and the `.claude/settings.json` breadth (`cp *`, `find *`, `cd *` — the stale-entry
+  half was fixed, the breadth half was never in scope).
 
 ## Gotchas
 

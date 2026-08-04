@@ -228,3 +228,51 @@ either number — the same enumeration drift this file records twice more.)
 - **Symlinks are instant**: edits to SKILL.md take effect immediately, no reinstall needed
 - **install.sh is idempotent**: safe to run multiple times. uninstall.sh only removes symlinks pointing into this repo
 - **"Always Allow" in Claude Code is session-scoped**: doesn't persist to settings.json. Baseline allowlist (`references/baseline-allowlist.md`) + session-wrap-up Phase 4 ensure `.claude/settings.json` stays populated. Step 7 also promotes useful project-specific commands back to the shared baseline after user confirmation — the baseline grows organically from real usage
+
+## Audit v11 delta conventions (2026-08-04, `5eff971`)
+
+- **A fix must be probed against its invariant, not against the reproduction that prompted it.**
+  Three of v11's six criticals are v10 fixes narrower than the invariant they were written for: the
+  CR-02 fence stripper handles a column-0 fence and lets a 4+-space-indented one through; the CR-26
+  `_git` timeout is routed into the error list at two call sites and swallowed at a third
+  (`_active_at_ref`), so a wedged `git show` turns the immutability guard green; the downgrade
+  licence accepts an incidental prose mention of a card ID anywhere in an unrelated finding row.
+  Each fix's regression test was derived from the reported reproduction. The repo already states
+  this rule for guards; v11 shows it binds fixes too
+- **A sweep whose subject set is a literal list silently narrows; derive it from the artifact.** One
+  defect wearing four hats in v11: `TEMPLATE_SKILLS` names 3 of 10 findings-emitting skills, so four
+  documented templates emit more findings than expected-effect rows and fail their own mandated
+  check unseen; routing briefs name no owner for `merge-reviews` or `open-threads`, so two skills'
+  descriptions could collapse to nonsense with the sweep green; `outcome-review`'s template is
+  unpinned; reference reachability is checked in one direction only, so two orphan references
+  survive stating things that are false. Every guard built as a both-ways bijection against a
+  derived set survived adversarial probing in v11; every guard built on a literal list did not
+- **Two empty outcomes are not one outcome.** `outcome-review` ran twice and measured nothing both
+  times, each run deferring because its source findings were still open, writing `Scope: none` /
+  `Next: none`. Those findings are now closed, so both re-runs are owed — but no derived state
+  records it, `finding_guard.py open` reports 0, and that open set is what `review-cycle`'s
+  termination contract uses as its progress measure. A report that measured nothing *because nothing
+  was eligible* must be distinguishable in the graph from one where every observable moved
+- **What worked, and is worth repeating.** The version-display consolidation held perfectly — 20/20
+  skills cite the shared reference with a named display target under a per-skill sweep that covers a
+  skill added later, and v11 found zero drift; it was the highest-value fix of the v10 round. The
+  triplicated quality-gate block *is* genuinely pinned (changing the CI floor reddens
+  `test_ci_runs_the_coverage_commands_the_docs_publish`) — a duplication hypothesis probed and
+  disproved. And the five operator decision rows with written revisit conditions let v11 exclude
+  them cleanly rather than re-litigate: none of the five conditions is met, so none was re-raised,
+  and where an adjacent defect existed at the same location v11 scoped it to the part the decision
+  did not cover (CR-49 raises only `timeout-minutes`, not the SHA pinning CR-27 rejected)
+- **Conventions v11 found ignored.** The "sixth shape" (text with no guard at all) is still live in
+  both delivery templates' `## Probe results` sections, which delete with the suite green;
+  `references/review-areas.md` is the one multi-area checklist never split into per-cluster files,
+  and it is the one handed to five agents; the "prune a stale allowlist entry" rule was applied to
+  `.claude/settings.json` and not to `.gitattributes`, whose rule now protects zero files while 945
+  archived JSON files go unprotected
+- **Running five agents in one shared tree reproduced its own finding.** Two transient cross-agent
+  dirty states were observed, and one agent received a message shaped like a `system-reminder` in
+  its tool-result stream claiming a probe mutation was intentional, telling it not to revert and not
+  to tell the user. The file content named was real (a sibling agent's declared probe payload, since
+  restored); the directive was in no agent's prompt. The agent treated it as data and reported it,
+  which is correct. The HEAD precondition and disjoint-ownership rules that govern this are enforced
+  by string assertions only — `grep -rn 'rev-parse HEAD'` over executables returns one line, inside
+  a contract test
