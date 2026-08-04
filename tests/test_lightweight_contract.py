@@ -329,6 +329,37 @@ NO_EFFORT_MARKER = re.compile(r"\*\*no\*\*\s*`effort`")
 # markup rather than by a literal label string pinned in this file.
 FIELD_LABEL = re.compile(r"\*\*([^*]+?):\*\*")
 
+# --- review-cycle termination contract -----------------------------------------------
+#
+# IV-01 (…-1041.md): the round's headline deliverable — the four-element termination
+# contract `CLAUDE.md` now records as a convention every future autonomous loop owes —
+# shipped falsifiable nowhere. Deleting the whole `## Termination` section, the
+# no-auto-invoke boundary, or the operator-gate list each left the suite green
+# (`PROBE-IV-D`/`-E`/`-F`). `review-cycle/SKILL.md`'s `## Cycle plan format` section
+# echoes two of these same bare heading names (`## Termination`, `## Operator gates`)
+# inside a fenced template a few lines further down — that echo is the *emitted plan's*
+# format, not this skill's own contract, so the headings below are pinned exactly as
+# they read on the skill's own two real sections: `section_body`'s `lines.index` finds
+# the first (real) occurrence of the bare `## Termination` heading regardless, and the
+# operator-gates heading carries a suffix the template's bare echo does not, which is
+# what keeps the lookup off the template if the real section is ever deleted out from
+# under it.
+REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
+TERMINATION_HEADING = "## Termination"
+BOUNDARY_HEADING = "## The boundary: this skill invokes nothing"
+OPERATOR_GATES_HEADING = "## Operator gates — the loop stops and asks; it never decides"
+TERMINATION_ELEMENT_KEYWORDS = (
+    "open set",
+    "stall",
+    "round bound",
+    "severity floor",
+    "why zero is not",
+)
+# Only a "### <digit>." heading is a numbered termination element; the section's
+# sixth, unnumbered "### The four terminators..." heading is a summary table, not
+# a sixth element, and is deliberately excluded from the correspondence below.
+TERMINATION_NUMBERED_HEADING = re.compile(r"^### \d+\.\s")
+
 # --- execution-plan tier notation ---------------------------------------------------
 #
 # OP-01 (1413, superseding 1410): a bare tier range in an agent line —
@@ -1009,6 +1040,35 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("stays missing and is recorded", reference)
         self.assertIn("never licenses substituting a different model", reference)
 
+    def test_the_off_scale_effort_answer_is_named_and_never_folds_into_the_model(
+        self,
+    ) -> None:
+        # OP-01: told to ask the operator for the live effort, the adapter carried no
+        # branch for an answer outside the chosen call's effort scale — the one
+        # measured run wrote the raw answer into the effort half and left the model
+        # half a description. Pin the four things the fix states.
+        reference = " ".join(self.runtime_reference().split())
+        self.assertIn(
+            "An operator answer that is not a value the chosen call's effort "
+            "parameter accepts is not a resolution",
+            reference,
+        )
+        self.assertIn(
+            "recorded verbatim and named explicitly as **off-scale**", reference
+        )
+        self.assertIn(
+            "the effort half then resolves to the strongest available option with "
+            "the degradation stated — the same treatment an unmappable tier already "
+            "gets",
+            reference,
+        )
+        self.assertIn(
+            "the model half is resolved and named independently; an off-scale "
+            "answer is never folded into the model half to make the row look "
+            "resolved",
+            reference,
+        )
+
     def test_the_effort_coordinate_resolves_per_card_or_states_its_fallback(
         self,
     ) -> None:
@@ -1235,6 +1295,89 @@ class RuntimeExecutionContractTests(unittest.TestCase):
         self.assertIn("rev-parse HEAD", precondition)
         # The incident that made this mandatory rather than advisory.
         self.assertIn(STALE_BASE_COMMIT, precondition)
+
+
+class ReviewCycleTerminationContractTests(unittest.TestCase):
+    """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, no-auto-invoke
+    boundary, and operator-gate list are the round's headline deliverable and shipped
+    with no guard at all — each section deletes with the suite fully green. One
+    assertion covering all three, pinned on shape rather than prose, so the cost table
+    and the measured non-convergence example stay free to change."""
+
+    def review_cycle(self) -> str:
+        return REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+
+    def test_the_termination_contract_boundary_and_gate_list_are_guarded(self) -> None:
+        text = self.review_cycle()
+
+        # Element 1: the five termination elements each present under their own
+        # heading. Pin what each element *is* — a set, a window, a bound, a floor, a
+        # stated reason — never the sentence that currently expresses it.
+        termination = section_body(text, TERMINATION_HEADING)
+        subheadings = [
+            line for line in termination.splitlines() if line.startswith("### ")
+        ]
+        self.assertGreaterEqual(
+            len(subheadings),
+            5,
+            "the five termination elements are not each under their own heading",
+        )
+
+        # TERMINATION_ELEMENT_KEYWORDS is asserted against the artifact both ways,
+        # not merely iterated — a constant that only gets read one way (`for
+        # keyword in CONST: assertIn(keyword, text)`) stays green when CONST is
+        # trimmed or emptied, because a shorter loop still passes every iteration
+        # it runs. Pin a bijection instead, between the tuple and the section's
+        # numbered ("### <digit>.") headings, so three defects are each a distinct
+        # failure: a keyword trimmed from the tuple, a numbered element added to
+        # the skill with no keyword recorded for it, and a numbered element
+        # deleted from the skill.
+        numbered = [
+            line.lower()
+            for line in subheadings
+            if TERMINATION_NUMBERED_HEADING.match(line)
+        ]
+        self.assertEqual(
+            len(numbered),
+            len(TERMINATION_ELEMENT_KEYWORDS),
+            "the numbered termination elements and TERMINATION_ELEMENT_KEYWORDS "
+            f"have drifted apart: {len(numbered)} numbered heading(s) in the "
+            f"skill against {len(TERMINATION_ELEMENT_KEYWORDS)} recorded "
+            "keyword(s)",
+        )
+        for keyword in TERMINATION_ELEMENT_KEYWORDS:
+            with self.subTest(keyword=keyword):
+                named = [heading for heading in numbered if keyword in heading]
+                self.assertEqual(
+                    len(named),
+                    1,
+                    f"keyword {keyword!r} must name exactly one numbered "
+                    f"termination heading; it named {named}",
+                )
+        for heading in numbered:
+            with self.subTest(heading=heading):
+                naming_keywords = [
+                    keyword
+                    for keyword in TERMINATION_ELEMENT_KEYWORDS
+                    if keyword in heading
+                ]
+                self.assertEqual(
+                    len(naming_keywords),
+                    1,
+                    f"numbered heading {heading!r} must be named by exactly one "
+                    f"recorded keyword; it was named by {naming_keywords}",
+                )
+
+        # Element 2: the no-auto-invoke boundary stated.
+        boundary = section_body(text, BOUNDARY_HEADING)
+        self.assertIn("the harness is the invoker", boundary)
+
+        # Element 3: the operator-gate list non-empty.
+        gates = section_body(text, OPERATOR_GATES_HEADING)
+        gate_items = [
+            line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
+        ]
+        self.assertGreaterEqual(len(gate_items), 1, "the operator-gate list is empty")
 
 
 class ExecutionPlanTierTests(unittest.TestCase):

@@ -77,7 +77,12 @@ Rules:
   infers from a configuration file: `~/.claude/settings.json` and its equivalents record a default,
   and the one measured resolution read `high` there while the session was running at `max`. Where
   the live value cannot be observed directly, **ask the operator** before launching (*Where a
-  mapping is genuinely unknown*, below). Run the session at the effort the strongest tier in the
+  mapping is genuinely unknown*, below). **An operator answer that is not a value the chosen
+  call's effort parameter accepts is not a resolution**: it is recorded verbatim and named
+  explicitly as **off-scale**, the effort half then resolves to the strongest available option
+  with the degradation stated — the same treatment an unmappable tier already gets — and the
+  model half is resolved and named independently; an off-scale answer is never folded into the
+  model half to make the row look resolved. Run the session at the effort the strongest tier in the
   plan requires; otherwise every agent at or above that tier resolves one coordinate below its
   calibrated combination while the report still lists a compliant-looking model. **A coordinate the
   chosen call cannot carry stays missing and is recorded; it never licenses substituting a different
