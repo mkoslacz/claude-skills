@@ -336,6 +336,15 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   (revert the one-line normalization) reddens exactly
   `test_the_adapter_states_the_verification_tier_floor`, the half that proves the assertion had
   been measuring layout.
+  The sixth shape is weaker than a vacuous guard and easier to miss because there is nothing to
+  probe: **text that ships with no guard at all.** Three of the four findings the 0837 round closed
+  were this, and its own output reproduced it twice — the twentieth skill's entire termination
+  contract, boundary and gate list delete with the suite green, as do both delivery templates'
+  `## Probe results` sections. So: an addition to a `SKILL.md` or a shared reference gets a contract
+  assertion in the same card that adds it, or the card records why the text needs none. The green
+  control is how you evidence the absence — a probe predicting an empty reddened set declares
+  `green_control` and says what staying green demonstrates, which turns a green run into evidence
+  instead of a shrug.
 - The context budget's binding family is `review`, not `design`. `design-prototype` never names
   `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
   move `design` at all — its 4,810 B of headroom is irrelevant to that file. Size an addition to
