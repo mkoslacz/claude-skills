@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.10.1] - 2026-08-04
+
+### Added
+
+- The adapter's ask branch now answers an off-scale reply. An operator answer that is not a value
+  the chosen launch call's effort parameter accepts is not a resolution: it is recorded verbatim and
+  named explicitly as off-scale, the effort half resolves to the strongest available option with the
+  degradation stated, and the model half is resolved and named independently. No effort vocabulary
+  was added — `references/runtime-execution.md:51` still carries no list on purpose.
+- The named-model rule is enforced against report *content* for the first time.
+  `NamedModelInReportsTests` reads what a committed implementation or verification report's
+  `Reasoning tier applied` field actually says, deriving its subject set from the artifacts and its
+  pre-rule exclusion from Git ancestry, and waiving the one already-committed defect through a
+  self-invalidating exception.
+- `review-cycle/SKILL.md`'s termination contract, no-auto-invoke boundary and operator-gate list are
+  guarded; each of the three sections previously deleted with the suite fully green.
+- Both delivery skills state the ordering that keeps a content-level gate honest: stage the round's
+  own report, re-run the suite with it staged, then commit. Generalized in one line — any gate whose
+  input includes the round's own artifacts is measured with those artifacts staged.
+
+### Fixed
+
+- A tier row is now one that *resolves a tier*, not one that says "effort". The keyword predicate was
+  wrong in both directions: it read a summary bullet as a resolution (which reddened the suite) and
+  let the exact target defect through when "effort" was changed to "setting". Three resolution
+  shapes replace it, each anchored on a name or a coordinate word rather than on punctuation.
+- A tier-row waiver must name exactly one row. Its `row` prefix was checked only with `startswith`
+  against defective rows, so an empty prefix silently absorbed every defect in a file and reddened
+  nothing. It is now asserted non-blank and unique across the report's whole field.
+- The off-scale assertion pinned 437 of 470 added bytes verbatim. It now pins four short labels,
+  each asserted unique in the file rather than merely present — 126 bytes.
+
 ## [5.10.0] - 2026-08-04
 
 ### Added
