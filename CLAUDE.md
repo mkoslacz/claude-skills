@@ -48,6 +48,14 @@ report that downgrades a card an unchanged committed report marked `verified` mu
 finding row naming each downgraded card — that row, not a mutated outcome, carries the regression
 forward as open work.
 
+The union's other direction is the closure path for a card that was `partial` for a reason a later
+round repaired: run `impl-verify` on the **original** guide a second time, re-measuring that card's
+own DoD against the current tree. It writes a new minute-stamped report — never an edit of the
+earlier one, and never a decision row, which `discharged` would not authorize for a card that can
+still converge. Measured on the `…-1108` guide: `IMPL-3` and `IMPL-4` moved `partial` → `verified` on
+re-measurement, closing `OP-01` and `OP-02`, and no `IV-nn` row was owed because an upgrade is not a
+downgrade.
+
 Every emitted finding carries an expected effect (`references/review-lifecycle.md`): the observable,
 how to read it, and its value at emission. An inadmissible expected effect is a defect of the
 finding, not the implementation, and `outcome-review` measures it without closing or mutating any
