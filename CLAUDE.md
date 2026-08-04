@@ -131,6 +131,13 @@ Local vault availability never implies MCP/network health.
   reason above). An impossible card (missing dependency, an API that doesn't exist) never
   escalates and stays terminal. `start-impl/SKILL.md` and `references/runtime-execution.md` own
   the ladder.
+- Asked for the live session effort, the orchestrator can get back an answer the chosen call's
+  effort parameter does not accept — a session-mode name rather than a point on the scale. That is
+  **not a resolution**: record it verbatim, name it explicitly as off-scale, resolve the effort half
+  to the strongest available option with the degradation stated, and resolve and name the model half
+  independently. Never fold the off-scale answer into the model half to make the row look resolved,
+  and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
+  on purpose, because a stale list silently downgrades work. That file owns the branch.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
   the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
@@ -285,6 +292,19 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   directory of that name at any depth; `"/docs"` matches nothing at all and silently un-excludes
   the root, which is the failure mode — the sweep jumps from 97 to 401 files and the immutable
   `docs/` corpus enters the format gate. `"./docs"` is the form that anchors.
+- A rule about what a **report says** needs an assertion that opens a report. `NamedModelInReportsTests`
+  in `tests/test_lightweight_contract.py` is the first one and the shape to copy: the subject set is
+  derived from `tracked_markdown_records()` narrowed by report-role name shape *and* by carrying an
+  actual field bullet; the pre-rule corpus is excluded by deriving ancestry against `TIER_RULE_COMMIT`
+  in two git calls, never by listing paths (7 of those 8 reports name no model, and they are
+  immutable, so an ungated sweep deadlocks with no legal repair); and the one already-committed
+  defect is a **self-invalidating** `TIER_ROW_EXCEPTIONS` entry that fails the day its row becomes
+  compliant or its file disappears. `POST_RULE_REPORT_FLOOR`, `POST_RULE_EFFORT_ROW_FLOOR` and
+  `PRE_RULE_REPORT_FLOOR` are floors rather than equalities on purpose — the post-rule set grows
+  every round, and what a floor still catches is a parser that quietly stops matching and collapses
+  the subject set toward zero. Lowering a floor, emptying the exception dict or moving the boundary
+  commit are the three ways to silently defang this guard; `PROBE-B1`/`-B2`/`-B3` are the recorded
+  reverts for the last two.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
   `review-cycle` is the skill whose entire job is that sequence, and it holds the boundary by
