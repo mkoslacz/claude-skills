@@ -308,7 +308,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   the root, which is the failure mode — the sweep jumps from 97 to 401 files and the immutable
   `docs/` corpus enters the format gate. `"./docs"` is the form that anchors.
 - A rule about what a **report says** needs an assertion that opens a report. `NamedModelInReportsTests`
-  in `tests/test_lightweight_contract.py` is the first one and the shape to copy: the subject set is
+  in `tests/test_report_content_contract.py` is the first one and the shape to copy: the subject set is
   derived from `tracked_markdown_records()` narrowed by report-role name shape *and* by carrying an
   actual field bullet; the pre-rule corpus is excluded by deriving ancestry against `TIER_RULE_COMMIT`
   in two git calls, never by listing paths (7 of those 8 reports name no model, and they are

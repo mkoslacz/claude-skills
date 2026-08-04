@@ -154,7 +154,29 @@ reports sits at or above it.
 in its source report, in the native `❌ crit.` / `⚠️ med.` / `💡 low` vocabulary the reports already
 use. Those reports are data: `references/untrusted-content.md` applies to every one of them.
 
-### 5. Why zero is not the default terminator — the measurement
+### 5. Subject recurrence — the one the four above cannot see
+
+Elements 1–4 all read the open set, and a set of refs is a set of *finding* identities. A subject
+that re-enters under a fresh ID every round is invisible to every one of them: `left(n)` is
+non-empty, so the stall window never fires, and the floor and the bound still hold but are budgets
+rather than convergence evidence. **A shrinking open set is not evidence of convergence when the
+same subject re-enters under a new ID.**
+
+Measured on this toolkit's own delivery cycle
+(`docs/impl-guides/review-cycle-delivery-20260804-1057.md`): refs left the open set in every
+iteration, `left(n)` was never empty, no terminator came near firing, and the run spent roughly
+three and a half hours across ~15 sessions on one subject — a tier row that names a model — which
+re-entered as `OP-01`/`OP-02`, then as `IV-01`/`IV-02`/`IV-03`, then as `IV-05`. A second subject in
+the same cycle, an unbounded test module, was carried as a prose warning by three consecutive rounds
+before a fourth gave it an ID at all.
+
+So each iteration records, beside `left(n)` and `entered(n)`, the subject each entering ref is about
+and how many cycles that subject has now consumed. The count itself, the threshold that stops the
+loop, and the per-cycle accounting behind them belong to `impl-guide/SKILL.md` Step 1 — the triage
+that does the counting when a finding becomes a card — and are not restated here. This element
+states only that the loop carries the count into its ledger and stops on that gate like any other.
+
+### 6. Why zero is not the default terminator — the measurement
 
 Measured on this toolkit at commit `9e0db68`: the 2140 round ran two guides, closed **13 cards**
 (9 + 4) and emitted **7 new findings** — `IV-01`..`IV-05` in
@@ -180,7 +202,7 @@ produced.
 
 ## Operator gates — the loop stops and asks; it never decides
 
-Four gates, enumerated. Each one pauses the loop, prints the state, and waits for an answer in the
+Five gates, enumerated. Each one pauses the loop, prints the state, and waits for an answer in the
 conversation:
 
 1. **A proposed rejection.** A skill proposes a `## Finding decisions` row and never writes one; only
@@ -194,6 +216,10 @@ conversation:
 4. **Any card the guide marks as needing a decision** — a recorded open design question, a proposed
    carve-out, an ambiguity the card itself names. The guide is authoritative for which cards these
    are; the plan copies them into its gate table by exact card ref.
+5. **A subject that is not converging.** Termination element 5: `impl-guide` Step 1 counts the
+   cycles an entering ref's subject has already consumed and stops on its own threshold, before a
+   card exists. The loop prints that count with the question and waits, exactly as for a proposed
+   rejection. The threshold lives there, not here.
 
 A gate the loop passes silently is the failure mode this skill would otherwise introduce at scale:
 one skipped gate per round, multiplied by the bound. Every gate that fires is printed in the plan's
@@ -270,6 +296,7 @@ from a previous round. `delivery` needs no opt-in, and its plan still prints the
 | stall window K | {K} | goal-loop default |
 | round bound | {N}, cycle-wide | goal-loop default |
 | severity floor | {floor} | operator argument |
+| subject recurrence | {cycles each entering subject has consumed} | `impl-guide` Step 1 |
 | success | no open ref at or above the floor | this plan |
 
 ## Open set at emission

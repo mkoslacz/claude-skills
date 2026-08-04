@@ -1,0 +1,1001 @@
+"""Contract tests read against the content of committed lifecycle reports, plus the
+review-cycle termination contract.
+
+One third of a three-file split — see `tests/contract_support.py`'s module docstring for
+the complete seven-property list this family pins and how the split was drawn. This file
+carries property 7:
+
+7. **Report content** — the named-model rule read out of what a committed implementation
+   or verification report's `Reasoning tier applied` field actually says, gated on the
+   commit that landed the rule and waived only by a self-invalidating exception.
+
+`ReviewCycleTerminationContractTests` and `SubjectRecurrenceContractTests` sit outside the
+numbered properties above — the first predates them, the second spans two skills rather
+than one artifact class — and each carries its own docstring below.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import unittest
+
+from tests.contract_support import (
+    ROOT,
+    VENDOR_MODEL_NAMES,
+    active_instruction_markdown,
+    markdown_blocks,
+    section_body,
+    tracked_markdown_records,
+)
+
+# --- review-cycle termination contract -----------------------------------------------
+#
+# IV-01 (…-1041.md): the round's headline deliverable — the four-element termination
+# contract `CLAUDE.md` now records as a convention every future autonomous loop owes —
+# shipped falsifiable nowhere. Deleting the whole `## Termination` section, the
+# no-auto-invoke boundary, or the operator-gate list each left the suite green
+# (`PROBE-IV-D`/`-E`/`-F`). `review-cycle/SKILL.md`'s `## Cycle plan format` section
+# echoes two of these same bare heading names (`## Termination`, `## Operator gates`)
+# inside a fenced template a few lines further down — that echo is the *emitted plan's*
+# format, not this skill's own contract, so the headings below are pinned exactly as
+# they read on the skill's own two real sections: `section_body`'s `lines.index` finds
+# the first (real) occurrence of the bare `## Termination` heading regardless, and the
+# operator-gates heading carries a suffix the template's bare echo does not, which is
+# what keeps the lookup off the template if the real section is ever deleted out from
+# under it.
+REVIEW_CYCLE_SKILL = ROOT / "review-cycle" / "SKILL.md"
+TERMINATION_HEADING = "## Termination"
+BOUNDARY_HEADING = "## The boundary: this skill invokes nothing"
+OPERATOR_GATES_HEADING = "## Operator gates — the loop stops and asks; it never decides"
+TERMINATION_ELEMENT_KEYWORDS = (
+    "open set",
+    "stall",
+    "round bound",
+    "severity floor",
+    "subject recurrence",
+    "why zero is not",
+)
+# Only a "### <digit>." heading is a numbered termination element; the section's
+# sixth, unnumbered "### The four terminators..." heading is a summary table, not
+# a sixth element, and is deliberately excluded from the correspondence below.
+TERMINATION_NUMBERED_HEADING = re.compile(r"^### \d+\.\s")
+
+# --- the named-model rule, read out of report content --------------------------------
+#
+# OP-02 (…-1033): "resolved to a **named model and a named effort**"
+# (`references/runtime-execution.md`, restated in `start-impl/SKILL.md`, asked for by both
+# delivery templates) is stated in three places and was enforced in none. Every assertion
+# above reads the *prose* of an instruction file or a *label* in a template; not one opens
+# a report and reads what a tier row says. A report could therefore name no model at all
+# and satisfy the whole suite — which is what happened, at 280/280 green.
+#
+# This is the first assertion here over the **content of committed lifecycle artifacts**,
+# and the next content-level rule will copy it, so the four design choices are written
+# down rather than left to be re-derived:
+#
+#   subject set  Derived from `tracked_markdown_records()` plus the two report-role name
+#                shapes `start-impl` and `impl-verify` produce — never a literal list of
+#                report paths, which is CLAUDE.md's "a sweep listing only already-clean
+#                files". A guide that quotes the field is not a report and has no field
+#                bullet of its own, so the role shape and the bullet both have to match.
+#   boundary     A report whose adding commit is an ancestor of the commit that landed the
+#                rule is outside the class — the same presence-gating convention CLAUDE.md
+#                records for `## Expected effects`, and for the same reason: those reports
+#                are immutable and predate the obligation, so an ungated sweep deadlocks
+#                with no legal repair. Derived from Git, never a list of the 8 paths.
+#   exception    A post-boundary report that is *already* defective is also already
+#                immutable. It is a recorded exception naming its path, the offending row,
+#                the reason and the finding ref — the shape `tools/skill_payload_budget.py`
+#                gives `TARGET_EXEMPTIONS`, staleness rule included: an entry the artifact
+#                no longer justifies fails the suite instead of lingering.
+#   remedy       A *new* defect is fixed in the report before it is committed. Once
+#                committed the report is immutable and the only legal moves are a finding
+#                plus an exception entry. That asymmetry is the pressure, not a bug.
+#
+# Three things this deliberately does not check. A report carrying **no field at all** is
+# invisible here: `…-verify-report-20260803-2106.md` reviewed exactly that case and called
+# a `## Runtime resolution` section carrying every clause "a shape divergence, not a gap",
+# so field presence is a separate rule with a live counterexample, not this one. The
+# **effort** half is not required to hold a value either: an explicit abstention is legal
+# ("not stated by the operator in this turn",
+# `…-verify-report-20260804-1041.md`), because the adapter calls an unreadable tier an
+# abstention rather than a failure — the defect is a description presented *as* a
+# resolution, never a coordinate openly recorded as missing. And a row that **quotes**
+# another report's defective row is not itself defective: a verification report is obliged
+# to record the implementing tier it read, so reporting "model **not named**" is the honest
+# discharge of that obligation. Row granularity is what makes that fall out — the quoting
+# row in `…-1041.md` names the models it did read — and if some later report ever quotes
+# nothing but an unnamed model, the answer is an exception entry naming that row, not a
+# phrase carve-out here, which would double as a bypass for the very defect this catches.
+TIER_RULE_COMMIT = "cc3ca4d"  # 2026-08-03 16:31, the commit that landed the rule
+REPORT_ROLE_NAME = re.compile(r"-(?:impl-report|verify-report)-\d{8}-\d{4}\.md$")
+TIER_FIELD_BULLET = re.compile(
+    r"^(\s*)-\s+\*\*Reasoning tier applied:?\*\*", re.IGNORECASE
+)
+TIER_FIELD_ROW = re.compile(r"^\s+-\s+(.*)$")
+# The trigger is **resolution**, not vocabulary. It was `\beffort\b` until `IV-01`/`IV-02`
+# of `…-verify-report-20260804-1233.md` measured that keyword wrong in both directions: it
+# read `…-1214.md`'s closing summary bullet — which mentions the word and resolves nothing —
+# as a tier row and reddened the suite on an immutable report, and it let the exact defect
+# it was built for through when one English word was swapped ("at the live **setting** …").
+# The retired comment defended the keyword as "the word the rule itself uses for the
+# coordinate, never the row's layout". That is the wrong invariant: a synonym is not layout
+# either, and the rule is about what a row *resolves*, not about which words it contains.
+#
+# A resolution puts a tier coordinate next to what it resolved to. Three shapes, any one of
+# which makes a row a tier row — layout-independent, because each is anchored on a name or
+# on a coordinate word rather than on punctuation or a bold run:
+#
+#   named        a tier from the calibration vocabulary standing in a resolved position:
+#                beside the coordinate word (`tier `standard``, "the `high` tier"), beside a
+#                resolution arrow (``standard` → **Sonnet 5**`), or alone in a table cell
+#                (`| high |`), which is how the reports that write the whole field as a
+#                table resolve one. Anywhere else the name is a mention: "No tier degraded
+#                below `standard`'s row" compares against a tier, and the pre-rule shape
+#                "**Reasoning tier applied:** standard (Workstream A); no degradation"
+#                echoes the planned tier without resolving it to anything — which is why the
+#                whole-field check and this row check still see different things.
+#   bound        a coordinate word bound to a value carried in markup: "model **Opus 5**",
+#                "effort **`xhigh`**". `…-1214.md`'s Integration row resolves a pair while
+#                naming no tier at all, and this is the only shape that sees it.
+#   identified   a definite reference to a coordinate: "**the model this session runs on**".
+#                Definiteness is the claim — naming *the* model asserts the model half is
+#                identified, and a description of a lookup is precisely the defect this rule
+#                catches. An indefinite mention is not a claim: "no tier degraded for want
+#                of a model" resolves nothing.
+#
+# The model half being a trigger in its own right is what closes the false negative: a row
+# may call the effort coordinate whatever it likes and is still read as a resolution.
+TIER_VOCABULARY = r"(?:high|standard|economy)"
+TIER_COORDINATE = r"(?:tiers?|models?|efforts?)"
+# Markup and punctuation only, never a word — that is what separates "tier `standard`" from
+# "tier degraded below `standard`" and from "**Reasoning tier applied:** standard".
+RESOLVED_ADJACENCY = r"[\s:;,*`'\"()\[\]|—–-]*"
+TIER_NAME_RESOLVED = re.compile(
+    rf"\btiers?\b{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b"
+    rf"|\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}\btiers?\b"
+    rf"|\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}→"
+    rf"|→{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b"
+    rf"|\|{RESOLVED_ADJACENCY}\b{TIER_VOCABULARY}\b{RESOLVED_ADJACENCY}\|",
+    re.IGNORECASE,
+)
+# The whitespace before the marker is load-bearing: it keeps a coordinate word *inside* a
+# code span ("carried a per-agent `effort` on all nine cards") from reading as a value bound
+# to that coordinate.
+COORDINATE_BOUND_TO_VALUE = re.compile(
+    rf"\b{TIER_COORDINATE}\b[:=→—–-]{{0,2}}\s+[*`]", re.IGNORECASE
+)
+COORDINATE_IDENTIFIED = re.compile(
+    rf"\b(?:the|this)\s+{TIER_COORDINATE}\b", re.IGNORECASE
+)
+COMMIT_HASH = re.compile(r"^[0-9a-f]{40}$")
+
+# Measured at `3876624` on a clean tree: 16 reports carry the field as a bullet — 8 added
+# before `cc3ca4d`, 8 after — and 16 of the post-rule set's 20 rows resolve an effort.
+# (The source report sweeps for the *phrase* and reads 17 = 8 + 9 at its own base
+# `902df9b`. Two of those, `…-2106.md` and `…-2104.md`, mention it only in prose — a DoD
+# checklist item and a finding row — and carry no field at all, so reading the field there
+# gives 15 = 8 + 7; the eighth post-rule field arrived with `…-1041.md` in `18fdad6`, after
+# that measurement. The substance is unaffected either way: exactly one defective row
+# exists, in the report below.)
+# Floors, not equalities: every report added from now on is post-rule by construction, so
+# that set only grows and an equality would redden every round. What a floor still catches
+# is the failure that matters — a parser that quietly stops matching, which collapses the
+# set toward zero and is exactly the "guard that runs against an empty subject set" this
+# card exists to close. The pre-rule set cannot grow at all (a commit made today can never
+# be an ancestor of `cc3ca4d`), so its floor is also its measured size.
+# Re-measured at `c1c6850` under the resolution predicate above: the same 8 + 8 reports, and
+# 22 of the post-rule set's 24 rows resolve a tier where the retired keyword read 23. The
+# three rows that moved are the whole finding in miniature — the keyword read `…-1214.md`'s
+# summary bullet and `…-1833.md`'s model-selection rationale, neither of which resolves a
+# tier for anything, and it missed `…-2009.md`'s "tier `standard` → **Sonnet 5 at `high`**",
+# a resolution that never says the word. The floor stays at the recorded 16 rather than
+# rising to 22, for the reason above: raising it would pin the alarm to today's predicate.
+# Lowering it is one of the recorded ways to defang this guard, and refining the predicate
+# is not a reason to.
+POST_RULE_REPORT_FLOOR = 8
+POST_RULE_TIER_ROW_FLOOR = 16
+PRE_RULE_REPORT_FLOOR = 8
+
+# Known-defective, committed, and therefore unrepairable. `row` is asserted non-blank and
+# a prefix of exactly one row of the report's whole tier field — checked over all rows,
+# not merely the defective ones, so an entry cannot silently widen to absorb a *second*
+# defect in the same file as the report gains rows (IV-03: `"row": ""` used to satisfy
+# `startswith` for every row and heal both red tests without reddening anything —
+# `IV-P8`, a green control). `finding` is the open finding that carries the defect
+# forward as work.
+TIER_ROW_EXCEPTIONS: dict[str, dict[str, str]] = {
+    "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
+    "-impl-report-20260804-1017.md": {
+        "row": "**Integration**",
+        "reason": (
+            "the self-invented fifth row for the orchestrating session's own labour "
+            "resolves the effort half verbatim (`ultracode`) and gives the model half "
+            "as a description of a lookup — 'the model this session runs on' — which is "
+            "the defect this rule names; the report is committed and immutable, so it "
+            "can never be repaired in place"
+        ),
+        "finding": "docs/audits/operator-findings-20260804-1033.md#OP-02",
+    },
+}
+
+# The two rows `IV-01` and `IV-02` measured, named as (report, row prefix) so the fixtures
+# below read them out of the committed artifacts instead of transcribing them here. Both
+# reports are immutable, so a transcription could only ever drift away from what the guard
+# actually reads — and one of these rows is precisely a row a transcription got wrong.
+SUMMARY_BULLET_ROW = (
+    "docs/impl-guides/merged-review-v1-impl-guide-20260804-1108"
+    "-impl-report-20260804-1214.md",
+    "No tier degraded, no card resolved off-table",
+)
+DESCRIBED_MODEL_ROW = (
+    "docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837"
+    "-impl-report-20260804-1017.md",
+    "**Integration**",
+)
+
+
+def git_output(*args: str) -> str | None:
+    """`git` stdout, or None when the command fails (no work tree, unknown commit)."""
+    done = subprocess.run(
+        ["git", "-C", str(ROOT), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return None if done.returncode else done.stdout
+
+
+def paths_added_before(boundary: str) -> set[str] | None:
+    """Paths under `docs/impl-guides/` whose adding commit is `boundary` or an ancestor.
+
+    Two Git calls, not one per path: `git log --diff-filter=A -- <path>` costs ~120 ms
+    here and the corpus grows every round, so a per-path loop would put seconds into the
+    suite. Read as `-z` records for the reason CLAUDE.md documents — a report filename
+    holding a space or a non-ASCII character is a measured case, and here it decides
+    whether a file is inspected at all. None when there is no work tree or `boundary`
+    does not resolve (a shallow clone), so the caller can skip rather than invent an
+    answer. A tracked report with no adding commit at all — written and staged but not
+    yet committed — is not in the returned set and is therefore in scope, which is the
+    one moment the defect is still cheap to fix.
+    """
+    ancestors = git_output("rev-list", boundary)
+    log = git_output(
+        "log",
+        "--diff-filter=A",
+        "--format=%H",
+        "--name-only",
+        "-z",
+        "--",
+        "docs/impl-guides",
+    )
+    if ancestors is None or log is None:
+        return None
+    ancestor_commits = set(ancestors.split())
+    added: dict[str, str] = {}
+    commit: str | None = None
+    for token in log.split("\0"):
+        record = token.strip("\n")
+        if not record:
+            continue
+        if COMMIT_HASH.match(record):
+            commit = record
+        elif commit is not None:
+            # Newest commit first, so the last write for a path is its earliest add.
+            added[record] = commit
+    return {record for record, sha in added.items() if sha in ancestor_commits}
+
+
+def tier_field_block(text: str) -> list[str] | None:
+    """The whole `Reasoning tier applied` field, or None when the report carries none.
+
+    Read as a block because the field *is* one: both delivery templates ask for a nested
+    bullet list and one row per workstream is normal, so a line-at-a-time read sees only
+    the lead-in. The block ends at the first non-blank line indented no further than the
+    field's own bullet — the next sibling field, or the next heading.
+    """
+    lines = text.splitlines()
+    for start, line in enumerate(lines):
+        opener = TIER_FIELD_BULLET.match(line)
+        if opener is None:
+            continue
+        indent = len(opener.group(1))
+        end = len(lines)
+        for offset in range(start + 1, len(lines)):
+            following = lines[offset]
+            if not following.strip():
+                continue
+            if len(following) - len(following.lstrip()) <= indent:
+                end = offset
+                break
+        return lines[start:end]
+    return None
+
+
+def tier_rows(block: list[str]) -> list[str]:
+    """The field's rows, each joined with the wrapped lines under it and normalized.
+
+    A row is a nested bullet. The field bullet's own lead-in text is deliberately not a
+    row: where rows follow it, it introduces them rather than resolving anything — the
+    2009 report states there how effort resolved for all nine agents and names no model,
+    correctly, because every model is named in the rows below. Where a report writes the
+    whole field as one paragraph or as a table there are no nested bullets, and the block
+    itself is the single row.
+    """
+    rows: list[str] = []
+    current: list[str] = []
+    for line in block[1:]:
+        nested = TIER_FIELD_ROW.match(line)
+        if nested:
+            if current:
+                rows.append(" ".join(" ".join(current).split()))
+            current = [nested.group(1)]
+        elif current:
+            current.append(line)
+    if current:
+        rows.append(" ".join(" ".join(current).split()))
+    return rows or [" ".join(" ".join(block).split())]
+
+
+def names_a_model(text: str) -> bool:
+    """Whether `text` names a model, in the vocabulary the adapter tests already use.
+
+    `VENDOR_MODEL_NAMES` is reused rather than forked: a second list of model names would
+    drift from the one the vendor-neutrality sweeps read, and then two tests would
+    disagree about what a model name is. It has one known blind spot, recorded at its own
+    definition — `sol` is absent because as a bare substring it matches "resolve", and a
+    tier row is full of that word. A report resolving to that model would therefore read
+    as naming none. The answer then is to give the shared tuple a form that can hold the
+    name (a word-boundary pattern, since its other readers match substrings against whole
+    documents), never a private vocabulary here.
+    """
+    lowered = text.lower()
+    return any(vendor_name in lowered for vendor_name in VENDOR_MODEL_NAMES)
+
+
+def resolves_a_tier(row: str) -> bool:
+    """Whether `row` resolves a tier, as opposed to mentioning one.
+
+    The three shapes are described where they are compiled. A row needs one of them; a
+    row carrying none of them states nothing about what anything ran on, and the rule
+    that a tier is resolved to a named model and a named effort has nothing to bind to.
+    """
+    return bool(
+        TIER_NAME_RESOLVED.search(row)
+        or COORDINATE_BOUND_TO_VALUE.search(row)
+        or COORDINATE_IDENTIFIED.search(row)
+    )
+
+
+def rows_resolving_a_tier(rows: list[str]) -> list[str]:
+    return [row for row in rows if resolves_a_tier(row)]
+
+
+def rows_naming_no_model(rows: list[str]) -> list[str]:
+    """Rows that resolve a tier and name no model.
+
+    The subject is the *pairing*. A tier resolves to two coordinates, so a row that has
+    resolved either half has committed to resolving the model half as well, and a
+    description of a lookup is not a name.
+    """
+    return [row for row in rows_resolving_a_tier(rows) if not names_a_model(row)]
+
+
+class NamedModelInReportsTests(unittest.TestCase):
+    """OP-02 (…-1033): the named-model rule, enforced against what a report says.
+
+    See the module-level `TIER_ROW_EXCEPTIONS` section for the subject set, the boundary,
+    the exception mechanism, and the three cases it deliberately does not call defects.
+    """
+
+    def reports(
+        self,
+    ) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+        """Post-rule and pre-rule reports, each as `(path, rows)`."""
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(TIER_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {TIER_RULE_COMMIT} does not resolve here; "
+                "the pre-rule boundary cannot be derived"
+            )
+        post: list[tuple[str, list[str]]] = []
+        pre: list[tuple[str, list[str]]] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not REPORT_ROLE_NAME.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            block = tier_field_block(path.read_text(encoding="utf-8"))
+            if block is None:
+                continue
+            (pre if record in before else post).append((record, tier_rows(block)))
+        return post, pre
+
+    def test_every_post_rule_report_names_the_model_its_tier_resolved_to(self) -> None:
+        post, _ = self.reports()
+        self.assertGreaterEqual(
+            len(post),
+            POST_RULE_REPORT_FLOOR,
+            f"the sweep found {len(post)} post-rule report(s) carrying the field, "
+            f"below the {POST_RULE_REPORT_FLOOR} measured — the field shape or the "
+            "report naming convention has moved and this guard is reading nothing",
+        )
+        rows_read = 0
+        for record, rows in post:
+            waiver = TIER_ROW_EXCEPTIONS.get(record)
+            # Counted before anything can fail, so a defect in one report cannot make
+            # the floor below report a second, spurious failure about the parser.
+            rows_read += len(rows_resolving_a_tier(rows))
+            with self.subTest(report=record):
+                # The whole field names at least one model. This is the pre-rule shape
+                # ("standard (Workstream A); no degradation") stated as a rule: such a
+                # field resolves no effort anywhere, so the row check below passes over
+                # it vacuously. Unwaivable on purpose — a committed report whose entire
+                # tier field names no model would need a second exception shape, and
+                # inventing one before it exists would only weaken this.
+                self.assertTrue(
+                    names_a_model(" ".join(rows)),
+                    f"{record}: the `Reasoning tier applied` field names no model at "
+                    "all; a tier resolves to a named model and a named effort",
+                )
+                for row in rows_naming_no_model(rows):
+                    if waiver is not None and row.startswith(waiver["row"]):
+                        continue
+                    self.fail(
+                        f"{record}: a `Reasoning tier applied` row resolves a tier "
+                        "and names no model — a description of a lookup is not a name "
+                        f"({row[:180]})"
+                    )
+        self.assertGreaterEqual(
+            rows_read,
+            POST_RULE_TIER_ROW_FLOOR,
+            f"only {rows_read} tier row(s) across {len(post)} report(s) resolve a "
+            f"tier, below the {POST_RULE_TIER_ROW_FLOOR} measured — the row parser "
+            "is matching less than it did and the check above is running on air",
+        )
+
+    def test_the_recorded_exception_still_names_a_live_defect(self) -> None:
+        # Probe the constant, not just the files: a waiver is only legitimate while the
+        # artifact still justifies it, which is the property `stale_exemptions` enforces
+        # for `TARGET_EXEMPTIONS`. Asserted as a bijection against the corpus rather than
+        # iterated, because a loop over a constant passes every iteration it runs and so
+        # stays green on an emptied constant — CLAUDE.md's fourth vacuous-guard instance.
+        # Emptying `TIER_ROW_EXCEPTIONS` now fails here (the defect is in an immutable
+        # report and can never stop being one), and a report that becomes compliant,
+        # renamed, deleted or pre-rule fails here too.
+        post, _ = self.reports()
+        rows_by_report = dict(post)
+        justified = {record for record, rows in post if rows_naming_no_model(rows)}
+        self.assertEqual(
+            sorted(set(TIER_ROW_EXCEPTIONS) - justified),
+            [],
+            "a recorded exception the corpus no longer justifies: its report is "
+            "compliant, missing, renamed, or outside the post-rule subject set. Remove "
+            "the TIER_ROW_EXCEPTIONS entry",
+        )
+        self.assertEqual(
+            sorted(justified - set(TIER_ROW_EXCEPTIONS)),
+            [],
+            "a committed report carries a defective tier row that no exception "
+            "records; fix it before it is committed, or record it with the finding "
+            "that carries it forward",
+        )
+        for record, waiver in TIER_ROW_EXCEPTIONS.items():
+            with self.subTest(report=record):
+                # IV-03: `row` used to be checked only with `startswith`, which `""`
+                # satisfies for every row (`IV-P8`, a green control). `row` is now
+                # asserted non-blank, and a prefix of exactly one row of the report's
+                # *whole* tier field — over all rows, not only the defective ones, so
+                # a prefix that grows ambiguous as the report gains rows is caught
+                # too, not only a prefix that starts out blank.
+                self.assertTrue(
+                    waiver["row"].strip(), f"{record}: blank waiver row prefix"
+                )
+                all_rows = rows_by_report[record]
+                identified = [row for row in all_rows if row.startswith(waiver["row"])]
+                self.assertEqual(
+                    len(identified),
+                    1,
+                    f"{record}: {waiver['row']!r} is a prefix of {len(identified)} "
+                    "rows of the field, not exactly one — a waiver must identify one "
+                    "row unambiguously",
+                )
+                defective = rows_naming_no_model(all_rows)
+                self.assertTrue(
+                    any(row.startswith(waiver["row"]) for row in defective),
+                    f"{record}: no defective row starts with {waiver['row']!r}; the "
+                    "waiver names a row that is no longer the defect",
+                )
+                unwaived = [
+                    row for row in defective if not row.startswith(waiver["row"])
+                ]
+                self.assertEqual(
+                    unwaived,
+                    [],
+                    f"{record}: a defect outside the waived row — one entry waives one "
+                    f"row, never a file ({unwaived})",
+                )
+                self.assertTrue(waiver["reason"].strip(), f"{record}: no reason given")
+                finding_path, _, finding_id = waiver["finding"].partition("#")
+                source = ROOT / finding_path
+                self.assertTrue(
+                    source.is_file(), f"{record}: {finding_path} does not exist"
+                )
+                self.assertIn(
+                    finding_id,
+                    source.read_text(encoding="utf-8"),
+                    f"{record}: {finding_path} carries no {finding_id} row",
+                )
+
+    def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
+        # Non-vacuity and the boundary gate in one measurement, taken from real
+        # artifacts rather than a fixture: this card may add no file under `docs/`, and
+        # the pre-rule set is frozen by construction, so it is a stable control. Of the
+        # 8 pre-rule reports, 7 name no model anywhere in the field ("standard
+        # (Workstream A); no degradation"), so the rule above can fail, and gating it on
+        # the boundary is load-bearing rather than decorative — ungated, this sweep
+        # would redden on 7 immutable reports with no legal repair available.
+        _, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_REPORT_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s), below the "
+            f"{PRE_RULE_REPORT_FLOOR} measured; that set cannot shrink legally",
+        )
+        would_fail = [
+            record for record, rows in pre if not names_a_model(" ".join(rows))
+        ]
+        self.assertGreaterEqual(
+            len(would_fail),
+            1,
+            "no pre-rule report would fail the named-model rule, so neither the rule "
+            "nor its boundary gate is doing anything measurable",
+        )
+        # And why the rule needs both levels: every one of those reports resolves no
+        # effort anywhere in its field, so the row-level check passes over it in silence
+        # and only the whole-field check can see it. If that ever stops being true the
+        # two levels have converged and one of them is redundant.
+        invisible_to_the_row_rule = [
+            record
+            for record, rows in pre
+            if not names_a_model(" ".join(rows)) and not rows_naming_no_model(rows)
+        ]
+        self.assertEqual(
+            sorted(invisible_to_the_row_rule),
+            sorted(would_fail),
+            "a pre-rule report the whole-field check flags is also caught row by row; "
+            "the two levels of the rule are no longer measuring different things",
+        )
+
+    def measured_row(self, record: str, prefix: str) -> str:
+        """The one row of `record`'s tier field that starts with `prefix`."""
+        path = ROOT / record
+        if not path.is_file():
+            self.skipTest(f"{record} is not present in this checkout")
+        block = tier_field_block(path.read_text(encoding="utf-8"))
+        if block is None:
+            self.fail(f"{record} carries no `Reasoning tier applied` field")
+        matched = [row for row in tier_rows(block) if row.startswith(prefix)]
+        self.assertEqual(
+            len(matched),
+            1,
+            f"{record}: {prefix!r} names {len(matched)} rows, not one; the fixture no "
+            "longer identifies the row it was written against",
+        )
+        return matched[0]
+
+    def test_a_summary_bullet_that_resolves_nothing_is_not_a_tier_row(self) -> None:
+        # `IV-01`: this bullet is what reddened the suite at `7bb8581`. It is a summary,
+        # not a defective tier row, and its report is committed and immutable — so the
+        # repair is the predicate and never a waiver, which would record a defect that is
+        # not one. The keyword assertion is what stops this fixture from being vacuous:
+        # the row does say "effort", in the artifact, while resolving nothing.
+        record, prefix = SUMMARY_BULLET_ROW
+        row = self.measured_row(record, prefix)
+        self.assertRegex(
+            row,
+            r"\beffort\b",
+            "the fixture no longer contains the retired trigger, so it can no longer "
+            "show that a mention is not a resolution",
+        )
+        self.assertFalse(
+            resolves_a_tier(row),
+            f"{record}: a bullet that degrades no tier and resolves no card is read as "
+            f"a tier resolution ({row[:180]})",
+        )
+        self.assertEqual(rows_naming_no_model([row]), [])
+
+    def test_a_row_naming_the_model_only_by_description_is_caught(self) -> None:
+        # The defect the rule was built for, read out of the report the waiver names:
+        # it identifies the model half and answers with a description of a lookup. If
+        # the predicate ever stops seeing it, `TIER_ROW_EXCEPTIONS` goes vacuous and the
+        # corpus sweep above quietly stops having a subject.
+        record, prefix = DESCRIBED_MODEL_ROW
+        row = self.measured_row(record, prefix)
+        self.assertFalse(
+            names_a_model(row), f"{record}: the fixture row now names a model"
+        )
+        self.assertEqual(
+            rows_naming_no_model([row]),
+            [row],
+            f"{record}: the row that OP-02 measured is no longer caught",
+        )
+
+    def test_a_row_that_calls_the_effort_half_something_else_is_still_caught(
+        self,
+    ) -> None:
+        # `IV-02`'s false negative, constructed the way the verification constructed it:
+        # the same defective row with one English word swapped. The old trigger was that
+        # word, so the swap alone bought the row a pass; a predicate about resolution
+        # cannot be talked out of it, because the model half is its own trigger.
+        record, prefix = DESCRIBED_MODEL_ROW
+        row = self.measured_row(record, prefix)
+        renamed = row.replace("effort", "setting")
+        self.assertNotEqual(renamed, row, "the swap changed nothing in this row")
+        self.assertNotRegex(
+            renamed,
+            r"\beffort\b",
+            "the swapped row still carries the retired trigger, so it cannot show that "
+            "the predicate no longer depends on it",
+        )
+        self.assertEqual(
+            rows_naming_no_model([renamed]),
+            [renamed],
+            "a row that describes its model and renames its effort coordinate escapes",
+        )
+
+    def test_the_field_parser_reads_resolution_row_by_row(self) -> None:
+        # Both directions through the real pipeline rather than against the regexes: a
+        # compliant row, the renamed defect, and a closing summary that mentions the
+        # retired trigger. Exactly one of the three is a defect.
+        field = (
+            "- **Reasoning tier applied:**\n"
+            "  - **Workstream A** (IMPL-1) — tier `high` → **Opus 5** at effort\n"
+            "    **`xhigh`**, per-agent.\n"
+            "  - **Integration** — **the model this session runs on**, at the live\n"
+            "    **setting** the operator stated when asked: **`ultracode`**.\n"
+            "  - No tier degraded, no card resolved off-table, so no uplift is owed;\n"
+            "    `Workflow` resolves effort per agent.\n"
+            "- **Agent bases:** as reported.\n"
+        )
+        block = tier_field_block(field)
+        if block is None:
+            self.fail("the constructed field is not read as a field at all")
+        rows = tier_rows(block)
+        self.assertEqual(
+            len(rows), 3, f"the field parsed into {len(rows)} rows: {rows}"
+        )
+        defective = rows_naming_no_model(rows)
+        self.assertEqual(
+            len(defective),
+            1,
+            "the row rule reads a number of defects other than the one planted here: "
+            f"{defective}",
+        )
+        self.assertTrue(
+            defective[0].startswith("**Integration**"),
+            f"the defect it read is not the described-model row ({defective[0][:120]})",
+        )
+
+    def test_resolution_is_read_from_the_shape_and_not_from_a_keyword(self) -> None:
+        # One assertion per shape, written out rather than iterated over a constant —
+        # there is no table here that emptying would silence. No positive row carries
+        # the retired keyword and every negative row carries a tier name or a coordinate
+        # word, so neither direction can pass by accident.
+        self.assertTrue(resolves_a_tier("**A** — tier `standard` → **Sonnet 5**."))
+        self.assertTrue(resolves_a_tier("**B** — the `high` tier, first-listed."))
+        self.assertTrue(resolves_a_tier("*Round 2* — `economy` → **Haiku 4.5**."))
+        self.assertTrue(
+            resolves_a_tier("| B R1 | IMPL-1 | high | Opus 5 | per-agent |")
+        )
+        self.assertTrue(
+            resolves_a_tier("*Integration* — model **Opus 5**, at **`max`**")
+        )
+        self.assertTrue(resolves_a_tier("*Integration* — **the model this run uses**."))
+        self.assertFalse(resolves_a_tier("No tier degraded below `standard`'s row."))
+        self.assertFalse(resolves_a_tier("No tier degraded for want of a model."))
+        self.assertFalse(
+            resolves_a_tier(
+                "- **Reasoning tier applied:** standard (Workstream A); no degradation"
+            )
+        )
+        self.assertFalse(
+            resolves_a_tier("`Workflow` resolves effort per agent, never two tiers.")
+        )
+
+
+class ReviewCycleTerminationContractTests(unittest.TestCase):
+    """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, no-auto-invoke
+    boundary, and operator-gate list are the round's headline deliverable and shipped
+    with no guard at all — each section deletes with the suite fully green. One
+    assertion covering all three, pinned on shape rather than prose, so the cost table
+    and the measured non-convergence example stay free to change."""
+
+    def review_cycle(self) -> str:
+        return REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+
+    def test_the_termination_contract_boundary_and_gate_list_are_guarded(self) -> None:
+        text = self.review_cycle()
+
+        # Element 1: the five termination elements each present under their own
+        # heading. Pin what each element *is* — a set, a window, a bound, a floor, a
+        # stated reason — never the sentence that currently expresses it.
+        termination = section_body(text, TERMINATION_HEADING)
+        subheadings = [
+            line for line in termination.splitlines() if line.startswith("### ")
+        ]
+        self.assertGreaterEqual(
+            len(subheadings),
+            5,
+            "the five termination elements are not each under their own heading",
+        )
+
+        # TERMINATION_ELEMENT_KEYWORDS is asserted against the artifact both ways,
+        # not merely iterated — a constant that only gets read one way (`for
+        # keyword in CONST: assertIn(keyword, text)`) stays green when CONST is
+        # trimmed or emptied, because a shorter loop still passes every iteration
+        # it runs. Pin a bijection instead, between the tuple and the section's
+        # numbered ("### <digit>.") headings, so three defects are each a distinct
+        # failure: a keyword trimmed from the tuple, a numbered element added to
+        # the skill with no keyword recorded for it, and a numbered element
+        # deleted from the skill.
+        numbered = [
+            line.lower()
+            for line in subheadings
+            if TERMINATION_NUMBERED_HEADING.match(line)
+        ]
+        self.assertEqual(
+            len(numbered),
+            len(TERMINATION_ELEMENT_KEYWORDS),
+            "the numbered termination elements and TERMINATION_ELEMENT_KEYWORDS "
+            f"have drifted apart: {len(numbered)} numbered heading(s) in the "
+            f"skill against {len(TERMINATION_ELEMENT_KEYWORDS)} recorded "
+            "keyword(s)",
+        )
+        for keyword in TERMINATION_ELEMENT_KEYWORDS:
+            with self.subTest(keyword=keyword):
+                named = [heading for heading in numbered if keyword in heading]
+                self.assertEqual(
+                    len(named),
+                    1,
+                    f"keyword {keyword!r} must name exactly one numbered "
+                    f"termination heading; it named {named}",
+                )
+        for heading in numbered:
+            with self.subTest(heading=heading):
+                naming_keywords = [
+                    keyword
+                    for keyword in TERMINATION_ELEMENT_KEYWORDS
+                    if keyword in heading
+                ]
+                self.assertEqual(
+                    len(naming_keywords),
+                    1,
+                    f"numbered heading {heading!r} must be named by exactly one "
+                    f"recorded keyword; it was named by {naming_keywords}",
+                )
+
+        # Element 2: the no-auto-invoke boundary stated.
+        boundary = section_body(text, BOUNDARY_HEADING)
+        self.assertIn("the harness is the invoker", boundary)
+
+        # Element 3: the operator-gate list non-empty.
+        gates = section_body(text, OPERATOR_GATES_HEADING)
+        gate_items = [
+            line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
+        ]
+        self.assertGreaterEqual(len(gate_items), 1, "the operator-gate list is empty")
+
+
+class SubjectRecurrenceContractTests(unittest.TestCase):
+    """The signal no measurement in this toolkit carried: a *subject* that keeps
+    re-entering the open set under a fresh finding ID every round.
+
+    The measured case is the 2026-08-04 delivery cycle
+    (`docs/impl-guides/review-cycle-delivery-20260804-1057.md`). Its progress measure
+    reported progress on every iteration — refs really did leave the open set — while one
+    subject, a tier row that names a model, ran three cycles under three different sets of
+    IDs (`OP-01`/`OP-02` → `IV-01`/`IV-02`/`IV-03` → `IV-05`) and cost roughly three and a
+    half hours across ~15 sessions. A second subject in the same cycle was carried as a
+    prose warning by three consecutive rounds before a fourth minted an ID for it. The
+    stall window is defined over the open *set*, and a set of refs is a set of finding
+    identities, so neither subject could ever move it.
+
+    One home, two touchpoints, per the convention `test_the_effort_rule_has_exactly_one_home`
+    established: `impl-guide/SKILL.md` Step 1 *states* the count and the threshold, because
+    the counting happens where a finding becomes a card; `review-cycle/SKILL.md`'s
+    termination contract *cites* it, because the loop carries the count and stops on the
+    gate. The sweep below is what keeps the second from becoming a second statement.
+    """
+
+    IMPL_GUIDE_SKILL = ROOT / "impl-guide" / "SKILL.md"
+    # The rule's normative wording, never its topic: "subject", "cycle" and "recurrence"
+    # all belong in both files by design, so a topic-keyed needle would assert something
+    # false. The threshold is the one sentence that may exist exactly once.
+    RECURRENCE_THRESHOLD_WORDING = re.compile(
+        r"three or more prior cycles|two prior cycles that each emitted",
+        re.IGNORECASE,
+    )
+    RECURRENCE_ITEM_OPENER = re.compile(
+        r"^\d+\.\s+\*\*Count the cycles this finding's subject"
+    )
+    # Asserted as a set equality against the spans derived from the artifact, both
+    # directions — CLAUDE.md's fourth vacuous-guard instance was a guard that only
+    # iterated its constant, so emptying the constant left it passing with zero
+    # subjects. Trimming this tuple fails; rewording a claim in the skill fails; adding
+    # a bold claim to the item without recording it here fails too.
+    RECURRENCE_TRIAGE_CLAIMS = frozenset(
+        {
+            "Count the cycles this finding's subject has already consumed, before it "
+            "becomes a card.",
+            "Three or more prior cycles, or two prior cycles that each emitted a fresh "
+            "finding about the subject, stops the loop and asks the operator whether to "
+            "continue at all",
+            "the subject is not converging",
+        }
+    )
+    BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*")
+    NUMBER_WORDS = {
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+    }
+    GATE_COUNT_CLAIM = re.compile(r"(\w+) gates, enumerated")
+
+    def impl_guide(self) -> str:
+        return self.IMPL_GUIDE_SKILL.read_text(encoding="utf-8")
+
+    def triage_item(self) -> str:
+        """The Step 1 triage item that counts a subject's prior cycles, normalized.
+
+        Located by its own opening claim rather than by its list number, so
+        renumbering the surrounding list is not a failure while moving the rule out
+        of the triage step is. Ends at the next top-level list item or heading.
+        """
+        lines = self.impl_guide().splitlines()
+        starts = [
+            index
+            for index, line in enumerate(lines)
+            if self.RECURRENCE_ITEM_OPENER.match(line)
+        ]
+        self.assertEqual(
+            len(starts),
+            1,
+            "the cycle-counting rule must open exactly one numbered Step 1 item; "
+            f"found {len(starts)}",
+        )
+        start = starts[0]
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(lines))
+                if re.match(r"^\d+\.\s", lines[index]) or lines[index].startswith("#")
+            ),
+            len(lines),
+        )
+        return " ".join("\n".join(lines[start:end]).split())
+
+    def test_the_triage_counts_a_subjects_prior_cycles_before_carding_it(self) -> None:
+        item = self.triage_item()
+        self.assertEqual(
+            set(self.BOLD_SPAN.findall(item)),
+            set(self.RECURRENCE_TRIAGE_CLAIMS),
+            "the triage item's emphasized claims and the recorded ones have drifted",
+        )
+        # The per-cycle accounting: a bare count is a number nobody can audit.
+        self.assertIn("one line per prior cycle", item)
+        self.assertIn(
+            "what that cycle changed, and what it emitted about the subject", item
+        )
+        # A round that only warned still spent the cycle — the second measured case.
+        self.assertIn("declined to card it consumed a cycle too, and counts", item)
+        # The gate's class, named rather than implied.
+        self.assertIn(
+            "operator gate of the same class as a proposed rejection, a version bump, "
+            "or a scope change",
+            item,
+        )
+        # What the count is evidence of, and what it is not.
+        self.assertIn("not that the next cycle will land it", item)
+        # The framing the operator rejected must not creep back in as a second axis.
+        self.assertIn("The accumulated cost is the consequence", item)
+        self.assertIn("nothing here scores a finding on impact or value", item)
+
+    def test_the_recurrence_threshold_has_exactly_one_home(self) -> None:
+        # Derived from the invariant rather than from the two files this card touched:
+        # a second statement anywhere in the active instructions reddens this.
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        paths = active_instruction_markdown(records)
+        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        homes = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in paths
+            if self.RECURRENCE_THRESHOLD_WORDING.search(
+                " ".join(path.read_text(encoding="utf-8").split())
+            )
+        )
+        self.assertEqual(homes, ["impl-guide/SKILL.md"])
+
+    def test_the_cycle_skill_states_why_the_open_set_cannot_see_a_subject(self) -> None:
+        termination = section_body(
+            REVIEW_CYCLE_SKILL.read_text(encoding="utf-8"), TERMINATION_HEADING
+        )
+        normalized = " ".join(termination.split())
+        # Why the four existing elements are blind to it.
+        self.assertIn("a set of refs is a set of *finding* identities", normalized)
+        self.assertIn("so the stall window never fires", normalized)
+        self.assertIn(
+            "A shrinking open set is not evidence of convergence when the same subject "
+            "re-enters under a new ID.",
+            normalized,
+        )
+        # The measured case, by artifact and by cost.
+        self.assertIn(
+            "docs/impl-guides/review-cycle-delivery-20260804-1057.md", normalized
+        )
+        self.assertIn("three and a half hours", normalized)
+        # A citation, not a second statement of the rule.
+        self.assertIn("belong to `impl-guide/SKILL.md` Step 1", normalized)
+        self.assertIn("are not restated here", normalized)
+        self.assertIsNone(
+            self.RECURRENCE_THRESHOLD_WORDING.search(normalized),
+            "the termination element restates the threshold instead of citing it",
+        )
+
+    def test_the_operator_gate_list_counts_itself(self) -> None:
+        text = REVIEW_CYCLE_SKILL.read_text(encoding="utf-8")
+        gates = section_body(text, OPERATOR_GATES_HEADING)
+        items = [
+            line for line in gates.splitlines() if re.match(r"^\d+\.\s+\*\*", line)
+        ]
+        claimed = self.GATE_COUNT_CLAIM.search(gates)
+        self.assertIsNotNone(claimed, "the gate list states no count of its own")
+        assert claimed is not None
+        word = claimed.group(1).lower()
+        self.assertIn(word, self.NUMBER_WORDS, f"{word!r} is not a counting word")
+        # Derived both ways: adding a gate and leaving the prose at its old number
+        # fails, and so does raising the number without adding the gate.
+        self.assertEqual(self.NUMBER_WORDS[word], len(items))
+        naming = [item for item in items if "not converging" in item]
+        self.assertEqual(
+            len(naming),
+            1,
+            "exactly one operator gate is the non-converging-subject gate; "
+            f"{len(naming)} named it",
+        )
+
+    def test_the_emitted_plan_carries_the_recurrence_row(self) -> None:
+        # The element is only real if the plan the skill emits carries it: a
+        # termination element absent from the template is a rule no plan ever states.
+        blocks = [
+            block
+            for block in markdown_blocks(REVIEW_CYCLE_SKILL)
+            if "## Iteration ledger" in block
+        ]
+        self.assertEqual(len(blocks), 1, "the cycle plan format template is not unique")
+        template = blocks[0]
+        rows = [
+            line
+            for line in template.splitlines()
+            if line.startswith("| subject recurrence |")
+        ]
+        self.assertEqual(len(rows), 1, "the plan's termination table omits the element")
+        self.assertIn("`impl-guide` Step 1", rows[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

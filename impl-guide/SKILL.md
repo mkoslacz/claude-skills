@@ -80,9 +80,23 @@ actionable rows into a new operator findings report so the new guide never point
    An unconfirmed proposal gets no row and no card: it stays open and the guide reports it as open,
    same as a finding nobody triaged. This is a merit judgment on rows the filter above already let
    through, not a second filter — rows the filter itself excludes stay open and unproposed.
-6. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
+6. **Count the cycles this finding's subject has already consumed, before it becomes a card.** A
+   finding carries an identity; a subject does not — so a subject that has already eaten three
+   rounds under three different IDs arrives looking like three first attempts, and no open-set
+   measurement can say otherwise. Walk the source report's lineage and write one line per prior
+   cycle that named the same subject: what that cycle changed, and what it emitted about the
+   subject afterwards. A round that recorded the subject as prose and declined to card it consumed
+   a cycle too, and counts. **Three or more prior cycles, or two prior cycles that each emitted a
+   fresh finding about the subject, stops the loop and asks the operator whether to continue at
+   all** — before a card for it is written. That is an operator gate of the same class as a
+   proposed rejection, a version bump, or a scope change: state the count, the per-cycle lines, and
+   the cost they add up to, then wait for an answer in this conversation. What the count is
+   evidence of is that **the subject is not converging** — not that the next cycle will land it,
+   and not that the work does not matter. The accumulated cost is the consequence; nothing here
+   scores a finding on impact or value.
+7. If the input is a merge report, follow its exact original finding refs. Never bind a card to a
    presentation-only merge row.
-7. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
+8. If a source row is persisting/worsened/regression vs. an earlier audit, add a `**Source:**` ref
    for every open recurrence (`finding_guard.py open` lists them) — skip ones closed by verification.
 
 ### Step 2: Understand the project context
