@@ -5,6 +5,83 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.9.0] - 2026-08-04
+
+### Added
+
+- Three invariants in `tests/test_lightweight_contract.py` that make the runtime adapter's tier
+  rules falsifiable — **S** (symmetry: every runtime row resolves a model, an effort, and
+  `per-agent`, derived structurally by iterating the rows `install.sh` implies rather than by a
+  phrase list), **P** (provenance: the effort coordinate always ends with a named value and a named
+  origin), and **C** (call selection: every sub-agent launch call is enumerated and the choice is
+  itself a tier lever, asserted two-sided against the retired singular framing). All nine deletions
+  the verifiers specified measured **0 of 232** reddened before this round; each now reddens at
+  least one named test [Guide A IMPL-6, sources …-2106.md IV-01 and …-2104.md IV-02].
+- A failure-escalation ladder in `references/runtime-execution.md`: a card that fails is
+  re-attempted **one step up, once** — the next tier while one exists, and at the top the within-row
+  alternative. An impossible card stays terminal and never escalates; the bound stops the rule
+  becoming an unbounded retry [Guide A IMPL-4, source operator-findings-20260803-2125 OP-04].
+- `**Reasoning tier applied:**` in `impl-verify`'s verification-report template, byte-identical to
+  the label `start-impl`'s implementation-report template already uses, so the verification-tier
+  floor is a single cross-artifact grep instead of prose self-assertion. The adapter's record
+  heading was widened to cover both report kinds, so the citation resolves [Guide A IMPL-8, source
+  …-2104.md IV-03].
+- `test_the_effort_rule_has_exactly_one_home` — two-sided, file set derived from
+  `tracked_markdown_records()` rather than a literal list [Guide A IMPL-5, source …-2104.md IV-01].
+- A path check in `_parse_decisions`: a `## Finding decisions` section outside `docs/audits/` is now
+  **refused**, naming the offending path. Measured before: the identical table under
+  `docs/impl-guides/` closed its finding and `check` exited 0, byte-for-byte the same behaviour, so
+  the location read as enforced and was not. Blast radius on the committed corpus is zero — exactly
+  one artifact carries the section and it was already in the right place [Guide B IMPL-1, source
+  …-2053.md IV-01].
+
+### Changed
+
+- The orchestrator's own effort is stated as a **live** value — the one the session is actually
+  running at. `~/.claude/settings.json` is named as an inadmissible source, with the measured case:
+  it read `high` while the session ran at `max`, so every tier claim in that round's report was
+  wrong by a notch and the error was invisible because the report was internally consistent
+  [Guide A IMPL-1, source OP-01].
+- `Workflow` is named alongside `Agent` in Step 1 with their real parameter sets — `Agent` carries
+  per-agent `model` and workspace isolation but **no** `effort`; `Workflow` carries both, gated on a
+  per-turn user opt-in. Choosing the weaker call silently drops a coordinate from every tier in the
+  round, which every round to date did, honestly reported and never fixed, because the alternative
+  was never named [Guide A IMPL-2, source OP-02].
+- An effort the chosen call cannot carry stays missing and is **recorded**; it never licenses
+  substituting a different model to restore an on-table pair. The two passages that permitted the
+  misreading sat 45 lines apart and the reader met the wrong one first [Guide A IMPL-3, source OP-03].
+- The within-row escalation-reason list narrowed from four reasons to two, operator-directed: a
+  prior attempt at this tier that produced a `failed` outcome, or genuinely architectural work. The
+  previous four fired on nearly every card in a review-driven toolkit — this round's own
+  orchestrator read them as satisfied for four of nine agent calls before the operator stopped it. A
+  named reason that almost always matches is not a filter. The table's combinations and prices are
+  unchanged.
+- `start-impl` now states its own resolved model and effort plus a scoped citation instead of
+  restating three adapter rules in full. The copies had already diverged — the adapter exempts a
+  single-tier round, `start-impl`'s copy did not [Guide A IMPL-5].
+- `start-impl` announces a round's place in the whole plan **before launching** — cards done of
+  total, round N of M, and this round's agents with their card IDs — and prints the progress line at
+  every round boundary, not only after a card closes. Operator-directed: a round can run for tens of
+  minutes behind one agent, and without this an operator cannot tell a working round from a stuck one.
+- `Confirmed by` names the operator; the **conversation is the containing minute-stamped decision
+  report**, unique per round and immutable. The cell was the wrong place to ask: no production row
+  satisfied the old rule, including the contract's own example. The blanket "the checker enforces
+  every rule above" claim is replaced by an accurate split naming both sides, and the cell carries
+  the same explicit carve-out `Revisit when` already had [Guide B IMPL-2, source …-2053.md IV-02].
+- `test_the_adapter_states_the_verification_tier_floor` normalizes whitespace before matching, so it
+  pins the rule rather than its physical line break; the in-band "keep the sentence unbroken"
+  instruction it forced onto the delivery family's mandatory path is gone [Guide A IMPL-7, source
+  …-2106.md IV-02].
+- `context-budget.json` re-recorded after every `SKILL.md` edit landed. Four families moved;
+  `delivery` moved most (65,983 → 70,633 B) and its ceiling was re-floored to 78,000 B under the
+  fixture's own `headroom_rule`, because 367 B of headroom is noise, not budget [Guide A IMPL-9].
+
+### Fixed
+
+- `IV-04` is bound to the verification that discharged it. Its remediation shipped at `cbe1808` —
+  three verification reports, eight cards, one `verified` row each — but no card cited it, so the
+  graph had no path from the finding to its own closure [Guide B IMPL-3, source …-1721.md IV-04].
+
 ## [5.8.0] - 2026-08-03
 
 ### Added
