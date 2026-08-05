@@ -263,41 +263,56 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   travels forward as a new finding, the same mechanic as the `IV-nn` downgrade rule.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
-- Audit v11 (`docs/audits/code-review-report-v11.md`, 6 critical / 38 medium / 35 low) closed all
-  45 v10 findings — 40 verified, 5 decided, **zero regressions** — and opened 79. Four of the six
-  criticals are in code the remediation itself wrote, three of those being a fix narrower than the
-  invariant it was written for. Before touching these, read the finding: `finding_guard.py`'s fence
-  stripper misses a 4+-space-indented fence (still closes real findings silently), `_active_at_ref`
-  fails open on a wedged `git show`, the `IV-nn` downgrade rule is satisfied by an incidental prose
-  mention anywhere in a row, no code-review skill cites `references/untrusted-content.md`, four
-  documented report templates fail the check their own skill mandates, and `refresh.js` executes a
-  program named by `prototype.json`. Detail and the delta conventions: `docs/pipeline-notes.md`.
-  **All six of those, plus ten mediums, were implemented by the operator-scoped round of
-  `docs/impl-guides/code-review-report-v11-impl-guide-20260804-1951.md` (17 cards).** Its
-  independent verification (`…-verify-report-20260804-2256.md`) returned 12 `verified`, 5 `partial`
-  and **26 new `IV-nn` findings**, closing 11 of the 16 scoped refs. One of the 26 is critical and is
-  the round's own doing: the fence widening reopened `CR-01`'s invariant from the other side. A
-  second round (`…-impl-guide-20260804-2305.md`, 16 cards) implements all 26; `CR-12` and `CR-34`
-  close by re-measuring the original guide rather than by new work, because both their cards were
-  downgraded only by abstentions the verification harness itself caused.
-  What that round changed, in one line each: `FENCE` matches any indentation; only a cell that *is*
-  an `IV-` ref licenses reopening a `verified` card (`Artifact.finding_refs` is now
-  `downgrade_refs`, matching its narrowed meaning); `_active_at_ref` returns `(value, errors)` and a
-  wedged `git show` exits 1; an empty `--base` is rejected; `probe_runner` bounds its command and
-  restores through `os.replace` plus a signal handler; `refresh.js` forces `process.execPath` on a
-  contained script and names the command it ran; `esc` escapes quotes and eleven numeric CSS sites
-  go through `cssNum`; `[tool.coverage.run] source` keeps an untested module in the denominator;
-  the CI guard base can no longer be a single commit; `EFF-nn` is in the shared vocabulary;
-  `TEMPLATE_SKILLS` is derived; and `outcome-review` emits a deferral row instead of prose.
-- Persisting at medium across v10 and v11: the `comments.js` split (deferred by triage, still
-  1,403 LOC). The `.claude/settings.json` breadth is **closed** — `cp *`, `cd *` and the broad
-  `find *` are gone, `git stash*` is narrowed to its reversible subcommands, and a test now reads
-  both the live settings and `references/baseline-allowlist.md`. That absence of a test was the
-  reason the breadth half outlived a round that fixed its stale-entry sibling: nothing in the
-  repository read its own allowlist.
+- **The toolkit is usable on a real repository, and that is measured rather than asserted.**
+  `tests/test_foreign_repo_gate.py` builds a repository from scratch and runs the shipped `check`
+  against it: one open finding derived, a lifecycle table hidden in an HTML comment closing nothing,
+  a Polish (NFC) report filename reached like any other, a dangling source ref refused, a rewritten
+  committed report refused. It is the **only** suite here that measures the toolkit against
+  something other than the toolkit's own corpus, and that absence is why every production-facing
+  defect so far surfaced through an adversarial audit instead of a gate. It was written red — the
+  hidden-table case printed `ok … 0 open` at `d9b177e` — and reverting `QUOTED_BLOCKS` still
+  reddens exactly that case. Add to it whenever a finding is about what an operator's repository
+  meets, not about this repository's own rigour.
+- Audit v11 → v12 → the seven-card round closed the fence subject and the layer under it. What
+  survives as knowledge, not history: a rule about **fence structure** no longer exists here
+  (`_read_markdown` is markdown-it's block pipeline), and the two rules that replaced it were both
+  wrong once and are now measured — `_visible_lines` takes **content**, never a pre-split list, and
+  `QUOTED_BLOCKS` holds `fence`, `code_block` **and `html_block`**. Both defects were the same
+  shape: the guard answering "is this line content?" with a rule of ours after the round that was
+  supposed to remove exactly that. Independent verification of the seven cards returned 7/7
+  `verified`, 32/32 DoD, no downgrade; open findings went 199 → 183.
+- Persisting at medium since v10: the `comments.js` split (deferred by triage, still 1,403 LOC).
+  The `.claude/settings.json` breadth is **closed** — `cp *`, `cd *` and the broad `find *` are
+  gone, `git stash*` is narrowed to its reversible subcommands, and a test now reads both the live
+  settings and `references/baseline-allowlist.md`. That absence of a test was the reason the
+  breadth half outlived a round that fixed its stale-entry sibling: nothing in the repository read
+  its own allowlist.
 
 ## Gotchas
 
+- **The chained artifact naming scheme has hit the filesystem, and this is the first thing to fix
+  before any long iterative cycle.** Each lifecycle hop appends `-{role}-YYYYMMDD-HHMM` (25–28 B) to
+  the previous artifact's name. A fresh repository gets **seven clean hops**; hop 8 lands at 236 B
+  and is writable only by composing the file elsewhere and moving it, because the ordinary editor
+  path writes through a `<name>.tmp.<pid>.<hash>` sibling ~20 B longer; hop 9 computes past 255 B
+  and **cannot be written by any means**. Measured, not predicted: the `…-1800` verification report
+  failed with `ENAMETOOLONG` on its first write. The chain grows only when a round **re-plans from a
+  verification report** — an ordinary review → guide → impl → verify costs two hops and a new
+  `code-review-report-v{N+1}.md` resets it, so a normal project never approaches this. The fix
+  cannot be planned in-chain: the guide that would repair it is itself unwritable. Start it from a
+  short-named operator-findings report, and floor the longest tracked path component with a test.
+- **`python3 -m pip install …` does not survive an externally-managed interpreter**, which is the
+  default for Homebrew Python and for most Linux distributions since PEP 668. All three publishers
+  of the install command now name the right *interpreter* (`IV-16`), and on this machine the command
+  still fails: `/usr/local/bin/python3` is Homebrew 3.14 with `EXTERNALLY-MANAGED` present and there
+  is no `python-markdown-it` formula. A new adopter therefore reads a correct message, follows it
+  exactly, and still has a guard that will not start. The messages are not wrong — they are
+  incomplete about a case that is now the majority. **Measured alternatives:** `--user` is blocked
+  too, so pip has no route that does not break something; `--break-system-packages` works but writes
+  into an interpreter `brew upgrade python` will later disturb. The clean answer touches nothing
+  system-wide — a dedicated venv plus `PYTHONPATH` at its `site-packages`, verified importing
+  `markdown_it` 4.2.0 under the untouched Homebrew `python3`, reversible by deleting the venv. When
+  this becomes a card, that is the guidance the three publishers should carry.
 - The `## Finding decisions` heading location is now checked, not merely stated: `_parse_decisions`
   refuses the section outright in any artifact outside `docs/audits/`, names the offending path, and
   leaves the finding open. Measured before the fix: an identical table under `docs/impl-guides/`
@@ -339,26 +354,19 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   directory of that name at any depth; `"/docs"` matches nothing at all and silently un-excludes
   the root, which is the failure mode — the sweep jumps from 97 to 401 files and the immutable
   `docs/` corpus enters the format gate. `"./docs"` is the form that anchors.
-- A rule about what a **report says** needs an assertion that opens a report. `NamedModelInReportsTests`
-  in `tests/test_report_content_contract.py` is the first one and the shape to copy: the subject set is
-  derived from `tracked_markdown_records()` narrowed by report-role name shape *and* by carrying an
-  actual field bullet; the pre-rule corpus is excluded by deriving ancestry against `TIER_RULE_COMMIT`
-  in two git calls, never by listing paths (7 of those 8 reports name no model, and they are
-  immutable, so an ungated sweep deadlocks with no legal repair); and the one already-committed
-  defect is a **self-invalidating** `TIER_ROW_EXCEPTIONS` entry that fails the day its row becomes
-  compliant or its file disappears. `POST_RULE_REPORT_FLOOR`, `POST_RULE_TIER_ROW_FLOOR` (renamed
-  from `POST_RULE_EFFORT_ROW_FLOOR` when `IMPL-1` of the `…-1246.md` guide made the row-level
-  predicate about resolution rather than the word "effort" — `EFFORT_CLAIM` is retired and
-  `rows_resolving_an_effort()` is now `rows_resolving_a_tier()`) and `PRE_RULE_REPORT_FLOOR` are
-  floors rather than equalities on purpose — the post-rule set grows every round, and what a floor
-  still catches is a parser that quietly stops matching and collapses the subject set toward zero.
-  Lowering a floor, emptying the exception dict or moving the boundary commit are three ways to
-  silently defang this guard; `PROBE-B1`/`-B2`/`-B3` are the recorded reverts for the last two. A
-  fourth way — an unconstrained `TIER_ROW_EXCEPTIONS` waiver prefix (`"row": ""` satisfies
-  `startswith` for every row, `IV-03`) — is now closed: `row` is asserted non-blank and a prefix of
-  exactly one row of the report's whole tier field, checked over all rows so a legitimate waiver
-  cannot silently widen to absorb a second defect as the report gains rows (`IMPL-2` of the
-  `…-1246.md` guide).
+- A rule about what a **report says** needs an assertion that opens a report.
+  `NamedModelInReportsTests` in `tests/test_report_content_contract.py` is the shape to copy: derive
+  the subject set from `tracked_markdown_records()` (narrowed by report-role name shape *and* by
+  carrying a real field bullet), exclude the pre-rule corpus by deriving ancestry against
+  `TIER_RULE_COMMIT` rather than by listing paths — those reports are immutable, so an ungated sweep
+  deadlocks with no legal repair — and make any already-committed waiver **self-invalidating**, so
+  it fails the day its row becomes compliant. `POST_RULE_REPORT_FLOOR`, `POST_RULE_TIER_ROW_FLOOR`
+  and `PRE_RULE_REPORT_FLOOR` are floors, not equalities, because the post-rule set grows every
+  round; what a floor still catches is a parser that quietly stops matching. Four ways to defang
+  this silently, all closed and all worth remembering: lower a floor, empty the exception dict, move
+  the boundary commit (`PROBE-B1`/`-B2`/`-B3` are the recorded reverts), or leave a waiver prefix
+  unconstrained — `"row": ""` satisfies `startswith` for every row, so `row` is now asserted
+  non-blank and a prefix of exactly one row, checked over all rows.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
 - Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
   `review-cycle` is the skill whose entire job is that sequence, and it holds the boundary by
@@ -378,48 +386,34 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - The skill payload budget caps one file; `tests/test_skill_behaviour.py` caps what one invocation
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
-- Derive a regression guard from the invariant, not from the files that happen to be correct when
-  you write it. Five times now an adversarial verification found a fix whose guard could not fail —
-  an untested half of a two-sided fix, a sweep listing only already-clean files, then a fixture
-  merely *shaped* like the failure: an anchored `^…$` pattern makes a list item, an indented line or
-  a backticked mention a non-match, so `- outcome: done — …` exercised neither the old rule nor the
-  new one. All were silent: reverting the fix left the suite green. Check a fixture against
-  the pattern, and settle it with the revert probe — nothing else proves a guard can fail.
-  The fourth instance is the same shape relocated into a **constant**: IMPL-7's substance pin
-  iterated `MEASURED_CASES`, so emptying that dict left it reporting nothing and passing with zero
-  subjects — "a sweep listing only already-clean files" wearing a different hat. A guard that
-  iterates a constant must also assert that constant against something derived from the artifact;
-  the fix compares `set(detection_classes(text))` to `set(MEASURED_CASES)` both ways, so trimming a
-  class fails and adding one without recording its measured case fails too. Probe the constants,
-  not just the files.
-  The third instance is now closed, and its probe has a **two-test blast radius on purpose**:
-  reverting `doctor.sh`'s two `frontmatter_block | grep` call sites reddens both
-  `test_required_field_in_body_but_not_frontmatter_fails` and
-  `test_contract3_vault_exits_non_zero_and_reads_the_manifest_version`, because a note that now
-  passes completely also leaves the expected failing set. That is one guard expressed twice, not a
-  test to relax down to a count of one. The probe belongs to whoever *integrates* the round, not to
-  whoever writes the fixture — the vacuous guard shipped because the bullet was checked off by the
-  author instead of executed. Record the reddened **set difference**, never the raw failure total,
-  whenever the tree already carries known failures: the presence-gate probe went in as "37 tests"
-  against a tree with 4 unrelated reds and re-runs at 33, so the number cannot be reproduced from
-  the artifact alone — which is the whole property the recorded set is supposed to buy.
-  A vacuous **probe** is the same defect class, one level up from a vacuous guard: the fifth
-  instance is `PROBE-7A`, whose "new" wrapping was byte-identical to the wrapping the bullet
-  already carried at HEAD, so it was green before the fix and green after it and exercised neither
-  rule. It was caught by the adversarial audit rather than by execution — the probe itself must be
-  checked against the artifact, and the revert probe is what settles it; `PROBE-7A-CORRECTED`
-  (revert the one-line normalization) reddens exactly
-  `test_the_adapter_states_the_verification_tier_floor`, the half that proves the assertion had
-  been measuring layout.
-  The sixth shape is weaker than a vacuous guard and easier to miss because there is nothing to
-  probe: **text that ships with no guard at all.** Three of the four findings the 0837 round closed
-  were this, and its own output reproduced it twice — the twentieth skill's entire termination
-  contract, boundary and gate list delete with the suite green, as do both delivery templates'
-  `## Probe results` sections. So: an addition to a `SKILL.md` or a shared reference gets a contract
-  assertion in the same card that adds it, or the card records why the text needs none. The green
-  control is how you evidence the absence — a probe predicting an empty reddened set declares
-  `green_control` and says what staying green demonstrates, which turns a green run into evidence
-  instead of a shrug.
+- **Derive a regression guard from the invariant, not from the files that happen to be correct when
+  you write it.** Seven adversarial verifications have now found a fix whose guard could not fail,
+  and every one was silent — reverting the fix left the suite green. Only the revert probe settles
+  it. The shapes, each measured here at least once:
+  1. **An untested half of a two-sided fix.** Probe both directions; neither may redden the other's
+     test.
+  2. **A sweep listing only already-clean files** — no subject can fail.
+  3. **A fixture merely *shaped* like the failure.** An anchored `^…$` makes a list item, an
+     indented line or a backticked mention a non-match. Check the fixture against the pattern.
+  4. **The same, relocated into a constant.** A guard that iterates `MEASURED_CASES` reports nothing
+     when the dict is emptied. So a guard iterating a constant must also assert that constant
+     against something derived from the artifact, both ways — trimming an entry fails, adding one
+     without its recorded case fails. Probe the constants, not just the files.
+  5. **A vacuous *probe*** — one level up. `PROBE-7A`'s "new" payload was byte-identical to HEAD, so
+     it was green before and after and exercised neither rule. Check the payload against the
+     artifact; `tools/probe_runner.py` refuses an inert one before measuring.
+  6. **Text that ships with no guard at all**, the weakest shape and the easiest to miss because
+     there is nothing to probe. An addition to a `SKILL.md` or a shared reference gets a contract
+     assertion in the same card, or the card records why it needs none. A probe predicting an empty
+     set declares `green_control` and says what staying green demonstrates.
+  7. **A guard that only fires on one platform.** The NFD reach test depended on
+     `core.precomposeunicode`, a macOS-only Git option, so CI ran it without exercising the route.
+  Two rules cut across all seven. Record the reddened **set difference**, never a raw total — a
+  probe filed as "37 tests" against a tree with 4 unrelated reds re-runs at 33 and cannot be
+  reproduced from the artifact. And the probe belongs to whoever **integrates** the round, not to
+  whoever writes the fixture: these shipped because the bullet was checked off by the author instead
+  of executed. A probe's blast radius may legitimately exceed one test — reverting `doctor.sh`'s two
+  `frontmatter_block | grep` call sites reddens two, one guard expressed twice, not a count to relax.
 - The context budget's binding family is `review`, not `design`. `design-prototype` never names
   `references/review-lifecycle.md` on its mandatory path, so growing the lifecycle contract cannot
   move `design` at all — its own headroom is irrelevant to that file, whatever figure it currently
@@ -453,32 +447,32 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   preceded this, each replacing one rule of ours with a better rule of ours — the last bound a
   closer to its **opener** where CommonMark binds it to its **containing block**, which no local
   rule can fix, because the missing piece is a container model. So an eighth fence finding does not
-  mean "patch again": there is nothing of ours left to patch, and it is either an oracle bug or a
-  finding about how the guard *uses* the parsed result. The dependency is deliberate and has no
+  mean "patch again": no rule of ours about fence *structure* survives, and it is either an oracle
+  bug or a finding about how the guard *uses* the parsed result. **That prediction was tested within
+  the hour and both halves landed as the second kind** — `_visible_lines` rebuilding the retired
+  line model from a caller's pre-split list, and `QUOTED_BLOCKS` being an allowlist of two while
+  CommonMark also renders `html_block` unparsed. Selecting which token types count as quoted is
+  still a rule of ours; it is now three entries and asserted against the renderer for `<!-- -->`,
+  `<pre>`, `<script>`, `<style>` and `<textarea>`. Read "closed by construction" as scoped to fence
+  syntax, never to the whole question of what a reader is shown. The dependency is deliberate and has no
   fallback — two parsing paths would be two behaviours — and it is a **runtime** dependency, not a
   dev extra: a `python3` without it fails every documented gate on its first line. `install.sh`
   warns when the interpreter it finds cannot import it, and README's install block says to install
   it, because before this round "clone and run install.sh" was a complete install and now it is not.
 - **A probe's command must be executable as written, and "it failed" is not evidence that it
-  measured anything.** `node --test test/refresh/` — the directory form — dies with
-  `MODULE_NOT_FOUND` on this Node, identically with and without the mutation, so the probe reddens
-  a path name and measures nothing. Its correct verdict is `refused`, not `mismatch`. Two related
-  traps sit beside it: a hand-written driver reading `✖ test/refresh` as a *test name* reports a
-  confident mismatch about its own parsing (this is why `probe_runner.py` exists and why a
-  hand-rolled loop is the last resort), and a Node probe cannot be validated by the runner at all
-  since predicted names must resolve under `tests/`. Check the baseline run of a hand-measured
-  probe before trusting its reddened set.
-  **The runner now refuses this instead of leaving it to whoever reads the table**, on both sides:
-  `baseline-uncollected:` when the run before the mutation never reached the tests, and
-  `probed-uncollected:` when the mutation is what collapsed it. Measured, and by the round that
-  introduced the runtime dependency above: five probes spelled `python3 -m unittest …` against an
-  interpreter lacking `markdown_it`, so both runs reported one synthetic import failure, the
-  difference was empty, and five non-measurements printed as `mismatch` — an integrator who trusted
-  the verdict would have chased five phantom regressions. The probed half is the one a
-  reproduction-derived fix would have missed, and it is the worse half: only that side collapses, so
-  the difference is non-empty and names `unittest.loader._FailedTest` as though it were an
-  assertion. Spell a probe command with an interpreter that carries the dependencies, and remember
-  the refusal only recognises how `unittest` announces a collapse — a Node probe is still on you.
+  measured anything.** The runner now refuses a non-measurement on both sides —
+  `baseline-uncollected:` when the run before the mutation never reached the tests,
+  `probed-uncollected:` when the mutation is what collapsed it. Measured: five probes spelled
+  `python3 -m unittest …` against an interpreter lacking `markdown_it`, so both runs reported one
+  synthetic import failure, the difference was empty, and five non-measurements printed as
+  `mismatch`. The probed half is the worse one and the half a reproduction-derived fix misses: only
+  that side collapses, so the difference is non-empty and names `unittest.loader._FailedTest` as
+  though it were an assertion. **The refusal only recognises how `unittest` announces a collapse** —
+  a Node probe is still on you, and `node --test test/refresh/` (the directory form) dies with
+  `MODULE_NOT_FOUND` identically with and without the mutation. Its correct verdict is `refused`.
+  A Node probe cannot be validated by the runner at all, since predicted names must resolve under
+  `tests/`; measure it by hand, check the baseline run first, and never hand-roll a driver — one
+  reading `✖ test/refresh` as a *test name* reports a confident mismatch about its own parsing.
 - **Trimming and re-flooring are not interchangeable, and the fixture ranks them.** `on_failure`
   puts "move detail off the mandatory path" ahead of "record a new ceiling", and one round produced
   both answers within an hour. An integrator's 670 B explanatory paragraph on
