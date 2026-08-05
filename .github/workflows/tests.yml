@@ -55,11 +55,13 @@ jobs:
             exit 1
           fi
           if [ "$(git rev-parse "$base")" = "$(git rev-parse HEAD)" ]; then
-            if [ "${{ github.event_name }}" = "push" ]; then
-              echo "::error::The guard base resolves to HEAD itself on a push event (checked out ref ${{ github.sha }}), so this run compares an empty range and the immutability guard has no subject at all. A force-push to main, or any push whose before-commit is unreachable, must fail loudly here rather than pass with zero commits guarded." >&2
+            if [ "${{ github.event_name }}" = "push" ] \
+                && [ "${{ github.ref }}" = "refs/heads/main" ] \
+                && [ "${{ github.event.created }}" != "true" ]; then
+              echo "::error::The guard base resolves to HEAD itself on a push to refs/heads/main that did not create the ref (checked out ref ${{ github.sha }}), so this run compares an empty range and the immutability guard has no subject on the branch this repository treats as its lossless record. A force-push to main, or any push to main whose before-commit is unreachable, must fail loudly here rather than pass with zero commits guarded." >&2
               exit 1
             fi
-            echo "::notice::The guard base resolves to HEAD itself on event '${{ github.event_name }}', so this run compares an empty range and the immutability guard has no subject. That is announced, never silent: workflow_dispatch is an honest re-run of an already-guarded commit."
+            echo "::notice::The guard base resolves to HEAD itself on event '${{ github.event_name }}' (ref ${{ github.ref }}), so this run compares an empty range and the immutability guard has no subject. That is announced, never silent: a branch or tag creation has nothing on the target ref to guard yet, a repository's first push is guarded from here on, and workflow_dispatch is an honest re-run of an already-guarded commit."
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Lossless finding lifecycle

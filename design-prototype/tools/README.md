@@ -87,6 +87,9 @@ and `tests` fields identify the retained transcript. The path is always the
 actual external file used by that run, so both default and caller-selected
 evidence are retrievable without replaying child output.
 
+Illustrative shape only — the `tests` count below is not the current live count,
+which moves as the suite grows; read a fresh run's own receipt for that number:
+
 ```json
 {"schema":"design-prototype/node-coverage-receipt/v1","status":"passed","tests":56,"evidence_path":"/private/tmp/node-coverage.log","evidence_digest":"sha256:…","evidence_bytes":11543}
 ```
@@ -117,8 +120,13 @@ network call.
 
 The initial `render.js` floor was measured locally on Node 25.8.2 from the
 retained coverage transcript: 64 tests, 62.98% lines, 37.31% branches and
-56.76% functions. The existing suite-count floor remains 52 tests; the new
-versioned renderer floor is 55% / 30% / 50%, a margin of at most eight
-percentage points for the Node >=22 support range. The local Node 25 reading is
-not evidence of a Node 22 CI run. Keep the first Node 22 coverage receipt as CI
-evidence before raising this floor; never lower a declared renderer floor.
+56.76% functions — a one-time historical record of how the floor was first
+derived, not the floor the gate enforces today. **The enforced floor is not
+restated here.** `quality/executable-quality-baseline.json` is the single
+source of truth for every one of those numbers — `node.minimum_tests` for the
+suite-count floor, `node.required_files["render.js"]` for the renderer's own
+lines/branches/functions floors. Copying a number out of that file and into
+this prose is exactly how a maintainer ends up defending a floor the gate no
+longer enforces; read the JSON directly instead. The local Node 25 reading
+above is not evidence of a Node 22 CI run — keep the first Node 22 coverage
+receipt as CI evidence before raising the baseline.

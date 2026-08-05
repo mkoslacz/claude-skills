@@ -1,3 +1,10 @@
 # Lineage event files bind their original JSON bytes into the sidecar cutover
 # receipt.  They are evidence, not text to normalize on checkout.
-.review-lineage/v4/events/*.json -text
+#
+# CR-22: this used to point at `.review-lineage/v4/events/*.json`, a path with
+# zero tracked entries — the evidence moved to the archive below when the
+# lineage graph was retired (f1f4cad) and the rule was never repointed, so it
+# protected nothing while withholding protection from the 945 files that
+# actually carry this evidence. `**` matches the archive's date-stamped
+# directory component so a future re-archive under a new name stays covered.
+.review-lineage-archive/**/events/*.json -text

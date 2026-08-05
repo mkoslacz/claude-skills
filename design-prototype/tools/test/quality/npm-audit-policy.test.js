@@ -123,6 +123,73 @@ test('dependency-audit policy rejects new, expired, unmatched, and unavailable a
   }
 });
 
+// CR-65: normalizeAdvisories must fully account for what the report declares,
+// not merely for what it happens to be able to map. Each case below is a
+// report shape that the pre-fix aggregate guard (`if (Object.keys(vulnerabilities).length
+// && !advisories.size)`) let straight through, because either `vulnerabilities`
+// was empty (so the `&&` short-circuited) or the unmappable entry was a
+// string-form `via` silently `continue`d past.
+//
+// The middle two cases are deliberately built so each isolates ONE of the two
+// accounted-for checks: both carry at least one package with a real,
+// successfully-mapped advisory, so the pre-existing "declaredTotal &&
+// !advisories.size" aggregate guard cannot be what catches them — only the
+// specific check named in the label can. Reverting either check in isolation
+// (leaving the other and the aggregate guard intact) reddens exactly the case
+// naming it; a fixture without a live advisory elsewhere would let the
+// aggregate guard silently cover for the reverted check, exercising nothing.
+test('dependency-audit policy raises AUDIT_UNAVAILABLE when the report is internally inconsistent', () => {
+  const cases = [
+    // The exact probed shape: metadata declares 5 vulnerable packages while
+    // the vulnerabilities object that would carry them is empty.
+    ['declared total contradicts an empty vulnerabilities object', audit('contradictory-total.json')],
+    // Two real, mappable packages are present (so advisories.size > 0
+    // regardless), yet metadata.vulnerabilities.total under-declares them as
+    // 1 — isolates the total-vs-package-count cross-check specifically.
+    ['declared total undercounts the packages actually reported', audit('total-undercount.json')],
+    // One package maps cleanly (advisories.size > 0); a second package's
+    // sole `via` entry is a string naming no reported package at all —
+    // isolates the per-entry via-mapping check specifically.
+    ['a string-form via entry names no reported package', audit('dangling-via.json')],
+  ];
+  for (const [label, report] of cases) {
+    assert.throws(
+      () => assertAuditPolicy(report, EMPTY_POLICY, NOW),
+      error => error instanceof NpmAuditPolicyError && error.code === 'AUDIT_UNAVAILABLE',
+      label
+    );
+  }
+});
+
+test('dependency-audit policy accounts for a string-form via chained to another reported package', () => {
+  // `chained-package` carries only a string-form via naming `fixture-package`,
+  // which is itself a key of `vulnerabilities` and carries the real
+  // object-form advisory. The chain reference is validated, not silently
+  // dropped, and contributes no advisory of its own — the concrete advisory
+  // comes from fixture-package's own entry, exactly as real npm audit output
+  // shapes a transitive vulnerability chain.
+  assert.deepEqual(assertAuditPolicy(audit('chained-advisory.json'), exception(), NOW), {
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+    exceptions: [
+      {
+        expires: '2026-08-01',
+        id: '110001',
+        owner: 'tooling-quality',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+        reason: 'fixture-only policy exception',
+        reviewed_at: '2026-07-01',
+      },
+    ],
+  });
+});
+
 test('dependency-audit policy requires an owner, review date, and exact package path', () => {
   const missingOwner = exception();
   delete missingOwner.exceptions[0].owner;

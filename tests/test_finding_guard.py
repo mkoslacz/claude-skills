@@ -1974,6 +1974,221 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("--base", result.stderr)
 
+    def test_check_rejects_the_probed_cr06_payload_and_creates_no_file(
+        self,
+    ) -> None:
+        """CR-06: `--base=--output=<file>` must never reach `git` as a bare
+        revision. Probed on the tampered-artifact fixture: before this fix
+        the payload made `git diff` write `<file>` via its own `--output`
+        option and the guard still printed a hollow
+        `ok (1 findings, 0 cards, 1 open)` at exit 0, where a healthy
+        `--base HEAD` on the same tree gives the immutability ERROR at exit
+        1. The leading-dash rejection now refuses it before `analyze` or any
+        `git` call runs at all, so both the exit code and the marker file's
+        absence are part of the contract.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "changed")
+            )
+            marker = Path(directory) / "pwned_by_finding_guard"
+
+            result = self.run_guard(root, "check", f"--base=--output={marker}")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("ERROR: --base must not start with '-'", result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertNotIn("finding guard: ok", result.stdout)
+
+    def test_check_rejects_a_base_starting_with_a_single_dash(self) -> None:
+        """The CLASS, not the one probed string: any leading `-` is refused,
+        not only the `--output=…` shape CR-06 happened to measure.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check", "--base=-x")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("ERROR: --base must not start with '-'", result.stderr)
+
+    def test_check_rejects_a_bare_double_dash_base(self) -> None:
+        """The other end of the same class: a leading `--` is refused too."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "check", "--base=--")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("ERROR: --base must not start with '-'", result.stderr)
+
+    def test_open_rejects_an_option_shaped_base_too(self) -> None:
+        """The validation guards the argument itself, matching the CR-07 shape.
+
+        `open` never defaults `--base`, but an explicit option-shaped value
+        reaches the same parse-time check as `check` and deserves the same
+        rejection.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+
+            result = self.run_guard(root, "open", "--base=--output=/tmp/x")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("ERROR: --base must not start with '-'", result.stderr)
+
+    def test_check_reports_a_base_that_does_not_resolve_to_a_commit(self) -> None:
+        """The single `git rev-parse --verify` resolution in `main` is what
+        reports this — not the later, less specific `cannot compare with …`
+        message `_changed_paths` used to be the first call site to reach.
+        A non-dash ref that is simply wrong (typo, deleted branch) must fail
+        just as clearly as an option-shaped one, from the same place.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "one")
+
+            result = self.run_guard(root, "check", "--base", "nonexistent-ref-xyz")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("does not resolve to a commit", result.stderr)
+
+    def test_check_accepts_a_relative_ref_as_an_explicit_base(self) -> None:
+        """Control: a real ref shaped like `HEAD~3` must still resolve and run.
+
+        The rejection targets the option shape, not revisions in general —
+        the DoD requires this alongside the class of refusals above.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "one")
+            self.write(root, "notes.txt", "a\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "two")
+            self.write(root, "notes.txt", "b\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "three")
+
+            result = self.run_guard(root, "check", "--base", "HEAD~2")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith("finding guard: ok"))
+
+    def test_check_accepts_a_branch_name_as_an_explicit_base(self) -> None:
+        """Control: a real branch name must still resolve and run."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "one")
+            self.git(root, "branch", "feature")
+
+            result = self.run_guard(root, "check", "--base", "feature")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith("finding guard: ok"))
+
+    def test_changed_paths_refuses_to_let_an_option_shaped_base_reach_diff_as_an_option(
+        self,
+    ) -> None:
+        """`_changed_paths` must be safe on its own, independent of `main`'s
+        parse-time check — it is called directly by other tests in this
+        module, and any future caller could do the same.
+
+        Measured against a copy of this module with `--end-of-options`
+        removed from this call site: the same `base` wrote the marker file
+        via `git diff`'s own `--output` option and returned an empty
+        changed set at "success" — the CR-06 shape one level under the CLI.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add review")
+            marker = Path(directory) / "pwned_diff_direct"
+
+            changed, errors = GUARD._changed_paths(root, f"--output={marker}")
+
+            self.assertFalse(marker.exists())
+            self.assertEqual(changed, set())
+            self.assertTrue(errors)
+
+    def test_active_at_ref_refuses_to_let_an_option_shaped_base_reach_show_as_an_option(
+        self,
+    ) -> None:
+        """The `_active_at_ref` sibling of the test above.
+
+        `_git(root, "show", f"{base}:{path}")` concatenates `base` and
+        `path` into one argument, so a successful exploit here writes to
+        `<base-without-its-"--output="-prefix>:<path>`. Measured against a
+        copy of this module with `--end-of-options` removed from this call
+        site: that combined file was created and the call still returned
+        `(False, [])`, the same silent "not active" a caller cannot tell
+        apart from a path that was genuinely absent at `base`.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "flat.md", "content\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add flat file")
+            marker = Path(directory) / "pwned_show_direct"
+            combined = Path(f"{marker}:flat.md")
+
+            active, _errors = GUARD._active_at_ref(
+                root, f"--output={marker}", "flat.md"
+            )
+
+            self.assertFalse(active)
+            self.assertFalse(combined.exists())
+
+    def test_resolve_base_reports_a_ref_that_does_not_exist(self) -> None:
+        """Unit-level cousin of the CLI test above, for `_resolve_base` itself."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "one")
+
+            resolved, errors = GUARD._resolve_base(root, "nonexistent-ref-xyz")
+
+            self.assertIsNone(resolved)
+            self.assertTrue(
+                any("does not resolve to a commit" in error for error in errors)
+            )
+
+    def test_resolve_base_resolves_a_real_ref_to_its_commit_object(self) -> None:
+        """The control half: a real ref resolves to the commit it names."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "one")
+            expected = self.git(root, "rev-parse", "HEAD").stdout.strip()
+
+            resolved, errors = GUARD._resolve_base(root, "HEAD")
+
+            self.assertEqual(errors, [])
+            self.assertEqual(resolved, expected)
+
     def test_check_still_warns_on_an_existing_empty_directory_outside_git(
         self,
     ) -> None:

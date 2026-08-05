@@ -1,0 +1,32 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "fixture-package": {
+      "name": "fixture-package",
+      "nodes": ["node_modules/fixture-package"],
+      "via": [
+        {
+          "source": 110001,
+          "name": "fixture-package",
+          "severity": "high",
+          "url": "https://github.com/advisories/GHSA-fixture"
+        }
+      ]
+    },
+    "orphan-package": {
+      "name": "orphan-package",
+      "nodes": ["node_modules/orphan-package"],
+      "via": ["package-not-reported"]
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 1,
+      "critical": 0,
+      "total": 2
+    }
+  }
+}

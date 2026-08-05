@@ -14,13 +14,14 @@ Non-destructive commands that every project benefits from having pre-allowed. Gr
 "Bash(cat *)",
 "Bash(head *)",
 "Bash(tail *)",
-"Bash(find *)",
+"Bash(find . -name*)",
+"Bash(find . -type*)",
 "Bash(grep *)",
 "Bash(sed -n*)",
 "Bash(pwd)"
 ```
 
-**Notes:** `sed -n*` allows only print mode — `sed -i` (in-place edit) is intentionally not covered. `cat *` technically matches `cat > file` but Claude uses the Write tool for file creation, not shell redirection.
+**Notes:** `sed -n*` allows only print mode — `sed -i` (in-place edit) is intentionally not covered. `cat *` technically matches `cat > file` but Claude uses the Write tool for file creation, not shell redirection. `find` is narrowed to `-name`/`-type` queries rather than a bare `find *`, which admits `-exec`/`-delete` — arbitrary execution or deletion under a prefix approved as a read-only helper.
 
 ## Tier 2 — Build/test (CPU cost, no file mutations)
 
@@ -68,14 +69,20 @@ Stack-detect and include only what exists in the project:
 ```
 "Bash(git add*)",
 "Bash(git commit*)",
-"Bash(git stash*)",
+"Bash(git stash push*)",
+"Bash(git stash list*)",
+"Bash(git stash show*)",
+"Bash(git stash pop*)",
 "Bash(git branch*)",
 "Bash(git worktree*)",
 "Bash(git tag*)",
-"Bash(cp *)",
-"Bash(cd *)",
 "Bash(mkdir *)"
 ```
+
+**Notes:** `git stash*` is narrowed to `push`/`list`/`show`/`pop` — `cp *` and `cd *` are dropped
+entirely: the tools this allowlist serves use absolute paths, and Bash already persists cwd across
+commands, so neither earns the breadth of an arbitrary-overwrite (`cp`) or arbitrary-directory-change
+(`cd`) standing grant.
 
 ## NOT included (require per-project user approval)
 
@@ -85,7 +92,13 @@ These are intentionally excluded — never add them by default:
 - `git checkout*` — `checkout .` destroys work
 - `git reset*` — destructive
 - `git clean*` — destructive
+- `git stash drop*` / `git stash clear*` — discard stashed work with no reflog entry a normal
+  recovery reaches, the same criterion `git checkout*`/`git clean*` are excluded on above
 - `rm -rf*` — destructive
+- `cp *` — arbitrary overwrite of any user-writable file, including this settings file itself
+- `cd *` — the tools here use absolute paths; Bash already persists cwd
+- `find *` (bare) — `-exec`/`-delete` make it arbitrary execution or deletion; only the narrower
+  `find . -name*` / `find . -type*` shapes above are pre-allowed
 - `npm version*` — creates commits + tags
 
 ## How to apply

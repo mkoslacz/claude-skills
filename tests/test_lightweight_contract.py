@@ -19,6 +19,7 @@ remembering to update a list here.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import tomllib
@@ -63,6 +64,34 @@ REMOVED_RUNTIME_TERMS = (
 )
 REFERENCE_PATTERN = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
 
+# --- reverse reachability sweep (CR-19) ----------------------------------------------
+#
+# `test_all_literal_markdown_references_exist` only checks the forward direction: every
+# citation a SKILL.md makes must resolve to a real file. Nothing asked the reverse
+# question, so `references/documentation-integrity.md` and
+# `references/skill-byte-budget.md` sat symlinked into all 20 skill directories,
+# reachable from no active instruction, and both stated falsehoods that a citation
+# would have forced someone to notice and fix. Deliberate exceptions are named entries
+# here, in the `TARGET_EXEMPTIONS` shape `tools/skill_payload_budget.py` already uses —
+# never a silent skip — and the dict is empty exactly because every reference is cited
+# by at least one active instruction today.
+#
+# Decision (IMPL-8 edge case): a reference cited only from CLAUDE.md or README.md
+# counts as cited. Both are tracked, active, repository-root instruction text read
+# before any skill invocation — `active_instruction_markdown` already grants them that
+# status by not excluding them — so a citation there is as real as one inside a
+# SKILL.md; only `docs/`, `tests/`, the inert lineage archive, and CHANGELOG.md (a
+# historical record that legitimately names retired paths) are excluded.
+REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {}
+
+
+def cited_reference_names(paths: list[Path]) -> set[str]:
+    cited: set[str] = set()
+    for path in paths:
+        cited.update(REFERENCE_PATTERN.findall(path.read_text(encoding="utf-8")))
+    return cited
+
+
 # --- CI guard-base step ---------------------------------------------------------------
 #
 # IV-07: `test_ci_runs_the_lossless_guard` used to forbid a four-element denylist of
@@ -106,6 +135,43 @@ def extract_workflow_step(workflow: str, step_name: str) -> str:
         len(lines),
     )
     return "\n".join(lines[start:end])
+
+
+# --- .gitattributes pattern coverage -------------------------------------------------
+#
+# CR-22: `.review-lineage/v4/events/*.json -text` matched 0 tracked entries while 945
+# tracked JSON files sat unprotected under the archive the evidence had actually moved
+# to. The invariant is not "this one path is right" — a path-specific assertion would
+# pass again the next time evidence moves and nobody updates the rule — it is that
+# every pattern a maintainer writes into this file governs at least one real, tracked
+# file. `git ls-files -- <pattern>` answers that directly: git's own pathspec glob
+# matching (verified against the 945-file archive) already treats `**` as spanning
+# directory components with no special config needed, so the pattern is asked the same
+# question `git check-attr` will ask it at checkout time.
+GITATTRIBUTES_PATTERN = re.compile(r"^(\S+)\s")
+
+
+def gitattributes_patterns(text: str) -> list[str]:
+    """Every non-comment, non-blank pattern `.gitattributes` declares."""
+    patterns = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = GITATTRIBUTES_PATTERN.match(stripped)
+        if match:
+            patterns.append(match.group(1))
+    return patterns
+
+
+def pattern_tracked_file_count(pattern: str) -> int:
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--", pattern],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return len([line for line in result.stdout.splitlines() if line])
 
 
 # --- documented lifecycle templates -------------------------------------------------
@@ -435,6 +501,44 @@ def render_card(template: str, number: str, finding: str) -> str:
     )
 
 
+# --- the repository's own standing-approval allowlist (CR-28/CR-29) -----------------
+#
+# No test read `.claude/settings.json` or `references/baseline-allowlist.md` before —
+# that absence is exactly why `Bash(find *)`, `Bash(cp *)`, `Bash(cd *)`, and the
+# unreversible half of `Bash(git stash*)` survived a round that fixed their siblings
+# (`git checkout*`/`git clean*` were already excluded on the same "no reflog entry a
+# normal recovery reaches" criterion). These two entries are the ones the narrowing
+# added; the destructive set is the one it removed and must never come back.
+NARROWED_FIND_ALLOWLIST_ENTRIES = {"Bash(find . -name*)", "Bash(find . -type*)"}
+NARROWED_GIT_STASH_ALLOWLIST_ENTRIES = {
+    "Bash(git stash push*)",
+    "Bash(git stash list*)",
+    "Bash(git stash show*)",
+    "Bash(git stash pop*)",
+}
+DESTRUCTIVE_ALLOWLIST_ENTRIES = {
+    "Bash(cp *)",
+    "Bash(cd *)",
+    "Bash(find *)",
+    "Bash(git stash*)",
+    "Bash(git stash drop*)",
+    "Bash(git stash clear*)",
+}
+BASELINE_ALLOWLIST_ENTRY = re.compile(r'"(Bash\([^"]*\))"')
+
+
+def live_allowlist_entries() -> list[str]:
+    config = json.loads((ROOT / ".claude/settings.json").read_text(encoding="utf-8"))
+    entries = config["permissions"]["allow"]
+    assert isinstance(entries, list)
+    return list(entries)
+
+
+def documented_allowlist_entries() -> list[str]:
+    text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
+    return BASELINE_ALLOWLIST_ENTRY.findall(text)
+
+
 class LightweightContractTests(unittest.TestCase):
     def skill_files(self) -> list[Path]:
         return sorted(ROOT.glob("*/SKILL.md"))
@@ -523,6 +627,43 @@ class LightweightContractTests(unittest.TestCase):
                 with self.subTest(skill=skill_file.parent.name, reference=reference):
                     self.assertTrue((ROOT / "references" / reference).is_file())
 
+    def test_every_reference_is_cited_by_an_active_instruction(self) -> None:
+        """CR-19: the reverse of `test_all_literal_markdown_references_exist` above.
+        A guard that only checks "every citation resolves" cannot see a reference
+        nothing cites — which is exactly how two files describing a deleted test and
+        a nonexistent no-waivers policy survived, symlinked into all 20 skills, until
+        someone read them by hand. `REFERENCE_CITATION_EXEMPTIONS` is the escape
+        hatch for a reference that is deliberately uncited (a template fragment
+        included by tooling rather than prose, say); it must be empty or every
+        entry must carry a stated reason, never a silent name-only skip.
+        """
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        active_paths = active_instruction_markdown(records)
+        self.assertGreater(
+            len(active_paths), 20, "the sweep found suspiciously few active files"
+        )
+        cited = cited_reference_names(active_paths)
+        all_references = sorted(p.name for p in (ROOT / "references").glob("*.md"))
+        self.assertTrue(all_references, "no references discovered; sweep is vacuous")
+        for name, reason in REFERENCE_CITATION_EXEMPTIONS.items():
+            with self.subTest(exemption=name):
+                self.assertIn(name, all_references, f"{name} names no real reference")
+                self.assertTrue(reason, f"{name}'s exemption needs a stated reason")
+        for name in all_references:
+            with self.subTest(reference=name):
+                if name in REFERENCE_CITATION_EXEMPTIONS:
+                    continue
+                self.assertIn(
+                    name,
+                    cited,
+                    f"references/{name} is cited by no tracked active instruction "
+                    "(a SKILL.md, CLAUDE.md, README.md, or another reference) and "
+                    "carries no REFERENCE_CITATION_EXEMPTIONS entry; cite it or "
+                    "name the exemption",
+                )
+
     def test_ci_runs_the_lossless_guard(self) -> None:
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         self.assertIn(
@@ -577,25 +718,53 @@ class LightweightContractTests(unittest.TestCase):
         # after checkout already equals HEAD. That empty range has no guarded
         # subject at all and must fail the step on a push, while workflow_dispatch's
         # own empty range is an honest re-run of an already-guarded commit and stays
-        # a notice. Assert the structure, not just the vocabulary: the push check
+        # a notice. Assert the structure, not just the vocabulary: the fail check
         # must sit inside the HEAD-equality branch, before the notice, with its own
         # `exit 1` between the two — otherwise a push could fall through to the same
         # notice-and-pass path dispatch uses.
+        #
+        # IV-05: `event_name = push` alone over-corrected — it also hard-fails a
+        # branch creation, a tag push, and a repository's first push, all of which
+        # are push events whose base resolves to HEAD but which lose no coverage
+        # (their commits were already guarded by whatever push put them on `main`,
+        # or there is nothing to guard yet). The failing class must be genuinely
+        # narrower: the pushed ref is `refs/heads/main` AND the push did not create
+        # that ref. Pin `github.ref`/`refs/heads/main`/`github.event.created` inside
+        # the fail block itself — not just `exit 1` — so a reversion to the old
+        # `event_name`-only gate (which would still contain "push" and "exit 1")
+        # is caught: without the ref/creation discrimination present, this goes red.
         head_equal_index = step.index(
             '"$(git rev-parse "$base")" = "$(git rev-parse HEAD)"'
         )
-        push_check_index = step.index(
+        fail_check_index = step.index(
             '"${{ github.event_name }}" = "push"', head_equal_index
         )
         notice_index = step.index("::notice::", head_equal_index)
-        self.assertLess(head_equal_index, push_check_index)
-        self.assertLess(push_check_index, notice_index)
+        self.assertLess(head_equal_index, fail_check_index)
+        self.assertLess(fail_check_index, notice_index)
+        fail_block = step[fail_check_index:notice_index]
         self.assertIn(
             "exit 1",
-            step[push_check_index:notice_index],
-            "a push event whose base resolves to HEAD must fail the step before "
-            "the workflow_dispatch notice-and-pass branch is reached",
+            fail_block,
+            "a push to the default branch that did not create it, whose base "
+            "resolves to HEAD, must fail the step before the notice-and-pass "
+            "branch is reached",
         )
+        self.assertIn(
+            "github.ref",
+            fail_block,
+            "the failing class must be narrowed by the pushed ref, not by "
+            "event_name alone — a branch creation, a tag push, and a repository's "
+            "first push are all push events too",
+        )
+        self.assertIn("refs/heads/main", fail_block)
+        self.assertIn(
+            "github.event.created",
+            fail_block,
+            "a push that created the ref (a new branch or tag at main's tip, or "
+            "a repository's first push) must stay on the announced-pass path",
+        )
+        self.assertIn('!= "true"', fail_block)
 
     def test_coverage_source_pins_tools_and_references(self) -> None:
         """IV-08: nothing in the suite pinned `[tool.coverage.run] source`, so
@@ -614,6 +783,29 @@ class LightweightContractTests(unittest.TestCase):
         )
         self.assertIn("tools", source)
         self.assertIn("references", source)
+
+    def test_every_gitattributes_pattern_matches_a_tracked_file(self) -> None:
+        """CR-22: assert the invariant, not today's path — a pattern that matches
+        nothing is a rule protecting nothing, whatever it happens to be spelled as
+        this month. `git ls-files -- pattern` is what `git check-attr` itself
+        consults, so this asks the exact question checkout-time attribute
+        resolution asks, rather than parsing gitignore-glob syntax by hand.
+        """
+        text = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        patterns = gitattributes_patterns(text)
+        self.assertTrue(
+            patterns, ".gitattributes declares no pattern; sweep is vacuous"
+        )
+        for pattern in patterns:
+            with self.subTest(pattern=pattern):
+                count = pattern_tracked_file_count(pattern)
+                self.assertGreater(
+                    count,
+                    0,
+                    f".gitattributes pattern {pattern!r} matches no tracked file — "
+                    "it protects nothing while the file(s) it was meant to cover, "
+                    "if any moved, sit unprotected outside it",
+                )
 
 
 class DocumentedTemplateTests(unittest.TestCase):
@@ -963,6 +1155,80 @@ class RepeatableArtifactTests(unittest.TestCase):
                         f"{relative} names the fixed output path {name!r}; "
                         "repeatable artifacts are minute-stamped",
                     )
+
+
+class AllowlistContractTests(unittest.TestCase):
+    """CR-28/CR-29: the operator's own standing-approval allowlist, read for the
+    first time. `.claude/settings.json` is what Claude Code actually consults;
+    `references/baseline-allowlist.md` is the documented template `learn-project`,
+    `kickstart`, and `session-wrap-up` hand out to every new project. A destructive
+    entry surviving in either is a live grant, not a stale example.
+    """
+
+    def test_no_allowlist_entry_matches_the_documented_destructive_set(self) -> None:
+        sources = {
+            ".claude/settings.json": live_allowlist_entries(),
+            "references/baseline-allowlist.md": documented_allowlist_entries(),
+        }
+        for source, entries in sources.items():
+            with self.subTest(source=source):
+                self.assertTrue(
+                    entries, f"{source}: no allowlist entries found; sweep is vacuous"
+                )
+                offending = set(entries) & DESTRUCTIVE_ALLOWLIST_ENTRIES
+                self.assertEqual(
+                    offending,
+                    set(),
+                    f"{source} carries destructive allowlist entries {sorted(offending)}: "
+                    "`find`/`cp`/`cd` at this breadth is arbitrary execution, overwrite, "
+                    "or directory-change under a prefix approved as a read-only or "
+                    "reversible helper, and unreversible `git stash drop`/`clear` discard "
+                    "work with no reflog entry a normal recovery reaches",
+                )
+
+    def test_find_is_narrowed_to_the_used_shapes_in_both_files(self) -> None:
+        sources = {
+            ".claude/settings.json": set(live_allowlist_entries()),
+            "references/baseline-allowlist.md": set(documented_allowlist_entries()),
+        }
+        for source, entries in sources.items():
+            with self.subTest(source=source):
+                missing = NARROWED_FIND_ALLOWLIST_ENTRIES - entries
+                self.assertEqual(
+                    missing,
+                    set(),
+                    f"{source} is missing the narrowed find shape(s) {sorted(missing)}",
+                )
+
+    def test_git_stash_is_narrowed_to_reversible_subcommands_in_both_files(
+        self,
+    ) -> None:
+        sources = {
+            ".claude/settings.json": set(live_allowlist_entries()),
+            "references/baseline-allowlist.md": set(documented_allowlist_entries()),
+        }
+        for source, entries in sources.items():
+            with self.subTest(source=source):
+                missing = NARROWED_GIT_STASH_ALLOWLIST_ENTRIES - entries
+                self.assertEqual(
+                    missing,
+                    set(),
+                    f"{source} is missing the narrowed git stash shape(s) {sorted(missing)}",
+                )
+
+    def test_baseline_allowlist_documents_the_stash_drop_and_clear_exclusion(
+        self,
+    ) -> None:
+        text = (ROOT / "references/baseline-allowlist.md").read_text(encoding="utf-8")
+        not_included = text.split("## NOT included", 1)[1]
+        self.assertIn("git stash drop", not_included)
+        self.assertIn("git stash clear", not_included)
+        self.assertIn(
+            "reflog",
+            not_included,
+            "the exclusion needs the same one-line reason its neighbours "
+            "(`git checkout*`/`git clean*`) carry, not just a bare listing",
+        )
 
 
 if __name__ == "__main__":

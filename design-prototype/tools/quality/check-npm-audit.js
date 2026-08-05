@@ -173,32 +173,65 @@ function sortAdvisories(advisories) {
   });
 }
 
+// CR-65: this cross-check is the only thing standing between "the report
+// declared N vulnerable packages" and "we silently derived fewer than N
+// advisories". The two accounted-for invariants below are independent and
+// each raises AUDIT_UNAVAILABLE on its own shortfall — an unmappable report
+// is an UNKNOWN state, never a clean one:
+//   1. metadata.vulnerabilities.total must equal the number of packages this
+//      function actually iterated (Object.keys(vulnerabilities).length). A
+//      report can decouple those two by omitting an entry from
+//      `vulnerabilities` while still declaring it in the aggregate metadata
+//      (the probed case: an empty `vulnerabilities` object beside
+//      `metadata.vulnerabilities.total: 5`).
+//   2. every `via` entry a package carries must map to something: either an
+//      object-form advisory (carrying its own `source` id), or a string
+//      naming another package that is itself a key of `vulnerabilities` (npm's
+//      transitive-chain shape, where the named package's own object-form
+//      entry is what supplies the real advisory). A string naming no such
+//      package, or any other shape, is unmapped and fails closed.
 function normalizeAdvisories(audit) {
   try {
     const raw = requireObject(audit, 'audit report');
     if (raw.error || raw.auditReportVersion !== 2 || !raw.metadata || !raw.vulnerabilities) {
       throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit did not return a complete v2 report');
     }
-    requireObject(raw.metadata, 'metadata');
+    const metadata = requireObject(raw.metadata, 'metadata');
+    const declared = requireObject(metadata.vulnerabilities, 'metadata.vulnerabilities');
     const vulnerabilities = requireObject(raw.vulnerabilities, 'vulnerabilities');
+    const packageNames = new Set(Object.keys(vulnerabilities));
+    const declaredTotal = declared.total;
+    if (typeof declaredTotal !== 'number' || !Number.isInteger(declaredTotal) || declaredTotal < 0) {
+      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'metadata.vulnerabilities.total');
+    }
+    if (declaredTotal !== packageNames.size) {
+      throw new NpmAuditPolicyError(
+        'AUDIT_UNAVAILABLE',
+        `metadata.vulnerabilities.total (${declaredTotal}) does not match the ${packageNames.size} package(s) reported in vulnerabilities`
+      );
+    }
     const advisories = new Map();
     for (const [packageName, vulnerability] of Object.entries(vulnerabilities)) {
       const record = requireObject(vulnerability, `vulnerability ${packageName}`);
       const canonicalPackageName = requiredText(packageName, 'vulnerability package');
-      if (!Array.isArray(record.via) || !Array.isArray(record.nodes) || !record.nodes.length) {
+      if (!Array.isArray(record.via) || !record.via.length || !Array.isArray(record.nodes) || !record.nodes.length) {
         throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${packageName}.via or nodes`);
       }
       const paths = record.nodes.map(node => canonicalPackagePath(node, `${packageName}.nodes`));
       for (const source of record.via) {
-        if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
-        const id = canonicalId(source.source, `${packageName}.via.source`);
-        for (const packagePath of paths) {
-          const advisory = { id, package: canonicalPackageName, path: packagePath };
-          advisories.set(advisoryKey(advisory), advisory);
+        if (source && typeof source === 'object' && !Array.isArray(source)) {
+          const id = canonicalId(source.source, `${packageName}.via.source`);
+          for (const packagePath of paths) {
+            const advisory = { id, package: canonicalPackageName, path: packagePath };
+            advisories.set(advisoryKey(advisory), advisory);
+          }
+          continue;
         }
+        if (typeof source === 'string' && packageNames.has(source)) continue;
+        throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${packageName}.via entry does not map to an advisory`);
       }
     }
-    if (Object.keys(vulnerabilities).length && !advisories.size) {
+    if (declaredTotal && !advisories.size) {
       throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'vulnerability advisory mapping');
     }
     return sortAdvisories(advisories.values());

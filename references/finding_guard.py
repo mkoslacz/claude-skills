@@ -943,9 +943,10 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
 
     - `_default_base`: `rev-parse --is-inside-work-tree`, then
       `rev-parse --verify --quiet HEAD`.
-    - `_changed_paths`: `diff --name-only … <base> …`, then
+    - `_resolve_base`: `rev-parse --verify --end-of-options <base>^{commit}`.
+    - `_changed_paths`: `diff --name-only … --end-of-options <base> …`, then
       `status --porcelain=v1 …`.
-    - `_active_at_ref`: `show <base>:<path>`.
+    - `_active_at_ref`: `show --end-of-options <base>:<path>`.
 
     Each site binds its result to one name and isinstance-checks that name
     against `str` before doing anything else with it. That shape is not just
@@ -990,6 +991,35 @@ def _default_base(root: Path) -> tuple[str | None, list[str]]:
     if head.returncode:
         return None, []
     return "HEAD", []
+
+
+def _resolve_base(root: Path, base: str) -> tuple[str | None, list[str]]:
+    """Resolve an explicit `--base` to the commit object it names, once.
+
+    `_changed_paths` and `_active_at_ref` both take `base` as a bare
+    revision argument to `git diff` / `git show`. Resolving it here — via
+    `git rev-parse --verify`, the same primitive `_default_base` already
+    uses for `HEAD` — proves the value is a real commit before either
+    downstream call site ever sees it, so neither is the first place an
+    operator-typed string meets a `git` invocation that reads a revision
+    positionally (CR-06). `main`'s leading-dash rejection already refuses
+    an option-shaped `--base` before this function runs, but
+    `--end-of-options` keeps this call's own safety independent of that
+    ordering rather than resting on it: a value that still manages to
+    start with `-` is read as literal revision text, not an option to
+    `rev-parse` itself, and fails as "not a valid object name" instead of
+    being silently consumed.
+    """
+    resolved = _git(
+        root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"
+    )
+    if isinstance(resolved, str):
+        return None, [resolved]
+    if resolved.returncode:
+        return None, [
+            f"--base {base!r} does not resolve to a commit: {resolved.stderr.strip()}"
+        ]
+    return resolved.stdout.strip(), []
 
 
 def _status_paths(output: str) -> set[str]:
@@ -1044,6 +1074,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "-z",
         "--no-renames",
         "--diff-filter=AMDRT",
+        "--end-of-options",
         base,
         "--",
         "docs/audits",
@@ -1088,7 +1119,7 @@ def _active_at_ref(root: Path, base: str, path: str) -> tuple[bool, list[str]]:
     non-zero `returncode` from a git that did answer stays "not active", the
     same line `_default_base` draws.
     """
-    shown = _git(root, "show", f"{base}:{path}")
+    shown = _git(root, "show", "--end-of-options", f"{base}:{path}")
     if isinstance(shown, str):
         return False, [shown]
     if shown.returncode:
@@ -1293,10 +1324,34 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    if args.base is not None and args.base.startswith("-"):
+        # CR-06: an option-shaped --base (e.g. `--output=/tmp/x`) reaches
+        # `git diff … <base>` and `git show "{base}:{path}"` with no `--`
+        # terminator, so git reads it as an option to itself rather than a
+        # revision — measured writing an operator-chosen file via `git
+        # diff --output=…` while the guard still printed a hollow "ok".
+        # A real Git revision never starts with `-`, so refusing one here
+        # is not a functionality loss; checked before `analyze` runs,
+        # alongside the --root and empty-`--base` validations above.
+        print(
+            "ERROR: --base must not start with '-'; a real Git revision "
+            "never does, and an option-shaped value can be misread as a "
+            "git option instead of a commit",
+            file=sys.stderr,
+        )
+        return 1
     analysis = analyze(root)
     errors = list(analysis.errors)
     base = args.base
-    if base is None and args.command == "check":
+    if base is not None:
+        # Resolve once, here, before `base` ever reaches a call site that
+        # takes it as a bare revision argument (`_changed_paths`'s `diff`,
+        # `_active_at_ref`'s `show`). Proving it is a real commit up front
+        # means neither of those is the first place an operator-typed
+        # string meets a `git` invocation that treats it positionally.
+        base, resolve_errors = _resolve_base(root, base)
+        errors.extend(resolve_errors)
+    elif args.command == "check":
         base, base_errors = _default_base(root)
         errors.extend(base_errors)
         if base is None and not base_errors:
