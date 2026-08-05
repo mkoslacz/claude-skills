@@ -290,8 +290,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   the CI guard base can no longer be a single commit; `EFF-nn` is in the shared vocabulary;
   `TEMPLATE_SKILLS` is derived; and `outcome-review` emits a deferral row instead of prose.
 - Persisting at medium across v10 and v11: the `comments.js` split (deferred by triage, still
-  1,403 LOC) and the `.claude/settings.json` breadth (`cp *`, `find *`, `cd *` — the stale-entry
-  half was fixed, the breadth half was never in scope).
+  1,403 LOC). The `.claude/settings.json` breadth is **closed** — `cp *`, `cd *` and the broad
+  `find *` are gone, `git stash*` is narrowed to its reversible subcommands, and a test now reads
+  both the live settings and `references/baseline-allowlist.md`. That absence of a test was the
+  reason the breadth half outlived a round that fixed its stale-entry sibling: nothing in the
+  repository read its own allowlist.
 
 ## Gotchas
 

@@ -182,9 +182,52 @@
     return String(value).replace(/([!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, '\\$1');
   }
 
-  function pageName() {
-    const name = location.pathname.split('/').pop();
+  function fileNameOf(pathname) {
+    const name = String(pathname == null ? '' : pathname).split('/').pop();
     return name || 'index.html';
+  }
+
+  function pageName() {
+    return fileNameOf(location.pathname);
+  }
+
+  /* A thread's anchor.page is written by whoever wrote the thread and stored in
+     Firestore, so every *read* of it is untrusted input, not just the write in
+     anchorFor. Resolve first and then judge, because the check has to see what
+     the browser will see: `javascript:`, `data:` and `blob:` survive URL
+     construction with their payload intact, `//host` and `\\host` silently
+     change origin, and a same-origin URL carrying credentials is a phishing
+     surface. Only http(s) can be navigated to, and only on the prototype's own
+     origin. */
+  const NAVIGABLE_PROTOCOLS = ['http:', 'https:'];
+
+  function httpUrl(reference, base) {
+    let url;
+    try {
+      url = base == null ? new URL(reference) : new URL(reference, base);
+    } catch (error) {
+      return null;
+    }
+    if (NAVIGABLE_PROTOCOLS.indexOf(url.protocol) === -1) return null;
+    if (url.username || url.password) return null;
+    return url;
+  }
+
+  function navigableUrl(reference, base) {
+    const root = httpUrl(base);
+    if (!root) return null;
+    const url = httpUrl(reference, root);
+    return url && url.origin === root.origin ? url : null;
+  }
+
+  /* The page a stored anchor may claim to be on. A refused value reads as the
+     page being viewed rather than as a different one: needsRestore would
+     otherwise stay true forever and openThread would assign in a loop. The
+     falsy guard mirrors deepLink's own `anchor.page || pageName()`, so a thread
+     stored without a page resolves to the same page in both. */
+  function safePageName(page, base) {
+    const url = page ? navigableUrl(page, base) : null;
+    return url ? fileNameOf(url.pathname) : pageName();
   }
 
   function stateFromBody(config) {
@@ -797,13 +840,22 @@
       this.popover.style.transform = 'translate(-12px, 12px)';
     }
 
+    linkBase() {
+      return httpUrl(this.config.prototypeUrl || location.href) || new URL(location.href);
+    }
+
     deepLink(thread) {
       const anchor = thread.anchor || {};
-      const base = this.config.prototypeUrl || location.href;
+      const base = this.linkBase();
       const carried = global.protoTools && typeof global.protoTools.carryQS === 'function'
         ? global.protoTools.carryQS(Object.keys(anchor.state || {}))
         : '';
-      const url = new URL((anchor.page || pageName()) + carried, base);
+      // The whole reference is validated, not anchor.page alone: what reaches
+      // location.assign is the resolved concatenation. A refused anchor falls
+      // back to the page being viewed, which is derived from location and never
+      // from the store, so the fallback cannot be steered.
+      const url = navigableUrl((anchor.page || pageName()) + carried, base)
+        || new URL(pageName() + carried, base);
       Object.keys(anchor.state || {}).sort().forEach(key => url.searchParams.set(key, anchor.state[key]));
       if (anchor.lang) url.searchParams.set('lang', anchor.lang);
       if (anchor.viewport) url.searchParams.set('viewport', anchor.viewport);
@@ -813,7 +865,7 @@
 
     needsRestore(thread) {
       const anchor = thread.anchor || {};
-      if (pageName() !== anchor.page) return true;
+      if (pageName() !== safePageName(anchor.page, this.linkBase())) return true;
       const state = anchor.state || {};
       if (Object.keys(state).some(key => qp.get(key) !== String(state[key]))) return true;
       return Boolean(anchor.lang && qp.get('lang') !== anchor.lang)
@@ -886,6 +938,7 @@
     api.__test = {
       COMMENTS_CONFIG_FILE,
       COMMENTS_CONFIG_SCHEMA_FILE,
+      CommentLayer,
       DETAIL_CONCURRENCY,
       THREAD_PAGE_SIZE,
       createFirebaseClient,
@@ -893,6 +946,8 @@
       loadCommentsConfig,
       loadNextPage: privateLoadNextPage,
       loadThreadDetail: privateLoadThreadDetail,
+      navigableUrl,
+      safePageName,
       validateCommentsConfig,
     };
   }

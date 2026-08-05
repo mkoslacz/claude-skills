@@ -17,16 +17,24 @@ byte-identical to the text already in the file, so it was green before the fix
 and green after, exercising neither rule. It was caught by an adversarial audit,
 not by execution, because a probe that changes nothing cannot fail.
 
-So this runner refuses first and measures second:
+So this runner refuses first and measures second. Every refusal below names the
+code it emits, and `tests/test_probe_runner.py` compares that list against the
+codes the module actually emits, in both directions — because the containment
+rule in the next bullet was declared in exactly this docstring and implemented
+nowhere for two rounds (`docs/audits/code-review-report-v11.md#CR-08`), and prose
+is not a guard:
 
-* the target must exist, be a regular file, and live under the root;
-* `payload_old` must be present in it **verbatim and exactly once**;
+* the target must exist and be a regular file (`target-missing:`), and must
+  resolve to a path under the root (`target-outside-root:`);
+* `payload_old` must be present in it **verbatim and exactly once**
+  (`payload-absent:`, `payload-ambiguous:`);
 * the mutation must change the file's bytes — `payload_new == payload_old`, and
   any payload whose application leaves the file byte-identical, is refused as
-  inert, which is the vacuous-probe case above;
-* every predicted test name must resolve to a test defined in the repository;
+  inert (`payload-inert:`), which is the vacuous-probe case above;
+* every predicted test name must resolve to a test defined in the repository
+  (`predicted-test-unknown:`);
 * a probe predicting *no* reddened test must declare itself a green control and
-  say what it demonstrates.
+  say what it demonstrates (`undeclared-green-prediction:`).
 
 That last pair is the distinction the card asks for. "Changed nothing the
 assertion reads" and "expected to stay green" both end in a green run, so
@@ -34,6 +42,21 @@ execution can never separate them. The runner separates them before execution
 instead: an inert payload is refused outright, and a legitimately green probe
 must say so in its spec. A green result then means the file really did change
 and the assertion really did not move — evidence rather than an absence.
+
+Containment is checked on the **resolved** path, on both sides, because the
+check has to see what the filesystem will see: a `../` segment, an absolute
+`target_path` (which throws the root away entirely), and a symlink anywhere
+along the way — at the leaf or at a parent directory — all reach outside a root
+that reads as containing them. Resolving the root too is what keeps a
+legitimately symlinked or relative root from reading as an escape. This is a
+cross-agent trust boundary, not a typo check: the spec is authored by whoever
+implements a card and executed by whoever integrates the round.
+
+Execution refuses after validation too, and those refusals carry codes as well:
+a command that will not start (`command-unrunnable:`), one that outlives the
+bound (`command-timeout:`), a mutation that cannot be written
+(`mutation-failed:`), and a payload inert in the bytes on disk rather than in the
+decoded text (`payload-inert:` again).
 
 Nothing here outlives the run. The spec is an input file the caller supplies and
 the results go to stdout; no archive, registry, or run history is written. The
@@ -63,6 +86,18 @@ in flight, which is the same permanent destruction one signal deeper. So the
 window carries two flags — closing and closed — and a signal that lands between
 them is recorded and delivered by the frame it interrupted, after the tree is
 back the way it was found.
+
+No probe may end the run by raising, either. Each one is measured inside a
+wrapper that turns an escaping exception into a verdict (`probe-raised:`), so the
+results table is printed however the run ends — the measured failure was a
+`PermissionError` out of a restore, which discarded every already-measured
+result before `report` ran and named no file
+(`docs/audits/code-review-report-v11.md#CR-10`). The wrapper then compares the
+target against the bytes the runner found: if they match, the tree survived and
+the run continues; if they do not, the verdict is `restore-failed`, the reason
+names the path left mutated (`tree-left-mutated:`), and every remaining probe is
+reported `abandoned` (`run-abandoned:`) rather than measured — a measurement
+taken against a tree the runner changed is not a measurement of the round.
 
 Reddened tests are reported as a set *difference* against a baseline run of the
 same command, so a tree carrying known failures reports what this probe broke
@@ -317,10 +352,50 @@ def ran_count(output: str) -> str:
     return match.group(1) if match else "?"
 
 
+def containment_refusal(target: Path, root: Path) -> str:
+    """Empty when `target` resolves under `root`, the refusal reason otherwise.
+
+    Both sides are resolved before they are compared, because the question is
+    what the filesystem will do with this path, not what it reads like:
+    `root / "../outside/victim.txt"` and `root / "/etc/passwd"` are both outside
+    a root they textually contain, and so is any path whose leaf *or parent
+    directory* is a symlink pointing out. Resolving the root as well is what
+    keeps the legitimate cases — a relative `--root`, and a root reached through
+    a symlink, which every temporary directory on macOS is — from reading as
+    escapes.
+
+    A path that cannot be resolved at all is refused rather than admitted: the
+    runner is about to write to it, and an unanswerable containment question is
+    not a yes.
+    """
+    try:
+        resolved_root = root.resolve()
+        resolved = target.resolve()
+    except OSError as error:
+        return (
+            f"target-outside-root: {target} could not be resolved against {root} "
+            f"({error}), so containment cannot be established"
+        )
+    if resolved.is_relative_to(resolved_root):
+        return ""
+    return (
+        f"target-outside-root: {target} resolves to {resolved}, outside the root "
+        f"{resolved_root}; a probe may only mutate a file under the root it was "
+        "given"
+    )
+
+
 def validate(probe: Probe, root: Path) -> list[str]:
     """Every refusal that must happen before the tree is touched."""
     reasons: list[str] = []
     target = root / probe.target_path
+    # Containment is asked first, so that an escaping symlink is refused for the
+    # reason that is true of it rather than for the incidental one: the
+    # `is_symlink` rule below would report `target-missing` for a link to
+    # `/etc/passwd` and say nothing about the file the spec was actually aimed at.
+    outside = containment_refusal(target, root)
+    if outside:
+        return [outside]
     if not target.is_file() or target.is_symlink():
         return [
             f"target-missing: {probe.target_path} is not a regular file under {root}"
@@ -383,6 +458,23 @@ def _divergence(content: str, payload: str) -> str:
         f"its first {matched} line(s) match, and line {matched + 1} "
         f"({lines[matched].strip()!r}) does not — prose does not belong in a payload"
     )
+
+
+def matches_snapshot(target: Path, snapshot: bytes, mode: int) -> bool:
+    """Whether `target` is exactly the bytes and mode a snapshot holds.
+
+    Shared by the mutation window and by the wrapper that catches an exception
+    escaping a probe, because both are asking the same question — is the tree
+    still the one the runner was handed — and a second implementation of it
+    would be a second chance to answer it differently.
+    """
+    try:
+        return (
+            target.read_bytes() == snapshot
+            and stat.S_IMODE(target.stat().st_mode) == mode
+        )
+    except OSError:
+        return False
 
 
 def _atomic_write(
@@ -480,11 +572,18 @@ class _MutationWindow:
         return self
 
     def __exit__(self, *_: object) -> None:
-        self.close()
-        for number, original in self._previous.items():
-            with contextlib.suppress(ValueError, OSError, TypeError):
-                signal.signal(number, original)
-        self._previous.clear()
+        # The dispositions are put back even when `close` raises. A restore that
+        # fails is exactly the case that raises here, and leaving this window's
+        # handler installed on a dead window would make the *next* signal the
+        # process receives run a close that returns immediately — the handler
+        # outliving the interval it exists to guard.
+        try:
+            self.close()
+        finally:
+            for number, original in self._previous.items():
+                with contextlib.suppress(ValueError, OSError, TypeError):
+                    signal.signal(number, original)
+            self._previous.clear()
 
     def track(self, process: subprocess.Popen[str]) -> None:
         """Adopt the running command, so a signal can stop it before restoring."""
@@ -530,13 +629,7 @@ class _MutationWindow:
 
     def matches_snapshot(self) -> bool:
         """Whether the target is already exactly what the snapshot holds."""
-        try:
-            return (
-                self.target.read_bytes() == self.snapshot
-                and stat.S_IMODE(self.target.stat().st_mode) == self.mode
-            )
-        except OSError:
-            return False
+        return matches_snapshot(self.target, self.snapshot, self.mode)
 
     def restore(self) -> None:
         """Put the snapshot back; never raise, because the caller verifies it.
@@ -604,11 +697,36 @@ class _MutationWindow:
         os.kill(os.getpid(), number)
 
 
+def _left_mutated(probe: Probe, target: Path, detail: str) -> Result:
+    """The verdict for a tree the runner could not put back the way it found it.
+
+    The path is in the message because the whole point of the verdict is that
+    someone has to go and fix that file: the reproduction in `CR-10` ended with
+    a raw traceback that named the exception and not the target, on a round
+    whose content existed nowhere else, since the snapshot is of the *working
+    tree*.
+    """
+    return Result(
+        probe.probe_id,
+        "restore-failed",
+        (
+            f"tree-left-mutated: working tree left mutated at {target}: {detail}; "
+            "restore that file before measuring anything else",
+        ),
+    )
+
+
 def measure(
     probe: Probe, root: Path, timeout: float = COMMAND_TIMEOUT_SECONDS
 ) -> Result:
     """Run the baseline, mutate, run again, restore, and verify the restore."""
     target = root / probe.target_path
+    # `execute` validates first, so this is the second answer to the same
+    # question — kept because containment belongs where the write happens, and
+    # `measure` is called directly by every caller that skips the CLI.
+    outside = containment_refusal(target, root)
+    if outside:
+        return Result(probe.probe_id, "refused", (outside,))
     snapshot = target.read_bytes()
     mode = stat.S_IMODE(target.stat().st_mode)
     # The window opens before the baseline run, not just around the mutation: the
@@ -661,13 +779,14 @@ def measure(
         restored = target.read_bytes()
         restored_mode = stat.S_IMODE(target.stat().st_mode)
     except OSError as error:
-        return Result(
-            probe.probe_id,
-            "restore-failed",
-            (f"the working tree differs: {probe.target_path} is unreadable ({error})",),
-        )
+        return _left_mutated(probe, target, f"it is no longer readable ({error})")
     if restored != snapshot or restored_mode != mode:
-        return Result(probe.probe_id, "restore-failed", ("the working tree differs",))
+        return _left_mutated(
+            probe,
+            target,
+            "the bytes or mode on disk differ from the snapshot the runner took "
+            "before it mutated anything",
+        )
     if run.error:
         return Result(
             probe.probe_id,
@@ -757,22 +876,109 @@ def _terminate(process: subprocess.Popen[str]) -> tuple[str, str]:
         return "", ""
 
 
+def _escaped(
+    probe: Probe,
+    target: Path,
+    snapshot: bytes | None,
+    mode: int,
+    error: BaseException,
+) -> Result:
+    """Turn an exception that escaped one probe into that probe's verdict.
+
+    The tree state is measured rather than assumed, because the two cases want
+    different endings: an exception raised before anything was written leaves a
+    tree the next probe can still be measured against, and one raised out of the
+    restore leaves the runner's own bytes on disk. Reporting the first as
+    `restore-failed` would abandon a run for nothing; reporting the second as
+    anything else is the defect being fixed.
+    """
+    detail = f"{type(error).__name__}: {error}"
+    if snapshot is None:
+        return Result(
+            probe.probe_id,
+            "refused",
+            (
+                f"probe-raised: {detail}; this landed before {target} was "
+                "snapshotted, so no mutation was ever written",
+            ),
+        )
+    if matches_snapshot(target, snapshot, mode):
+        return Result(
+            probe.probe_id,
+            "refused",
+            (
+                f"probe-raised: {detail}; {target} is byte-identical to the state "
+                "the runner found, so the measurement was lost and the tree was not",
+            ),
+        )
+    return _left_mutated(
+        probe, target, f"a probe raised past its own restore ({detail})"
+    )
+
+
+def _abandoned(mutated_by: Probe, target: Path, remaining: list[Probe]) -> list[Result]:
+    """One verdict per probe that must not run against a tree the runner changed."""
+    return [
+        Result(
+            probe.probe_id,
+            "abandoned",
+            (
+                f"run-abandoned: {mutated_by.probe_id} left the working tree mutated "
+                f"at {target}, so this probe was not measured — a reddened set taken "
+                "against a tree the runner changed measures the runner, not the fix",
+            ),
+        )
+        for probe in remaining
+    ]
+
+
+def _run_probe(probe: Probe, root: Path, validate_only: bool, timeout: float) -> Result:
+    """Validate and measure one probe, converting every ending into a verdict.
+
+    The wrapper is per probe rather than per run because the results already
+    measured are the evidence the round paid for: an exception crossing
+    `execute` discarded all of them before `report` could print a single row.
+    """
+    target = root / probe.target_path
+    snapshot: bytes | None = None
+    mode = 0
+    try:
+        reasons = validate(probe, root)
+        if reasons:
+            return Result(probe.probe_id, "refused", tuple(reasons))
+        if validate_only:
+            return Result(probe.probe_id, "valid")
+        # Independent of the snapshot `measure` takes for itself: this one is
+        # what makes "the tree was left mutated" a measurement rather than a
+        # guess when `measure` ends by raising instead of by returning.
+        snapshot = target.read_bytes()
+        mode = stat.S_IMODE(target.stat().st_mode)
+        return measure(probe, root, timeout)
+    except Exception as error:
+        return _escaped(probe, target, snapshot, mode, error)
+
+
 def execute(
     spec: Spec,
     root: Path,
     validate_only: bool = False,
     timeout: float = COMMAND_TIMEOUT_SECONDS,
 ) -> list[Result]:
+    """Measure every probe, and stop the moment the tree stops being the round's.
+
+    Every probe still gets a row, including the ones that were never run: the
+    table is where a round's evidence exists, and a probe silently missing from
+    it is indistinguishable from a probe that was never specified.
+    """
     results: list[Result] = []
-    for probe in spec.probes:
-        reasons = validate(probe, root)
-        if reasons:
-            results.append(Result(probe.probe_id, "refused", tuple(reasons)))
-            continue
-        if validate_only:
-            results.append(Result(probe.probe_id, "valid"))
-            continue
-        results.append(measure(probe, root, timeout))
+    for index, probe in enumerate(spec.probes):
+        result = _run_probe(probe, root, validate_only, timeout)
+        results.append(result)
+        if result.verdict == "restore-failed":
+            results.extend(
+                _abandoned(probe, root / probe.target_path, spec.probes[index + 1 :])
+            )
+            break
     return results
 
 

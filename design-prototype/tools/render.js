@@ -103,13 +103,70 @@ const cssNum = (value, fallback = 0) => {
 // Backslashes are doubled first (after '&') so a backslash already present
 // in the input cannot combine with the escape this function adds into a
 // different escape.
+//
+// The final replacement covers the CONTROL class as a class, not the newlines
+// somebody happened to report. CSS input preprocessing (css-syntax-3 §3.3)
+// runs before tokenization and rewrites U+000D, U+000C and the pair
+// U+000D U+000A all to U+000A, so U+000C ends a string token exactly like a
+// raw newline does — which is precisely how the previous `[\r\n]` rule was
+// bypassed. \p{Cc} is every C0 control, DEL and every C1 control: it is the
+// closed class the three preprocessed newlines belong to, so no fourth member
+// of it can be discovered later. Nothing legitimate that reaches a CSS string
+// here is a control character, so collapsing them all to a space is lossless
+// in practice. This remains a second line of defence: both call sites below
+// validate their value against an allowlist first (see FONT_FAMILY_ALLOWED
+// and IMAGE_HASH_ALLOWED) and drop it outright when it does not conform.
 const cssStr = value =>
   String(value)
     .replace(/&/g, '&amp;')
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
     .replace(/"/g, '&quot;')
-    .replace(/[\r\n]/g, ' ');
+    .replace(/\p{Cc}/gu, ' ');
+
+// ---------- allowlists for the two values that reach a quoted CSS string ----------
+//
+// Three consecutive rounds extended a denylist on `cssStr`, and each one closed
+// only the payload that had been reported: a bare "'", then the whole
+// character-reference class ('&#39;', '&apos;', '&#x27;'), then U+000C. Every
+// fix was correct and every fix was incomplete, because "which characters are
+// dangerous" is an open question that a reviewer answers one counterexample at
+// a time. "Which characters are legitimate" is a closed one, answerable from
+// what the producers of these values actually emit — so the two call sites
+// below decide membership instead of escaping, and DROP a non-conforming value
+// rather than trying to render it safely. A character nobody has thought of is
+// then refused by default instead of admitted by default, which is the property
+// that ends the cycle.
+
+// What a font family may be built from, and why this does not break real fonts:
+// any Unicode letter, mark or digit — so "Noto Sans CJK JP", "思源黑体",
+// "Ærø Grotesk" and "Eurostile LT Std 1" all pass — plus the seven ASCII
+// punctuation characters that occur in real family names: space ("DM Sans"),
+// hyphen ("Helvetica-Bold"), underscore, full stop (".SF NS Text"), plus sign,
+// ampersand ("Stan & Sons") and the commercial at that Windows prefixes to a
+// vertically-oriented face ("@Yu Mincho"). Everything able to terminate the CSS
+// string, the declaration or the HTML attribute is outside it without being
+// named: "'", '"', ';', ':', ',', '{', '}', '(', ')', '\\', '<', '>', '#', and
+// every control including U+000C. The length bound keeps a pathological value
+// out of the attribute; no real family approaches it.
+const FONT_FAMILY_ALLOWED = /^[\p{L}\p{M}\p{N} ._+&@-]{1,128}$/u;
+
+const DEFAULT_FONT_FAMILY = 'DM Sans';
+
+// Returns a family safe to interpolate, or the default face when the value does
+// not conform. Dropping rather than escaping is the point: a hostile family
+// renders as the default, so no part of it survives into the attribute for a
+// later parser to reinterpret.
+const safeFontFamily = (value, fallback = DEFAULT_FONT_FAMILY) =>
+  typeof value === 'string' && FONT_FAMILY_ALLOWED.test(value) ? value : fallback;
+
+// Every file under images/ is named by the hex SHA-1 of its own bytes — that is
+// what generate-fig.js writes (`sha1(bytes).toString('hex')`) and what decode.js
+// emits into nodes.jsonl for a 20-byte hash — so the entire legitimate value
+// space is hex digits. Refusing anything else also removes the path traversal
+// that reached `path.join` and the emitted `url('images/...')` when a dumped
+// hash carried '..' or a separator.
+const IMAGE_HASH_ALLOWED = /^[0-9a-fA-F]{1,128}$/;
 
 function cssColor(c, opacity) {
   const a = (c.a != null ? c.a : 1) * (opacity != null ? opacity : 1);
@@ -118,6 +175,10 @@ function cssColor(c, opacity) {
 }
 
 function imageFile(hashHex, state) {
+  // Refused before it reaches path.join or the url('...') below; the caller
+  // then falls through to the thumbnail and finally to the grey placeholder,
+  // which is the existing "this paint has no usable bitmap" path.
+  if (!IMAGE_HASH_ALLOWED.test(String(hashHex))) return null;
   const file = state.path.join(state.directory, 'images', hashHex);
   return state.fs.existsSync(file) ? `images/${hashHex}` : null;
 }
@@ -244,7 +305,7 @@ function strokeCss(n) {
 }
 
 function fontCss(n) {
-  const fam = n.fontName ? n.fontName.family : 'DM Sans';
+  const fam = safeFontFamily(n.fontName && n.fontName.family);
   const style = (n.fontName ? n.fontName.style : '') || '';
   let weight = 400;
   const s = style.toLowerCase().replace(/\s/g, '');
@@ -574,4 +635,5 @@ module.exports = {
   esc,
   cssNum,
   cssStr,
+  safeFontFamily,
 };

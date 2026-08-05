@@ -28,6 +28,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -184,6 +185,43 @@ if "GUARD" not in text:
     print("FAIL: test_guard_present (fake.Suite.test_guard_present)")
 print("Ran 1 test")
 """
+
+
+# Destroys the directory its own target lives in, on the mutated run only, so the
+# restore has nowhere to write it back to. A real restore failure, caused the way
+# the guide's edge case names — the file went away rather than turning read-only.
+DESTROYS_ITS_DIRECTORY = """if grep -q GUARD sub/target.txt; then
+  echo "Ran 1 test"
+else
+  rm -rf sub
+  echo "FAIL: test_guard_present (fake.Suite.test_guard_present)"
+  echo "Ran 1 test"
+fi
+"""
+
+# Copies the target out of the tree while the run is in flight. The audit read
+# the escape this way — "copies taken during the window show the out-of-root file
+# was rewritten" — because the runner restores what it mutated, so the file is
+# byte-identical again by the time anyone can look at it.
+COPY_OUT_OF_THE_WINDOW = "cat {path} > escaped-copy"
+
+
+def run_main_in_process(*args: str) -> tuple[int, str, str]:
+    """`main()` with its argv, stdout and stderr captured in this process.
+
+    The subprocess harness below is still the right shape for asserting that the
+    shipped entry point runs; this one is what lets an assertion read the table
+    and the exit code, and what lets a test patch something inside the runner —
+    a `patch.object` made in this process never reaches a real subprocess.
+    """
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        mock.patch.object(sys, "argv", ["probe_runner.py", *args]),
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(err),
+    ):
+        code = probe_runner.main()
+    return code, out.getvalue(), err.getvalue()
 
 
 def shipped_location_check() -> str:
@@ -343,6 +381,162 @@ class ValidationTests(unittest.TestCase):
 
                     self.assertEqual(len(reasons), 1, reasons)
                     self.assertIn("target-missing", reasons[0])
+
+
+class ContainmentTests(unittest.TestCase):
+    """`CR-08`: the containment the module docstring declared and never had.
+
+    The escape was measured, not theorised: `--root pr/root` with specs naming
+    `../outside/victim.txt` and an absolute path returned `green-control` twice
+    and exit 0, and copies taken during the window showed the out-of-root file
+    rewritten. The cases below are the class rather than that one input — four
+    ways a path reads as being under a root it is not, and the last of them, a
+    symlinked *parent directory*, is one the shipped `is_symlink()` rule could
+    never have caught because the leaf is a perfectly ordinary file.
+
+    The two controls matter as much: a symlinked root and a relative root must
+    still be usable, or the fix would be "refuse everything", which no escape
+    test can tell from containment.
+    """
+
+    def tree(self, base: Path) -> tuple[Path, Path]:
+        """`base/root` is what the runner is given; `base/outside` is off-limits."""
+        root = base / "root"
+        outside = base / "outside"
+        root.mkdir()
+        outside.mkdir()
+        (root / "target.txt").write_text(TARGET, encoding="utf-8")
+        (root / "fake_suite.py").write_text(FAKE_SUITE, encoding="utf-8")
+        (outside / "victim.txt").write_text(TARGET, encoding="utf-8")
+        (root / "escape.txt").symlink_to(outside / "victim.txt")
+        (root / "away").symlink_to(outside)
+        return root, outside / "victim.txt"
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": f"{sys.executable} fake_suite.py",
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def test_a_target_outside_the_root_is_refused_before_anything_is_written(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, victim = self.tree(Path(directory))
+            before = victim.read_bytes()
+
+            for name, path in (
+                ("a parent-directory segment", "../outside/victim.txt"),
+                ("an absolute path", str(victim)),
+                ("a symlink at the leaf", "escape.txt"),
+                ("a symlink at a parent directory", "away/victim.txt"),
+            ):
+                with self.subTest(case=name, target=path):
+                    reasons = probe_runner.validate(self.probe(target_path=path), root)
+
+                    self.assertEqual(len(reasons), 1, reasons)
+                    self.assertIn("target-outside-root", reasons[0])
+                    # The reason names where the path really lands, not the
+                    # in-root spelling the spec used to get there.
+                    self.assertIn(str(victim.resolve()), reasons[0])
+                    self.assertEqual(victim.read_bytes(), before)
+
+    def test_a_symlinked_or_relative_root_is_not_treated_as_an_escape(self) -> None:
+        """The control: both sides resolve, so a legitimate root still works.
+
+        A root reached through a symlink is not an exotic case — every temporary
+        directory in this file is one on macOS, where `/var` is `/private/var`.
+        Comparing an unresolved root against a resolved target would refuse
+        every probe in this suite.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root, _ = self.tree(base)
+            (base / "link-to-root").symlink_to(root)
+
+            with self.subTest(root="reached through a symlink"):
+                self.assertEqual(
+                    probe_runner.validate(self.probe(), base / "link-to-root"), []
+                )
+
+            with self.subTest(root="relative"), contextlib.chdir(base):
+                self.assertEqual(probe_runner.validate(self.probe(), Path("root")), [])
+
+    def test_measure_refuses_an_out_of_root_target_without_writing_to_it(self) -> None:
+        """Containment lives where the write happens, not only where it is validated.
+
+        `execute` validates first, so this is the second answer to the same
+        question — and it is the one that holds for every caller that reaches
+        `measure` directly, which is how the whole `MutationWindowTests` class
+        above drives the runner.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root, victim = self.tree(Path(directory))
+            before = victim.read_bytes()
+
+            result = probe_runner.measure(
+                self.probe(
+                    target_path="../outside/victim.txt",
+                    command=COPY_OUT_OF_THE_WINDOW.format(path="../outside/victim.txt"),
+                ),
+                root,
+            )
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("target-outside-root", result.reasons[0])
+            # Nothing ran, so nothing observed the file mid-window either.
+            self.assertFalse((root / "escaped-copy").exists())
+            self.assertEqual(victim.read_bytes(), before)
+
+    def test_a_spec_naming_a_file_outside_the_root_never_runs_its_command(self) -> None:
+        """End to end, with the observable taken inside the window.
+
+        The file is byte-identical after the run whether or not containment
+        holds — the runner restores what it mutates — so "the victim is
+        unchanged" cannot be the assertion that fails. The copy the command
+        takes *while the mutation is live* is the one that can, which is exactly
+        how the audit observed the escape.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root, victim = self.tree(Path(directory))
+            before = victim.read_bytes()
+            spec = root / "probes.json"
+            spec.write_text(
+                json.dumps(
+                    {
+                        "probes": [
+                            {
+                                "probe_id": "PROBE-ESCAPE",
+                                "target_path": "../outside/victim.txt",
+                                "payload_old": "GUARD\n",
+                                "payload_new": "",
+                                "command": COPY_OUT_OF_THE_WINDOW.format(
+                                    path="../outside/victim.txt"
+                                ),
+                                "predicted_reddened_tests": [],
+                                "green_control": "the victim has no tests at all",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            code, stdout, _ = run_main_in_process(
+                "--spec", str(spec), "--root", str(root)
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("| `PROBE-ESCAPE` | refused |", stdout)
+            self.assertIn("target-outside-root", stdout)
+            self.assertFalse((root / "escaped-copy").exists())
+            self.assertEqual(victim.read_bytes(), before)
 
 
 class ExecutionTests(unittest.TestCase):
@@ -1061,6 +1255,256 @@ class SpecLoadingTests(unittest.TestCase):
             self.assertIn("probe 0 is not an object", spec.errors[0])
 
 
+class AbandonedRunTests(unittest.TestCase):
+    """`CR-10`: a probe that ends badly must not take the round's evidence with it.
+
+    The measured failure was a two-probe spec whose second command `chmod 444`d
+    the target: exit 1, **stdout empty**, a `PermissionError` traceback, and the
+    target left `[]` at mode 444. Three losses in one — the tree stayed
+    corrupted, every already-measured result was discarded before `report` ran,
+    and nothing named the file left mutated.
+
+    The three tests below are the three ways a probe can end other than by
+    returning a measurement: a restore that fails without raising, one that
+    raises, and an exception that leaves the tree intact. The last is separated
+    on purpose. Reporting it as `restore-failed` would abandon the rest of a run
+    whose tree is fine, so the wrapper measures the tree instead of assuming it.
+    """
+
+    def spec_file(self, root: Path, probes: list[dict[str, object]]) -> Path:
+        path = root / "probes.json"
+        path.write_text(json.dumps({"probes": probes}), encoding="utf-8")
+        return path
+
+    def second_probe(self) -> dict[str, object]:
+        """A probe that would run cleanly, so being abandoned is visible."""
+        return {
+            "probe_id": "P2",
+            "target_path": "other.txt",
+            "payload_old": "KEEP\n",
+            "payload_new": "",
+            "command": "cat other.txt > second-ran",
+            "predicted_reddened_tests": [],
+            "green_control": "nothing reads the other file",
+        }
+
+    def tree(self, root: Path) -> Path:
+        (root / "sub").mkdir()
+        target = root / "sub" / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        (root / "other.txt").write_text("KEEP\n", encoding="utf-8")
+        return target
+
+    def test_a_failed_restore_names_the_path_and_abandons_the_rest_of_the_run(
+        self,
+    ) -> None:
+        """A restore that cannot land, caused by a command that deletes the tree.
+
+        No patch anywhere: the command removes the directory its own target
+        lives in, so the snapshot has nowhere to go back to. What the run must
+        still do is print the table, say which path is left mutated, and refuse
+        to measure the probe that follows against a tree the runner changed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root)
+            # `main` resolves the root it is given, so the path in the message is
+            # the resolved one — read it while the file is still there to resolve.
+            named = target.resolve()
+            (root / "destroy.sh").write_text(DESTROYS_ITS_DIRECTORY, encoding="utf-8")
+            spec = self.spec_file(
+                root,
+                [
+                    {
+                        "probe_id": "P1",
+                        "target_path": "sub/target.txt",
+                        "payload_old": "GUARD\n",
+                        "payload_new": "",
+                        "command": "sh destroy.sh",
+                        "predicted_reddened_tests": ["test_guard_present"],
+                    },
+                    self.second_probe(),
+                ],
+            )
+
+            code, stdout, _ = run_main_in_process(
+                "--spec", str(spec), "--root", str(root)
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("| Probe | Verdict |", stdout)
+            self.assertIn("| `P1` | restore-failed |", stdout)
+            self.assertIn(f"working tree left mutated at {named}", stdout)
+            self.assertIn("| `P2` | abandoned |", stdout)
+            self.assertIn("run-abandoned", stdout)
+            self.assertFalse((root / "second-ran").exists())
+
+    def test_a_restore_that_raises_is_reported_rather_than_escaping(self) -> None:
+        """The measured failure itself: `PermissionError` out of the restore.
+
+        It is raised from the restore rather than from a `chmod`, because the
+        rule is about any exception crossing the window, and a mode change that
+        happens to be survivable on one filesystem would test the filesystem.
+        The tree is asserted to be genuinely mutated afterwards, so the verdict
+        is a measurement of the tree and not a guess about it.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root)
+            named = target.resolve()
+            (root / "quiet.sh").write_text('echo "Ran 1 test"\n', encoding="utf-8")
+            spec = self.spec_file(
+                root,
+                [
+                    {
+                        "probe_id": "P1",
+                        "target_path": "sub/target.txt",
+                        "payload_old": "GUARD\n",
+                        "payload_new": "",
+                        "command": "sh quiet.sh",
+                        "predicted_reddened_tests": ["test_guard_present"],
+                    },
+                    self.second_probe(),
+                ],
+            )
+            installed = {
+                number: signal.getsignal(number)
+                for number in (signal.SIGTERM, signal.SIGINT)
+            }
+
+            with mock.patch.object(
+                probe_runner._MutationWindow,
+                "restore",
+                side_effect=PermissionError("read-only file system"),
+            ):
+                code, stdout, _ = run_main_in_process(
+                    "--spec", str(spec), "--root", str(root)
+                )
+
+            self.assertEqual(code, 1)
+            self.assertIn("| `P1` | restore-failed |", stdout)
+            self.assertIn(f"working tree left mutated at {named}", stdout)
+            self.assertIn("PermissionError", stdout)
+            self.assertIn("| `P2` | abandoned |", stdout)
+            self.assertFalse((root / "second-ran").exists())
+            # The tree really was left mutated — otherwise the branch above
+            # would be reporting a state it never observed.
+            self.assertNotIn(b"GUARD", target.read_bytes())
+            # And the window handed its signal dispositions back on the way out,
+            # which a `close()` that raises would otherwise have skipped.
+            for number, disposition in installed.items():
+                self.assertIs(signal.getsignal(number), disposition)
+
+    def test_a_probe_that_raises_with_the_tree_intact_lets_the_run_continue(
+        self,
+    ) -> None:
+        """An exception is not by itself a corrupted tree.
+
+        `measure` restores on every path out of the window, so most exceptions
+        leave a tree the next probe can still be measured against. The wrapper
+        reads the target and says so, rather than abandoning a run for nothing —
+        and the run keeps its already-measured evidence either way.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root)
+            before = target.read_bytes()
+            spec = probe_runner.load_spec(
+                self.spec_file(
+                    root,
+                    [
+                        {
+                            "probe_id": "P1",
+                            "target_path": "sub/target.txt",
+                            "payload_old": "GUARD\n",
+                            "payload_new": "",
+                            "command": "true",
+                            "predicted_reddened_tests": ["test_guard_present"],
+                        },
+                        self.second_probe(),
+                    ],
+                )
+            )
+
+            with mock.patch.object(
+                probe_runner,
+                "measure",
+                side_effect=[
+                    ValueError("boom"),
+                    probe_runner.Result("P2", "green-control"),
+                ],
+            ):
+                results = probe_runner.execute(spec, root)
+
+            self.assertEqual(len(results), 2)
+            self.assertEqual(results[0].verdict, "refused", results[0].reasons)
+            self.assertIn("probe-raised", results[0].reasons[0])
+            self.assertIn("ValueError: boom", results[0].reasons[0])
+            self.assertIn("byte-identical", results[0].reasons[0])
+            # The second probe was measured, not abandoned.
+            self.assertEqual(results[1].verdict, "green-control")
+            self.assertEqual(target.read_bytes(), before)
+
+
+class RefusalVocabularyTests(unittest.TestCase):
+    """The docstring and the code, checked against each other in both directions.
+
+    `CR-08` was not a missing check so much as a documented one: the module
+    docstring stated containment as the first refusal, `validate` implemented
+    two of its three clauses, and nothing anywhere read the sentence. Prose that
+    binds no assertion is the sixth guard shape this repository has shipped and
+    had to fix. So the refusal vocabulary is derived from the artifact twice —
+    once from the docstring, once from the reason strings the module actually
+    emits — and the two sets must be equal.
+
+    Both sets are asserted non-empty and anchored, because two extractors that
+    quietly stop matching would agree on the empty set and pass.
+    """
+
+    EMITTED = re.compile(r"^([a-z]+(?:-[a-z]+)+): ")
+    DECLARED = re.compile(r"`([a-z]+(?:-[a-z]+)+):`")
+
+    def leading_literal(self, node: ast.AST) -> str | None:
+        """The literal text a string node starts with, f-string or not."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr) and node.values:
+            first = node.values[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                return first.value
+        return None
+
+    def vocabularies(self) -> tuple[set[str], set[str]]:
+        tree = ast.parse(RUNNER.read_text(encoding="utf-8"))
+        docstring = ast.get_docstring(tree) or ""
+        declared = set(self.DECLARED.findall(docstring))
+        emitted: set[str] = set()
+        for node in ast.walk(tree):
+            text = self.leading_literal(node)
+            if text is None or text == docstring:
+                continue
+            if match := self.EMITTED.match(text):
+                emitted.add(match.group(1))
+        return declared, emitted
+
+    def test_every_refusal_code_is_both_documented_and_emitted(self) -> None:
+        declared, emitted = self.vocabularies()
+
+        # The anchors: a collapsed extractor returns nothing, and nothing equals
+        # nothing, so the equality below would pass while measuring no rule.
+        self.assertIn("target-outside-root", declared)
+        self.assertIn("target-outside-root", emitted)
+        self.assertGreater(len(declared), 5)
+        self.assertEqual(
+            declared,
+            emitted,
+            "every refusal code the module emits must be named in its docstring "
+            "and every code the docstring names must be emitted somewhere; "
+            f"documented and never emitted: {sorted(declared - emitted)}; "
+            f"emitted and undocumented: {sorted(emitted - declared)}",
+        )
+
+
 class CommandLineTests(unittest.TestCase):
     def run_runner(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -1152,14 +1596,7 @@ class InProcessCommandLineTests(unittest.TestCase):
     """
 
     def run_in_process(self, *args: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        with (
-            mock.patch.object(sys, "argv", ["probe_runner.py", *args]),
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-        ):
-            code = probe_runner.main()
-        return code, out.getvalue(), err.getvalue()
+        return run_main_in_process(*args)
 
     def spec_file(self, directory: str, payload: dict[str, object]) -> Path:
         path = Path(directory) / "probes.json"
