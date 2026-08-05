@@ -16,12 +16,24 @@ carries properties 4-6:
    tier lever, and the retired singular framing stays gone.
 6. **One home per rule** — the uplift rule and the effort rule are each stated once
    across every tracked active instruction, and cited rather than restated elsewhere.
+
+Two classes here sit outside that numbered list, the way
+`test_report_content_contract.py` already carries two of its own:
+`ProbeConcurrencyContractTests` and `ProbeResultsReportTests`. Both come from `IV-18`
+and `IV-12` — the rules a round's own probe *execution* owes, which is execution
+contract but not tier resolution. They live in this module rather than in
+`test_lightweight_contract.py` because that file was owned by another workstream in the
+round that added them; if this module is ever split again, they belong wherever the
+probe contract's readers do.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 import unittest
+
+from markdown_it import MarkdownIt
 
 from tests.contract_support import (
     ROOT,
@@ -32,6 +44,7 @@ from tests.contract_support import (
     section_body,
     tracked_markdown_records,
 )
+from tools import probe_runner
 
 # --- runtime execution contract -----------------------------------------------------
 RUNTIME_REFERENCE = ROOT / "references" / "runtime-execution.md"
@@ -182,6 +195,169 @@ def bare_tier_ranges(plan: str) -> list[str]:
         if len(named) != 1:
             defects.append(entry)
     return defects
+
+
+# --- probe execution and the probe-results table -------------------------------------
+#
+# `IV-12` and `IV-18` of `…-verify-report-20260805-1535.md`, one subject: the rules a
+# round's own probe execution has to obey. The boundary against
+# `tests/test_skill_behaviour.py` is deliberate and load-bearing.
+# `ProbeResultsTemplateTests` there pins the *template's* seven column names. What
+# nothing read was a **report's** table — which is how a four-column one carrying two
+# count rows shipped and was caught by a reader rather than by the suite. So the subject
+# here is the report, and the vocabulary it is measured against is read out of the two
+# documented templates instead of listed a second time in this file.
+PROBE_RESULTS_HEADING = "## Probe results"
+TABLE_SEPARATOR = re.compile(r"^\|[-|: ]+\|$")
+# A literal `|` inside a cell is escaped as `\|` by both templates' own instruction, so
+# splitting on a bare `|` would tear such a cell in half and shift every column after it.
+UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+# `(ran=119)` is provenance for the set, not a member of it, and both forms occur.
+RAN_COUNT = re.compile(r"\(?\s*ran\s*=\s*\d+\s*\)?", re.IGNORECASE)
+NAMED_MEMBER = re.compile(r"`[^`]+`")
+# What a reddened cell may say instead of naming a member: a declared green control has
+# an empty set, and there is no way to name the members of nothing.
+EMPTY_SET_MARKERS = frozenset({"", "-", "—", "–", "n/a", "none", "nothing"})
+
+# The anti-collapse anchor for `documented_probe_columns()`. Every field
+# `tools/probe_runner.py` requires of a spec must be reported by the table that reports
+# the run, so the requirement has a source outside the artifact it is applied to: the
+# documented header cannot narrow to nothing and take the report rule down with it, and
+# a new required field fails here until the table gains its column. Asserted against
+# `REQUIRED_FIELDS` both ways, because a mapping that is only iterated is a mapping that
+# can be emptied — this repository's recorded fourth vacuous-guard shape.
+SPEC_FIELD_COLUMNS = {
+    "probe_id": ("probe",),
+    "target_path": ("target",),
+    "payload_old": ("payload", "old"),
+    "payload_new": ("payload", "new"),
+    "command": ("command",),
+    "predicted_reddened_tests": ("reddened", "set difference"),
+}
+
+# The four-column table `IV-12` measured, and the two rows it names. Read from the
+# committed artifact rather than pasted, so the fixture is the measured defect itself.
+IV12_REPORT = (
+    "docs/impl-guides/code-review-report-v12-impl-guide-20260805-1022-"
+    "verify-report-20260805-1147-impl-guide-20260805-1152-verify-report-20260805-1301-"
+    "impl-guide-20260805-1306-impl-report-20260805-1435.md"
+)
+# Floors, not equalities: `docs/` is immutable, so these can only grow, and what a floor
+# still catches is a parser that quietly stops matching and collapses the subject set
+# toward zero. Measured at emission over 448 tracked files: 16 carriers, all 16 missing
+# `Target`/`Payload`/`Command`, 9 of them recording at least one count.
+COMMITTED_PROBE_TABLE_FLOOR = 16
+COMMITTED_COLUMN_DEFECT_FLOOR = 16
+COMMITTED_COUNT_DEFECT_FLOOR = 9
+
+# `IV-18`. The shortest label per clause that no other sentence in the file satisfies —
+# not the paragraph verbatim, which is what `IV-05` caught the off-scale pins doing.
+# Uniqueness is asserted rather than assumed.
+PROBE_CONCURRENCY_LABELS = (
+    "never run concurrently against a shared one",
+    "`git clone --local`, not a worktree",
+    "the numbers were fiction",
+)
+# The rule's normative wording, never its topic: "probe" belongs in several files by
+# design and a topic-keyed sweep would assert something false. This matches a
+# restatement anywhere in the active instructions, which is what "stated once" means.
+PROBE_CONCURRENCY_WORDING = re.compile(
+    r"concurrently against a shared|probes? (?:may )?never run concurrently|"
+    r"serialise (?:them|probes)",
+    re.IGNORECASE,
+)
+
+
+def markdown_cells(line: str) -> list[str]:
+    inner = line.strip()
+    if inner.startswith("|"):
+        inner = inner[1:]
+    if inner.endswith("|") and not inner.endswith("\\|"):
+        inner = inner[:-1]
+    return [cell.strip() for cell in UNESCAPED_PIPE.split(inner)]
+
+
+def probe_table(text: str) -> tuple[list[str], list[list[str]]] | None:
+    """The `## Probe results` table in `text` as (header cells, data rows).
+
+    `None` when the text carries no such section at all — most artifacts do not, and
+    an absent section is explicitly allowed by both templates ("omit the whole section
+    when no card specified one"). A section with no table at all comes back as an empty
+    header, which every caller reads as a defect rather than as an absence: the heading
+    is a claim that probe results follow.
+
+    Both templates put a paragraph between the heading and the table, so the table is
+    found by scanning the section for a header line followed by a separator row rather
+    than by requiring it to be adjacent to the heading.
+    """
+    lines = text.splitlines()
+    if PROBE_RESULTS_HEADING not in lines:
+        return None
+    start = lines.index(PROBE_RESULTS_HEADING)
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    for index in range(start + 1, end - 1):
+        if lines[index].startswith("|") and TABLE_SEPARATOR.match(
+            lines[index + 1].strip()
+        ):
+            rows = []
+            for line in lines[index + 2 : end]:
+                if not line.startswith("|"):
+                    break
+                rows.append(markdown_cells(line))
+            return markdown_cells(lines[index]), rows
+    return [], []
+
+
+def column_keywords(header: list[str]) -> list[str]:
+    """One matching word per documented column, derived from the header itself."""
+    return [cell.split()[0].strip("(*`").lower() for cell in header if cell.split()]
+
+
+def missing_columns(header: list[str], required: list[str]) -> list[str]:
+    lowered = [cell.lower() for cell in header]
+    return [word for word in required if not any(word in cell for cell in lowered)]
+
+
+def rows_recording_a_count(header: list[str], rows: list[list[str]]) -> list[list[str]]:
+    """Rows whose reddened cell reports a number instead of the set it stands for.
+
+    `IV-12`'s second half. The predicate is deliberately the weaker direction — a cell
+    naming even one member passes — because the failure mode measured was a cell naming
+    *none* of them ("14 reddened, 9 predicted"), and a stricter rule would start
+    refusing legitimate rows on their formatting.
+    """
+    index = next(
+        (i for i, cell in enumerate(header) if cell.lower().startswith("reddened")),
+        None,
+    )
+    if index is None:
+        return []
+    offenders = []
+    for row in rows:
+        if index >= len(row):
+            continue
+        residue = RAN_COUNT.sub("", row[index]).strip()
+        if NAMED_MEMBER.search(residue):
+            continue
+        if residue.strip("* _").lower() in EMPTY_SET_MARKERS:
+            continue
+        offenders.append(row)
+    return offenders
+
+
+def git_lines(*arguments: str) -> list[str] | None:
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        return None
+    return [record for record in result.stdout.split("\0") if record]
 
 
 def table_rows(body: str) -> dict[str, str]:
@@ -819,6 +995,295 @@ class ExecutionPlanTierTests(unittest.TestCase):
                 )
                 self.assertIn("mixed bundle", text)
                 self.assertIn("`references/runtime-execution.md` Step 2", text)
+
+
+class ProbeConcurrencyContractTests(unittest.TestCase):
+    """`IV-18` — a probe mutates the working tree, so probes are not a thing several
+    agents may run at once against one.
+
+    Measured, not predicted: three verifying agents ran probes concurrently in one tree,
+    `references/finding_guard.py` was observed mutated twice mid-run, and one agent's
+    first suite run reported 40 spurious failures. Every restore succeeded, so the tree
+    was clean at the end and only the measurements were wrong — which is the reason this
+    needs a rule rather than a hope, since nothing in the artifact showed the damage.
+
+    The rule's home is `references/review-lifecycle.md`'s `## Expected effects`, because
+    that section *is* the probe contract: it defines the spec's shape, names the runner,
+    and assigns execution ("the author specifies; whoever integrates the round runs
+    it"). `references/runtime-execution.md` was the alternative and is the byte-cheaper
+    one — its family has six times the headroom — but it owns workspace mode for
+    implementing agents and mentions probes nowhere, so putting the rule there would
+    have split the probe contract across two files to save bytes.
+    """
+
+    def lifecycle_text(self) -> str:
+        return (ROOT / "references" / "review-lifecycle.md").read_text(encoding="utf-8")
+
+    def test_the_probe_contract_forbids_a_shared_tree(self) -> None:
+        lifecycle = " ".join(self.lifecycle_text().split())
+        for label in PROBE_CONCURRENCY_LABELS:
+            with self.subTest(label=label):
+                occurrences = lifecycle.count(label)
+                self.assertEqual(
+                    occurrences,
+                    1,
+                    f"{label!r} matches {occurrences} places in "
+                    "references/review-lifecycle.md, not one — it no longer pins a "
+                    "single sentence of the probe-concurrency rule",
+                )
+
+    def test_the_rule_sits_in_the_section_that_owns_the_probe_contract(self) -> None:
+        # Not "somewhere in the file": a reader who has just been told how to specify a
+        # probe must be told in the same breath how it may be run. Neither sentence is
+        # located by a heading name — both are located by their own wording, and the
+        # heading is asked of the parser afterwards. So renaming `## Expected effects`
+        # moves both halves together, and moving either sentence out of it fails.
+        text = self.lifecycle_text()
+        spec = self.governing_heading(
+            text, "A revert probe is *specified*, never prose"
+        )
+        rule = self.governing_heading(text, PROBE_CONCURRENCY_LABELS[0])
+        self.assertIsNotNone(spec, "the probe-spec contract sentence has gone")
+        self.assertIsNotNone(rule, "the probe-concurrency rule has gone")
+        self.assertEqual(spec, rule)
+        self.assertEqual(spec, "Expected effects")
+
+    def governing_heading(self, text: str, needle: str) -> str | None:
+        """The `##` heading a line sits under, taken from the parser.
+
+        Read through markdown-it rather than by scanning for `## ` at line start,
+        because `references/review-lifecycle.md` quotes its own headings inside fenced
+        examples: a scanner ends the section at the first quoted `## Expected effects`
+        and cannot see anything written after it. This repository owns no rule about
+        what a fence is, and this is one more place that stays true.
+        """
+        lines = text.splitlines()
+        line = next((i for i, item in enumerate(lines) if needle in item), None)
+        if line is None:
+            return None
+        tokens = MarkdownIt("commonmark").parse(text)
+        headings = [
+            (token.map[0], tokens[index + 1].content)
+            for index, token in enumerate(tokens)
+            if token.type == "heading_open" and token.tag == "h2" and token.map
+        ]
+        above = [content for start, content in headings if start <= line]
+        return above[-1] if above else None
+
+    def test_the_probe_concurrency_rule_has_exactly_one_home(self) -> None:
+        # Same sweep, and for the same reason, as the uplift and effort rules above: a
+        # second statement anywhere in the active instructions reddens this, not only in
+        # the files this card happened to touch. `start-impl` and `impl-verify` both
+        # legitimately talk about probes; what neither may do is state this rule again.
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate tracked instructions")
+        paths = active_instruction_markdown(records)
+        self.assertGreater(len(paths), 20, "the sweep found suspiciously few files")
+        homes = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in paths
+            if PROBE_CONCURRENCY_WORDING.search(
+                " ".join(path.read_text(encoding="utf-8").split())
+            )
+        )
+        self.assertEqual(homes, ["references/review-lifecycle.md"])
+
+
+class ProbeResultsReportTests(unittest.TestCase):
+    """`IV-12` — the seven-column probe table is documented and nothing read a report.
+
+    `tests/test_skill_behaviour.py`'s `ProbeResultsTemplateTests` already pins the two
+    delivery *templates*. The half with no assertion at all was the artifact those
+    templates exist to shape: the previous round's implementation report emitted four
+    columns and two rows recording counts, and a reader caught it. Every subject below
+    is derived — the required vocabulary from the templates, the corpus from
+    `git ls-files`, the anti-collapse anchor from `tools/probe_runner.py` — so no
+    constant here can be emptied into a green run with zero subjects.
+    """
+
+    def documented_probe_columns(self) -> list[str]:
+        """The column vocabulary both delivery templates document, asserted identical."""
+        headers = {}
+        for skill, marker in (
+            ("start-impl", "implementation-report"),
+            ("impl-verify", "verification-report"),
+        ):
+            blocks = [
+                block
+                for block in markdown_blocks(ROOT / skill / "SKILL.md")
+                if TEMPLATE_MARKERS[marker] in block
+            ]
+            self.assertEqual(len(blocks), 1, f"one {marker} template in {skill}")
+            table = probe_table(blocks[0])
+            self.assertIsNotNone(
+                table, f"{skill}/SKILL.md documents no `{PROBE_RESULTS_HEADING}` table"
+            )
+            assert table is not None
+            self.assertTrue(table[0], f"{skill}'s probe section carries no table")
+            headers[skill] = table[0]
+        self.assertEqual(
+            headers["start-impl"],
+            headers["impl-verify"],
+            "the two delivery templates document different probe tables, so 'the "
+            "documented columns' names two different things",
+        )
+        return headers["start-impl"]
+
+    def test_the_documented_columns_cannot_collapse(self) -> None:
+        # The anchor. Every field the runner requires of a spec must be reported by the
+        # table that reports the run, and `REQUIRED_FIELDS` lives outside the artifact
+        # being measured — so narrowing both templates together still fails here, and
+        # the report rule below cannot be defanged by narrowing the vocabulary it reads.
+        self.assertEqual(
+            set(SPEC_FIELD_COLUMNS),
+            set(probe_runner.REQUIRED_FIELDS),
+            "SPEC_FIELD_COLUMNS and tools/probe_runner.py's REQUIRED_FIELDS have "
+            "diverged; a probe spec field with no column is a result nobody reports",
+        )
+        header = [cell.lower() for cell in self.documented_probe_columns()]
+        for field, words in SPEC_FIELD_COLUMNS.items():
+            with self.subTest(field=field):
+                matches = [
+                    cell for cell in header if all(word in cell for word in words)
+                ]
+                self.assertEqual(
+                    len(matches),
+                    1,
+                    f"{field} is reported by {len(matches)} documented columns, not "
+                    f"one; header is {header}",
+                )
+
+    def test_a_four_column_probe_table_is_a_defect(self) -> None:
+        # Non-vacuity, and the card's own words: a report emitting four columns must
+        # fail. The fixture is the committed artifact IV-12 measured, read rather than
+        # pasted — if that report ever stops carrying the defect, this says so instead
+        # of passing on a hand-copied string.
+        carrier = ROOT / IV12_REPORT
+        if not carrier.exists():  # pragma: no cover - the artifact is immutable
+            self.skipTest("the measured carrier is not in this checkout")
+        table = probe_table(carrier.read_text(encoding="utf-8"))
+        self.assertIsNotNone(table, f"{IV12_REPORT} no longer carries a probe table")
+        assert table is not None
+        header, rows = table
+        self.assertEqual(len(header), 4, header)
+        self.assertEqual(
+            missing_columns(header, column_keywords(self.documented_probe_columns())),
+            ["target", "payload", "command"],
+        )
+        # And its second half: two rows reporting a number instead of naming the set.
+        offenders = rows_recording_a_count(header, rows)
+        self.assertEqual(len(offenders), 2, offenders)
+        self.assertTrue(all(row[0].startswith("`PROBE-P") for row in offenders))
+
+    def test_the_documented_template_row_passes_both_predicates(self) -> None:
+        # The other direction, without which the two predicates could simply refuse
+        # everything: the worked row the templates ship must be clean under both.
+        header = self.documented_probe_columns()
+        self.assertEqual(missing_columns(header, column_keywords(header)), [])
+        for skill, marker in (
+            ("start-impl", "implementation-report"),
+            ("impl-verify", "verification-report"),
+        ):
+            with self.subTest(skill=skill):
+                block = next(
+                    block
+                    for block in markdown_blocks(ROOT / skill / "SKILL.md")
+                    if TEMPLATE_MARKERS[marker] in block
+                )
+                table = probe_table(block)
+                assert table is not None
+                self.assertTrue(table[1], "the template shows no worked probe row")
+                self.assertEqual(rows_recording_a_count(*table), [])
+
+    def committed_probe_tables(self) -> list[tuple[str, list[str], list[list[str]]]]:
+        records = git_lines("ls-files", "-z", "--", "docs/*.md")
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        found = []
+        for record in records:
+            table = probe_table((ROOT / record).read_text(encoding="utf-8"))
+            if table is None:
+                continue
+            found.append((record, table[0], table[1]))
+        return found
+
+    def test_the_committed_corpus_carries_the_defect_this_rule_post_dates(self) -> None:
+        """Real subjects, and the reason this rule can only run forward.
+
+        Every committed report carrying a probe table predates the seven-column
+        template or ignores it, and `docs/` is immutable — so there is no legal repair
+        and an unconditional sweep would deadlock. What the corpus *can* do is prove the
+        two predicates bite on real artifacts rather than only on a fixture: the floors
+        below are what a parser that quietly stopped matching would collapse through.
+        """
+        found = self.committed_probe_tables()
+        self.assertGreaterEqual(len(found), COMMITTED_PROBE_TABLE_FLOOR, len(found))
+        required = column_keywords(self.documented_probe_columns())
+        column_defective = [
+            record for record, header, _ in found if missing_columns(header, required)
+        ]
+        count_defective = [
+            record
+            for record, header, rows in found
+            if rows_recording_a_count(header, rows)
+        ]
+        self.assertGreaterEqual(
+            len(column_defective), COMMITTED_COLUMN_DEFECT_FLOOR, column_defective
+        )
+        self.assertGreaterEqual(
+            len(count_defective), COMMITTED_COUNT_DEFECT_FLOOR, count_defective
+        )
+        self.assertIn(IV12_REPORT, column_defective)
+        self.assertIn(IV12_REPORT, count_defective)
+
+    def test_a_probe_table_written_since_head_carries_the_documented_columns(
+        self,
+    ) -> None:
+        """The forward rule, and the only half that can still be obeyed.
+
+        Subjects are the artifacts this round is adding — staged-new or untracked under
+        `docs/` — because those are the ones still editable when the gate runs, and
+        because both delivery skills already require a report to be staged before the
+        suite is re-run over it. The set is empty at emission by construction: nothing
+        new exists yet. Its teeth are therefore not in its subjects but in
+        `missing_columns` and `rows_recording_a_count`, and the three tests above pin
+        both directions of both — the four-column artifact and 16 committed reports
+        fail them, the documented worked row passes them — so an empty sweep here is
+        not this repository's sweep-of-already-clean-files shape.
+        """
+        added = git_lines(
+            "diff", "--name-only", "-z", "--diff-filter=A", "HEAD", "--", "docs/*.md"
+        )
+        untracked = git_lines(
+            "ls-files", "-z", "--others", "--exclude-standard", "--", "docs/*.md"
+        )
+        if added is None or untracked is None:
+            self.skipTest("no Git work tree; cannot enumerate new artifacts")
+        required = column_keywords(self.documented_probe_columns())
+        for record in sorted(set(added) | set(untracked)):
+            table = probe_table((ROOT / record).read_text(encoding="utf-8"))
+            if table is None:
+                continue
+            header, rows = table
+            with self.subTest(report=record):
+                self.assertTrue(
+                    header,
+                    f"{record} opens a `{PROBE_RESULTS_HEADING}` section with no table",
+                )
+                self.assertEqual(
+                    missing_columns(header, required),
+                    [],
+                    f"{record}'s probe table drops columns the delivery templates "
+                    f"mandate; copy the documented header: {self.documented_probe_columns()}",
+                )
+                self.assertEqual(
+                    rows_recording_a_count(header, rows),
+                    [],
+                    f"{record} reports a count where the template requires the set "
+                    "difference — name the tests that reddened, or `—` for a declared "
+                    "green control",
+                )
 
 
 if __name__ == "__main__":

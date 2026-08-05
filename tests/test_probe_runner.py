@@ -224,6 +224,22 @@ def run_main_in_process(*args: str) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
+def leading_literal(node: ast.AST) -> str | None:
+    """The literal text a string node starts with, f-string or not.
+
+    Shared by the two vocabulary sweeps below — the refusal codes and the
+    classification's reasons — because both ask the same question of the shipped
+    file, and a second implementation of it would be a second answer.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr) and node.values:
+        first = node.values[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return first.value
+    return None
+
+
 def shipped_location_check() -> str:
     """The decision-location block as it stands in the working tree right now."""
     text = (ROOT / GUARD_FILE).read_text(encoding="utf-8")
@@ -901,6 +917,92 @@ else:
 SELECTS_NOTHING = """print("Ran 0 tests")
 """
 
+# --- a run that printed no completion line at all ----------------------------
+#
+# `IV-04`: the rule written last round recognised the two shapes its own
+# reproduction printed, so every output below — the general case the invariant
+# covers, and the one the reproduction would have been had the command been
+# misspelled rather than the dependency missing — read as a collected run.
+#
+# The three causes are commands rather than canned strings, because what is
+# being measured is what a *command* leaves in the output the runner reads.
+ABSENT_INTERPRETER = "definitely-not-an-interpreter-4b1c fake_suite.py"
+# An unterminated quote: `sh` never reaches the command at all.
+SHELL_SYNTAX_ERROR = "echo 'unterminated"
+# A runner that is not `unittest`, announcing its own completion in its own
+# words. It really did run three tests; this runner cannot read that, and the
+# honest answer to output it cannot read is a refusal rather than a guess.
+PYTEST_STYLE_SUITE = """print("collected 3 items")
+print("tests/test_target.py ...                    [100%]")
+print("3 passed in 0.04s")
+"""
+
+# --- a collapse that does not account for the run ----------------------------
+#
+# `IV-10`, the same derivation error in the opposite direction. Both fixtures
+# below are measured against real `unittest discover` output rather than an
+# imitation of it: the rule is about what `unittest` prints, and an imitation
+# would let the test agree with a reading of the format the format does not
+# support. The two differ in exactly one element — whether a module that imports
+# cleanly is present — so the pair measures the proportion rather than the
+# presence of the loader's name.
+BROKEN_MODULE = "import a_module_that_does_not_exist_4b1c\n"
+ALSO_BROKEN_MODULE = "import another_module_that_does_not_exist_4b1c\n"
+
+DISCOVERED_TESTS = '''import pathlib
+import unittest
+
+
+class TargetTests(unittest.TestCase):
+    def test_guard_present(self):
+        self.assertIn("GUARD", pathlib.Path("target.txt").read_text())
+
+    def test_one(self):
+        """Present so the run is one the loader's stand-in cannot account for."""
+
+    def test_two(self):
+        """The same."""
+'''
+
+DISCOVER_COMMAND = f"{sys.executable} -m unittest discover -s tests -t ."
+
+# --- every reason the classification can return ------------------------------
+#
+# Both dicts are literals, and a guard that only iterated them would pass with
+# zero subjects — the shape CLAUDE.md records six times. So the first is
+# compared, in both directions, against the reasons the shipped function can
+# actually return (read out of the file by AST), and the second carries a floor.
+# Emptying either fails; adding a return to the function without recording an
+# input here fails too.
+MEASURED_UNCOLLECTED_OUTPUTS = {
+    "nothing at all": "",
+    "a shell that could not find the interpreter": (
+        "sh: definitely-not-an-interpreter-4b1c: command not found\n"
+    ),
+    "a runner that is not unittest": "collected 3 items\n3 passed in 0.04s\n",
+    "a pattern that matched nothing": "Ran 0 tests in 0.000s\n\nOK\n",
+    "a suite that collapsed entirely": (
+        "ERROR: tests.test_a (unittest.loader._FailedTest.tests.test_a)\n"
+        "ERROR: tests.test_b (unittest.loader._FailedTest.tests.test_b)\n"
+        "Ran 2 tests in 0.000s\n"
+    ),
+}
+
+MEASURED_COLLECTED_OUTPUTS = {
+    "an ordinary run with a failure": (
+        "FAIL: test_a (fake.Suite.test_a)\nRan 9 tests in 0.01s\n"
+    ),
+    "one collapse among many tests": (
+        "ERROR: tests.test_a (unittest.loader._FailedTest.tests.test_a)\n"
+        "FAIL: test_b (fake.Suite.test_b)\nRan 9 tests in 0.01s\n"
+    ),
+    "two chained runs, one of them collapsed": (
+        "ERROR: tests.test_a (unittest.loader._FailedTest.tests.test_a)\n"
+        "Ran 1 test in 0.00s\n"
+        "FAIL: test_b (fake.Suite.test_b)\nRan 300 tests in 9.00s\n"
+    ),
+}
+
 
 class UncollectedRunTests(unittest.TestCase):
     """A set difference is evidence only when both runs executed the suite.
@@ -914,9 +1016,16 @@ class UncollectedRunTests(unittest.TestCase):
     the *mutation* alone is worse than a symmetric one, because it produces a
     non-empty difference naming the loader rather than the assertion.
 
+    It is larger in a third direction that the rule derived from that input
+    missed entirely (`IV-04`): a command that prints no completion line at all
+    said nothing about a suite, and reading silence as success is the most basic
+    member of the class. The three tests that follow are three causes of it —
+    an interpreter that does not exist, a shell that never reached the command,
+    and a runner whose completion this one cannot read.
+
     The last test is the anchor: an ordinary probe whose baseline carries real
     failures must still be measured. Without it a runner that refused everything
-    would satisfy the three above.
+    would satisfy every test above it.
     """
 
     def tree(self, root: Path, suite: str) -> Path:
@@ -991,6 +1100,46 @@ class UncollectedRunTests(unittest.TestCase):
             self.assertIn("restored byte-for-byte", result.reasons[0])
             self.assertEqual(target.read_bytes(), before)
 
+    def refuse_a_run_that_reported_nothing(self, command: str, suite: str) -> None:
+        """One cause, measured twice: the command's own output, then the verdict.
+
+        The precondition is asserted rather than assumed, because `refused` is
+        reachable for reasons this test is not about — an unstartable command, a
+        stale payload, a containment failure — and a test that read only the
+        verdict would pass on every one of them without ever exercising the
+        classification it exists to guard.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, suite)
+            before = target.read_bytes()
+
+            observed = probe_runner._run(command, root).output
+            self.assertIsNone(probe_runner.reported_test_count(observed), observed)
+
+            result = probe_runner.measure(self.probe(command=command), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("baseline-uncollected", result.reasons[0])
+            self.assertIn("no `Ran N tests` line", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_baseline_whose_interpreter_does_not_exist_is_refused(self) -> None:
+        """The round's own input, misspelled instead of under-provisioned."""
+        self.refuse_a_run_that_reported_nothing(ABSENT_INTERPRETER, FAKE_SUITE)
+
+    def test_a_baseline_the_shell_never_ran_is_refused(self) -> None:
+        self.refuse_a_run_that_reported_nothing(SHELL_SYNTAX_ERROR, FAKE_SUITE)
+
+    def test_a_baseline_from_a_runner_this_one_cannot_read_is_refused(self) -> None:
+        """Tests really ran here — under a runner whose report this one cannot
+        read. Refusing is the honest answer for a runner whose predicted names
+        must resolve under `tests/` anyway; measuring would ground a set
+        difference on output nothing parsed."""
+        self.refuse_a_run_that_reported_nothing(
+            f"{sys.executable} fake_suite.py", PYTEST_STYLE_SUITE
+        )
+
     def test_an_ordinary_probe_with_a_red_baseline_is_still_measured(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1001,6 +1150,195 @@ class UncollectedRunTests(unittest.TestCase):
             self.assertEqual(result.verdict, "match", result.reasons)
             self.assertEqual(result.baseline, ("test_known_red",))
             self.assertEqual(result.reddened, ("test_guard_present",))
+
+
+class DiscoverCollapseProportionTests(unittest.TestCase):
+    """`IV-10`: a collapse that does not account for the run is not a collapse.
+
+    The pair below is the proportion, measured against real `unittest discover`
+    output. One unimportable module among three that import cleanly is a run
+    that executed, and refusing it discards a measurement that was taken; two
+    unimportable modules and nothing else is a run that did not execute, and
+    measuring it grounds a set difference on the loader.
+
+    Both directions matter, and only the pair rules out the lazy readings: a
+    runner that refuses on the presence of the name fails the first, and one
+    that stopped refusing altogether — or that refused only a single collapse —
+    fails the second.
+    """
+
+    def tree(self, root: Path, modules: dict[str, str]) -> Path:
+        target = root / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        package = root / "tests"
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        for name, body in modules.items():
+            (package / name).write_text(body, encoding="utf-8")
+        return target
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": DISCOVER_COMMAND,
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def test_one_unimportable_module_among_many_is_measured_not_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(
+                root,
+                {"test_broken.py": BROKEN_MODULE, "test_target.py": DISCOVERED_TESTS},
+            )
+            before = target.read_bytes()
+
+            # The precondition, measured rather than assumed: this really is a
+            # run that both collapsed a module and executed the rest. Asserting
+            # only the verdict would pass on a fixture where the broken module
+            # silently stopped being broken.
+            baseline = probe_runner._run(DISCOVER_COMMAND, root).output
+            self.assertTrue(probe_runner.COLLECTION_FAILURE.search(baseline), baseline)
+            self.assertGreater(probe_runner.reported_test_count(baseline) or 0, 1)
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(result.reddened, ("test_guard_present",))
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_discover_run_that_collapsed_entirely_is_still_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(
+                root,
+                {
+                    "test_broken.py": BROKEN_MODULE,
+                    "test_also_broken.py": ALSO_BROKEN_MODULE,
+                },
+            )
+            before = target.read_bytes()
+
+            baseline = probe_runner._run(DISCOVER_COMMAND, root).output
+            # Two stand-ins and two reported tests: the collapse accounts for
+            # the whole run, which is what makes refusing it correct.
+            self.assertEqual(len(probe_runner.COLLECTION_FAILURE.findall(baseline)), 2)
+            self.assertEqual(probe_runner.reported_test_count(baseline), 2)
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("baseline-uncollected", result.reasons[0])
+            self.assertIn("failed to import", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+
+class UncollectedReasonVocabularyTests(unittest.TestCase):
+    """Every reason the classification can return, against a measured input.
+
+    The reasons are read out of the shipped file rather than restated here.
+    Restating them would be a second copy of the rule, and the copy is what goes
+    stale; reading them means a return added to `uncollected_reason` without a
+    measured input recorded beside it fails here, and a return deleted fails
+    too. That is the `MEASURED_CASES` shape CLAUDE.md records — a guard that
+    iterates a constant must also assert that constant against something derived
+    from the artifact, or emptying the constant leaves it green with no
+    subjects.
+    """
+
+    def returned_literals(self) -> tuple[set[str], bool]:
+        """The leading text of every `return` in `uncollected_reason`.
+
+        The second element says whether the collected branch — the one that
+        returns `""` — still exists, because a function that lost it would
+        refuse every run and satisfy every refusal assertion in this file.
+        """
+        tree = ast.parse(RUNNER.read_text(encoding="utf-8"))
+        function = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "uncollected_reason"
+        )
+        leading: set[str] = set()
+        collected_branch = False
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Return) or node.value is None:
+                continue
+            text = leading_literal(node.value)
+            self.assertIsNotNone(text, f"a non-literal return: {ast.dump(node)}")
+            if text:
+                leading.add(text)
+            else:
+                collected_branch = True
+        return leading, collected_branch
+
+    def declaring(self, reason: str, declared: set[str], case: str) -> str:
+        """The one shipped literal `reason` begins with."""
+        starts = sorted(text for text in declared if reason.startswith(text))
+        self.assertEqual(
+            len(starts),
+            1,
+            f"{case}: {reason!r} matches {starts} of the shipped reasons "
+            f"{sorted(declared)}",
+        )
+        return starts[0]
+
+    def test_every_reason_the_function_can_return_is_measured_here(self) -> None:
+        declared, collected_branch = self.returned_literals()
+
+        # The anchors. An extractor that quietly stopped matching returns the
+        # empty set, and the empty set equals every empty measured set.
+        self.assertTrue(collected_branch, "no branch returns the collected `''`")
+        self.assertGreaterEqual(
+            len(declared),
+            3,
+            "the general case and its two named sub-cases are three reasons; "
+            f"the file yields {sorted(declared)}",
+        )
+
+        measured = {
+            self.declaring(probe_runner.uncollected_reason(output), declared, case)
+            for case, output in MEASURED_UNCOLLECTED_OUTPUTS.items()
+        }
+
+        self.assertEqual(
+            measured,
+            declared,
+            "every reason the shipped function can return needs an output here "
+            "that produces it; never returned by any measured output: "
+            f"{sorted(declared - measured)}",
+        )
+
+    def test_a_run_that_executed_is_classified_as_collected(self) -> None:
+        """The other direction, and the one the proportion rule turns on.
+
+        There is nothing in the artifact to enumerate against here — the
+        collected branch is one `return ""` — so the constant carries a floor
+        instead, which is what stops it from being emptied.
+        """
+        self.assertGreaterEqual(len(MEASURED_COLLECTED_OUTPUTS), 3)
+        for case, output in MEASURED_COLLECTED_OUTPUTS.items():
+            with self.subTest(case=case):
+                self.assertEqual(probe_runner.uncollected_reason(output), "", case)
+
+    def test_the_reported_count_is_the_one_the_table_prints(self) -> None:
+        """One answer to "how many tests ran".
+
+        A chained command reports twice, so a runner that read the first line
+        for one purpose and summed for the other could refuse a run on one count
+        and print another beside it.
+        """
+        chained = MEASURED_COLLECTED_OUTPUTS["two chained runs, one of them collapsed"]
+
+        self.assertEqual(probe_runner.reported_test_count(chained), 301)
+        self.assertEqual(probe_runner.ran_count(chained), "301")
+        self.assertIsNone(probe_runner.reported_test_count(""))
+        self.assertEqual(probe_runner.ran_count(""), "?")
 
 
 class SignalledRunTests(unittest.TestCase):
@@ -1592,23 +1930,13 @@ class RefusalVocabularyTests(unittest.TestCase):
     EMITTED = re.compile(r"^([a-z]+(?:-[a-z]+)+): ")
     DECLARED = re.compile(r"`([a-z]+(?:-[a-z]+)+):`")
 
-    def leading_literal(self, node: ast.AST) -> str | None:
-        """The literal text a string node starts with, f-string or not."""
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        if isinstance(node, ast.JoinedStr) and node.values:
-            first = node.values[0]
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                return first.value
-        return None
-
     def vocabularies(self) -> tuple[set[str], set[str]]:
         tree = ast.parse(RUNNER.read_text(encoding="utf-8"))
         docstring = ast.get_docstring(tree) or ""
         declared = set(self.DECLARED.findall(docstring))
         emitted: set[str] = set()
         for node in ast.walk(tree):
-            text = self.leading_literal(node)
+            text = leading_literal(node)
             if text is None or text == docstring:
                 continue
             if match := self.EMITTED.match(text):

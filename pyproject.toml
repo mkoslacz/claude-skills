@@ -12,8 +12,19 @@ requires-python = ">=3.12"
 # CommonMark rather than with a scanner of its own, so this is a runtime
 # dependency of the checker and not a dev extra. It pulls in `mdurl` and
 # nothing else.
+#
+# The ceiling (`IV-06`) sits at the next major and not lower, because the
+# environment this toolkit is measured in resolves 4.2.0 today: a `<4` bound
+# would declare a range excluding the only version anything here has been run
+# against. It is the coarse half of the guard and cannot be the whole of it —
+# the guard reaches past the public API (`markdown_it.rules_block.state_block`,
+# `markdown_it.rules_core`, and `StateBlock`'s own line marks), and that surface
+# may move inside any range a version specifier can express. The early warning
+# a range cannot give is `tests/test_dependency_contract.py`, which derives the
+# surface from the guard's own AST and resolves every piece of it against the
+# installed library.
 dependencies = [
-  "markdown-it-py>=3",
+  "markdown-it-py>=3,<5",
 ]
 
 [project.optional-dependencies]

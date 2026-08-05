@@ -36,6 +36,7 @@ from tests.contract_support import (
     tracked_markdown_records,
 )
 from tests.support import load_guard
+from tests.test_finding_guard import SPLITLINES_ONLY_BREAKS
 from tests.test_skill_behaviour import findings_emitters, skill_texts
 
 GUARD = load_guard("finding_guard_contract")
@@ -468,6 +469,23 @@ def fill(template: str) -> str:
     for placeholder, value in TEMPLATE_SUBSTITUTIONS.items():
         template = template.replace(placeholder, value)
     return template
+
+
+def handoff_fields(document: str) -> set[str]:
+    """The Handoff fields a document carries, read the way the graph reads it.
+
+    `_visible_lines` takes the **document**, so the split is the parser's. It
+    used to take a line list, and this gate was the caller that made that a
+    live defect (`IV-01`): handed `document.splitlines()`, five Handoff bullets
+    joined by U+2028 reported all five fields here while `parse_artifact` read
+    one field and the artifact was INACTIVE — verbatim the failure the gate's
+    own message says it exists to prevent, passing the gate.
+    """
+    return {
+        match.group(1)
+        for line in GUARD._visible_lines(document)
+        if (match := GUARD.HANDOFF_ITEM.match(line.strip()))
+    }
 
 
 def drop_last_effect_row(content: str) -> str:
@@ -984,6 +1002,10 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         template that merely *quotes* a Handoff in a nested example satisfies this no more
         than it satisfies the graph. Both halves resolve toward "this template is missing
         its Handoff" rather than toward "something on the path mentioned one".
+
+        The template is handed over as a **document**, not as a line list — see
+        `handoff_fields`, and `test_the_handoff_gate_reads_what_the_graph_reads` for the
+        input this gate used to pass.
         """
         skills = report_template_skills()
         self.assertGreaterEqual(
@@ -995,11 +1017,7 @@ class DocumentedReportTemplateTests(unittest.TestCase):
         for skill in skills:
             with self.subTest(skill=skill):
                 template = self.report_template(skill)
-                fields = {
-                    match.group(1)
-                    for line in GUARD._visible_lines(template.splitlines())
-                    if (match := GUARD.HANDOFF_ITEM.match(line.strip()))
-                }
+                fields = handoff_fields(template)
                 self.assertEqual(
                     fields,
                     GUARD.HANDOFF_FIELDS,
@@ -1008,6 +1026,55 @@ class DocumentedReportTemplateTests(unittest.TestCase):
                     "verbatim from it is an inactive artifact: its findings never enter "
                     "the graph, `open` reports 0 and `check` exits 0",
                 )
+
+    def test_the_handoff_gate_reads_what_the_graph_reads(self) -> None:
+        """v12 `IV-01`: the gate above and the graph must answer one question once.
+
+        The gate exists to say "a report written verbatim from this template is an
+        inactive artifact". It can only say that if it reads the document the way
+        `parse_artifact` does — and until this round it did not: handed a pre-split
+        line list, it saw five Handoff fields in a block whose five bullets are joined
+        by U+2028, while the parser saw one field and the artifact was INACTIVE. The
+        gate passed the exact input its own message describes.
+
+        So the assertion is the agreement, per separator, not a restatement of the
+        expected field set: `handoff_fields` and `parse_artifact` must return the same
+        fields for the same bytes. The newline control is what makes the eight
+        subTests evidence rather than an accident — the byte-identical block joined by
+        a real newline is active and carries all five, so the empty answers below come
+        from the separator and not from a fixture that never parses.
+        """
+        bullets = [f"- {field}: `x`" for field in sorted(GUARD.HANDOFF_FIELDS)]
+
+        for separator in ("\n", *SPLITLINES_ONLY_BREAKS):
+            with (
+                self.subTest(separator=separator),
+                TemporaryDirectory() as directory,
+            ):
+                document = "# Report\n\n## Handoff\n" + separator.join(bullets) + "\n"
+                root = Path(directory)
+                write(root, FIXTURE_REPORT_PATH, document)
+
+                artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+                fields = handoff_fields(document)
+
+                self.assertEqual(
+                    fields,
+                    set(artifact.handoff),
+                    "the documented-template gate and the graph disagree about the "
+                    "same bytes; the gate is reading a line model the parser does not",
+                )
+                if separator == "\n":
+                    self.assertEqual(fields, GUARD.HANDOFF_FIELDS)
+                    self.assertTrue(artifact.active)
+                else:
+                    self.assertNotEqual(
+                        fields,
+                        GUARD.HANDOFF_FIELDS,
+                        "the gate accepted a Handoff whose bullets share one line; a "
+                        "report written from that template is an inactive artifact",
+                    )
+                    self.assertFalse(artifact.active)
 
     def test_every_materialized_report_template_is_an_active_artifact(self) -> None:
         """The property `SYNTHESIZED_HANDOFF` used to manufacture, now measured.

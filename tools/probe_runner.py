@@ -63,12 +63,28 @@ the suite — before the mutation (`baseline-uncollected:`) or under it
 That last pair is the difference between a result and the absence of one. A set
 difference is evidence only when both runs actually executed the suite; when
 neither did, the two collapses cancel and the probe reads `mismatch` on a
-measurement that never happened. Measured: five probes of one round ran against
-a `python3` lacking a newly added runtime dependency, so every run reported one
-synthetic import failure, `ran=1`, and an empty difference — five mismatches that
-were not results. The refusal covers the mutated run too, not only the baseline:
-a mutation that breaks the import collapses that side alone, and the difference
+measurement that never happened. Collection is therefore *proven* rather than
+assumed: a run is collected only when its output carries `unittest`'s own
+completion line accounting for at least one test the loader did not substitute,
+and every other output — including one with nothing in it at all — is
+uncollected. Deriving the rule from the round that produced it gave the opposite
+default: the two shapes that round happened to print were refused, while a
+misspelled interpreter, a shell syntax error, a command killed by a signal and a
+runner that is not `unittest` printed no completion line at all and read as
+success. Measured: five probes of one round ran against a `python3` lacking a
+newly added runtime dependency, so every run reported one synthetic import
+failure, `ran=1`, and an empty difference — five mismatches that were not
+results. The refusal covers the mutated run too, not only the baseline: a
+mutation that breaks the import collapses that side alone, and the difference
 then names the collapse instead of the assertion.
+
+Proportion is the other half of that same rule, and the direction the derivation
+error runs in when it is reversed: `unittest discover` over a tree with one
+unimportable module among many announces that collapse and still executes every
+other test. So the loader's stand-in is counted and compared against the count
+the run itself reported rather than merely looked for — a collapse that does not
+account for the run is not a collapse, and refusing one discards a measurement
+that was taken.
 
 Nothing here outlives the run. The spec is an input file the caller supplies and
 the results go to stdout; no archive, registry, or run history is written. The
@@ -174,7 +190,9 @@ TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
 RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 # The loader's stand-in for a module it could not import. Anchored to the report
 # line rather than searched loose, so a test whose own output mentions the class
-# does not read as a collapse of the run that printed it.
+# does not read as a collapse of the run that printed it — and counted rather
+# than merely found, because one stand-in among hundreds of real tests is not a
+# collapsed run.
 COLLECTION_FAILURE = re.compile(
     r"^(?:FAIL|ERROR):\s+\S+\s+\(unittest\.loader\._FailedTest", re.MULTILINE
 )
@@ -365,31 +383,74 @@ def failing_tests(output: str) -> set[str]:
     return found
 
 
-def uncollected_reason(output: str) -> str:
-    """Empty when the run executed the suite, the reason when it did not.
+def reported_test_count(output: str) -> int | None:
+    """How many tests the run reported executing, or `None` if it never said.
 
-    Two ways a `unittest` run reports that it never got as far as the tests, both
-    of which read as an ordinary result downstream:
-
-    * `unittest.loader._FailedTest` — the module raised while being imported, so
-      the loader substitutes one synthetic failure for the whole suite.
-    * `Ran 0 tests` — the module or pattern matched nothing at all.
-
-    This recognises what `unittest` reports. Another runner announces a
-    collection failure in its own words and is not covered; a probe command
-    driving one gets no protection here.
+    `None` is not zero, and the distinction is the whole of `IV-04`: zero is a
+    run that reached the loader and selected nothing, while `None` is output
+    that says nothing about a suite at all. A command may report more than once
+    — two chained `unittest` invocations do — so the counts are summed rather
+    than read off the first line, and `ran_count` reads the same number this
+    function does, because "how many tests ran" must have one answer.
     """
-    if COLLECTION_FAILURE.search(output):
-        return "the suite failed to import rather than running"
-    match = RAN_TESTS.search(output)
-    if match and match.group(1) == "0":
+    counts = RAN_TESTS.findall(output)
+    if not counts:
+        return None
+    return sum(int(count) for count in counts)
+
+
+def uncollected_reason(output: str) -> str:
+    """Empty when the run demonstrably executed the suite, the reason when not.
+
+    A set difference is evidence only when both runs actually executed the
+    suite, so collection is proven and never assumed: the default here is
+    refusal, and the only way out of it is the positive evidence `unittest`
+    prints when it finishes — a `Ran N tests` line accounting for at least one
+    test the loader did not substitute.
+
+    Three outputs fail to carry that evidence. The first is the general case and
+    the other two are sub-cases of it, recognised only so the refusal can say
+    something more useful than "nothing here reports that a suite ran":
+
+    * no completion line at all — an interpreter that does not exist, a shell
+      syntax error, a command killed by a signal, a runner that is not
+      `unittest`, or no output whatsoever.
+    * `Ran 0 tests` — the module or pattern matched nothing at all.
+    * every test the run reported was the loader's stand-in for a module that
+      raised while being imported.
+
+    That last one is a *proportion*, not the presence of a string. `unittest
+    discover` over a tree with one unimportable module among many reports that
+    collapse and still runs every other test, and refusing that run would
+    discard a measurement that was taken (`IV-10`). Comparing against the count
+    the run itself reported needs no knowledge of how large the suite should be.
+
+    This recognises what `unittest` prints. Another runner announces its own
+    completion, and its own collection failures, in its own words: this function
+    reads that as uncollected rather than guessing, which is the honest answer
+    for a runner whose predicted test names must resolve under `tests/` anyway.
+    """
+    ran = reported_test_count(output)
+    if ran is None:
+        return (
+            "the command printed no `Ran N tests` line, so nothing in its output "
+            "reports that a suite ran at all — an absent interpreter, a shell "
+            "error, a killed process and a non-`unittest` runner all reach here"
+        )
+    if ran == 0:
         return "the command selected no tests at all"
+    collapsed = len(COLLECTION_FAILURE.findall(output))
+    if collapsed >= ran:
+        return (
+            f"the suite failed to import rather than running — all {ran} of the "
+            "tests it reported were the loader's stand-in for a module that raised"
+        )
     return ""
 
 
 def ran_count(output: str) -> str:
-    match = RAN_TESTS.search(output)
-    return match.group(1) if match else "?"
+    count = reported_test_count(output)
+    return "?" if count is None else str(count)
 
 
 def containment_refusal(target: Path, root: Path) -> str:

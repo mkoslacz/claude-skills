@@ -108,5 +108,5 @@ if ! python3 -c "import markdown_it" >/dev/null 2>&1; then
   echo ""
   echo "WARNING: python3 here has no markdown-it-py, which finding_guard.py requires."
   echo "         The skills are linked, but the lossless check will not run until you"
-  echo "         install it:  pip install markdown-it-py"
+  echo "         install it:  python3 -m pip install markdown-it-py"
 fi

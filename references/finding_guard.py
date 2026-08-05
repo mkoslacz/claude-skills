@@ -25,12 +25,28 @@ except ImportError as missing:  # pragma: no cover - measured as a subprocess
         f"({missing}). This checker reads Markdown with an implementation of "
         "CommonMark rather than with a scanner of its own, and there is "
         "deliberately no fallback: two parsing paths would be two behaviours. "
-        "Install it with: pip install markdown-it-py",
+        # `python3 -m pip`, never a bare `pip`: this message is read at the one
+        # moment the guard will not start, and a bare `pip` may install into a
+        # different interpreter than the `python3` every skill invokes — leaving
+        # an operator who followed the instruction exactly with the same failure.
+        "Install it with: python3 -m pip install markdown-it-py",
         file=sys.stderr,
     )
     raise SystemExit(1) from missing
 
 
+# Every way an artifact `_discover` finds can be invisible to Git under the
+# name discovery produced. The tuple *is* the partial-reach message's cause
+# list, so a route with no clause here — and a clause with no route — fails
+# `test_a_partially_reached_corpus_is_refused_and_names_the_gap` on a count
+# rather than waiting for a reader to notice the message is short one cause
+# (`IV-14`: the third was reached by that finding's own reproduction and
+# misdescribed by the two the message named).
+PARTIAL_REACH_CAUSES = (
+    "a symlinked artifact directory",
+    "a filename Git stores in a different Unicode normalisation",
+    "an artifact tree Git partially ignores",
+)
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
 DECISION_HEADING = "## Finding decisions"
 DECISION_ROOT = "docs/audits/"
@@ -157,15 +173,47 @@ class Analysis:
 # by its containing block, not by its opener), which no line rule supplies. So
 # the question is handed to the parser, and afterwards there is no fence-parsing
 # code of this repository's own left to be wrong.
-_COMMONMARK = MarkdownIt("commonmark")
+# The preset is a name of ours and therefore pinned by an assertion rather than
+# by this line: `MarkdownIt()` already *means* `commonmark`, so the spelling
+# reddens nothing on its own (`IV-07`). It is exported so an oracle can read it
+# instead of restating it, and
+# `test_the_parser_is_configured_as_the_commonmark_preset` compares the
+# configured parser against the library's own preset, which is the half that
+# fails when someone reaches for `gfm-like`, `js-default` or `zero`.
+PRESET = "commonmark"
+_COMMONMARK = MarkdownIt(PRESET)
 
-# The two block types CommonMark shows a reader as code. `code_block` is the
-# 4-column indented block, which the retired scanner did not model at all: over
-# the 447 tracked `*.md` here it is the whole of the quoting difference the
-# switch makes — 26 lines in 4 files move live→quoted, 0 move quoted→live, and
-# none is identity-bearing. Measured end to end, all 361 discovered artifacts
-# parse to byte-identical findings, cards, outcomes, decisions and Handoffs.
-QUOTED_BLOCKS = frozenset({"fence", "code_block"})
+# The block types whose contents CommonMark does **not** parse as Markdown, so
+# no line inside one can carry lifecycle identity. That is the meaning; the
+# names are the parser's list of such types, not a judgement of ours.
+#
+# The set used to say "the two block types CommonMark shows a reader as code",
+# which was false in a reachable way (`IV-02`): an `html_block` opening `<pre`,
+# `<script`, `<style` or `<textarea` renders preformatted and one opening
+# `<!--` renders invisibly, and a `## Card verification` table inside an HTML
+# comment was visible to the guard while the renderer emitted no `<h2>` at all
+# — a card closed from text no reader is ever shown, in a corpus that already
+# carries 25 comment blocks under `docs/impl-guides/`.
+#
+# **Not inverted, and that is a decision rather than an omission.** Deriving
+# quoted-ness from the renderer would mean rendering every document twice and
+# mapping HTML back to source lines, which is a rule of ours about HTML instead
+# of a rule of ours about Markdown — the same shape one level up. The names
+# stay; what changed is that nothing now *asserts* them from memory. Two sweeps
+# hold the set from both sides over every tracked `*.md`: a renderer
+# differential fails when a type missing here leaves quoted text live, and
+# `test_no_line_a_reader_is_shown_is_quoted` fails when a type listed here
+# swallows a line the parser handed to an `inline` token. A block type this set
+# forgets is a failing test, not a silent closure.
+#
+# `code_block` is the 4-column indented block, which the retired scanner did
+# not model at all. Measured over the 450 tracked `*.md` at this commit,
+# `html_block` moves 25 lines live→quoted in 4 files — every one of them a
+# single-line `<!-- start-impl-record-evidence: … -->` marker — 0 lines
+# quoted→live, and all 364 discovered artifacts parse to byte-identical
+# handoffs, findings, downgrade refs, cards, projections, decisions,
+# discharges, effects, results, verifications and errors.
+QUOTED_BLOCKS = frozenset({"fence", "code_block", "html_block"})
 # `_read_markdown`'s second result: line index → first line of the block that
 # quotes it.
 Quoted = Mapping[int, int]
@@ -190,12 +238,21 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     pipeline has normalised `\\r\\n` and `\\r` — leaves no second line model to
     disagree with the first.
 
-    The **quoted** half is the `map` of every `fence` and `code_block` token:
-    the source line range the parser assigned the block, opener and closer
-    included, in absolute document lines even for a block nested in a list item
-    or a blockquote. The value keeps the block's first line so
-    `_swallowed_lifecycle` can name what ate a report's content; `setdefault`
-    keeps the outermost block when ranges nest.
+    The **quoted** half is the `map` of every `QUOTED_BLOCKS` token: the source
+    line range the parser assigned the block, opener and closer included, in
+    absolute document lines even for a block nested in a list item or a
+    blockquote. The value keeps the block's first line so `_swallowed_lifecycle`
+    can name what ate a report's content.
+
+    `setdefault` and `min(end, len(lines))` are both **defensive**, and the
+    honest reading is that neither branch has a reachable input here (`IV-17`):
+    CommonMark gives these three token types no children, so none of them can
+    contain another, and their maps never overlap or run past the last line.
+    `test_no_quoted_range_overlaps_or_runs_past_the_document` measures exactly
+    that over every tracked `*.md` rather than leaving the claim in prose — so
+    a preset or block type that did nest two quoted ranges would fail there
+    first, and the outermost-wins rule these two expressions encode would then
+    have a subject.
     """
     state = StateCore(content, _COMMONMARK, {})
     _COMMONMARK.core.process(state)
@@ -225,15 +282,25 @@ def _drop_quoted(lines: list[str], quoted: Quoted) -> list[str]:
     return [line for index, line in enumerate(lines) if index not in quoted]
 
 
-def _visible_lines(lines: list[str]) -> list[str]:
-    """`_drop_quoted` for a caller that holds lines rather than a document.
+def _visible_lines(content: str) -> list[str]:
+    """`_drop_quoted` over a document, for a caller that holds one.
 
-    The lines are rejoined and re-read, so the answer is the parser's for a
-    caller that already split — including a caller whose split was
-    `str.splitlines()`, whose extra break characters become ordinary content
-    again on the way back through.
+    It takes **content**, and there is no line-list entry point beside it.
+    The retired signature took an already-split list and rejoined it with
+    `"\\n"`, which did not re-read the caller's split so much as *replace* it:
+    `str.splitlines()` discards the separator it broke on, so each of the eight
+    breaks CommonMark does not recognise came back as a real newline and the
+    retired line model was fully alive here (`IV-01`, measured 8 for 8 — the
+    production path returns `[]` where the helper returned `['## Handoff']`).
+    Two entry points were two line models, and the `CR-05` documented-template
+    gate read the second one: five Handoff bullets joined by U+2028 reported
+    all five fields to that gate while the parser read one field and the
+    artifact was INACTIVE, verbatim the failure the gate exists to prevent.
+
+    So the parser owns the split at every entry point, and a caller holding
+    lines has to say what document it means before it can ask.
     """
-    return _drop_quoted(*_read_markdown("\n".join(lines)))
+    return _drop_quoted(*_read_markdown(content))
 
 
 def _is_lifecycle_heading(line: str) -> bool:
@@ -1270,6 +1337,19 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
     file→symlink direction is regression-tested, since that is the one that
     defeats the guard. `_discover` separately rejects a symlink still present
     in the worktree, closing the case even before a base is chosen.
+
+    `--no-relative` pins the **namespace**, which `_under_root` assumes and
+    could not check. `diff.relative=true` makes this call print paths relative
+    to the current directory — `--root` itself, under `git -C <root>` — so
+    below the work-tree root every path failed `_under_root`'s prefix test and
+    was dropped, the changed set emptied, and the immutability, silent-downgrade
+    and Handoff guards visited nothing. The partial-reach rule cannot see that:
+    `ls-files` is unaffected, so reach stays at `C == T` by construction
+    (`IV-09`, measured `compared 2 of 2`, exit 0, against a control that exits
+    1). Pinning it here rather than refusing the config leaves an operator's own
+    `diff.relative` preference working everywhere else, and it is the only site
+    that needs it — `status --porcelain` ignores `status.relativePaths` and
+    always prints repository-root-relative paths.
     """
     errors: list[str] = []
     changed = _git(
@@ -1278,6 +1358,7 @@ def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
         "--name-only",
         "-z",
         "--no-renames",
+        "--no-relative",
         "--diff-filter=AMDRT",
         "--end-of-options",
         base,
@@ -1440,11 +1521,12 @@ def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
     both brand-new and staged, so this is not a refusal of every round's own
     new report.
 
-    What it does not buy is a full coverage guarantee. `diff.relative=true`
-    empties the *changed* half while `ls-files` keeps the tracked half full, so
-    reach stays at `C == T` and this rule cannot see it (`IV-10`, measured:
-    `compared 2 of 2`, exit 0, against a control that exits 1). This is a
-    strictly better floor, never a replacement for pinning each Git namespace.
+    What it does not buy is a full coverage guarantee. It is a floor over the
+    *outcome*, never a replacement for pinning each Git namespace at its call
+    site — `diff.relative=true` emptied the changed half while `ls-files` kept
+    the tracked half full, so reach stayed at `C == T` and this rule could not
+    see it at all (`IV-09`/`IV-10`). That one is closed where it lives, in
+    `_changed_paths`.
     """
     unreached = sorted(discovered - reachable)
     if not unreached:
@@ -1457,13 +1539,13 @@ def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
             "invisible to Git here (ignored, or --root is not inside the work "
             f"tree this base belongs to): {', '.join(unreached)}"
         ]
+    causes = f"{', '.join(PARTIAL_REACH_CAUSES[:-1])}, or {PARTIAL_REACH_CAUSES[-1]}"
     return [
         f"the base comparison reached only {len(reachable)} of the "
         f"{len(discovered)} lifecycle artifacts under --root; the immutability, "
         "silent-downgrade and Handoff guards never ran for the rest, which are "
         "in the graph and unguarded — Git cannot see them under the name "
-        "discovery found (a symlinked artifact directory, or a filename Git "
-        f"stores in a different Unicode normalisation): {', '.join(unreached)}"
+        f"discovery found ({causes}): {', '.join(unreached)}"
     ]
 
 
