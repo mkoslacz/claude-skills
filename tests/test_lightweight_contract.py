@@ -81,7 +81,7 @@ REFERENCE_PATTERN = re.compile(r"references/([A-Za-z0-9_.-]+\.md)")
 # counts as cited. Both are tracked, active, repository-root instruction text read
 # before any skill invocation — `active_instruction_markdown` already grants them that
 # status by not excluding them — so a citation there is as real as one inside a
-# SKILL.md; only `docs/`, `tests/`, the inert lineage archive, and CHANGELOG.md (a
+# SKILL.md; only `docs/`, `tests/`, and CHANGELOG.md (a
 # historical record that legitimately names retired paths) are excluded.
 REFERENCE_CITATION_EXEMPTIONS: dict[str, str] = {}
 
@@ -136,43 +136,6 @@ def extract_workflow_step(workflow: str, step_name: str) -> str:
         len(lines),
     )
     return "\n".join(lines[start:end])
-
-
-# --- .gitattributes pattern coverage -------------------------------------------------
-#
-# CR-22: `.review-lineage/v4/events/*.json -text` matched 0 tracked entries while 945
-# tracked JSON files sat unprotected under the archive the evidence had actually moved
-# to. The invariant is not "this one path is right" — a path-specific assertion would
-# pass again the next time evidence moves and nobody updates the rule — it is that
-# every pattern a maintainer writes into this file governs at least one real, tracked
-# file. `git ls-files -- <pattern>` answers that directly: git's own pathspec glob
-# matching (verified against the 945-file archive) already treats `**` as spanning
-# directory components with no special config needed, so the pattern is asked the same
-# question `git check-attr` will ask it at checkout time.
-GITATTRIBUTES_PATTERN = re.compile(r"^(\S+)\s")
-
-
-def gitattributes_patterns(text: str) -> list[str]:
-    """Every non-comment, non-blank pattern `.gitattributes` declares."""
-    patterns = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        match = GITATTRIBUTES_PATTERN.match(stripped)
-        if match:
-            patterns.append(match.group(1))
-    return patterns
-
-
-def pattern_tracked_file_count(pattern: str) -> int:
-    result = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "--", pattern],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return len([line for line in result.stdout.splitlines() if line])
 
 
 # --- documented lifecycle templates -------------------------------------------------
@@ -803,29 +766,6 @@ class LightweightContractTests(unittest.TestCase):
         )
         self.assertIn("tools", source)
         self.assertIn("references", source)
-
-    def test_every_gitattributes_pattern_matches_a_tracked_file(self) -> None:
-        """CR-22: assert the invariant, not today's path — a pattern that matches
-        nothing is a rule protecting nothing, whatever it happens to be spelled as
-        this month. `git ls-files -- pattern` is what `git check-attr` itself
-        consults, so this asks the exact question checkout-time attribute
-        resolution asks, rather than parsing gitignore-glob syntax by hand.
-        """
-        text = (ROOT / ".gitattributes").read_text(encoding="utf-8")
-        patterns = gitattributes_patterns(text)
-        self.assertTrue(
-            patterns, ".gitattributes declares no pattern; sweep is vacuous"
-        )
-        for pattern in patterns:
-            with self.subTest(pattern=pattern):
-                count = pattern_tracked_file_count(pattern)
-                self.assertGreater(
-                    count,
-                    0,
-                    f".gitattributes pattern {pattern!r} matches no tracked file — "
-                    "it protects nothing while the file(s) it was meant to cover, "
-                    "if any moved, sit unprotected outside it",
-                )
 
 
 class DocumentedTemplateTests(unittest.TestCase):

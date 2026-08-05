@@ -206,12 +206,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `6.0.0`.
+- Version: `6.0.1`.
 - 20 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
   graph remains recoverable from Git history.
-- `.review-lineage-archive/20260731-v4/` is inert historical evidence and is never read by active skills.
 - Known environmental limitation: new Codex hooks require manual trust; MCP status depends on
   DNS/Tailscale/SSH and is independent from local memory.
 - `design-prototype/tools` pins `firebase-admin@^14` with an `overrides: {uuid: "^11.1.1"}` —

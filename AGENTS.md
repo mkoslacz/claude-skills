@@ -16,7 +16,7 @@ This is the Codex entry point for a 20-skill, Markdown-first review toolkit. Rea
 Review tracking is Markdown-authoritative. Use `references/review-lifecycle.md`: exact paths,
 stable IDs, Git, one short handoff, and the lossless check (which needs `markdown-it-py`). The checker derives a
 graph in memory and persists nothing. Do not recreate a graph store, sidecar, registry, receipt, or
-second state store. `.review-lineage-archive/` is inert history.
+second state store.
 
 ## Skills
 

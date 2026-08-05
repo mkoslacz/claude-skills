@@ -147,8 +147,8 @@ def active_instruction_markdown(records: list[str]) -> list[Path]:
     The exemption is a class, not a directory list: a historical record legitimately
     names retired paths and quotes replaced wording, because describing what changed
     means naming the thing that changed. `docs/` holds committed lifecycle artifacts,
-    `CHANGELOG.md` holds the same class at the repository root, `tests/` holds those
-    patterns as fixture constants, and the lineage archive is inert history.
+    `CHANGELOG.md` holds the same class at the repository root, and `tests/` holds
+    those patterns as fixture constants.
 
     `CHANGELOG.md` was added after this sweep flagged a 5.7.0 entry describing the
     `max()` rule it had just retired — the filter had the concept right in its prose
@@ -156,7 +156,7 @@ def active_instruction_markdown(records: list[str]) -> list[Path]:
     narrow-guard failure in miniature. Nothing outside the class is exempt: a real
     fourth home in any skill or reference still reddens the sweep.
     """
-    excluded_prefixes = ("docs/", "tests/", ".review-lineage-archive/")
+    excluded_prefixes = ("docs/", "tests/")
     excluded_files = ("CHANGELOG.md",)
     return [
         ROOT / record

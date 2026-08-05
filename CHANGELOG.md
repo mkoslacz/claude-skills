@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.1] - 2026-08-05
+
+### Removed
+
+- The retired persisted review graph from the checkout: its 952-file
+  `.review-lineage-archive/`, exported backlog, obsolete checkout attribute and empty runtime
+  residue. The active Markdown-first workflow does not read this state; the predecessor remains
+  recoverable from Git history.
+- The archive-only configuration and test, plus stale pipeline notes that described deleted graph
+  commands. `docs/pipeline-notes.md` remains the small on-demand overflow target for current work.
+
 ## [6.0.0] - 2026-08-05
 
 ### Changed
