@@ -230,6 +230,13 @@ What does not hurt now but will in 3-6 months.
 [Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on recurring patterns across audit iterations.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
+
+## Handoff
+- Source: `docs/audits/code-review-report-v{N-1}.md`
+- Scope: `CR-01`
+- State: `reviewed`
+- Evidence: `{audited commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/code-review-report-v{N}.md`
 ```
 
 ---

@@ -215,19 +215,21 @@ FIXTURE_GUIDE_PATH = "docs/impl-guides/guide.md"
 # its own temporary root, so a single fixture path serves all of them without collision.
 FIXTURE_REPORT_PATH = "docs/audits/report.md"
 
-# A report template need not document its Handoff — five of them instruct appending it
-# instead of showing it — but a report written from one always carries it, and without a
-# complete five-field Handoff the artifact is inactive and `analyze` surfaces none of its
-# errors. Materializing the template alone would therefore have been vacuous: the audit's
-# own reproduction of CR-05 only errors because the report it materialized was active.
-SYNTHESIZED_HANDOFF = """
-## Handoff
-- Source: `operator request`
-- Scope: `{scope}`
-- State: `reviewed`
-- Evidence: `uncommitted`
-- Next: `none`
-"""
+# v12 CR-05: a `SYNTHESIZED_HANDOFF` constant used to be appended here whenever a
+# template documented no complete five-field Handoff of its own, on the reasoning that
+# "a report written from one always carries it". That reasoning was the defect. Without
+# a complete Handoff the materialized artifact is *inactive*: `analyze` surfaces none of
+# its errors, `open` reports 0, and `check` exits 0 — so the fallback repaired the one
+# property that decides whether the rest of this sweep measures anything at all, and
+# eight of the ten documented templates shipped with no Handoff while every assertion
+# below stayed green on the repaired copy.
+#
+# The templates are now measured AS WRITTEN. The direction that ambiguity resolves is
+# the point: a template that omits the block no longer gets a synthesized one, so it
+# materializes inactive and reddens `test_every_documented_report_template_is_an_active
+# _artifact` by name, plus every assertion here that depends on `analyze` having
+# anything to say. Over-refusing costs an author one loud failure in the template they
+# are editing; under-refusing costs a report whose findings never enter the graph.
 
 
 # IV-22: three templates gained a worked `## Findings` row with no GFM separator row
@@ -934,18 +936,12 @@ class DocumentedReportTemplateTests(unittest.TestCase):
     def materialize_report(self, root: Path, skill: str) -> str:
         """Write `skill`'s template as the report a producing agent would save.
 
-        The five-field Handoff the skill mandates is appended when the template does not
-        document one itself; without it the artifact is inactive and `analyze` reports
-        none of its errors, which would make this whole sweep pass on any template at all.
+        Verbatim, with nothing repaired. A template that documents no complete Handoff
+        materializes inactive, and every assertion here that reads `analyze` then sees an
+        artifact the graph does not contain — which is the finding, not a nuisance.
         """
         content = self.report_template(skill)
         write(root, FIXTURE_REPORT_PATH, content)
-        artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
-        if set(artifact.handoff) != GUARD.HANDOFF_FIELDS:
-            content += SYNTHESIZED_HANDOFF.format(
-                scope=", ".join(artifact.findings) or "none"
-            )
-            write(root, FIXTURE_REPORT_PATH, content)
         return content
 
     def report_errors(self, skill: str, mutate: object = None) -> list[str]:
@@ -971,6 +967,68 @@ class DocumentedReportTemplateTests(unittest.TestCase):
             "the emitting set shrank; a sweep with fewer subjects than CR-05 measured "
             "is a parser that stopped matching, not a corpus that got smaller",
         )
+
+    def test_every_documented_report_template_carries_its_own_handoff(self) -> None:
+        """v12 CR-15 — the same rule as `test_each_family_carries_the_five_field_handoff`,
+        read off the text that actually becomes the report.
+
+        That test reads a skill's whole mandatory path, and `references/review-lifecycle.md`
+        — on every evidence skill's path — quotes the five-field block inside a fence. Eight
+        of the ten emitters passed it on that quoted example, the exact text `finding_guard`
+        ignores, while their own documented templates carried nothing at all. This assertion
+        reads only the fenced template the skill documents, so no shared reference can reach
+        it, and it sweeps every emitter — including `impl-verify`, which `report_skills()`
+        hands to the delivery chain and which is therefore the revert probe's subject.
+
+        Fences inside the template are stripped with the guard's own `_visible_lines`, so a
+        template that merely *quotes* a Handoff in a nested example satisfies this no more
+        than it satisfies the graph. Both halves resolve toward "this template is missing
+        its Handoff" rather than toward "something on the path mentioned one".
+        """
+        skills = report_template_skills()
+        self.assertGreaterEqual(
+            len(skills),
+            10,
+            "the emitting set shrank; a sweep with fewer subjects than CR-05 measured "
+            "is a parser that stopped matching, not a corpus that got smaller",
+        )
+        for skill in skills:
+            with self.subTest(skill=skill):
+                template = self.report_template(skill)
+                fields = {
+                    match.group(1)
+                    for line in GUARD._visible_lines(template.splitlines())
+                    if (match := GUARD.HANDOFF_ITEM.match(line.strip()))
+                }
+                self.assertEqual(
+                    fields,
+                    GUARD.HANDOFF_FIELDS,
+                    f"{skill}'s own documented report template carries "
+                    f"{sorted(fields)} of the five Handoff fields. A report written "
+                    "verbatim from it is an inactive artifact: its findings never enter "
+                    "the graph, `open` reports 0 and `check` exits 0",
+                )
+
+    def test_every_materialized_report_template_is_an_active_artifact(self) -> None:
+        """The property `SYNTHESIZED_HANDOFF` used to manufacture, now measured.
+
+        Every other assertion in this class reads `GUARD.analyze` or `parse_artifact`, and
+        an inactive artifact contributes nothing to either — so without this one, dropping
+        a Handoff from a template would make the whole sweep quieter rather than louder.
+        Asserted on `active` directly, per template, so the failure names the template
+        instead of surfacing as an empty error list somewhere downstream.
+        """
+        for skill in self.report_skills():
+            with self.subTest(skill=skill), TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.materialize_report(root, skill)
+                artifact = GUARD.parse_artifact(root, root / FIXTURE_REPORT_PATH)
+                self.assertTrue(
+                    artifact.active,
+                    f"a report written verbatim from {skill}'s template is inactive "
+                    f"(Handoff fields: {sorted(artifact.handoff)}); the lossless check "
+                    "below then passes on an artifact the graph does not contain",
+                )
 
     def test_every_documented_report_template_passes_the_lossless_check(self) -> None:
         skills = self.report_skills()

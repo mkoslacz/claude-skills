@@ -102,7 +102,13 @@ A finding with no admissible expected effect is a defect of the finding, per
 ## Immediate stop-lines
 ## NOT CHECKED and evidence requests
 ## Counsel handoff
+
 ## Handoff
+- Source: `{base URL or product scope}`
+- Scope: `LEG-01`
+- State: `reviewed`
+- Evidence: `{reviewed commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/legal-review-report-v{N}.md`
 ```
 
 Redact personal, credential, payment, and secret data. Keep legal questions explicit. Do not call

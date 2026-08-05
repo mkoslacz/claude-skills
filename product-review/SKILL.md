@@ -235,6 +235,13 @@ What will hurt if the project grows without these changes.
 [Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Focus on product preferences and anti-patterns.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
+
+## Handoff
+- Source: `operator request`
+- Scope: `PR-01`, `PR-02`
+- State: `reviewed`
+- Evidence: `{reviewed commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/product-review-report-v{N}.md`
 ```
 
 ---

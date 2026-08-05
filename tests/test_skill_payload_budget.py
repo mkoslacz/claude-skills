@@ -52,9 +52,28 @@ class TargetExemptionTests(unittest.TestCase):
         path.write_bytes(b"x" * size)
         return path
 
-    def test_the_exemption_list_holds_the_one_reviewed_entry(self) -> None:
-        self.assertEqual(["design-prototype"], sorted(TARGET_EXEMPTIONS))
-        self.assertTrue(TARGET_EXEMPTIONS["design-prototype"].strip())
+    def test_the_exemption_list_holds_only_reviewed_entries(self) -> None:
+        """Two entries, each carrying the measurement that justified it.
+
+        `vault-review` was added on 2026-08-05 for `code-review-report-v12.md#CR-05`:
+        its documented report template was missing the five-field `## Handoff`, which
+        made a report written verbatim from it an inactive artifact whose findings
+        never entered the graph. A report template cannot move to an on-demand
+        reference — the skill emits the template it documents — which is the same
+        constraint `design-prototype`'s entry records. This test failing is the pin
+        working: the list grows only by a reviewed edit here.
+        """
+        self.assertEqual(
+            ["design-prototype", "vault-review"], sorted(TARGET_EXEMPTIONS)
+        )
+        for skill, reason in TARGET_EXEMPTIONS.items():
+            with self.subTest(skill=skill):
+                self.assertTrue(
+                    reason.strip(), f"{skill}: an exemption needs its reason"
+                )
+                self.assertIn(
+                    "B", reason, f"{skill}: an exemption names its measurement"
+                )
 
     def test_the_live_exemption_is_still_justified_by_measurement(self) -> None:
         measurements = [measure(path) for path in discover(ROOT)]
@@ -76,8 +95,19 @@ class TargetExemptionTests(unittest.TestCase):
 
     def test_a_shrunk_or_absent_exempted_skill_is_stale(self) -> None:
         shrunk = Measurement("design-prototype", TARGET_BYTES, "ok")
-        self.assertEqual(["design-prototype"], stale_exemptions([shrunk]))
-        self.assertEqual(["design-prototype"], stale_exemptions([]))
+        justified = Measurement("vault-review", TARGET_BYTES + 1, "exempt-over-target")
+        # Per entry, not all-or-nothing: one shrunk entry goes stale while a still
+        # justified sibling does not. Without this pair the assertion would pass on a
+        # `stale_exemptions` that simply returned every key it was given.
+        exempt_design = Measurement(
+            "design-prototype", TARGET_BYTES + 1, "exempt-over-target"
+        )
+        shrunk_vault = Measurement("vault-review", TARGET_BYTES, "ok")
+        self.assertEqual(["design-prototype"], stale_exemptions([shrunk, justified]))
+        self.assertEqual(
+            ["vault-review"], stale_exemptions([exempt_design, shrunk_vault])
+        )
+        self.assertEqual(["design-prototype", "vault-review"], stale_exemptions([]))
 
     def test_main_reports_the_exemption_and_fails_on_a_stale_entry(self) -> None:
         out, err = io.StringIO(), io.StringIO()

@@ -78,6 +78,11 @@ class Artifact:
 class Analysis:
     artifacts: list[Artifact]
     errors: list[str]
+    # How many discovered artifacts the base comparison could reach, out of how
+    # many exist. `None` until `guard_changes` runs, and that is a third state
+    # rather than a zero: a run with no base skipped the comparison entirely,
+    # which is what the success line must say instead of implying a clean one.
+    compared: tuple[int, int] | None = None
 
     @property
     def findings(self) -> set[str]:
@@ -107,7 +112,14 @@ class Analysis:
         }
 
 
-FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$")
+# A candidate fence line: leading whitespace, a marker run, then the info
+# string with its surrounding whitespace stripped. The pattern deliberately
+# accepts *any* info string — including a multi-token one — because deciding
+# opener-versus-prose from the pattern alone is what the previous four findings
+# on this function each got wrong in a different direction. Admissibility is
+# decided in `_opens_fence`, where the rule can be stated rather than encoded in
+# a character class.
+FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*(?P<info>.*?)[ \t]*$")
 
 TAB_STOP = 4
 CLOSER_INDENT_TOLERANCE = 3
@@ -133,6 +145,64 @@ def _indent_width(pad: str) -> int:
     return width
 
 
+def _is_closer(line: str, opener: str, opened_at: int) -> bool:
+    """Does `line` close a fence opened with `opener` at column `opened_at`?
+
+    Unchanged from the rule the previous two cycles settled, and extracted so
+    the closer test has exactly one definition: the same marker character, a run
+    at least as long, *nothing else on the line*, and an indentation within
+    `CLOSER_INDENT_TOLERANCE` columns of the opener's own. The "nothing else"
+    half is why widening the opener's info string cannot widen the closer with
+    it — the defect the second cycle shipped when one pattern served both roles.
+    """
+    match = FENCE.match(line)
+    return bool(
+        match
+        and match.group(2)[0] == opener[0]
+        and len(match.group(2)) >= len(opener)
+        and not match.group("info")
+        and _indent_width(match.group(1)) <= opened_at + CLOSER_INDENT_TOLERANCE
+    )
+
+
+def _opens_fence(
+    marker: str, info: str, index: int, lines: list[str], column: int
+) -> bool:
+    """Is this candidate a fence opener, or a prose line that merely looks like one?
+
+    THE BIAS, stated once and applied here: where a line reads either way, it is
+    an opener. Quoting text that was live costs an artifact that goes inert and
+    a finding that stays open; reading quoted text as live closes real work with
+    nobody watching, and that is the one loss this module exists to prevent. So
+    every rule below only ever moves text from live to quoted.
+
+    Three tests, in order:
+
+    1. A backtick anywhere in the info string of a **backtick** fence is not a
+       fence at all — CommonMark forbids it — and it is the shape this
+       repository's committed wrapped-prose lines actually take (measured: the
+       corpus holds exactly one line of that shape and no other multi-token
+       candidate). A tilde fence is exempt, because there backticks are legal
+       info-string content and refusing them would leave a real quotation live.
+    2. An empty or single-token info string opens unconditionally. That is the
+       unambiguous fence-marker shape, and keeping it unconditional preserves
+       the unclosed-fence-swallows-the-rest rule.
+    3. A multi-token info string opens only when a matching closer exists later
+       in the document. Delimitation is the discriminator that wrapped prose
+       actually violates — a quotation is a *region*, so its opener has an end;
+       a sentence that happens to begin with backticks has none. Counting info
+       tokens was the previous rule, and it was the over-reach: an opener
+       whose info string reads "markdown example", 'js title="x"' or
+       "diff --git" is an ordinary CommonMark fence, and its contents were
+       being handed to the parser as live lifecycle state.
+    """
+    if marker[0] == "`" and "`" in info:
+        return False
+    if len(info.split()) <= 1:
+        return True
+    return any(_is_closer(later, marker, column) for later in lines[index + 1 :])
+
+
 def _visible_lines(lines: list[str]) -> list[str]:
     """Drop every line inside a fenced code block: quoted text creates no identity.
 
@@ -141,9 +211,9 @@ def _visible_lines(lines: list[str]) -> list[str]:
     would mint identity and state the author never emitted. Line-level
     CommonMark basics only, deliberately narrower than the spec: a fence
     opens with three or more backticks or tildes at **any** indentation
-    followed by at most one backtick-free info token, closes only on a
-    matching-or-longer run of the same character with nothing else on the
-    line, and an unclosed fence swallows the rest of the file.
+    followed by an admissible info string (`_opens_fence` owns that word),
+    closes only on a matching-or-longer run of the same character with nothing
+    else on the line, and an unclosed fence swallows the rest of the file.
 
     Indentation does not limit where a fence may **open**, because the rule is
     about *quoted text*, not about columns. Matching only 0-3 spaces
@@ -171,32 +241,35 @@ def _visible_lines(lines: list[str]) -> list[str]:
     closes, and `_indent_width` reads the pad in columns so the bound cannot be
     passed by respelling four columns as one tab.
 
-    The one-token rule is load-bearing and is *not* what was wrong: a wrapped
-    prose line that happens to start with backticks (this repository commits
-    such lines) must not open a fence and silently disarm the rest of a live
-    document. Neither is the matching-or-longer closer rule. A fence marker
-    inside an inline code span is invisible to a line scan and stays out of
-    scope on purpose.
+    The *rationale* for the one-token rule was load-bearing and the rule itself
+    was the over-reach — the fifth finding on this function, and the fourth
+    where the fix was narrower than the invariant. A wrapped prose line that
+    happens to start with backticks (this repository commits such lines) must
+    not open a fence and silently disarm the rest of a live document; that is
+    still true. But "the line carries at most one info token" is not what prose
+    violates, and requiring it left every multi-token CommonMark fence open to
+    the parser as live lifecycle state. `_opens_fence` carries the replacement
+    and the bias it serves. The matching-or-longer closer rule is untouched. A
+    fence marker inside an inline code span is invisible to a line scan and
+    stays out of scope on purpose.
     """
     visible: list[str] = []
     opener = ""
     opened_at = 0
-    for line in lines:
+    for index, line in enumerate(lines):
+        if opener:
+            if _is_closer(line, opener, opened_at):
+                opener = ""
+            continue
         match = FENCE.match(line)
-        if not opener:
-            if match and "`" not in match.group(3):
-                opener = match.group(2)
-                opened_at = _indent_width(match.group(1))
-            else:
-                visible.append(line)
-        elif (
-            match
-            and match.group(2)[0] == opener[0]
-            and len(match.group(2)) >= len(opener)
-            and not match.group(3)
-            and _indent_width(match.group(1)) <= opened_at + CLOSER_INDENT_TOLERANCE
+        column = _indent_width(match.group(1)) if match else 0
+        if match and _opens_fence(
+            match.group(2), match.group("info"), index, lines, column
         ):
-            opener = ""
+            opener = match.group(2)
+            opened_at = column
+        else:
+            visible.append(line)
     return visible
 
 
@@ -944,6 +1017,8 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | str:
     - `_default_base`: `rev-parse --is-inside-work-tree`, then
       `rev-parse --verify --quiet HEAD`.
     - `_resolve_base`: `rev-parse --verify --end-of-options <base>^{commit}`.
+    - `_worktree_prefix`: `rev-parse --show-prefix`.
+    - `_tracked_artifacts`: `ls-files -z -- docs/audits docs/impl-guides`.
     - `_changed_paths`: `diff --name-only … --end-of-options <base> …`, then
       `status --porcelain=v1 …`.
     - `_active_at_ref`: `show --end-of-options <base>:<path>`.
@@ -1045,6 +1120,75 @@ def _status_paths(output: str) -> set[str]:
                 paths.add(records[index])
             index += 1
     return paths
+
+
+def _worktree_prefix(root: Path) -> tuple[str, list[str]]:
+    """Where `--root` sits inside the Git work tree, as a path prefix.
+
+    `git diff --name-only` and `git status --porcelain` both print
+    **repository-root-relative** paths, while `_discover` and `parse_artifact`
+    produce paths relative to `--root`. The two namespaces are the same string
+    only when `--root` *is* the work-tree root. Below it they never intersect,
+    so `current.get(path)` was `None` for every changed artifact and
+    `artifact.path not in changed` was always true: the silent-downgrade guard
+    and the Handoff guard compared nothing and `check` printed `ok` (v12
+    `CR-03`), while the immutability guard — which resolves repo-root-relative
+    — still fired, so the failure was partial and easy to miss.
+
+    Normalising was chosen over refusing a non-root `--root`. Refusing is
+    simpler and would also be loud, but `open-threads/SKILL.md` runs
+    `check --root <root>` for each operator-named repository root, which need
+    not be a work-tree root, so refusing would retire a shipped flow to fix a
+    bookkeeping bug. The prefix is resolved once here and every reported path
+    is rewritten into `--root`'s namespace; nothing downstream has to remember
+    which namespace it is holding.
+
+    `--show-prefix` prints the empty string at the work-tree root and
+    `sub/dir/` below it, always with a trailing slash. Only the newline is
+    stripped: a directory name may legitimately end in a space.
+    """
+    prefix = _git(root, "rev-parse", "--show-prefix")
+    if isinstance(prefix, str):
+        return "", [prefix]
+    if prefix.returncode:
+        return "", [
+            f"cannot locate --root inside the Git work tree: {prefix.stderr.strip()}"
+        ]
+    return prefix.stdout.rstrip("\n"), []
+
+
+def _tracked_artifacts(root: Path) -> tuple[set[str], list[str]]:
+    """Every lifecycle path Git already tracks under `--root`, repo-relative.
+
+    The base comparison only ever *visits* changed paths, so on a clean tree it
+    visits none — which is indistinguishable, from inside `guard_changes`, from
+    a comparison whose two namespaces do not intersect at all. This call
+    supplies the missing half: the artifacts Git can see. Together with the
+    changed set it answers "how many of the artifacts I discovered is the base
+    comparison even able to reach", which is the number `check` reports and the
+    number the non-vacuity rule tests.
+    """
+    listed = _git(root, "ls-files", "-z", "--", "docs/audits", "docs/impl-guides")
+    if isinstance(listed, str):
+        return set(), [listed]
+    if listed.returncode:
+        return set(), [f"cannot list tracked artifacts: {listed.stderr.strip()}"]
+    return {record for record in listed.stdout.split("\0") if record}, []
+
+
+def _under_root(paths: set[str], prefix: str) -> set[str]:
+    """Rewrite repository-root-relative paths into `--root`'s namespace.
+
+    A path outside the prefix is dropped rather than kept: `_discover` never
+    saw it, so there is no artifact to compare it against, and keeping it would
+    put a path from the other namespace into a set every downstream guard reads
+    as `--root`-relative. Both `git` calls are already pathspec-scoped to
+    `<root>/docs/…`, so in practice nothing is dropped — the filter is what
+    makes that a fact rather than an assumption.
+    """
+    if not prefix:
+        return set(paths)
+    return {path[len(prefix) :] for path in paths if path.startswith(prefix)}
 
 
 def _changed_paths(root: Path, base: str) -> tuple[set[str], list[str]]:
@@ -1198,12 +1342,52 @@ def _silent_downgrades(
     return errors
 
 
+def _vacuity_error(reached: int, discovered: int) -> list[str]:
+    """Refuse a base comparison that reached none of the artifacts it exists for.
+
+    Third instance of the hollow-`ok` class, and the first fix written against
+    the *state* rather than one more input. A typo'd `--root` (v10 `CR-20`) and
+    an empty `--base` (v11 `CR-07`) were each closed by refusing one specific
+    value, which is why there was a third: `--root` below the work-tree root
+    reached the same state through a namespace mismatch nobody had enumerated.
+
+    So the rule here is not about any input. It reads the outcome: how many of
+    the artifacts `_discover` found could the base comparison see at all —
+    tracked by Git, or reported changed after normalisation into `--root`'s
+    namespace. Zero, while artifacts exist, means every Git-backed guard ran
+    against an empty set, and that state must never be able to print `ok`. It
+    stays reachable through causes this round did not fix — an artifact tree
+    Git ignores, a `--root` in a different repository than `--base` — which is
+    the point: the state is refused, not the route to it.
+
+    A repository with no artifacts at all reaches zero legitimately and passes:
+    there is nothing for the guards to have missed.
+    """
+    if discovered and not reached:
+        return [
+            f"the base comparison reached none of the {discovered} lifecycle "
+            "artifacts under --root, so the immutability, silent-downgrade and "
+            "Handoff guards all compared an empty set; the artifacts are "
+            "invisible to Git here (ignored, or --root is not inside the work "
+            "tree this base belongs to)"
+        ]
+    return []
+
+
 def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
-    changed, errors = _changed_paths(root, base)
+    prefix, errors = _worktree_prefix(root)
+    raw_changed, changed_errors = _changed_paths(root, base)
+    errors.extend(changed_errors)
+    tracked, tracked_errors = _tracked_artifacts(root)
+    errors.extend(tracked_errors)
+    changed = _under_root(raw_changed, prefix)
     current = {artifact.path: artifact for artifact in analysis.artifacts}
+    reachable = set(current) & (changed | _under_root(tracked, prefix))
+    analysis.compared = (len(reachable), len(current))
+    errors.extend(_vacuity_error(len(reachable), len(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
     for path in sorted(changed):
-        active, show_errors = _active_at_ref(root, base, path)
+        active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")
         errors.extend(show_errors)
         if active:
             errors.append(
@@ -1372,9 +1556,21 @@ def main() -> int:
         # The open count rides on the one command every lifecycle step already
         # runs, so open work stays visible without a separate checkpoint. The
         # analysis is already built; `open` remains the detailed listing.
+        #
+        # `ok` is never bare: what the base comparison actually reached is named
+        # on the same line, so a run that checked nothing cannot look like a run
+        # that checked everything and found nothing. The clause is appended
+        # after the closing bracket, leaving the counts inside it byte-stable
+        # for anything already reading them.
+        if analysis.compared is None:
+            reach = "; base comparison skipped"
+        else:
+            reached, discovered = analysis.compared
+            reach = f"; compared {reached} of {discovered} artifacts against the base"
         print(
             f"finding guard: ok ({len(analysis.findings)} findings, "
             f"{len(analysis.cards)} cards, {len(open_findings(analysis))} open)"
+            f"{reach}"
         )
     return 0
 

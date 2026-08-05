@@ -120,7 +120,7 @@ If there are no findings, display the clean result inline and save nothing. Othe
 
 1. Allocate stable `LCR-nn` IDs and save the same output to
    `docs/audits/latest-changes-review-YYYYMMDD-HHMM.md`.
-2. Append the five-field Handoff with every `LCR-nn` in Scope.
+2. Keep the five-field `## Handoff` the RESPONSE FORMAT ends with, and put every `LCR-nn` in Scope.
 3. Run the lossless check from `references/review-lifecycle.md`.
 4. Display the report and its exact path.
 
@@ -172,6 +172,16 @@ chat-only result emits no findings and owes no expected effects.]
 - ✅ **Looks good** — no critical issues, safe to proceed.
 - ⚠️ **Minor issues** — {N} items to consider. Proceed with awareness.
 - ❌ **Needs fixes** — {N} issues to address before committing.
+
+## Handoff
+- Source: `{scope description}`
+- Scope: `LCR-01`, `LCR-02`, `LCR-03`
+- State: `reviewed`
+- Evidence: `{reviewed commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/latest-changes-review-YYYYMMDD-HHMM.md`
+
+[Present on the saved-report path only (Step 6, actionable case), like `## Expected effects`
+above — a clean chat-only result saves no artifact, so there is nothing to hand off.]
 ```
 
 ---

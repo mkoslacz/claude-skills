@@ -443,6 +443,13 @@ Snapshot metrics for the next audit to diff against:
 [Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Only user/feedback observations from this audit — e.g., vault-organization preferences the user confirmed or rejected.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
+
+## Handoff
+- Source: `{vault path}`
+- Scope: `VAULT-01`, `VAULT-02`, `VAULT-03`
+- State: `reviewed`
+- Evidence: `{bot-workspace commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/vault-review-report-v1.md`
 ```
 
 ---

@@ -283,6 +283,21 @@ def invocation_text(skill: str) -> str:
     return "\n".join(read(path) for path in invocation_files(skill))
 
 
+def handoff_fields(text: str) -> set[str]:
+    """The Handoff field names `text` defines, read exactly as `finding_guard` reads them.
+
+    One home for the predicate, so the three assertions that differ only in WHICH text
+    they are handed cannot drift apart in how they match. `HANDOFF_ITEM` comes from the
+    guard rather than from a local pattern for the same reason: a field shape the guard
+    would not parse must not count as a definition here either.
+    """
+    return {
+        match.group(1)
+        for line in text.splitlines()
+        if (match := GUARD.HANDOFF_ITEM.match(line.strip()))
+    }
+
+
 def normalize_placeholders(line: str) -> str:
     """`### IMPL-{NR}: {Title}` and `CR-nn` become the concrete IDs a parser sees."""
     return re.sub(r"\b([A-Z]{2,8})-(?:nn|NN|\{[^}]*\})", r"\1-01", line)
@@ -675,17 +690,91 @@ class RequiredEvidenceTests(unittest.TestCase):
                 )
 
     def test_each_family_carries_the_five_field_handoff(self) -> None:
+        """Half one, unchanged: the contract must be *reachable* on the mandatory path.
+
+        Kept exactly as written, and kept deliberately weak — reaching the definition is a
+        real obligation, and a skill that reaches it nowhere is broken. What this half
+        cannot see is where it was reached from; that is the next two tests.
+        """
         for family, skill in self.evidence_skills():
             with self.subTest(family=family, skill=skill):
-                fields = {
-                    match.group(1)
-                    for line in invocation_text(skill).splitlines()
-                    if (match := GUARD.HANDOFF_ITEM.match(line.strip()))
-                }
+                self.assertEqual(
+                    handoff_fields(invocation_text(skill)),
+                    GUARD.HANDOFF_FIELDS,
+                    f"{skill} reaches no complete Handoff definition on its mandatory path",
+                )
+
+    def test_each_family_carries_the_five_field_handoff_in_its_own_file(self) -> None:
+        """v12 CR-15 — half two: the skill's OWN `SKILL.md`, references excluded.
+
+        The test above reads `invocation_text` — the skill plus every mandatory reference —
+        and `references/review-lifecycle.md` sits on all fourteen evidence skills' paths and
+        quotes the five-field block inside a fence. Eight skills passed it on that quoted
+        example, the exact text `finding_guard` ignores, while their own documented report
+        template carried nothing; the test could not fail for v12 CR-05 and its message
+        ("reaches no complete Handoff definition") stayed literally true throughout.
+
+        Narrowing the input is what moves the failure mode: a skill that documents no
+        Handoff of its own now fails here regardless of what its references say, so the
+        ambiguous case ("something on the path mentions one") resolves toward *missing*.
+        Fences are NOT stripped here — every one of these skills carries its block inside
+        its own documented template fence, which is the text an agent copies. The
+        fence-aware half of the rule lives where it can discriminate: `DocumentedReport
+        TemplateTests.test_every_documented_report_template_carries_its_own_handoff`
+        strips nested fences inside the extracted template.
+        """
+        for family, skill in self.evidence_skills():
+            with self.subTest(family=family, skill=skill):
+                fields = handoff_fields(read(skill_files()[skill]))
                 self.assertEqual(
                     fields,
                     GUARD.HANDOFF_FIELDS,
-                    f"{skill} reaches no complete Handoff definition on its mandatory path",
+                    f"{skill}/SKILL.md itself defines {sorted(fields)} of the five "
+                    "Handoff fields. Reaching the definition through a shared reference "
+                    "does not put it in the artifact this skill emits: a report written "
+                    "from a template with no Handoff is inactive, so its findings never "
+                    "enter the graph and `check` exits 0",
+                )
+
+    def test_the_own_file_handoff_check_is_not_the_mandatory_path_check(self) -> None:
+        """Non-vacuity for the split above — probed, not assumed.
+
+        Delete every Handoff field line from a skill's own text and re-run both predicates
+        over the same corpus: the own-file predicate fails, and the mandatory-path
+        predicate still passes, because the shared reference supplies a complete block by
+        itself. That difference *is* CR-15, measured rather than described, and it is what
+        makes the new assertion capable of failing where the old one could not.
+
+        If this ever fails because `references/review-lifecycle.md` stopped carrying the
+        quoted block, the mandatory-path test has become meaningful again — re-read CR-15
+        before relaxing anything here, because the two halves would then be measuring the
+        same thing for a different reason.
+        """
+        for family, skill in self.evidence_skills():
+            with self.subTest(family=family, skill=skill):
+                own = read(skill_files()[skill])
+                stripped = "\n".join(
+                    line
+                    for line in own.splitlines()
+                    if not GUARD.HANDOFF_ITEM.match(line.strip())
+                )
+                references = "\n".join(
+                    read(path)
+                    for path in invocation_files(skill)
+                    if path.name != "SKILL.md"
+                )
+                self.assertNotEqual(
+                    handoff_fields(stripped),
+                    GUARD.HANDOFF_FIELDS,
+                    f"stripping the Handoff lines out of {skill}/SKILL.md left a "
+                    "complete definition behind; the strip is not measuring the block",
+                )
+                self.assertEqual(
+                    handoff_fields(f"{stripped}\n{references}"),
+                    GUARD.HANDOFF_FIELDS,
+                    f"{skill} with no Handoff of its own no longer satisfies the "
+                    "mandatory-path test; that test may have stopped being the weaker "
+                    "half, so re-derive the split instead of deleting this probe",
                 )
 
     def test_documented_outcomes_stay_inside_the_guard_vocabulary(self) -> None:
@@ -713,6 +802,63 @@ class RequiredEvidenceTests(unittest.TestCase):
                 documented |= documented_outcomes(invocation_text(skill), heading)
             with self.subTest(heading=heading):
                 self.assertEqual(documented, set(allowed))
+
+
+APPEND_VERB = re.compile(r"\b(?:append|appends|appending|add|adds|adding)\b", re.I)
+HANDOFF_WORD = re.compile(r"\bHandoff\b")
+# Populating the Scope field of a Handoff the template already shows is the correct
+# instruction and every review skill carries it; adding the block itself is the defect.
+HANDOFF_SCOPE = re.compile(r"\bHandoff\s+Scope\b")
+
+
+def appended_handoff_instructions(text: str) -> list[str]:
+    """Sentences telling an author to append a `## Handoff` to a report.
+
+    Judged per sentence, so a paragraph that happens to contain both words in unrelated
+    clauses does not match, and `Handoff Scope` is excluded outright: "put every ID in
+    Handoff Scope" fills a field the template already documents, which is the instruction
+    that should stay.
+    """
+    return [
+        sentence.strip()
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", text)
+        if APPEND_VERB.search(sentence)
+        and HANDOFF_WORD.search(sentence)
+        and not HANDOFF_SCOPE.search(sentence)
+    ]
+
+
+class HandoffInstructionHomeTests(unittest.TestCase):
+    """v12 CR-05's other half: one home for the Handoff, so the two cannot drift.
+
+    `latest-changes-review` was the measured case. Its template omitted the block and
+    Step 6 compensated in prose — "Append the five-field Handoff" — which reads as a
+    complete instruction and is one edit away from being the only one. The lifecycle
+    judges the artifact, not the procedure that produced it, so a template that omits the
+    block emits an inactive report however carefully the surrounding prose describes it.
+    With the block now IN every emitter's template, a surviving "append it" instruction is
+    a second source of truth for the same bytes: the ambiguity resolves toward the
+    template, and the prose points at it instead of restating it.
+    """
+
+    def test_no_emitter_instructs_appending_a_handoff_its_template_shows(self) -> None:
+        emitters = sorted(findings_emitters(skill_texts()))
+        self.assertGreaterEqual(
+            len(emitters),
+            10,
+            "the emitting set shrank; a sweep with fewer subjects than CR-05 measured "
+            "is a parser that stopped matching, not a corpus that got smaller",
+        )
+        for skill in emitters:
+            with self.subTest(skill=skill):
+                found = appended_handoff_instructions(read(skill_files()[skill]))
+                self.assertEqual(
+                    found,
+                    [],
+                    f"{skill}/SKILL.md tells the author to append a Handoff: {found}. "
+                    "Its documented template already carries one, so this is a second "
+                    "home for the same block — point at the template instead",
+                )
 
 
 class ContextCostTests(unittest.TestCase):

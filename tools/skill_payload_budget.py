@@ -30,6 +30,19 @@ TARGET_EXEMPTIONS: dict[str, str] = {
         "on-demand references; the unpinned remainder (~3.3 kB of gotchas "
         "and workshop rules) cannot reach the target alone"
     ),
+    "vault-review": (
+        "30,166 B measured 2026-08-05 (docs/audits/code-review-report-v12.md#CR-05): "
+        "the five-field `## Handoff` block this skill's documented report template was "
+        "missing is what made a report written verbatim from it an INACTIVE artifact — "
+        "its findings never entered the graph and `check` exited 0. A report template "
+        "cannot move to an on-demand reference, because the skill emits the template it "
+        "documents; that is the same constraint design-prototype's entry records. This "
+        "skill already took the shrink rather than an exemption once (29,979 -> 29,554 B, "
+        "cutting `## TIPS FOR THE REVIEWER` as a third restatement of rules that survive "
+        "at their canonical homes), and what remains is procedure and citations with no "
+        "equivalent restatement left to cut — so the second option is the honest one here. "
+        "166 B over; the hard cap is untouched and unwaivable"
+    ),
 }
 
 

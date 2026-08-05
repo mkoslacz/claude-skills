@@ -148,6 +148,13 @@ Things that are not urgent now but will hurt in 3-6 months.
 [Follow `references/suggested-updates-template.md` (relative to this skill) for format and scope. Only user/feedback observations from this audit.]
 
 [Omit this section entirely if nothing personal/feedback-worthy was discovered.]
+
+## Handoff
+- Source: `operator request`
+- Scope: `CR-01`, `CR-02`, `CR-03`
+- State: `reviewed`
+- Evidence: `{audited commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/code-review-report-v{N}.md`
 ```
 
 ---

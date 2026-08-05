@@ -99,7 +99,13 @@ A finding with no admissible expected effect is a defect of the finding, per
 ## NOT CHECKED
 ## Quick wins
 ## Strategic recommendations
+
 ## Handoff
+- Source: `{base URL or screen set}`
+- Scope: `UX-01`
+- State: `reviewed`
+- Evidence: `{reviewed commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/ux-review-report-v{N}.md`
 ```
 
 Apply relevant project-context updates only through `references/post-report-apply.md`. Do not

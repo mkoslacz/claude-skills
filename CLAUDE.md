@@ -445,9 +445,19 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
-- `finding_guard` ignores fenced blocks — quoted lifecycle tables create no identity. A fence
-  opener is the marker plus at most one info token: wrapped prose that happens to start a line
-  with backticks does not open a fence (a looser rule swallowed a real guide's Handoff).
+- `finding_guard` ignores fenced blocks — quoted lifecycle tables create no identity. **Every fence
+  ambiguity resolves toward *quoted*, and that bias is the rule, not the patterns that implement
+  it.** The problem it answers is real: a wrapped prose line that happens to start with backticks
+  (this repository commits such lines) must not open a fence, or it swallows a real guide's Handoff.
+  The one-token info-string rule was the first answer and it over-reached — an ordinary
+  ` ```markdown example ` opened no fence, so the block's contents parsed as live rows. The rule
+  now discriminates on what prose actually violates rather than on token count: a backtick inside a
+  backtick fence's info string (CommonMark's own refusal), and **delimitation** — a multi-token
+  candidate opens only when a matching closer exists later in the file, because a quotation is a
+  region and has an end while a sentence does not. Measured over 442 tracked `.md`: the old rule
+  moved 1,742 lines from quoted to **live** across 73 files; the new one moves none. The single
+  case still resolving toward live is an *undelimited* multi-token line, and that is the cheaper
+  failure — it would blank a file's tail and take its Handoff with it, which an author notices.
   **The closer is bound to its opener's own column, and that relativity is load-bearing.** Three
   cycles have now run on this one rule. Cycle 2 widened the opener to any indentation and, using one
   pattern for both ends, widened the *closer* with it — so a marker indented 4+ spaces terminated a

@@ -107,7 +107,13 @@ A finding with no admissible expected effect is a defect of the finding, per
 ## Measurement-readiness gaps and NOT CHECKED
 ## Prioritized test backlog
 ## Legal side-notes
+
 ## Handoff
+- Source: `{base URL or prototype path}`
+- Scope: `CONV-01`
+- State: `reviewed`
+- Evidence: `{reviewed commit SHA}` or `uncommitted`
+- Next: `/impl-guide docs/audits/conversion-review-report-v{N}.md`
 ```
 
 Use exact paths/URLs and redact personal or payment data. Apply project-context updates only through

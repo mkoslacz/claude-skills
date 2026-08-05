@@ -511,6 +511,51 @@ The block below is documentation, not state:
 - Next: `none`
 """
 
+# v12 CR-01 fixture: the info string. An ordinary CommonMark fence carries any
+# backtick-free info string, and `at most one \\S* token` refused every
+# multi-token one — so the block's contents reached the parser as live
+# lifecycle state. The quoted content stays at column 0 for the reason every
+# fence fixture above records: a block indented throughout is inert for a second
+# reason and would pass with the rule reverted.
+MULTI_TOKEN_FENCE = """# Multi-token info string
+
+The block below is documentation, not state:
+
+{marker}{info}
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+{marker}
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# The positive control for MULTI_TOKEN_FENCE: byte-identical but for the two
+# marker lines. If these rows could not register at all, the quoted assertions
+# above would pass with the fence rule doing nothing.
+UNFENCED_VERIFICATION = """# Not a quotation at all
+
+The table below is state:
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
 # The negative half of the widening: indentation stopped mattering, the
 # one-info-token rule did not.
 INDENTED_WRAPPED_PROSE = """# Indented wrapped prose
@@ -1601,6 +1646,178 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(analysis.errors, [])
             self.assertEqual(analysis.findings, {"docs/audits/prose.md#CR-77"})
 
+    def test_a_multi_token_info_string_opens_a_fence(self) -> None:
+        """v12 CR-01: an ordinary CommonMark fence must quote its contents.
+
+        `at most one \\S* info token` rejected the opener outright, so every
+        line of the block — a `## Card verification` table included — was handed
+        to the parser as live lifecycle state. The three shapes are the ones the
+        finding measured, plus the tilde spelling of each, because the marker
+        character has been the axis a previous cycle forgot twice.
+        """
+        for info in ("markdown example", 'js title="x"', "diff --git"):
+            for marker in ("```", "~~~"):
+                with self.subTest(info=info, marker=marker):
+                    self.assertEqual(
+                        GUARD._visible_lines(
+                            [
+                                f"{marker}{info}",
+                                "## Card verification",
+                                "| `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+                                marker,
+                            ]
+                        ),
+                        [],
+                    )
+
+    def test_a_card_verification_in_a_multi_token_fence_closes_nothing(self) -> None:
+        """The same rule at artifact level, with its positive control.
+
+        The control is what stops this from being a fixture merely *shaped* like
+        the failure: the identical table without the two marker lines does
+        register a verification, so the empty result above is the fence rule
+        working rather than the table never parsing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/impl-guides/control.md", UNFENCED_VERIFICATION)
+            control = GUARD.parse_artifact(root, root / "docs/impl-guides/control.md")
+
+            self.assertEqual(
+                control.verifications,
+                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+            )
+
+        for info in ("markdown example", 'js title="x"', "diff --git"):
+            for marker in ("```", "~~~"):
+                with (
+                    self.subTest(info=info, marker=marker),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    self.write(
+                        root,
+                        "docs/impl-guides/quote.md",
+                        MULTI_TOKEN_FENCE.format(marker=marker, info=info),
+                    )
+
+                    artifact = GUARD.parse_artifact(
+                        root, root / "docs/impl-guides/quote.md"
+                    )
+
+                    self.assertEqual(artifact.verifications, {})
+                    self.assertTrue(artifact.active)
+
+    def test_a_multi_token_candidate_needs_a_matching_closer_to_open(self) -> None:
+        """The discriminator that keeps wrapped prose out, pinned on its own.
+
+        Delimitation replaced the token count: a quotation is a *region* and its
+        opener has an end, a sentence beginning with backticks has none. So the
+        rule has to bite on every way a later marker can fail to be that end —
+        the wrong marker character, too short a run, indented past the
+        tolerance, or absent altogether — and in each of those the candidate is
+        prose and everything after it stays live. Without this half the widening
+        would swallow the rest of every document holding such a line.
+
+        Only the prefix is asserted: a *bare* trailing marker is an opener in
+        its own right, so it legitimately opens an unclosed fence and drops
+        itself. What is under test is that the candidate did not open one — that
+        the two lines after it stayed live.
+        """
+        cases = {
+            "no closer at all": [],
+            "the other marker": ["~~~"],
+            "a shorter run": ["``"],
+            "past the closer tolerance": ["    ```"],
+            "not alone on its line": ["``` still info"],
+        }
+        candidate = "```markdown and more words follow on the same line"
+        for name, tail in cases.items():
+            with self.subTest(case=name):
+                lines = [candidate, "## Card verification", *tail]
+
+                self.assertEqual(
+                    GUARD._visible_lines(lines)[:2],
+                    [candidate, "## Card verification"],
+                )
+
+        self.assertEqual(
+            GUARD._visible_lines(
+                ["```markdown and more words follow", "## Card verification", "```"]
+            ),
+            [],
+        )
+
+    def test_a_backtick_in_a_backtick_fence_info_string_opens_nothing(self) -> None:
+        """The one wrapped-prose shape this repository actually commits.
+
+        Measured over every tracked `*.md`: 286 empty-info candidates, 176
+        one-token ones, and exactly one multi-token line — a wrapped sentence
+        beginning with four backticks and quoting a fence inline. CommonMark
+        forbids a backtick inside a backtick fence's info string, so that shape
+        is refused by the spec rather than by a token count, and it is refused
+        here even when a matching closer follows. A tilde fence is exempt,
+        because there the same characters are legal info-string content and
+        refusing them would leave a real quotation live.
+        """
+        prose = (
+            "```` ```markdown ```` fence (with complete Handoff) passes `check` "
+            "and silently closes the real"
+        )
+        lines = [prose, "## Card verification", "````"]
+
+        self.assertEqual(GUARD._visible_lines(lines)[:2], lines[:2])
+
+        self.assertEqual(
+            GUARD._visible_lines(["~~~text with a `span` in it", "## Handoff", "~~~"]),
+            [],
+        )
+
+    def test_an_info_string_of_only_whitespace_opens_a_fence(self) -> None:
+        """The empty-info edge case, in both roles.
+
+        Trailing whitespace after a marker is an empty info string, so the line
+        opens exactly as a bare marker does — and closes exactly as one does,
+        since the closer rule reads the same stripped info.
+        """
+        for pad in (" ", "   ", "\t", " \t "):
+            with self.subTest(pad=pad):
+                self.assertEqual(
+                    GUARD._visible_lines(
+                        [f"```{pad}", "## Card verification", f"```{pad}", "## Handoff"]
+                    ),
+                    ["## Handoff"],
+                )
+
+    def test_widening_an_info_string_never_moves_a_line_from_quoted_to_live(
+        self,
+    ) -> None:
+        """The corpus sweep's property, reduced to an executable invariant.
+
+        Measured over 442 tracked `*.md` files: rewriting every one-token opener
+        into a two-token one moved 1,742 lines from quoted to LIVE under the old
+        rule across 73 files, and 0 under this one. The sweep itself is a
+        report; this is the part of it a regression can fail. A file is not
+        needed — the property is about the function.
+        """
+        document = [
+            "# Report",
+            "",
+            "```markdown",
+            "## Card verification",
+            "| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |",
+            "```",
+            "",
+            "## Findings",
+            "| CR-01 | critical | real |",
+        ]
+        widened = [
+            line + " example" if line == "```markdown" else line for line in document
+        ]
+
+        self.assertEqual(GUARD._visible_lines(widened), GUARD._visible_lines(document))
+        self.assertNotIn("## Card verification", GUARD._visible_lines(widened))
+
     def test_an_indented_closer_must_still_match_and_be_long_enough(self) -> None:
         """The other rule the widening had to leave alone.
 
@@ -2260,6 +2477,240 @@ class FindingGuardTests(unittest.TestCase):
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "verified round")
 
+    def nested_verified_round(self, work_tree: Path, verification: str) -> Path:
+        """`verified_round`, with the artifacts two directories below the work tree.
+
+        Returns the `--root` to pass, which is deliberately *not* the work-tree
+        root — the layout `open-threads` reaches when the operator names a
+        repository root that is a subdirectory.
+        """
+        self.init_git(work_tree)
+        root = work_tree / "base" / "project"
+        root.mkdir(parents=True)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.write(root, "docs/impl-guides/verify.md", verification)
+        self.git(work_tree, "add", ".")
+        self.git(work_tree, "commit", "-qm", "verified round")
+        return root
+
+    def test_a_subdirectory_root_reports_the_same_downgrade_error(self) -> None:
+        """v12 CR-03: the two guards that compared nothing must compare again.
+
+        `git diff` and `git status` print repository-root-relative paths and
+        `_discover` prints `--root`-relative ones, so below the work-tree root
+        the namespaces never intersected: `current.get(path)` was `None` for
+        every changed artifact and the silent-downgrade guard found nothing to
+        say. The immutability guard kept firing, which is why the failure was
+        partial and survived two audits.
+
+        Measured before the fix: `--root base/project` printed
+        `ok (0 findings, 0 cards, 0 open)` and exited 0 on byte-identical
+        content that exits 1 from the top. The assertion is the *same string*
+        from both layouts, not merely a non-empty error list.
+        """
+        expected = [
+            "docs/impl-guides/reverify.md: downgrades verified "
+            "docs/impl-guides/guide.md#IMPL-01; reopening a verified card "
+            "requires an IV finding row naming it"
+        ]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", REVERIFIED)
+
+            from_the_top = GUARD.guard_changes(root, "HEAD", GUARD.analyze(root))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.nested_verified_round(Path(directory), VERIFIED)
+            self.write(root, "docs/impl-guides/reverify.md", REVERIFIED)
+
+            from_below = GUARD.guard_changes(root, "HEAD", GUARD.analyze(root))
+
+        self.assertEqual(from_the_top, expected)
+        self.assertEqual(from_below, expected)
+
+    def test_a_subdirectory_root_still_demands_a_complete_handoff(self) -> None:
+        """The second guard the namespace mismatch silenced.
+
+        A changed artifact carrying lifecycle rows and no complete Handoff is
+        the shape `CR-05` makes routine, and from a subdirectory root it was
+        reported as `ok`.
+        """
+        loose = SOURCE.split("## Handoff")[0]
+        expected = ["docs/audits/loose.md: lifecycle rows require a complete Handoff"]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.nested_verified_round(Path(directory), VERIFIED)
+            self.write(root, "docs/audits/loose.md", loose)
+
+            errors = GUARD.guard_changes(root, "HEAD", GUARD.analyze(root))
+
+        self.assertEqual(errors, expected)
+
+    def test_a_subdirectory_root_still_refuses_a_tampered_committed_artifact(
+        self,
+    ) -> None:
+        """The half that already worked must survive the normalisation.
+
+        `_active_at_ref` reads `git show <base>:<path>`, which resolves
+        repository-root-relative — so normalising the changed set into
+        `--root`'s namespace has to put the prefix back before that call. Get
+        this wrong in the other direction and the *only* guard that used to fire
+        from a subdirectory stops firing, trading one silent half for another.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.nested_verified_round(Path(directory), VERIFIED)
+            self.write(
+                root,
+                "docs/audits/review.md",
+                SOURCE.replace("first", "rewritten after commit"),
+            )
+
+            errors = GUARD.guard_changes(root, "HEAD", GUARD.analyze(root))
+
+        self.assertEqual(
+            errors,
+            [
+                "docs/audits/review.md: committed lifecycle artifact is "
+                "immutable; write a new file"
+            ],
+        )
+
+    def test_a_base_comparison_that_reached_no_artifact_is_refused(self) -> None:
+        """The class, not the third input: a vacuous comparison cannot print `ok`.
+
+        v10 `CR-20` (a typo'd `--root`) and v11 `CR-07` (an empty `--base`) were
+        each closed by refusing one specific value, which is precisely why
+        `CR-03` reached the same hollow-`ok` state by a route nobody had
+        enumerated. This fixture reaches it by a *fourth* route the namespace
+        fix does not touch: artifacts Git ignores. `ls-files` lists none,
+        `status` hides them, `diff` sees nothing — so every Git-backed guard
+        runs against an empty set while four active artifacts sit on disk.
+        Before this rule that state printed `ok` and exited 0.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            (root / ".gitignore").write_text("docs/\n", encoding="utf-8")
+            self.git(root, "add", ".gitignore")
+            self.git(root, "commit", "-qm", "ignore the docs tree")
+            self.complete_fixture(root)
+
+            result = self.run_guard(root, "check", "--base", "HEAD")
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("reached none of the 4 lifecycle artifacts", result.stderr)
+            self.assertNotIn("finding guard: ok", result.stdout)
+
+    def test_a_repository_with_no_artifacts_compares_zero_and_stays_ok(self) -> None:
+        """Zero compared is legitimate when there is nothing to compare.
+
+        The non-vacuity rule reads *reached versus discovered*, not a bare zero,
+        so an empty repository is not collateral damage. Without this case the
+        rule would be a refusal of the ordinary, and the first operator to hit
+        it would relax it back to nothing.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.init_git(root)
+            (root / "README.md").write_text("# nothing here\n", encoding="utf-8")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "no artifacts")
+
+            result = self.run_guard(root, "check", "--base", "HEAD")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("compared 0 of 0 artifacts", result.stdout)
+
+    def test_check_names_what_the_base_comparison_reached(self) -> None:
+        """`ok` is never bare: the run says what it compared.
+
+        A gate that compared nothing and a gate that compared everything and
+        found nothing printed the same nine words. They no longer do, and the
+        no-base case says so in its own words rather than reporting a zero that
+        would read as a finding.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+
+            compared = self.run_guard(root, "check", "--base", "HEAD")
+
+            self.assertEqual(compared.returncode, 0, compared.stderr)
+            self.assertIn(
+                "finding guard: ok (2 findings, 2 cards, 0 open); compared 3 of 3 "
+                "artifacts against the base",
+                compared.stdout,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.complete_fixture(root)
+
+            skipped = self.run_guard(root, "check")
+
+            self.assertEqual(skipped.returncode, 0, skipped.stderr)
+            self.assertIn("; base comparison skipped", skipped.stdout)
+
+    def test_check_fails_when_the_prefix_lookup_times_out(self) -> None:
+        """Call site seven honours the `_git` invariant: a timeout is an error.
+
+        The prefix decides which namespace every changed path is compared in.
+        Reading a wedged `rev-parse --show-prefix` as "no prefix" would restore
+        the exact defect this round fixed, and would do it silently — the run
+        would print `ok` from a subdirectory root again.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.nested_verified_round(Path(directory), VERIFIED)
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", "--base", "HEAD", wedge=self.wedged_git("--show-prefix")
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git rev-parse timed out (60s)", stderr)
+
+    def test_check_fails_when_the_tracked_listing_times_out(self) -> None:
+        """Call site eight, and the reason it cannot fail open.
+
+        `ls-files` is the only input that distinguishes "compared nothing
+        because nothing changed" from "compared nothing because nothing was
+        reachable". A wedged listing read as an empty one would turn every
+        clean-tree run into the vacuity error — loud, and therefore the safe
+        direction — but it is still an answer nobody gave, so it is an error.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.verified_round(root, VERIFIED)
+
+            code, stderr = self.run_guard_in_process(
+                root, "check", "--base", "HEAD", wedge=self.wedged_git("ls-files")
+            )
+
+            self.assertEqual(code, 1, stderr)
+            self.assertIn("ERROR: git ls-files timed out (60s)", stderr)
+
+    def test_under_root_drops_a_path_from_the_other_namespace(self) -> None:
+        """The rewrite itself, including what it refuses to carry over.
+
+        A repository-root-relative path outside the prefix names no artifact
+        `_discover` produced, so keeping it would put a foreign-namespace string
+        into a set every downstream guard reads as `--root`-relative — the
+        original defect with the sign flipped.
+        """
+        paths = {
+            "base/project/docs/audits/review.md",
+            "elsewhere/docs/audits/other.md",
+        }
+
+        self.assertEqual(
+            GUARD._under_root(paths, "base/project/"),
+            {"docs/audits/review.md"},
+        )
+        self.assertEqual(GUARD._under_root(paths, ""), paths)
+
     def two_guide_verified_round(self, root: Path) -> None:
         """Two guides, each with its own card named `IMPL-01`, both verified.
 
@@ -2833,12 +3284,15 @@ class FindingGuardTests(unittest.TestCase):
     def test_wrapped_prose_starting_with_backticks_does_not_open_a_fence(
         self,
     ) -> None:
-        """The one-token fence-opener rule: a backtick run + more words on a line does not open.
+        """The prose rule: a backtick run + more words on a line does not open.
 
         A wrapped prose line happens to start with backticks followed by more
-        text — the `FENCE` regex matches only when the opener token is backtick-free
-        (no ` in group 2). This fixture proves the rule: the real `## Findings` and
-        `## Handoff` below the prose line are visible and parse correctly.
+        text. The rule that keeps it live is no longer a token count — `FENCE`
+        now matches any info string and `_opens_fence` decides — but the
+        obligation is unchanged and the assertions below are the ones that
+        carried it before: the real `## Findings` and `## Handoff` under the
+        prose line stay visible and parse correctly. Here the discriminator is
+        delimitation: nothing later in the document closes that candidate.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
