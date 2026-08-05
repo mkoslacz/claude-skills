@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import ast
 import io
+import os
+import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
+from collections import Counter
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
+
+from markdown_it import MarkdownIt
 
 from tests.support import load_guard
 
@@ -404,18 +410,41 @@ TILDE_FENCE = """# Tilde quote
 - Next: `none`
 """
 
-# CR-01 fixtures. The fence rule is about *quoted text*, not about columns, so
-# the class it must cover is every indentation — not the 0-3 spaces CommonMark
-# allows an opener. A 6-space-indented block marked "EXAMPLE ONLY" closed a
-# real critical finding while the parser reported `ok`, exit 0.
+# CR-01's fixture, rewritten for what a renderer actually quotes. The original
+# indented markers with the content dedented to column 0 and asserted the whole
+# block was quoted — which is true of a 0-3-column opener and **false** at four
+# or more, where the marker line is an indented code block of its own and the
+# column-0 content below it is live. markdown-it renders exactly that: `<pre>`
+# holding one `` ```markdown `` line, then a real `<h2>` and a real table.
+# `IV-07` is that reading; `_read_markdown` now shares it.
 #
-# The fence markers are indented and the quoted content is not, which is the
-# shape that actually leaks state: every lifecycle heading is column-anchored,
-# so a block indented *throughout* is inert for a second reason and would make
-# this fixture pass with the fence rule reverted. CommonMark keeps dedented
-# content inside the fence until the closer, so this document is a quotation
-# by the spec and was live lifecycle state to this parser.
+# So the fixture indents the content with its markers, which is the shape a
+# reader is genuinely shown as one block, and `{pad}` sweeps both sides of the
+# 4-column boundary: at 0-3 it is a fence, at 4+ one indented code block.
 INDENTED_FENCE = """# Indented quote
+
+The block below is documentation, not state:
+
+{pad}{marker}markdown
+{pad}## Card verification
+{pad}| Card | Outcome | Evidence |
+{pad}|---|---|---|
+{pad}| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+{pad}{marker}
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# The dedented spelling of the same document, kept because the outcome moved.
+# A renderer shows the marker line inside `<pre><code>` and the table below it
+# as live content, so this file really does emit a card verification — the
+# guard used to disagree with every renderer and quote the lot.
+DEDENTED_INDENTED_FENCE = """# Indented quote
 
 The block below is documentation, not state:
 
@@ -436,8 +465,32 @@ The block below is documentation, not state:
 
 # Four-space indentation inside a list item is legitimate continuation, which
 # is why this case is not hypothetical: every documented template in this
-# repository is quoted from inside a numbered step.
+# repository is quoted from inside a numbered step. The template's own content
+# is indented with the step, which is what keeps it inside the block — a
+# column-0 line ends the list item, and fenced code takes no lazy continuation,
+# so a dedented body is live to every renderer (`LIST_ITEM_FENCE_DEDENTED`).
 LIST_ITEM_FENCE = """# Fence nested in a list item
+
+1. Copy the template below into the report:
+
+    ```markdown
+    ## Card verification
+    | Card | Outcome | Evidence |
+    |---|---|---|
+    | `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+    ```
+
+2. Replace the outcome with the one you measured.
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+LIST_ITEM_FENCE_DEDENTED = """# Fence nested in a list item
 
 1. Copy the template below into the report:
 
@@ -457,6 +510,68 @@ LIST_ITEM_FENCE = """# Fence nested in a list item
 - Evidence: `uncommitted`
 - Next: `none`
 """
+
+# `IV-01`'s payload: the container model, which no rule bounding a closer
+# against its *opener* can supply. The fence opens two columns deep inside a
+# list item; the column-0 marker below does not close it — it ends the list and
+# opens a NEW top-level fence that swallows everything after it, which is what
+# markdown-it renders (`<pre><code>` from `## Card verification` to the last
+# Handoff field). The retired scanner read that marker as a legal closer and
+# handed the table to the parser as live rows, so a `verified` row an author
+# labelled EXAMPLE ONLY closed a real card in silence.
+CONTAINER_BOUND_FENCE = """# Container-bound quote
+
+- Write your outcomes like this:
+
+  ```markdown
+  (example only)
+```
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+
+## Handoff
+- Source: `operator request`
+- Scope: `quotation fixture`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `none`
+"""
+
+# `IV-05`'s payload. Every visible character of the body reads as one sentence
+# disclaiming any verification; the lifecycle heading and the `verified` row
+# are hidden behind U+2028, which `str.splitlines()` breaks on and CommonMark
+# does not. `cat` and every renderer show one line.
+# The break characters `str.splitlines()` invents and CommonMark does not
+# have. Written as escapes on purpose: a literal U+2028 in this file would
+# be exactly the invisible character the fixture is about.
+SPLITLINES_ONLY_BREAKS = (
+    "\u2028",
+    "\u2029",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x85",
+)
+LINE_SEPARATOR_VERIFICATION = (
+    "# Hidden verification\n"
+    "\n"
+    "No card was verified in this round; the work is still open."
+    "\u2028## Card verification"
+    "\u2028| Card | Outcome | Evidence |"
+    "\u2028|---|---|---|"
+    "\u2028| `docs/impl-guides/guide.md#IMPL-01` | verified | hidden |\n"
+    "\n"
+    "## Handoff\n"
+    "- Source: `operator request`\n"
+    "- Scope: `quotation fixture`\n"
+    "- State: `reviewed`\n"
+    "- Evidence: `uncommitted`\n"
+    "- Next: `none`\n"
+)
 
 # IV-01 fixture: the closer bound. The opener sits at column 0 and the marker
 # inside it is indented — the pairing no earlier fixture reached, because every
@@ -490,17 +605,17 @@ The block below is documentation, not state:
 """
 
 # IV-02 fixture: indentation is whitespace, not spaces. Same construction as
-# INDENTED_FENCE — markers indented, content at column 0 — with a tab pad, which
-# `^ *` never matched at all.
+# INDENTED_FENCE, with a tab pad — which `^ *` never matched at all. A leading
+# tab is four columns, so every spelling below makes one indented code block.
 TAB_FENCE = """# Tab-indented quote
 
 The block below is documentation, not state:
 
 {pad}{marker}markdown
-## Card verification
-| Card | Outcome | Evidence |
-|---|---|---|
-| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
+{pad}## Card verification
+{pad}| Card | Outcome | Evidence |
+{pad}|---|---|---|
+{pad}| `docs/impl-guides/guide.md#IMPL-01` | verified | EXAMPLE ONLY |
 {pad}{marker}
 
 ## Handoff
@@ -569,6 +684,28 @@ The table below is state:
 # that difference is refused by name instead of reported as a clean zero. The
 # indented spelling is kept because indentation was its own regression axis
 # twice, and a list item is where a four-space wrapped line legitimately lives.
+# The same silence reached through the other quoting block. Nothing here is a
+# fence at all: the report body is indented four columns after a blank line, so
+# CommonMark reads the whole of it as one indented code block and the document
+# emits nothing. The retired scanner modelled indented blocks not at all, so it
+# read every one of these lines as live and the refusal never fired.
+INDENTED_CODE_BLOCK_REPORT = """# Indented code block report
+
+An author indented the whole report body by four columns:
+
+    ## Findings
+    | ID | Severity | Problem |
+    |---|---|---|
+    | CR-77 | critical | real finding |
+
+    ## Handoff
+    - Source: `operator request`
+    - Scope: `CR-77`
+    - State: `reviewed`
+    - Evidence: `uncommitted`
+    - Next: `none`
+"""
+
 INDENTED_WRAPPED_PROSE = """# Indented wrapped prose
 
 1. A wrapped prose line inside a list item that begins with a backtick run:
@@ -1594,14 +1731,67 @@ class FindingGuardTests(unittest.TestCase):
                     ]
                     self.assertEqual(GUARD._visible_lines(block), [])
 
-    def test_a_card_verification_fenced_at_four_to_seven_spaces_closes_nothing(
+    def test_a_card_verification_quoted_at_any_indentation_closes_nothing(
         self,
     ) -> None:
-        """The reported reproduction, widened to the class it belongs to.
+        """CR-01's reproduction, swept across the 4-column boundary.
 
-        Both fence characters at each of the four indents the operator named;
-        the Handoff stays outside the fence, so the artifact is active and its
-        *only* card verification is the quoted one.
+        At 0-3 columns the markers open a fence; at 4 or more the whole block
+        is one indented code block. Both are quoted, so the outcome is the same
+        on either side of a boundary the retired scanner had to special-case —
+        and the Handoff stays outside, so the artifact is active and its *only*
+        card verification is the quoted one.
+
+        The visible-line assertion is what makes this bite at 4 or more columns.
+        A block indented throughout is inert for a second reason — every
+        lifecycle heading regex is column-anchored, so `    ## Card
+        verification` registers nothing even when it is read as live — and
+        `verifications == {}` alone would therefore hold with quoting switched
+        off entirely. Asserting that none of the block's lines survives is the
+        half that a broken quoting rule fails.
+        """
+        for marker in ("```", "~~~"):
+            for indent in (0, 2, 3, 4, 5, 6, 7, 12):
+                with (
+                    self.subTest(marker=marker, indent=indent),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    document = INDENTED_FENCE.format(pad=" " * indent, marker=marker)
+                    self.write(root, "docs/impl-guides/quote.md", document)
+                    artifact = GUARD.parse_artifact(
+                        root, root / "docs/impl-guides/quote.md"
+                    )
+                    visible = GUARD._drop_quoted(*GUARD._read_markdown(document))
+
+                    self.assertEqual(artifact.verifications, {})
+                    self.assertTrue(artifact.active)
+                    self.assertEqual(
+                        [line for line in visible if "IMPL-01" in line],
+                        [],
+                        "a row of the quoted block survived",
+                    )
+                    self.assertNotIn(
+                        "## Card verification",
+                        [line.strip() for line in visible],
+                    )
+
+    def test_a_four_column_marker_over_dedented_rows_leaves_them_live(self) -> None:
+        """`IV-07`: the guard reads what the renderer shows, in both directions.
+
+        Indenting a marker four or more columns while the rows below it sit at
+        column 0 does not quote those rows — the marker line is an indented
+        code block of its own and the table is live content, which is precisely
+        what markdown-it renders (`<pre>` holding one `` ```markdown `` line,
+        then `<h2>Card verification</h2>` and a paragraph of pipes). The
+        retired rule quoted the lot on the recorded justification that
+        over-quoting "only ever moves text from live to quoted"; once
+        over-quoting became a hard refusal that cost stopped being inertness.
+
+        The 3-column control is the paired negative and the non-vacuity: the
+        byte-identical document with one column less *is* a fence, and its rows
+        stay quoted. Reading a heading regex rather than the block structure
+        would give the same answer for both.
         """
         for marker in ("```", "~~~"):
             for indent in (4, 5, 6, 7):
@@ -1613,21 +1803,41 @@ class FindingGuardTests(unittest.TestCase):
                     self.write(
                         root,
                         "docs/impl-guides/quote.md",
-                        INDENTED_FENCE.format(pad=" " * indent, marker=marker),
+                        DEDENTED_INDENTED_FENCE.format(pad=" " * indent, marker=marker),
                     )
                     artifact = GUARD.parse_artifact(
                         root, root / "docs/impl-guides/quote.md"
                     )
 
-                    self.assertEqual(artifact.verifications, {})
-                    self.assertTrue(artifact.active)
+                    self.assertEqual(
+                        artifact.verifications,
+                        {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+                    )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/impl-guides/control.md",
+                DEDENTED_INDENTED_FENCE.format(pad="   ", marker="```"),
+            )
+
+            control = GUARD.parse_artifact(root, root / "docs/impl-guides/control.md")
+
+            self.assertEqual(control.verifications, {})
 
     def test_a_fence_nested_in_a_list_item_closes_nothing(self) -> None:
         """Four spaces under a list item is continuation, not a code block.
 
         Every documented template in this repository is quoted from inside a
         numbered step, so this indentation is the ordinary case rather than an
-        exotic one.
+        exotic one — and every one of them indents the template body with the
+        step, which is what keeps the body inside the block.
+
+        The dedented spelling is the control, and its outcome moved: a column-0
+        line ends the list item, fenced code takes no lazy continuation, and so
+        the table below it is live to every renderer. Asserting only the quoted
+        half would pass with the block structure ignored entirely.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1637,6 +1847,48 @@ class FindingGuardTests(unittest.TestCase):
 
             self.assertEqual(artifact.verifications, {})
             self.assertTrue(artifact.active)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/impl-guides/dedented.md", LIST_ITEM_FENCE_DEDENTED)
+
+            dedented = GUARD.parse_artifact(root, root / "docs/impl-guides/dedented.md")
+
+            self.assertEqual(
+                dedented.verifications,
+                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+            )
+
+    def test_a_closer_is_bounded_by_its_container_not_by_its_opener(self) -> None:
+        """`IV-01`: the payload no rule bounding a closer against its opener can see.
+
+        The fence opens two columns deep inside a list item. A column-0 marker
+        below it does not close it — it ends the list and opens a **new**
+        top-level fence that swallows the rest of the document, which is what
+        markdown-it renders: one `<pre><code>` running from `## Card
+        verification` to the final Handoff field. The retired scanner read that
+        marker as a legal closer (a closer indented *less* than its opener was
+        unbounded downward) and handed the table to the parser as live rows, so
+        a `verified` row its author labelled EXAMPLE ONLY closed a real card
+        while `check` printed `ok`.
+
+        Four cycles of local rules could not reach this, because the missing
+        piece is a container model rather than another bound. The assertion is
+        therefore end to end: nothing after the list intro survives, so no card
+        is verified and no Handoff is parsed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/impl-guides/quote.md", CONTAINER_BOUND_FENCE)
+
+            artifact = GUARD.parse_artifact(root, root / "docs/impl-guides/quote.md")
+
+            self.assertEqual(artifact.verifications, {})
+            self.assertEqual(artifact.handoff, {})
+            self.assertEqual(
+                GUARD._visible_lines(CONTAINER_BOUND_FENCE.splitlines()),
+                ["# Container-bound quote", "", "- Write your outcomes like this:", ""],
+            )
 
     def test_an_unclosed_fence_swallows_the_rest_at_every_token_count(self) -> None:
         """`IV-02`/`IV-04`/`IV-05`: token count is not a coordinate CommonMark has.
@@ -1732,6 +1984,302 @@ class FindingGuardTests(unittest.TestCase):
                     self.assertEqual(artifact.verifications, {})
                     self.assertTrue(artifact.active)
 
+    def test_no_fence_parsing_code_of_this_repository_survives(self) -> None:
+        """The card's whole value, stated as an assertion rather than a claim.
+
+        Seven findings across four cycles, each closing one rule of ours by
+        writing a better rule of ours. What ends the class is that there is no
+        rule of ours left: the guard asks an implementation of CommonMark and
+        keeps no scanner beside it, because two parsing paths would be two
+        behaviours and an eighth finding waiting.
+
+        Names are the cheapest durable check on that. Each of these was a piece
+        of the retired scanner, and a reinstated one would show up here before
+        it showed up in a payload.
+        """
+        for name in (
+            "FENCE",
+            "_opens_fence",
+            "_is_closer",
+            "_fence_scan",
+            "_indent_width",
+            "CLOSER_INDENT_TOLERANCE",
+            "TAB_STOP",
+        ):
+            with self.subTest(symbol=name):
+                self.assertFalse(hasattr(GUARD, name), f"{name} is back")
+
+        source = (ROOT / "references" / "finding_guard.py").read_text(encoding="utf-8")
+        calls = {
+            node.func.attr
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        }
+
+        # Prose may still discuss the retired line model; a call is the defect.
+        self.assertNotIn("splitlines", calls)
+        # The retired marker pattern, in the one spelling it has ever had.
+        self.assertEqual(source.count("`{3,}"), 0)
+
+    def test_a_missing_parser_fails_loud_once_and_never_falls_back(self) -> None:
+        """`markdown-it-py` is a runtime dependency, and its absence is an error.
+
+        A fallback scanner would be the defect this dependency exists to end,
+        so there is none — which makes the import failure the only remaining
+        behaviour, and it has to be a message an operator can act on rather
+        than a traceback. The stub shadows the real package on `PYTHONPATH`, so
+        the assertion holds on a machine that has the package installed.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory)
+            (blocker / "markdown_it.py").write_text(
+                "raise ImportError('blocked by the test')\n", encoding="utf-8"
+            )
+            environment = dict(os.environ, PYTHONPATH=str(blocker))
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "references" / "finding_guard.py"),
+                    "check",
+                    "--root",
+                    str(blocker),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=environment,
+            )
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("markdown-it-py is required", result.stderr)
+            self.assertIn("pip install markdown-it-py", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(result.stdout, "")
+
+    def test_the_line_model_is_commonmarks_and_not_pythons(self) -> None:
+        """`IV-05`: a character no reader is shown must not create identity.
+
+        `str.splitlines()` breaks on eight characters CommonMark does not
+        recognise, so one rendered line became several lines here and a
+        `## Card verification` heading with a `verified` row could be embedded
+        inside a sentence a reviewer reads as prose. The fixture's entire
+        visible body disclaims any verification.
+
+        The control is the same document with the separators replaced by real
+        newlines: the row then registers, which is what proves the empty result
+        is the line model rather than a table that never parses. The final
+        assertion is the whole class, not the one character that was reported.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/impl-guides/hidden.md", LINE_SEPARATOR_VERIFICATION)
+
+            hidden = GUARD.parse_artifact(root, root / "docs/impl-guides/hidden.md")
+
+            self.assertEqual(hidden.verifications, {})
+            self.assertTrue(hidden.active)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root,
+                "docs/impl-guides/control.md",
+                LINE_SEPARATOR_VERIFICATION.replace(" ", "\n"),
+            )
+
+            control = GUARD.parse_artifact(root, root / "docs/impl-guides/control.md")
+
+            self.assertEqual(
+                control.verifications,
+                {"docs/impl-guides/guide.md#IMPL-01": "verified"},
+            )
+
+        for separator in SPLITLINES_ONLY_BREAKS:
+            with self.subTest(separator=separator):
+                sentence = f"prose{separator}## Handoff{separator}more prose"
+
+                self.assertEqual(len(sentence.splitlines()), 3)
+                self.assertEqual(GUARD._read_markdown(sentence)[0], [sentence])
+
+    def test_the_committed_corpus_carries_the_line_model_defect(self) -> None:
+        """The class is not hypothetical here: one tracked guide already holds it.
+
+        A committed implementation guide carries a U+2028 and a U+2029 inside a
+        backtick span in one bullet. `str.splitlines()` reads that bullet as
+        three lines and the parser reads it as one, which is the difference the
+        change removes. Nothing identity-bearing sits in those fragments, so the
+        graph does not move — but the payload's *shape* is already in the
+        repository, which is why this is a gate rather than a paragraph.
+        """
+        carrier = (
+            ROOT
+            / "docs/impl-guides"
+            / "code-review-report-v11-impl-guide-20260804-1951.md"
+        )
+        if not carrier.exists():  # pragma: no cover - the artifact is immutable
+            self.skipTest("the measured carrier is not in this checkout")
+        text = carrier.read_text(encoding="utf-8")
+
+        self.assertIn(" ", text)
+        self.assertEqual(len(text.splitlines()) - len(GUARD._read_markdown(text)[0]), 2)
+
+    def test_every_tracked_artifact_agrees_with_the_rendered_document(self) -> None:
+        """The corpus differential the DoD asks for, taken by a second path.
+
+        Comparing `_read_markdown` against `_read_markdown` would be vacuous, so
+        the oracle is the *rendered* document: for every lifecycle heading text,
+        the number of occurrences the guard reads as live must equal the number
+        of `<h2>` elements markdown-it emits for it. Counting rather than
+        set-membership is load-bearing — `references/review-lifecycle.md` writes
+        `## Finding decisions` both live and quoted, so a set comparison would
+        call the quoted one a defect.
+
+        **Green control over this corpus**, and deliberately so: none of the
+        seven payloads is committed here — that is why they shipped — so the
+        retired scanner passes this sweep too. What it demonstrates is the
+        premise the whole round rests on: switching the parser moved no
+        lifecycle heading in 447 files. The teeth are in
+        `test_the_seven_recorded_payloads_all_agree_with_the_renderer`, which
+        runs the same oracle over the shapes the corpus does not contain.
+
+        Both halves of the sweep are asserted non-empty, because a predicate
+        that found no subjects would satisfy every comparison with nothing.
+        """
+        renderer = MarkdownIt("commonmark")
+        heading = re.compile(r"<h2>(.*?)</h2>", re.DOTALL)
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--", "*.md"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        paths = [record for record in listed.stdout.split("\0") if record]
+        self.assertGreater(len(paths), 400, "the corpus sweep found almost nothing")
+
+        live = quoted_count = 0
+        for relative in paths:
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            lines, quoted = GUARD._read_markdown(text)
+            titles = [
+                line.removeprefix("## ")
+                for line in lines
+                if GUARD._is_lifecycle_heading(line)
+            ]
+            if not titles:
+                continue
+            rendered = Counter(
+                match.group(1).strip()
+                for match in heading.finditer(renderer.render(text))
+            )
+            shown = Counter(
+                line.removeprefix("## ")
+                for index, line in enumerate(lines)
+                if GUARD._is_lifecycle_heading(line) and index not in quoted
+            )
+            live += sum(shown.values())
+            quoted_count += len(titles) - sum(shown.values())
+            for title in set(titles):
+                self.assertEqual(
+                    shown[title],
+                    rendered[title],
+                    f"{relative}: '## {title}' is live {shown[title]}x here and "
+                    f"rendered {rendered[title]}x",
+                )
+
+        self.assertGreater(live, 100, "the sweep saw no live lifecycle heading")
+        self.assertGreater(quoted_count, 10, "the sweep saw no quoted one")
+
+    def test_the_seven_recorded_payloads_all_agree_with_the_renderer(self) -> None:
+        """The same oracle over the shapes the corpus does not contain.
+
+        The corpus sweep above is green under the retired scanner too — this
+        repository commits none of the seven payloads, which is exactly why
+        they shipped. So the payloads are asserted directly: for each, the
+        `## Card verification` heading is quoted here if and only if the
+        renderer puts it inside `<pre>`, and the expected answer is recorded
+        beside the shape it came from.
+        """
+        renderer = MarkdownIt("commonmark")
+        payloads = {
+            "IV-01 container-bound closer": (CONTAINER_BOUND_FENCE, False),
+            "IV-07 four-column marker, dedented rows": (
+                DEDENTED_INDENTED_FENCE.format(pad="    ", marker="```"),
+                True,
+            ),
+            "IV-07 three-column marker, dedented rows": (
+                DEDENTED_INDENTED_FENCE.format(pad="   ", marker="```"),
+                False,
+            ),
+            "CR-01 six-column block": (
+                INDENTED_FENCE.format(pad=" " * 6, marker="```"),
+                False,
+            ),
+            "CR-01 tab-indented block": (
+                TAB_FENCE.format(pad="\t", marker="```"),
+                False,
+            ),
+            "v12 CR-01 multi-token info string": (
+                MULTI_TOKEN_FENCE.format(marker="```", info="markdown example"),
+                False,
+            ),
+            "list-item template, body indented": (LIST_ITEM_FENCE, False),
+            "list-item template, body dedented": (LIST_ITEM_FENCE_DEDENTED, True),
+        }
+        for name, (text, expected_live) in payloads.items():
+            with self.subTest(payload=name):
+                rendered_live = "<h2>Card verification</h2>" in renderer.render(text)
+                # Stripped, not exact: several payloads indent the heading with
+                # its block, and an exact-string membership test would answer
+                # "not live" for those whatever the quoting rule decided.
+                guard_live = any(
+                    line.strip() == "## Card verification"
+                    for line in GUARD._drop_quoted(*GUARD._read_markdown(text))
+                )
+
+                self.assertEqual(rendered_live, expected_live, "the record is stale")
+                self.assertEqual(guard_live, rendered_live)
+
+    def test_a_wholly_indented_report_emits_nothing_and_is_not_refused(self) -> None:
+        """The boundary the second block type puts on the swallowed-report rule.
+
+        A body indented four columns throughout is one code block, so the
+        document emits nothing — and it is *not* refused, because the refusal
+        keys on a difference and there is none: `    ## Findings` is not a
+        lifecycle heading in the raw text either, this module's headings being
+        column-anchored. That is the same structural fact that lets the refusal
+        message name a fence unconditionally.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/indented.md", INDENTED_CODE_BLOCK_REPORT)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(analysis.findings, set())
+            self.assertFalse(analysis.artifacts[0].active)
+
+    def test_a_fence_inside_a_blockquote_quotes_its_contents(self) -> None:
+        """A container the line scan could not see at all.
+
+        `> ` before the marker meant no match, so a `## Card verification`
+        table quoted inside a blockquote parsed as live rows. The parser reads
+        the fence inside its container and reports absolute document lines, so
+        the block is quoted and the live `## Handoff` after it is not.
+        """
+        block = [
+            "> ```markdown",
+            "> ## Card verification",
+            "> | `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+            "> ```",
+            "",
+            "## Handoff",
+        ]
+
+        self.assertEqual(GUARD._visible_lines(block), ["", "## Handoff"])
+
     def test_a_backtick_in_a_backtick_fence_info_string_opens_nothing(self) -> None:
         """The one wrapped-prose shape this repository actually commits.
 
@@ -1772,9 +2320,14 @@ class FindingGuardTests(unittest.TestCase):
         make the error actionable in one read: the file and the line number of
         the opener that ate it.
         """
-        for name, fixture, line_number in (
-            ("column 0", WRAPPED_PROSE_BACKTICK, 4),
-            ("inside a list item", INDENTED_WRAPPED_PROSE, 5),
+        for name, fixture, line_number, heading in (
+            ("column 0", WRAPPED_PROSE_BACKTICK, 4, "## Findings"),
+            (
+                "a container-bound closer",
+                CONTAINER_BOUND_FENCE,
+                7,
+                "## Card verification",
+            ),
         ):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -1788,7 +2341,7 @@ class FindingGuardTests(unittest.TestCase):
                 error = analysis.errors[0]
                 self.assertTrue(error.startswith("docs/audits/prose.md: "), error)
                 self.assertIn("lifecycle content is quoted, not live", error)
-                self.assertIn("## Findings", error)
+                self.assertIn(heading, error)
                 self.assertIn(f"opened on line {line_number}", error)
 
     def test_the_swallowed_report_refusal_fails_the_run(self) -> None:
@@ -1882,7 +2435,7 @@ class FindingGuardTests(unittest.TestCase):
 
         refused = {
             relative: GUARD._swallowed_lifecycle(
-                (ROOT / relative).read_text(encoding="utf-8").splitlines()
+                *GUARD._read_markdown((ROOT / relative).read_text(encoding="utf-8"))
             )
             for relative in paths
         }
@@ -2049,43 +2602,51 @@ class FindingGuardTests(unittest.TestCase):
                     ]
                     self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
 
-    def test_a_closer_within_three_columns_of_its_opener_still_closes(self) -> None:
-        """The paired negative: the bound is relative, and a dedent stays legal.
+    def test_a_list_item_fence_closes_at_its_container_content_column(self) -> None:
+        """The paired negative for `IV-01`: a legitimate list-item fence still closes.
 
-        A closer indented *less* than its opener closes, and so does one up to
-        three columns past it — CommonMark's tolerance applied from the opener's
-        own column, because a fence opened inside a list item closes at its
-        container's content column rather than at column 0.
+        The closer is bounded by the *container*, so a fence opened three
+        columns deep inside a list item is closed by a marker at the item's own
+        content column and everything after it is live again. Without this half
+        the container rule could be satisfied by never closing anything, which
+        would strand every list-item fence open and swallow the rest of each
+        such document.
 
-        Green control. This test stays green under a revert of the bound, and
-        that is what it is for: it reddens under the plausible *wrong* bound the
-        fix invites — an absolute `<= 3` — which would strand every list-item
-        fence permanently open and swallow the rest of each such document.
+        The sweep is over the closer's indent inside the item, and the assertion
+        is the pair: the quoted table never survives, and the Handoff below the
+        item always does.
         """
         for marker in ("```", "~~~"):
-            for indent in range(10):
+            for indent in (2, 3, 4, 5):
                 with self.subTest(marker=marker, indent=indent):
                     block = [
-                        f"      {marker}markdown",
-                        "## Card verification",
+                        "- Copy this:",
+                        "",
+                        f"  {marker}markdown",
+                        "  ## Card verification",
+                        "  | `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
                         f"{' ' * indent}{marker}",
+                        "",
                         "## Handoff",
                     ]
-                    self.assertEqual(GUARD._visible_lines(block), ["## Handoff"])
+                    visible = GUARD._visible_lines(block)
 
-    def test_a_tab_indented_fence_opens_and_closes(self) -> None:
-        """Indentation is whitespace, not spaces.
+                    self.assertNotIn("  ## Card verification", visible)
+                    self.assertIn("## Handoff", visible)
 
-        `^ *` matched spaces only, so a tab-indented fence stayed fully visible
+    def test_a_tab_indented_block_is_quoted_like_its_space_spelling(self) -> None:
+        """Indentation is whitespace, not spaces, and a tab is four columns.
+
+        `^ *` matched spaces only, so a tab-indented block stayed fully visible
         and a quoted `## Card verification` table indented with a tab parsed as
         live rows — byte-for-byte the CR-01 observable, at an indentation
-        character the pattern did not cover. A leading tab is four columns in
-        CommonMark, so a tab-indented fence inside a list item is an ordinary
-        fence. Mixed pads are in the class because they are what real editors
-        emit.
+        character the pattern did not cover. A leading tab is four columns, so
+        each of these documents is one indented code block and the space
+        spelling of the same width must give the same answer. Mixed pads are in
+        the class because they are what real editors emit.
         """
         self.assertEqual(
-            GUARD._visible_lines(["\t```markdown", "## Card verification", "\t```"]),
+            GUARD._visible_lines(["\t```markdown", "\t## Card verification", "\t```"]),
             [],
         )
 
@@ -2094,29 +2655,11 @@ class FindingGuardTests(unittest.TestCase):
                 with self.subTest(marker=marker, pad=pad):
                     block = [
                         f"{pad}{marker}markdown",
-                        "## Card verification",
-                        "| `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
+                        f"{pad}## Card verification",
+                        f"{pad}| `docs/impl-guides/guide.md#IMPL-01` | verified | x |",
                         f"{pad}{marker}",
                     ]
                     self.assertEqual(GUARD._visible_lines(block), [])
-
-    def test_indent_width_counts_a_tab_as_a_four_column_stop(self) -> None:
-        """The pad is read in columns, and mixed pads follow from the same rule.
-
-        A tab completes the stop it lands in, so `" \\t"` is four columns (the
-        tab finishes the first stop) and `"\\t "` is five. Measuring `len(pad)`
-        would make one tab look like one column and let a tab-indented marker
-        close a fence that four spaces cannot close.
-        """
-        self.assertEqual(GUARD._indent_width(""), 0)
-        self.assertEqual(GUARD._indent_width("\t"), GUARD._indent_width("    "))
-        self.assertEqual(
-            [
-                GUARD._indent_width(pad)
-                for pad in (" \t", "\t ", "  \t", "\t\t", "\t  ", "   \t")
-            ],
-            [4, 5, 4, 8, 6, 4],
-        )
 
     def test_a_column_zero_quote_survives_an_indented_marker_inside_it(self) -> None:
         """The same bound end to end: a wholly quoted document closes no card.
@@ -2164,11 +2707,16 @@ class FindingGuardTests(unittest.TestCase):
             )
 
     def test_a_tab_indented_quote_closes_nothing(self) -> None:
-        """The tab half end to end, with its own unfenced control.
+        """The tab half end to end, with its own unquoted control.
 
-        The control strips the two marker lines and nothing else: the identical
-        rows then register as a real verification, so the fenced half is
-        measuring the tab match rather than an inert fixture.
+        The control removes the pad and the two marker lines and nothing else:
+        the identical rows then register as a real verification, so the quoted
+        half is measuring the indentation rather than an inert fixture.
+
+        The visible-line assertion carries the same weight it does for the
+        space spelling — an indented block is inert for the column-anchored
+        reason too, so `verifications == {}` alone would hold with no quoting
+        at all.
         """
         for marker in ("```", "~~~"):
             for pad in ("\t", "\t\t", " \t", "\t "):
@@ -2177,24 +2725,30 @@ class FindingGuardTests(unittest.TestCase):
                     tempfile.TemporaryDirectory() as directory,
                 ):
                     root = Path(directory)
-                    self.write(
-                        root,
-                        "docs/impl-guides/quote.md",
-                        TAB_FENCE.format(pad=pad, marker=marker),
-                    )
+                    document = TAB_FENCE.format(pad=pad, marker=marker)
+                    self.write(root, "docs/impl-guides/quote.md", document)
 
                     artifact = GUARD.parse_artifact(
                         root, root / "docs/impl-guides/quote.md"
                     )
+                    visible = GUARD._drop_quoted(*GUARD._read_markdown(document))
 
                     self.assertEqual(artifact.verifications, {})
                     self.assertTrue(artifact.active)
+                    self.assertEqual(
+                        [line for line in visible if "IMPL-01" in line],
+                        [],
+                        "a row of the quoted block survived",
+                    )
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            quoted = TAB_FENCE.format(pad="\t", marker="```")
-            unfenced = quoted.replace("\t```markdown\n", "").replace("\t```\n", "")
-            self.write(root, "docs/impl-guides/control.md", unfenced)
+            unquoted = (
+                TAB_FENCE.format(pad="", marker="```")
+                .replace("```markdown\n", "")
+                .replace("```\n", "")
+            )
+            self.write(root, "docs/impl-guides/control.md", unquoted)
 
             control = GUARD.parse_artifact(root, root / "docs/impl-guides/control.md")
 
@@ -2811,6 +3365,152 @@ class FindingGuardTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("reached none of the 4 lifecycle artifacts", result.stderr)
             self.assertNotIn("finding guard: ok", result.stdout)
+
+    def symlinked_audit_directory(self, root: Path) -> None:
+        """`IV-11`: `docs/audits` is a symlink, so Git tracks it under another name.
+
+        `rglob` follows the top-level directory it is handed, so discovery
+        yields `docs/audits/review.md` while `ls-files` reports the symlink
+        plus `real-audits/review.md`. The artifact is in the graph and in
+        neither `tracked` nor `changed`.
+        """
+        self.init_git(root)
+        (root / "real-audits").mkdir()
+        self.write(root, "real-audits/review.md", SOURCE)
+        (root / "docs").mkdir(exist_ok=True)
+        os.symlink(root / "real-audits", root / "docs" / "audits")
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "symlinked audits")
+
+    def nfd_named_artifact(self, root: Path) -> None:
+        """`IV-12`: the filename is NFD on disk and NFC in Git's index.
+
+        `core.precomposeunicode` is on by default on macOS, so Git stores and
+        prints the precomposed name while the filesystem keeps the bytes the
+        creator wrote. The two strings never compare equal, so the artifact is
+        discovered, contributes to the graph, and is reachable by nothing.
+        """
+        self.init_git(root)
+        self.write(root, "docs/audits/review.md", SOURCE)
+        self.write(root, "docs/impl-guides/guide.md", GUIDE)
+        self.write(
+            root,
+            unicodedata.normalize("NFD", "docs/audits/przegląd.md"),
+            SOURCE.replace("CR-01", "CR-41").replace("CR-02", "CR-42"),
+        )
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "an accented artifact")
+
+    def test_a_partially_reached_corpus_is_refused_and_names_the_gap(self) -> None:
+        """`IV-13`/`IV-15`: `compared 1 of 4` was an observed state nothing failed on.
+
+        Both numbers were already computed and already printed on the `ok`
+        line, so an operator reading CI saw green while an artifact in the
+        graph sat exempt from the immutability, silent-downgrade and Handoff
+        guards. The threshold moves from zero to a shortfall; the mechanism
+        does not move at all.
+
+        Two routes, and neither is exotic — a symlinked artifact directory and
+        a filename Git normalises differently from the filesystem. Each is
+        asserted with the unreached path in the message, because the count
+        alone does not say which artifact went unchecked.
+        """
+        for name, build, reach, unreached in (
+            (
+                "symlinked directory",
+                self.symlinked_audit_directory,
+                "reached only 1 of the 2",
+                "docs/audits/review.md",
+            ),
+            (
+                "NFD filename",
+                self.nfd_named_artifact,
+                "reached only 2 of the 3",
+                unicodedata.normalize("NFD", "docs/audits/przegląd.md"),
+            ),
+        ):
+            with (
+                self.subTest(route=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                build(root)
+
+                result = self.run_guard(root, "check", "--base", "HEAD")
+
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(reach, result.stderr)
+                self.assertIn(unreached, result.stderr)
+                self.assertNotIn("finding guard: ok", result.stdout)
+
+    def test_an_artifact_this_round_just_wrote_is_reached(self) -> None:
+        """The refusal must not fire on every round's own new report.
+
+        A report written during the round is untracked, so `ls-files` misses
+        it — but `status --untracked-files=all` reports it, which puts it in
+        `changed`, which reaches it. Staged-but-uncommitted is the same. If
+        this were not so, the coverage check would refuse the ordinary act of
+        writing a report, and the first operator to hit it would relax the rule
+        back to nothing.
+        """
+        for name, stage in (("untracked", False), ("staged", True)):
+            with (
+                self.subTest(state=name),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                self.init_git(root)
+                self.write(root, "docs/audits/review.md", SOURCE)
+                self.write(root, "docs/impl-guides/guide.md", GUIDE)
+                self.git(root, "add", ".")
+                self.git(root, "commit", "-qm", "committed round")
+                self.write(root, "docs/impl-guides/verify.md", VERIFIED)
+                if stage:
+                    self.git(root, "add", "docs/impl-guides/verify.md")
+
+                result = self.run_guard(root, "check", "--base", "HEAD")
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("compared 3 of 3 artifacts", result.stdout)
+
+    def test_diff_relative_keeps_reach_full_so_the_threshold_cannot_see_it(
+        self,
+    ) -> None:
+        """The limit of the coverage check, measured rather than asserted in prose.
+
+        `diff.relative=true` is a documented, commonly-set Git config that makes
+        `git diff --name-only` print cwd-relative paths, so under a `--root`
+        below the work-tree root the normalisation strips a prefix that is not
+        there and the *changed* half empties. `ls-files` is unaffected, so the
+        tracked half keeps reach at `C == T` and this rule sees nothing: a
+        committed artifact rewritten between `--base` and `HEAD` passes.
+
+        The control is the identical tree with the config unset, which exits 1
+        on the immutability guard — so this pins a real hole rather than an
+        inert fixture. It is `IV-10`'s, it is closed by a flag on the diff call
+        and not by a threshold, and this test reddens the day that lands, which
+        is when it should be replaced by the assertion of the fix.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            work_tree = Path(directory)
+            root = self.nested_verified_round(work_tree, VERIFIED)
+            self.write(
+                root, "docs/audits/review.md", SOURCE.replace("first", "rewritten")
+            )
+            self.git(work_tree, "add", ".")
+            self.git(work_tree, "commit", "-qm", "rewrite a committed artifact")
+
+            self.git(work_tree, "config", "diff.relative", "true")
+            blind = self.run_guard(root, "check", "--base", "HEAD~1")
+
+            self.git(work_tree, "config", "diff.relative", "false")
+            control = self.run_guard(root, "check", "--base", "HEAD~1")
+
+            self.assertEqual(blind.returncode, 0, blind.stderr)
+            self.assertIn("compared 3 of 3 artifacts", blind.stdout)
+            self.assertEqual(control.returncode, 1, control.stdout)
+            self.assertIn("committed lifecycle artifact is immutable", control.stderr)
 
     def test_a_repository_with_no_artifacts_compares_zero_and_stays_ok(self) -> None:
         """Zero compared is legitimate when there is nothing to compare.

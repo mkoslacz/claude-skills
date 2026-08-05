@@ -8,9 +8,27 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    from markdown_it import MarkdownIt
+    from markdown_it.rules_block.state_block import StateBlock
+    from markdown_it.rules_core import StateCore
+except ImportError as missing:  # pragma: no cover - measured as a subprocess
+    # Loud, once, with the install line — and no fallback. A scanner kept "just
+    # for safety" would be a second reading of the same document, which is the
+    # entire defect this dependency exists to end.
+    print(
+        "finding guard: markdown-it-py is required and could not be imported "
+        f"({missing}). This checker reads Markdown with an implementation of "
+        "CommonMark rather than with a scanner of its own, and there is "
+        "deliberately no fallback: two parsing paths would be two behaviours. "
+        "Install it with: pip install markdown-it-py",
+        file=sys.stderr,
+    )
+    raise SystemExit(1) from missing
 
 
 HANDOFF_FIELDS = {"Source", "Scope", "State", "Evidence", "Next"}
@@ -127,185 +145,112 @@ class Analysis:
         }
 
 
-# A candidate fence line: leading whitespace, a marker run, then the info
-# string with its surrounding whitespace stripped. The pattern deliberately
-# accepts *any* info string — including a multi-token one — because deciding
-# opener-versus-prose from the pattern alone is what the previous four findings
-# on this function each got wrong in a different direction. Admissibility is
-# decided in `_opens_fence`, where the rule can be stated rather than encoded in
-# a character class.
-FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*(?P<info>.*?)[ \t]*$")
+# The document is read by an implementation of CommonMark. Nothing in this
+# module parses Markdown structure any more, and that absence is the point.
+#
+# `_visible_lines` collected seven findings across four cycles and every one was
+# the same shape: a rule of ours reading a code block differently from a
+# renderer. Each round replaced one local rule with a better local rule. The
+# last of them made the opener test strictly smaller and provably spec-conformant
+# on 32 of 32 cases against this very library, and the seventh payload existed
+# anyway — because the missing piece was a *container model* (a closer is bounded
+# by its containing block, not by its opener), which no line rule supplies. So
+# the question is handed to the parser, and afterwards there is no fence-parsing
+# code of this repository's own left to be wrong.
+_COMMONMARK = MarkdownIt("commonmark")
 
-TAB_STOP = 4
-CLOSER_INDENT_TOLERANCE = 3
+# The two block types CommonMark shows a reader as code. `code_block` is the
+# 4-column indented block, which the retired scanner did not model at all: over
+# the 447 tracked `*.md` here it is the whole of the quoting difference the
+# switch makes — 26 lines in 4 files move live→quoted, 0 move quoted→live, and
+# none is identity-bearing. Measured end to end, all 361 discovered artifacts
+# parse to byte-identical findings, cards, outcomes, decisions and Handoffs.
+QUOTED_BLOCKS = frozenset({"fence", "code_block"})
+# `_read_markdown`'s second result: line index → first line of the block that
+# quotes it.
+Quoted = Mapping[int, int]
 
 
-def _indent_width(pad: str) -> int:
-    """Measure a leading whitespace run in columns, a tab advancing to a 4-column stop.
+def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
+    """Split a document into lines and say which of them a reader sees as code.
 
-    CommonMark measures indentation in columns, not in characters, and counts a
-    leading tab as advancing to the next multiple of four. Reading a pad as
-    `len(pad)` would make `\\t` (four columns) look like one column, so the same
-    indentation would pass a bound in its tab spelling and fail it in its space
-    spelling — one rule reading two ways for two spellings of one indent.
+    Both halves come from the parser, because keeping either one locally is
+    what the last four cycles did.
 
-    Mixed pads follow from the loop rather than from a special case, which is
-    the rule chosen here: a tab completes the stop it lands in, so `" \\t"` is
-    four columns (the tab finishes the first stop) and `"\\t "` is five (the
-    space starts the second). Both agree with CommonMark's own tab expansion.
+    The **line array** is markdown-it's own. `str.splitlines()` breaks on
+    U+000B, U+000C, U+001C-U+001E, U+0085, U+2028 and U+2029; CommonMark breaks
+    only on `\\n`, `\\r` and `\\r\\n`. A single rendered line therefore became
+    several lines to this module, so lifecycle identity could be hidden inside
+    a sentence a reviewer reads as prose (`IV-05`). That is not hypothetical
+    here: a committed guide in this repository carries a U+2028 and a U+2029
+    inside a backtick span, and `splitlines()` reads that one bullet as three
+    lines — the whole of the line-model difference over the corpus, 1055 lines
+    read as 1053, in one file, identity unchanged. Taking the array from
+    `StateBlock`'s own line marks — after the core
+    pipeline has normalised `\\r\\n` and `\\r` — leaves no second line model to
+    disagree with the first.
+
+    The **quoted** half is the `map` of every `fence` and `code_block` token:
+    the source line range the parser assigned the block, opener and closer
+    included, in absolute document lines even for a block nested in a list item
+    or a blockquote. The value keeps the block's first line so
+    `_swallowed_lifecycle` can name what ate a report's content; `setdefault`
+    keeps the outermost block when ranges nest.
     """
-    width = 0
-    for char in pad:
-        width = width + TAB_STOP - width % TAB_STOP if char == "\t" else width + 1
-    return width
+    state = StateCore(content, _COMMONMARK, {})
+    _COMMONMARK.core.process(state)
+    block = StateBlock(state.src, _COMMONMARK, state.env, [])
+    lines = [
+        state.src[block.bMarks[index] : block.eMarks[index]]
+        for index in range(block.lineMax)
+    ]
+    quoted: dict[int, int] = {}
+    for token in state.tokens:
+        if token.type not in QUOTED_BLOCKS or token.map is None:
+            continue
+        start, end = token.map
+        for index in range(start, min(end, len(lines))):
+            quoted.setdefault(index, start)
+    return lines, quoted
 
 
-def _is_closer(line: str, opener: str, opened_at: int) -> bool:
-    """Does `line` close a fence opened with `opener` at column `opened_at`?
+def _drop_quoted(lines: list[str], quoted: Quoted) -> list[str]:
+    """Keep only the lines a reader is shown as content: quoted text has no identity.
 
-    Unchanged from the rule the previous two cycles settled, and extracted so
-    the closer test has exactly one definition: the same marker character, a run
-    at least as long, *nothing else on the line*, and an indentation within
-    `CLOSER_INDENT_TOLERANCE` columns of the opener's own. The "nothing else"
-    half is why widening the opener's info string cannot widen the closer with
-    it — the defect the second cycle shipped when one pattern served both roles.
+    A document quoting a `## Card verification` table inside a code block would
+    otherwise close a real card silently, and quoted findings or Handoff blocks
+    would mint identity their author never emitted. Which lines those are is
+    `_read_markdown`'s answer, not this function's.
     """
-    match = FENCE.match(line)
-    return bool(
-        match
-        and match.group(2)[0] == opener[0]
-        and len(match.group(2)) >= len(opener)
-        and not match.group("info")
-        and _indent_width(match.group(1)) <= opened_at + CLOSER_INDENT_TOLERANCE
-    )
-
-
-def _opens_fence(marker: str, info: str) -> bool:
-    """Is this candidate a fence opener? CommonMark decides; this file does not.
-
-    One rule, and it is the spec's own: a backtick anywhere in the info string
-    of a **backtick** fence opens nothing, because CommonMark forbids it there.
-    A tilde fence is exempt, since backticks are legal info-string content
-    after `~~~`. Everything else opens — empty info, one token, many tokens
-    alike — and an opener with no closer swallows the rest of the document,
-    which is again what the spec says and what a renderer does.
-
-    Two repository-invented discriminators stood here before and both were
-    defects of the same shape, a local rule reading a fence differently from
-    every renderer. "At most one info token" refused ordinary fences labelled
-    `markdown example` or `diff --git` and handed their contents to the parser
-    as live lifecycle state (v12 `CR-01`). Replacing it with "a multi-token
-    info string opens only when a matching closer exists later" kept the same
-    asymmetry in its other spelling: the identical situation resolved opposite
-    ways on token count alone, so an *unclosed* multi-token fence stayed live
-    and a quoted `## Card verification` table closed real cards in silence
-    (`IV-02`, `IV-04`, `IV-05`). Conforming to the spec removes the asymmetry
-    rather than moving it, and it costs the lookahead that made `_visible_lines`
-    quadratic (`IV-25`).
-
-    What the spec does not decide, this module refuses instead of guessing: a
-    prose line beginning with a bare backtick run really does open a fence, so
-    a document whose lifecycle content ends up inside one is malformed Markdown
-    and `_swallowed_lifecycle` reports it by name. That is the third rule's job
-    now — loudly, in the file its author is writing, rather than by inventing a
-    reading no renderer shares.
-    """
-    return not (marker[0] == "`" and "`" in info)
+    return [line for index, line in enumerate(lines) if index not in quoted]
 
 
 def _visible_lines(lines: list[str]) -> list[str]:
-    """Drop every line inside a fenced code block: quoted text creates no identity.
+    """`_drop_quoted` for a caller that holds lines rather than a document.
 
-    A document quoting a `## Card verification` table inside a fence would
-    otherwise close a real card silently; quoted findings and Handoff blocks
-    would mint identity and state the author never emitted. Line-level
-    CommonMark basics only, deliberately narrower than the spec: a fence
-    opens with three or more backticks or tildes at **any** indentation
-    followed by an admissible info string (`_opens_fence` owns that word),
-    closes only on a matching-or-longer run of the same character with nothing
-    else on the line, and an unclosed fence swallows the rest of the file.
-
-    Indentation does not limit where a fence may **open**, because the rule is
-    about *quoted text*, not about columns. Matching only 0-3 spaces
-    (CommonMark's opener limit) left a 4+-space-indented fence fully visible,
-    so a quoted table nested in a list item — where four spaces is legitimate
-    continuation — parsed as live rows and closed a real finding in silence. A
-    4-space run that is an indented code block rather than a fence is not live
-    either, so widening the *opener* only ever moves text from live to quoted.
-
-    Widening the **closer** with it was a regression in the same invariant,
-    read in the opposite direction. CommonMark allows a closing fence at most
-    three spaces of indentation; past that the marker is literal content of the
-    block. Sharing one pattern between both roles let a marker indented four or
-    more spaces terminate a fence opened at column 0, so the tail of a document
-    a renderer shows entirely quoted parsed as live lifecycle state — the same
-    silent closure, now reachable through the fix written against it. So the
-    opener's own indentation is recorded when it opens, and a closer is
-    accepted only within `CLOSER_INDENT_TOLERANCE` columns *of that* — relative
-    rather than absolute, because a fence legitimately opened inside a list
-    item closes at its container's content column, not at column 0. A closer
-    indented *less* than its opener stays legal; a closer indented past the
-    tolerance is content and closes nothing.
-
-    Indentation is whitespace, not spaces: a tab-indented fence both opens and
-    closes, and `_indent_width` reads the pad in columns so the bound cannot be
-    passed by respelling four columns as one tab.
-
-    What may open is `_opens_fence`'s question and the spec's answer, not this
-    module's: a prose line beginning with a bare backtick run opens a fence and
-    swallows what follows, exactly as a renderer shows it. Two rounds of local
-    discriminators tried to keep such a line live and each shipped the silent
-    closure in a new spelling. A fence marker inside an inline code span is
-    invisible to a line scan and stays out of scope on purpose.
+    The lines are rejoined and re-read, so the answer is the parser's for a
+    caller that already split — including a caller whose split was
+    `str.splitlines()`, whose extra break characters become ordinary content
+    again on the way back through.
     """
-    return [line for line, quoted_by in _fence_scan(lines) if quoted_by is None]
-
-
-def _fence_scan(lines: list[str]) -> Iterator[tuple[str, int | None]]:
-    """Walk the document once, tagging each line with the opener that quotes it.
-
-    `None` means the line is live; an integer is the index of the opener whose
-    fence swallowed it, and an opener tags itself. One walk with two readers —
-    `_visible_lines` keeps the untagged lines, `_swallowed_lifecycle` reads the
-    tags to say *which* opener ate a report's content. A second copy of the
-    fence rule is precisely the defect this module has already shipped
-    repeatedly, so the rule stays here exactly once and the error message and
-    the parse can never disagree about what opened.
-    """
-    opener = ""
-    opened_at = 0
-    opened_by = 0
-    for index, line in enumerate(lines):
-        if opener:
-            yield line, opened_by
-            if _is_closer(line, opener, opened_at):
-                opener = ""
-            continue
-        match = FENCE.match(line)
-        if match and _opens_fence(match.group(2), match.group("info")):
-            opener = match.group(2)
-            opened_at = _indent_width(match.group(1))
-            opened_by = index
-            yield line, index
-        else:
-            yield line, None
+    return _drop_quoted(*_read_markdown("\n".join(lines)))
 
 
 def _is_lifecycle_heading(line: str) -> bool:
     return line in LIFECYCLE_HEADINGS or bool(FINDINGS_HEADING.fullmatch(line))
 
 
-def _swallowed_lifecycle(lines: list[str]) -> str:
+def _swallowed_lifecycle(lines: list[str], quoted: Quoted) -> str:
     """Refuse a document that looks like a report and parses to nothing.
 
-    `_opens_fence` conforms to CommonMark, so a prose line beginning with a
-    bare backtick run really does open a fence and really does swallow the rest
-    of the file. That is the correct reading — a renderer shows the same thing
-    and the document is genuinely malformed Markdown. What is not acceptable is
-    the **silence**: the artifact goes inactive, its findings never enter the
-    graph, `open` reports nothing and `check` exits 0, so the author sees a
-    green run for a report that lost every row it wrote (`IV-06`, `IV-13`, and
-    `CR-05`'s class reached by a different route).
+    A prose line beginning with a bare backtick run really does open a fence
+    and really does swallow the rest of the file. That is the correct reading —
+    a renderer shows the same thing and the document is genuinely malformed
+    Markdown. What is not acceptable is the **silence**: the artifact goes
+    inactive, its findings never enter the graph, `open` reports nothing and
+    `check` exits 0, so the author sees a green run for a report that lost
+    every row it wrote (`IV-06`, `IV-13`, and `CR-05`'s class reached by a
+    different route).
 
     The rule keys on the *difference*, never on absence: the raw text carries
     at least one lifecycle heading and the parsed text carries none. A document
@@ -327,31 +272,39 @@ def _swallowed_lifecycle(lines: list[str]) -> str:
     report, where its content is live. Widening this predicate beyond
     discovered artifacts would stop the toolkit on fourteen of its own files.
 
-    A fence that swallows *some* headings and leaves others live is out of
+    A code block that swallows *some* headings and leaves others live is out of
     scope on purpose. The difference rule cannot see it, and inventing a
     partial-swallow rule here would be exactly the locally-invented third rule
     that produced this finding twice already. Such a document stays active, so
     its Scope validation and its Handoff guard both still run.
     """
-    quoted: tuple[int, str] | None = None
-    for line, quoted_by in _fence_scan(lines):
+    first: tuple[int, str] | None = None
+    for index, line in enumerate(lines):
         if not _is_lifecycle_heading(line):
             continue
-        if quoted_by is None:
+        if index not in quoted:
             return ""
-        if quoted is None:
-            quoted = (quoted_by, line)
-    if quoted is None:
+        if first is None:
+            first = (quoted[index], line)
+    if first is None:
         return ""
-    index, heading = quoted
+    opener, heading = first
+    # Naming a *fence* is a fact here, not an assumption, and it is worth
+    # stating why: every lifecycle heading is column-anchored, and every line
+    # of the other quoting block carries four or more columns of indentation by
+    # construction, so an indented code block can never contain one. Measured
+    # over the 447 tracked `*.md`: 43 quoted lifecycle headings, all 43 in a
+    # fence, 0 lines of any `code_block` starting at column 0 with content.
     return (
         f"lifecycle content is quoted, not live: {heading} sits inside the fence "
-        f"opened on line {index + 1} by {lines[index].strip()!r}, and no lifecycle "
-        "heading survives outside it, so this file emits and closes nothing. A "
-        "line starting with three or more backticks or tildes opens a fenced code "
-        "block that runs to a matching closer or to the end of the file; move the "
-        "real lifecycle sections outside that block, or stop that line from "
-        "opening one"
+        f"opened on line {opener + 1} by {lines[opener].strip()!r}, and no "
+        "lifecycle heading survives outside it, so this file emits and closes "
+        "nothing. A line of three or more backticks or tildes, indented at most "
+        "three columns, opens a fenced code block that runs to a matching closer "
+        "or to the end of the file — and the closer belongs to the same "
+        "container, so a marker at column 0 does not close a fence opened inside "
+        "a list item. Move the real lifecycle sections outside that block, or "
+        "stop that line from opening one"
     )
 
 
@@ -827,7 +780,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
             )
             errors.append(f"{relative}: {error_type}")
         return artifact
-    raw = content.splitlines()
+    raw, quoted = _read_markdown(content)
     # The swallowed-report error travels on the same unconditional channel as
     # `unreadable`, not on `artifact.errors`, and for the same reason: `analyze`
     # reports `artifact.errors` only for an artifact that is active or carries a
@@ -835,10 +788,10 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     # lifecycle heading, so if none survives the fence then `_parse_handoff`
     # finds none either. Putting it on `artifact.errors` would file the report of
     # a silence into the one channel that silence suppresses.
-    swallowed = _swallowed_lifecycle(raw)
+    swallowed = _swallowed_lifecycle(raw, quoted)
     if swallowed and errors is not None:
         errors.append(f"{relative}: {swallowed}")
-    lines = _visible_lines(raw)
+    lines = _drop_quoted(raw, quoted)
     _parse_handoff(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
@@ -1377,7 +1330,7 @@ def _active_at_ref(root: Path, base: str, path: str) -> tuple[bool, list[str]]:
     if shown.returncode:
         return False, []
     artifact = Artifact(path)
-    _parse_handoff(_visible_lines(shown.stdout.splitlines()), artifact)
+    _parse_handoff(_drop_quoted(*_read_markdown(shown.stdout)), artifact)
     return artifact.active, []
 
 
@@ -1450,10 +1403,10 @@ def _silent_downgrades(
     return errors
 
 
-def _vacuity_error(reached: int, discovered: int) -> list[str]:
-    """Refuse a base comparison that reached none of the artifacts it exists for.
+def _reach_error(reachable: set[str], discovered: set[str]) -> list[str]:
+    """Refuse a base comparison that reached fewer artifacts than it discovered.
 
-    Third instance of the hollow-`ok` class, and the first fix written against
+    Fourth instance of the hollow-`ok` class, and the first fix written against
     the *state* rather than one more input. A typo'd `--root` (v10 `CR-20`) and
     an empty `--base` (v11 `CR-07`) were each closed by refusing one specific
     value, which is why there was a third: `--root` below the work-tree root
@@ -1462,24 +1415,56 @@ def _vacuity_error(reached: int, discovered: int) -> list[str]:
     So the rule here is not about any input. It reads the outcome: how many of
     the artifacts `_discover` found could the base comparison see at all —
     tracked by Git, or reported changed after normalisation into `--root`'s
-    namespace. Zero, while artifacts exist, means every Git-backed guard ran
-    against an empty set, and that state must never be able to print `ok`. It
-    stays reachable through causes this round did not fix — an artifact tree
-    Git ignores, a `--root` in a different repository than `--base` — which is
-    the point: the state is refused, not the route to it.
+    namespace. Any shortfall means the immutability, silent-downgrade and
+    Handoff guards never ran for the rest, while those artifacts still
+    contribute findings, cards and outcomes to the graph.
 
-    A repository with no artifacts at all reaches zero legitimately and passes:
-    there is nothing for the guards to have missed.
+    **The threshold, not the mechanism, is what changed.** Both numbers were
+    already computed and already printed on the `ok` line, so `compared 1 of 4`
+    with a broken artifact among the three unreached was an observed state that
+    nothing failed on — a green CI gate reading a disclosure no gate read. Two
+    routes reach it and neither is exotic: a symlinked `docs/audits` directory,
+    which `rglob` follows and Git does not track under that name (`IV-11`), and
+    a filename written NFD on macOS while Git stores NFC, so the two strings
+    never compare equal (`IV-12`).
+
+    The unreached paths are named because the count alone does not say which
+    artifact went unchecked, and with the names in hand each cause is one read
+    away.
+
+    Two boundaries this rule deliberately does **not** cross. A repository with
+    no artifacts reaches zero of zero legitimately and passes — there is
+    nothing for the guards to have missed. And an artifact the current round
+    just wrote is untracked, therefore reported by `status --untracked-files=all`,
+    therefore in `changed`, therefore reached: measured at `compared 3 of 3`
+    both brand-new and staged, so this is not a refusal of every round's own
+    new report.
+
+    What it does not buy is a full coverage guarantee. `diff.relative=true`
+    empties the *changed* half while `ls-files` keeps the tracked half full, so
+    reach stays at `C == T` and this rule cannot see it (`IV-10`, measured:
+    `compared 2 of 2`, exit 0, against a control that exits 1). This is a
+    strictly better floor, never a replacement for pinning each Git namespace.
     """
-    if discovered and not reached:
+    unreached = sorted(discovered - reachable)
+    if not unreached:
+        return []
+    if not reachable:
         return [
-            f"the base comparison reached none of the {discovered} lifecycle "
+            f"the base comparison reached none of the {len(discovered)} lifecycle "
             "artifacts under --root, so the immutability, silent-downgrade and "
             "Handoff guards all compared an empty set; the artifacts are "
             "invisible to Git here (ignored, or --root is not inside the work "
-            "tree this base belongs to)"
+            f"tree this base belongs to): {', '.join(unreached)}"
         ]
-    return []
+    return [
+        f"the base comparison reached only {len(reachable)} of the "
+        f"{len(discovered)} lifecycle artifacts under --root; the immutability, "
+        "silent-downgrade and Handoff guards never ran for the rest, which are "
+        "in the graph and unguarded — Git cannot see them under the name "
+        "discovery found (a symlinked artifact directory, or a filename Git "
+        f"stores in a different Unicode normalisation): {', '.join(unreached)}"
+    ]
 
 
 def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
@@ -1493,7 +1478,7 @@ def guard_changes(root: Path, base: str, analysis: Analysis) -> list[str]:
     current = {artifact.path: artifact for artifact in analysis.artifacts}
     reachable = set(current) & (changed | tracked)
     analysis.compared = (len(reachable), len(current))
-    errors.extend(_vacuity_error(len(reachable), len(current)))
+    errors.extend(_reach_error(reachable, set(current)))
     errors.extend(_silent_downgrades(changed, current, analysis))
     for path in sorted(changed):
         active, show_errors = _active_at_ref(root, base, f"{prefix}{path}")

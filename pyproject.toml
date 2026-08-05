@@ -8,7 +8,13 @@ description = "A lightweight, Markdown-first review and implementation toolkit."
 readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.12"
-dependencies = []
+# `references/finding_guard.py` reads Markdown with an implementation of
+# CommonMark rather than with a scanner of its own, so this is a runtime
+# dependency of the checker and not a dev extra. It pulls in `mdurl` and
+# nothing else.
+dependencies = [
+  "markdown-it-py>=3",
+]
 
 [project.optional-dependencies]
 dev = [
