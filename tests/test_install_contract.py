@@ -69,7 +69,9 @@ class InstallContractTests(unittest.TestCase):
         (repo / "uninstall.sh").symlink_to(UNINSTALL)
         return repo
 
-    def _run(self, script: Path) -> subprocess.CompletedProcess[str]:
+    def _run(
+        self, script: Path, extra_env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         env = {
             key: value
             for key, value in os.environ.items()
@@ -77,6 +79,7 @@ class InstallContractTests(unittest.TestCase):
         }
         env["HOME"] = str(self.home)
         env["SKIP_CODEX"] = "1"
+        env.update(extra_env or {})
         return subprocess.run(
             ["bash", str(script)],
             capture_output=True,
@@ -84,6 +87,20 @@ class InstallContractTests(unittest.TestCase):
             check=False,
             env=env,
         )
+
+    def python_shim(self, repo: Path, exit_code: int) -> str:
+        """A PATH whose `python3` answers the import question as we choose.
+
+        The host's own interpreter cannot decide this test: it has the
+        dependency on CI and may not have it on a developer's machine, so
+        reading it either way would make one of the two directions vacuous.
+        """
+        shim_dir = repo / f"shim-{exit_code}"
+        shim_dir.mkdir()
+        shim = shim_dir / "python3"
+        shim.write_text(f"#!/bin/sh\nexit {exit_code}\n", encoding="utf-8")
+        shim.chmod(0o755)
+        return f"{shim_dir}:{os.environ.get('PATH', '')}"
 
     def run_install(self, repo: Path) -> subprocess.CompletedProcess[str]:
         return self._run(repo / "install.sh")
@@ -124,6 +141,35 @@ class InstallContractTests(unittest.TestCase):
         self.assert_ok(result)
         self.assert_links_into(repo)
         self.assertIn(f"{len(SKILLS)} skill(s) linked", result.stdout)
+
+    def test_a_python3_without_the_parser_is_warned_about_and_still_links(self) -> None:
+        """Linking a skill is not the same as being able to run it.
+
+        `finding_guard.py` gained a runtime dependency, so the documented
+        install path — clone, run this script — can now leave an operator with
+        skills that link cleanly and a lossless check that exits on its first
+        line. The warning is the only place that gap is visible at install
+        time, and it must not become a failure: writing the links is this
+        script's job and it did it.
+        """
+        repo = self.make_repo("repo")
+        result = self._run(
+            repo / "install.sh", {"PATH": self.python_shim(repo, exit_code=1)}
+        )
+        self.assert_ok(result)
+        self.assert_links_into(repo)
+        self.assertIn("markdown-it-py", result.stdout)
+        self.assertIn("pip install markdown-it-py", result.stdout)
+
+    def test_a_python3_carrying_the_parser_is_not_warned_at_all(self) -> None:
+        """The other direction, without which the warning could be unconditional."""
+        repo = self.make_repo("repo")
+        result = self._run(
+            repo / "install.sh", {"PATH": self.python_shim(repo, exit_code=0)}
+        )
+        self.assert_ok(result)
+        self.assertNotIn("markdown-it-py", result.stdout)
+        self.assertNotIn("WARNING", result.stdout)
 
     def test_rerun_relinks_own_symlinks(self) -> None:
         repo = self.make_repo("repo")

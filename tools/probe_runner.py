@@ -55,8 +55,20 @@ implements a card and executed by whoever integrates the round.
 Execution refuses after validation too, and those refusals carry codes as well:
 a command that will not start (`command-unrunnable:`), one that outlives the
 bound (`command-timeout:`), a mutation that cannot be written
-(`mutation-failed:`), and a payload inert in the bytes on disk rather than in the
-decoded text (`payload-inert:` again).
+(`mutation-failed:`), a payload inert in the bytes on disk rather than in the
+decoded text (`payload-inert:` again), and a run that started but never executed
+the suite — before the mutation (`baseline-uncollected:`) or under it
+(`probed-uncollected:`).
+
+That last pair is the difference between a result and the absence of one. A set
+difference is evidence only when both runs actually executed the suite; when
+neither did, the two collapses cancel and the probe reads `mismatch` on a
+measurement that never happened. Measured: five probes of one round ran against
+a `python3` lacking a newly added runtime dependency, so every run reported one
+synthetic import failure, `ran=1`, and an empty difference — five mismatches that
+were not results. The refusal covers the mutated run too, not only the baseline:
+a mutation that breaks the import collapses that side alone, and the difference
+then names the collapse instead of the assertion.
 
 Nothing here outlives the run. The spec is an input file the caller supplies and
 the results go to stdout; no archive, registry, or run history is written. The
@@ -160,6 +172,12 @@ NON_EMPTY_FIELDS = ("probe_id", "target_path", "payload_old", "command")
 FAILING_TEST = re.compile(r"^(?:FAIL|ERROR):\s+(\S+)(?:\s+\(([\w.]+)\))?")
 TEST_DEFINITION = re.compile(r"^\s*def (test_\w+)\s*\(")
 RAN_TESTS = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
+# The loader's stand-in for a module it could not import. Anchored to the report
+# line rather than searched loose, so a test whose own output mentions the class
+# does not read as a collapse of the run that printed it.
+COLLECTION_FAILURE = re.compile(
+    r"^(?:FAIL|ERROR):\s+\S+\s+\(unittest\.loader\._FailedTest", re.MULTILINE
+)
 
 COMMAND_TIMEOUT_SECONDS = 900.0
 """Seconds a probe's command may run before it is killed and the probe refused.
@@ -345,6 +363,28 @@ def failing_tests(output: str) -> set[str]:
         if match:
             found.add(method_name(match.group(2) or match.group(1)))
     return found
+
+
+def uncollected_reason(output: str) -> str:
+    """Empty when the run executed the suite, the reason when it did not.
+
+    Two ways a `unittest` run reports that it never got as far as the tests, both
+    of which read as an ordinary result downstream:
+
+    * `unittest.loader._FailedTest` — the module raised while being imported, so
+      the loader substitutes one synthetic failure for the whole suite.
+    * `Ran 0 tests` — the module or pattern matched nothing at all.
+
+    This recognises what `unittest` reports. Another runner announces a
+    collection failure in its own words and is not covered; a probe command
+    driving one gets no protection here.
+    """
+    if COLLECTION_FAILURE.search(output):
+        return "the suite failed to import rather than running"
+    match = RAN_TESTS.search(output)
+    if match and match.group(1) == "0":
+        return "the command selected no tests at all"
+    return ""
 
 
 def ran_count(output: str) -> str:
@@ -743,6 +783,17 @@ def measure(
                     f"{probe.target_path} carries no probe mutation",
                 ),
             )
+        uncollected = uncollected_reason(baseline_run.output)
+        if uncollected:
+            return Result(
+                probe.probe_id,
+                "refused",
+                (
+                    f"baseline-uncollected: {uncollected}, so this command cannot "
+                    "ground a set difference; "
+                    f"{probe.target_path} carries no probe mutation",
+                ),
+            )
         baseline = failing_tests(baseline_run.output)
         # The replacement is done on bytes, not on decoded text. `validate` reads
         # the target with universal newlines, so on a CRLF file a multi-line
@@ -792,6 +843,17 @@ def measure(
             probe.probe_id,
             "refused",
             (f"{run.error}; {probe.target_path} was restored byte-for-byte",),
+        )
+    uncollected = uncollected_reason(run.output)
+    if uncollected:
+        return Result(
+            probe.probe_id,
+            "refused",
+            (
+                f"probed-uncollected: under the mutation {uncollected}, so the "
+                "difference would name that collapse rather than the assertion; "
+                f"{probe.target_path} was restored byte-for-byte",
+            ),
         )
     probed = failing_tests(run.output)
     reddened = tuple(sorted(probed - baseline))

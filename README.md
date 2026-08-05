@@ -65,8 +65,14 @@ Use `/merge-reviews` only when several explicitly selected reports should feed o
 ```bash
 git clone https://github.com/mkoslacz/claude-skills.git ~/claude-skills
 cd ~/claude-skills
+pip install markdown-it-py
 ./install.sh
 ```
+
+`finding_guard.py` — the lossless check every lifecycle skill runs — reads Markdown with an
+implementation of CommonMark rather than a scanner of its own, so `markdown-it-py` is a runtime
+dependency, not a dev extra. Without it the guard exits on its first line with that install
+instruction, and `install.sh` warns when the `python3` it finds cannot import it.
 
 `install.sh` creates safe symlinks for every discovered `*/SKILL.md` in:
 

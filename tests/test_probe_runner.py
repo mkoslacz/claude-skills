@@ -875,6 +875,134 @@ class MutationWindowTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), before)
 
 
+# --- a run that never reached the tests --------------------------------------
+
+# Collapses on both sides: it never reads the target, so the mutation changes
+# nothing about its output. This is the measured case — a command run by an
+# interpreter lacking a newly added runtime dependency.
+UNIMPORTABLE = """print("ERROR: test_suite (unittest.loader._FailedTest.test_suite)")
+print("Ran 1 test")
+"""
+
+# Collapses on one side only. The baseline is an ordinary run with an ordinary
+# failure; the mutation is what makes the module unimportable. Without a check on
+# the probed run this reddens the loader's synthetic name and reports `match`
+# against a prediction that happens to spell it.
+COLLAPSING_WHEN_MUTATED = """import pathlib
+
+if "GUARD" in pathlib.Path("target.txt").read_text():
+    print("FAIL: test_known_red (fake.Suite.test_known_red)")
+    print("Ran 2 tests")
+else:
+    print("ERROR: test_suite (unittest.loader._FailedTest.test_suite)")
+    print("Ran 1 test")
+"""
+
+SELECTS_NOTHING = """print("Ran 0 tests")
+"""
+
+
+class UncollectedRunTests(unittest.TestCase):
+    """A set difference is evidence only when both runs executed the suite.
+
+    The measured failure is one member of this class: five probes whose command
+    named an interpreter without the round's new runtime dependency, so both runs
+    reported one synthetic import failure, the difference was empty, and five
+    non-measurements were reported as `mismatch`. The class is larger than that
+    input in two directions, and both are covered below — a run that selects no
+    tests at all reaches an empty difference the same way, and a collapse under
+    the *mutation* alone is worse than a symmetric one, because it produces a
+    non-empty difference naming the loader rather than the assertion.
+
+    The last test is the anchor: an ordinary probe whose baseline carries real
+    failures must still be measured. Without it a runner that refused everything
+    would satisfy the three above.
+    """
+
+    def tree(self, root: Path, suite: str) -> Path:
+        target = root / "target.txt"
+        target.write_text(TARGET, encoding="utf-8")
+        (root / "fake_suite.py").write_text(suite, encoding="utf-8")
+        return target
+
+    def probe(self, **overrides: object) -> probe_runner.Probe:
+        spec: dict[str, object] = {
+            "probe_id": "P",
+            "target_path": "target.txt",
+            "payload_old": "GUARD\n",
+            "payload_new": "",
+            "command": f"{sys.executable} fake_suite.py",
+            "predicted": ("test_guard_present",),
+        }
+        spec.update(overrides)
+        return probe_runner.Probe(**spec)  # type: ignore[arg-type]
+
+    def test_the_reason_reads_each_collapse_and_clears_an_ordinary_run(self) -> None:
+        loader = "ERROR: test_x (unittest.loader._FailedTest.test_x)\nRan 1 test\n"
+        self.assertIn("import", probe_runner.uncollected_reason(loader))
+        self.assertIn("no tests", probe_runner.uncollected_reason("Ran 0 tests\n"))
+        self.assertEqual(
+            "",
+            probe_runner.uncollected_reason(
+                "FAIL: test_a (fake.Suite.test_a)\nRan 9 tests\n"
+            ),
+        )
+
+    def test_a_baseline_that_failed_to_import_is_refused_not_measured(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, UNIMPORTABLE)
+            before = target.read_bytes()
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("baseline-uncollected", result.reasons[0])
+            self.assertIn("carries no probe mutation", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_a_baseline_selecting_no_tests_is_refused_not_measured(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, SELECTS_NOTHING)
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("baseline-uncollected", result.reasons[0])
+            self.assertEqual(target.read_text(encoding="utf-8"), TARGET)
+
+    def test_a_collapse_under_the_mutation_alone_is_refused_and_restores(self) -> None:
+        """The half a baseline-only check would miss, and it is the worse half.
+
+        The prediction here spells the loader's synthetic name, so a runner that
+        measured this side would report `match` — a passing probe whose whole
+        evidence is that the mutation broke the import.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = self.tree(root, COLLAPSING_WHEN_MUTATED)
+            before = target.read_bytes()
+
+            result = probe_runner.measure(self.probe(predicted=("test_suite",)), root)
+
+            self.assertEqual(result.verdict, "refused", result.reasons)
+            self.assertIn("probed-uncollected", result.reasons[0])
+            self.assertIn("restored byte-for-byte", result.reasons[0])
+            self.assertEqual(target.read_bytes(), before)
+
+    def test_an_ordinary_probe_with_a_red_baseline_is_still_measured(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.tree(root, FAKE_SUITE)
+
+            result = probe_runner.measure(self.probe(), root)
+
+            self.assertEqual(result.verdict, "match", result.reasons)
+            self.assertEqual(result.baseline, ("test_known_red",))
+            self.assertEqual(result.reddened, ("test_guard_present",))
+
+
 class SignalledRunTests(unittest.TestCase):
     """A signal delivered while the target carries the runner's bytes.
 

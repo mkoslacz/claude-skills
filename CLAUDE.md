@@ -445,32 +445,20 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - Never hardcode the vault's session-contract version. `doctor.sh` reads the contract and cutover
   from `AI/Sessions/__manifest.md`; a vault ahead of this repository warns and skips rather than
   failing, and pre-cutover notes are never validated against a contract written after them.
-- `finding_guard` ignores fenced blocks — quoted lifecycle tables create no identity. **Every fence
-  ambiguity resolves toward *quoted*, and that bias is the rule, not the patterns that implement
-  it.** The problem it answers is real: a wrapped prose line that happens to start with backticks
-  (this repository commits such lines) must not open a fence, or it swallows a real guide's Handoff.
-  The one-token info-string rule was the first answer and it over-reached — an ordinary
-  ` ```markdown example ` opened no fence, so the block's contents parsed as live rows. The rule
-  now discriminates on what prose actually violates rather than on token count: a backtick inside a
-  backtick fence's info string (CommonMark's own refusal), and **delimitation** — a multi-token
-  candidate opens only when a matching closer exists later in the file, because a quotation is a
-  region and has an end while a sentence does not. Measured over 442 tracked `.md`: the old rule
-  moved 1,742 lines from quoted to **live** across 73 files; the new one moves none. The single
-  case still resolving toward live is an *undelimited* multi-token line, and that is the cheaper
-  failure — it would blank a file's tail and take its Handoff with it, which an author notices.
-  **The closer is bound to its opener's own column, and that relativity is load-bearing.** Three
-  cycles have now run on this one rule. Cycle 2 widened the opener to any indentation and, using one
-  pattern for both ends, widened the *closer* with it — so a marker indented 4+ spaces terminated a
-  column-0 fence, which CommonMark treats as content, and a document a renderer keeps entirely
-  quoted closed a real `critical` finding at exit 0. That is the same invariant failing in the
-  opposite direction, inside the fix written for it. Cycle 3's rule: a closer may sit at most three
-  columns past its **opener**, not past column 0 — an absolute bound strands every list-item fence
-  permanently open, and the measured revert proves it (absolute reddens 5 tests, exact-indent
-  reddens 1). Indentation is matched as whitespace and measured in **columns** with a four-column
-  tab stop, so four columns cannot be respelled as one tab to slip past the bound. When you touch
-  this rule, measure the whole corpus rather than reasoning about it: run the old and new
-  `_visible_lines` over every tracked `.md` and report how many files change visibility. Cycle 3 did,
-  and 0 of 436 moved.
+- `finding_guard` ignores fenced and indented code blocks — quoted lifecycle tables create no
+  identity. **This repository owns no rule about what a fence is, and that absence is the point.**
+  `_read_markdown` runs markdown-it-py's block pipeline and takes the quoted set from every `fence`
+  and `code_block` token's `map`; the line array comes from the parser too, so the seven extra break
+  characters `str.splitlines()` recognises never enter the model. Four cycles and seven findings
+  preceded this, each replacing one rule of ours with a better rule of ours — the last bound a
+  closer to its **opener** where CommonMark binds it to its **containing block**, which no local
+  rule can fix, because the missing piece is a container model. So an eighth fence finding does not
+  mean "patch again": there is nothing of ours left to patch, and it is either an oracle bug or a
+  finding about how the guard *uses* the parsed result. The dependency is deliberate and has no
+  fallback — two parsing paths would be two behaviours — and it is a **runtime** dependency, not a
+  dev extra: a `python3` without it fails every documented gate on its first line. `install.sh`
+  warns when the interpreter it finds cannot import it, and README's install block says to install
+  it, because before this round "clone and run install.sh" was a complete install and now it is not.
 - **A probe's command must be executable as written, and "it failed" is not evidence that it
   measured anything.** `node --test test/refresh/` — the directory form — dies with
   `MODULE_NOT_FOUND` on this Node, identically with and without the mutation, so the probe reddens
@@ -480,6 +468,17 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   hand-rolled loop is the last resort), and a Node probe cannot be validated by the runner at all
   since predicted names must resolve under `tests/`. Check the baseline run of a hand-measured
   probe before trusting its reddened set.
+  **The runner now refuses this instead of leaving it to whoever reads the table**, on both sides:
+  `baseline-uncollected:` when the run before the mutation never reached the tests, and
+  `probed-uncollected:` when the mutation is what collapsed it. Measured, and by the round that
+  introduced the runtime dependency above: five probes spelled `python3 -m unittest …` against an
+  interpreter lacking `markdown_it`, so both runs reported one synthetic import failure, the
+  difference was empty, and five non-measurements printed as `mismatch` — an integrator who trusted
+  the verdict would have chased five phantom regressions. The probed half is the one a
+  reproduction-derived fix would have missed, and it is the worse half: only that side collapses, so
+  the difference is non-empty and names `unittest.loader._FailedTest` as though it were an
+  assertion. Spell a probe command with an interpreter that carries the dependencies, and remember
+  the refusal only recognises how `unittest` announces a collapse — a Node probe is still on you.
 - **Trimming and re-flooring are not interchangeable, and the fixture ranks them.** `on_failure`
   puts "move detail off the mandatory path" ahead of "record a new ceiling", and one round produced
   both answers within an hour. An integrator's 670 B explanatory paragraph on

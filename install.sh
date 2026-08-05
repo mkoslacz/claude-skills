@@ -97,3 +97,16 @@ for SKILLS_DIR in "${TARGETS[@]}"; do
 done
 
 echo "Done. $total link(s) across ${#TARGETS[@]} agent(s)."
+
+# Linking the skills is not the same as being able to run them: every lifecycle
+# skill shells out to `finding_guard.py`, which reads Markdown with an
+# implementation of CommonMark rather than a scanner of its own. Without that
+# import the guard exits on its first line, so say it here rather than letting
+# the first review discover it. This is a warning, not a failure — installing
+# packages is the operator's call, and the links themselves are sound.
+if ! python3 -c "import markdown_it" >/dev/null 2>&1; then
+  echo ""
+  echo "WARNING: python3 here has no markdown-it-py, which finding_guard.py requires."
+  echo "         The skills are linked, but the lossless check will not run until you"
+  echo "         install it:  pip install markdown-it-py"
+fi
