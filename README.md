@@ -3,7 +3,8 @@
 A lightweight, Markdown-first toolkit for reviewing projects, turning findings into plans,
 implementing them, and independently verifying the result.
 
-The workflow keeps its state in ordinary versioned documents. A dependency-free checker derives
+The workflow keeps its state in ordinary versioned documents. A checker reading Markdown with an implementation of CommonMark
+(`markdown-it-py`, a runtime dependency) derives
 the finding graph in memory and rejects lost rows or broken links; no graph, ledger, sidecar, or
 generated receipt is persisted.
 

@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.0] - 2026-08-05
+
+### Changed
+
+- **BREAKING — installing the toolkit now has a second step.** `references/finding_guard.py` reads
+  Markdown with an implementation of CommonMark instead of a scanner of its own, so `markdown-it-py`
+  is a runtime dependency with deliberately no fallback: two parsing paths would be two behaviours.
+  "Clone and run `install.sh`" was a complete install through 5.x and no longer is. The guard exits
+  on its first line with the install instruction, `install.sh` warns when the `python3` it finds
+  cannot import it, and README documents it. Upgrading without installing the dependency leaves
+  every lifecycle skill unable to run its lossless check.
+- The guard's own rules about fence structure are gone. `_read_markdown` takes both the line array
+  and the quoted set from the parser's token stream; `FENCE`, `_opens_fence`, `_is_closer`,
+  `_fence_scan`, `_indent_width`, `CLOSER_INDENT_TOLERANCE` and `TAB_STOP` are deleted.
+- `QUOTED_BLOCKS` includes `html_block`, so a lifecycle table inside an HTML comment, `<pre>`,
+  `<script>`, `<style>` or `<textarea>` mints no identity — it closed cards from text no reader was
+  shown. Measured over this repository: the open count did not move.
+- `_visible_lines` takes content rather than a pre-split line list, so one line model exists. The
+  previous signature rebuilt the retired model by rejoining with `"\n"`, which the documented-template
+  Handoff gate depended on and which let five bullets joined by U+2028 read as five fields.
+- `tools/probe_runner.py` refuses a run that never executed the suite — `baseline-uncollected:` and
+  `probed-uncollected:` — so a non-measurement no longer reads as a `mismatch`.
+- `check` refuses a partially reached corpus rather than reporting it on a passing line, and
+  `--no-relative` closes the `diff.relative=true` route that emptied the changed set.
+
+### Added
+
+- `tests/test_foreign_repo_gate.py` — the first suite here that measures the toolkit against a
+  repository that is not itself: derivation, a hidden lifecycle table, an accented (NFC) report
+  filename, a dangling source ref, and a rewritten committed report.
+- `tests/test_dependency_contract.py` — the dependency carries a ceiling (`>=3,<5`), the private
+  markdown-it surface the guard reads is recorded and asserted both ways, and all three publishers of
+  the install command must agree.
+- A probe-concurrency rule where the probe contract lives, and a gate requiring the documented
+  seven-column probe table.
+
+### Fixed
+
+- All three publishers of the install command name `python3 -m pip`, including the guard's own
+  `ImportError` message — a bare `pip` may belong to a different interpreter than the `python3` every
+  skill invokes.
+- The `## Finding decisions` heading location, `_active_at_ref` under a wedged `git show`, the
+  `IV-nn` downgrade rule, and the NFD reach guard, which previously fired only on macOS.
+
 ## [5.10.1] - 2026-08-04
 
 ### Added

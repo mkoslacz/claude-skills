@@ -3,7 +3,8 @@
 ## Purpose
 
 This repository is a 20-skill, review-driven toolkit for Claude Code and Codex. Review state is
-plain Markdown linked by exact paths and stable IDs. A dependency-free checker derives the graph
+plain Markdown linked by exact paths and stable IDs. A checker reading Markdown with an implementation of
+CommonMark (`markdown-it-py`, a runtime dependency) derives the graph
 in memory and rejects silent loss; there is no persisted graph, event store, sidecar, or receipt.
 
 ## Structure
@@ -205,7 +206,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `5.10.1`.
+- Version: `6.0.0`.
 - 20 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted
