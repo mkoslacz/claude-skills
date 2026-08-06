@@ -1042,6 +1042,49 @@
         || Boolean(anchor.viewport && qp.get('viewport') !== anchor.viewport);
     }
 
+    /* ---- the discussion seam -------------------------------------------
+       A pin is one way to show a thread; a thread listed under the element it
+       belongs to is another, and both are the same data. These four methods are
+       what a second presentation needs and all it needs: which threads belong
+       to an element, their message bodies, and the three writes. They exist
+       here rather than in the presentation because the layer is what knows who
+       the reviewer is — a second copy of `actor()` would drift from this one
+       the first time the stored author shape changed. */
+
+    threadsAt(element) {
+      if (!element) return [];
+      const selector = selectorFor(element).selector;
+      return this.threads.filter(
+        thread => thread.anchor && thread.anchor.selector === selector && this.belongsToThisPage(thread)
+      );
+    }
+
+    /* Message bodies live in a subcollection and reach the browser only on
+       demand. openThread also navigates, scrolls and opens a popover, none of
+       which a listed thread wants, so the fetch is available on its own. */
+    async loadDetail(thread) {
+      if (!thread || Array.isArray(thread.messages)) return thread;
+      const detail = await privateLoadThreadDetail(this.store, thread.id);
+      if (detail) this.setThreads([detail], true);
+      return detail || thread;
+    }
+
+    async startThread(element, body) {
+      const anchor = anchorFor(element, null, this.config);
+      return this.store.add(
+        { anchor: anchor, createdBy: actor(this.user) },
+        { agent: false, author: actor(this.user), body: body }
+      );
+    }
+
+    async replyTo(thread, body) {
+      return this.store.reply(thread.id, { agent: false, author: actor(this.user), body: body });
+    }
+
+    async resolveThread(thread) {
+      return this.store.resolve(thread.id, actor(this.user));
+    }
+
     async openThread(thread) {
       if (this.needsRestore(thread)) {
         location.assign(this.deepLink(thread).href);

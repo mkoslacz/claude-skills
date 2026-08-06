@@ -68,6 +68,11 @@
         "branches": 61.4,
         "functions": 45.35
       },
+      "proto-discussion.js": {
+        "lines": 90.78,
+        "branches": 90.0,
+        "functions": 80.0
+      },
       "proto-tools.js": {
         "lines": 38.36,
         "branches": 55.71,

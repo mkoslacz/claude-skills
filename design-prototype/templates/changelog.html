@@ -18,7 +18,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Changelog — {{PRODUCT}} {{WHAT}}</title>
 <link rel="stylesheet" href="proto-review.css">
-<link rel="stylesheet" href="proto-comments.css">
+<link rel="stylesheet" href="proto-discussion.css">
 <style>
   /* Commit bodies wrap long unbroken tokens (file paths, URLs) so a card never
      forces the page wider than the viewport — .rp-body only preserves line
@@ -59,6 +59,7 @@
 </div>
 
 <script src="proto-comments.js"></script>
+<script src="proto-discussion.js"></script>
 <script>
 (function () {
   'use strict';
@@ -268,10 +269,17 @@
      Absent configuration, and file://, are silent no-ops inside init(): the
      page stays a readable document either way, exactly as the screens do. */
   function startComments() {
-    if (!window.protoComments) return;
-    protoComments.init().catch(function (error) {
-      if (window.console && console.error) console.error('[changelog.html] comment layer failed to start:', error);
-    });
+    if (!window.protoComments || !window.protoDiscussion) return;
+    // `overview: true`: this page draws no pins, so the layer builds none of the
+    // chrome that serves them. The discussion sections are the presentation.
+    protoComments
+      .init({ overview: true })
+      .then(function (layer) {
+        if (layer) protoDiscussion.mount(layer);
+      })
+      .catch(function (error) {
+        if (window.console && console.error) console.error('[changelog.html] comment layer failed to start:', error);
+      });
   }
 
   fetch('changelog.json')
