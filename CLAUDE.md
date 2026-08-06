@@ -261,6 +261,18 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `outcome-review` measures those observables against the current artifact and emits `EFF-nn`
   rows. It closes nothing, reopens nothing, and mutates no earlier outcome — an unmet effect
   travels forward as a new finding, the same mechanic as the `IV-nn` downgrade rule.
+- `design-prototype` now has an on-demand home for its review-page and comment-loop documentation:
+  `references/design-prototype-review-pages.md`, cited **conditionally** from PHASE 7, PHASE 11 and
+  PHASE 12. That move is what took the `design` family from **24 B** of headroom to 1,119 B without
+  the ceiling moving at all, and it is where further documentation of those pages belongs — the
+  mandatory path pays for none of it. Reviewer-facing chrome (panel, sign-in surface, review hub,
+  the three review pages) is a **third** language bucket, always English regardless of the product's
+  language; the guard sweeps the shipped templates for Polish/Hungarian/Romanian diacritics and
+  proves "not translated into one of three named languages", not "is English".
+- The demo panel **navigates**; it renders no review content. `sheetConfig`, `addContentSheet`,
+  `renderChangelog` and `renderUsecases` are gone, `pageLinkConfig` builds one button per configured
+  page, and the pinned invariant is that `proto-tools.js` contains **zero** `global.fetch(` call
+  sites — a fetch reappearing there is the second, cramped rendering coming back.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
 - **The toolkit is usable on a real repository, and that is measured rather than asserted.**
@@ -386,6 +398,24 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - The skill payload budget caps one file; `tests/test_skill_behaviour.py` caps what one invocation
   actually costs. `conversion-review` passes the 30 KB per-file target and still reads ~100 KB per
   run through its area files — the per-invocation ceiling is the gate that sees that.
+- **A contract test that pins a count forbids the next legitimate addition, and a guard that derives
+  its subject set must not pin a literal that derivation can outgrow.** Two measured cases, one
+  round, both in tests written by careful agents. `template-contract.test.js` asserted
+  `comments.html` loads exactly **1** `<script src=`, meaning "no second backend client"; the moment
+  that page legitimately mounted the discussion module the rule failed for a reason it was never
+  about. It now derives *which* script defines the layer and requires every other one to stand up no
+  client — strictly stronger, and open to a third module. In the same round a guard that derived its
+  pages from the templates calling `protoDiscussion.mount(` pinned the prose phrase
+  `both pages are regenerated`; its own derivation then found a third page and the literal became
+  false. Pin the rule and its cause, never the tally. The tell is a number or a plural in an
+  assertion whose subject set is computed.
+- **An agent that runs only the gates its card names misses the ones it broke.** Measured twice in
+  one round: a card scoped to `design-prototype/templates/` reddened three Python contract tests and
+  reported `blocked: none`, because it ran only the Node block; a card scoped to Python reddened a
+  Node contract test, because the Node suite reads `design-prototype/SKILL.md`. The two suites read
+  each other's files. An orchestrator gating a round with one language's block will commit the other
+  language's breakage — which is what happened here at a round boundary, and cost a whole extra
+  integration pass to find.
 - **Derive a regression guard from the invariant, not from the files that happen to be correct when
   you write it.** Seven adversarial verifications have now found a fix whose guard could not fail,
   and every one was silent — reverting the fix left the suite green. Only the revert probe settles
