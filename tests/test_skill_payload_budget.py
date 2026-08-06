@@ -15,6 +15,7 @@ from tools.skill_payload_budget import (
     discover,
     main,
     measure,
+    recorded_bytes,
     stale_exemptions,
 )
 
@@ -94,13 +95,17 @@ class TargetExemptionTests(unittest.TestCase):
             self.assertEqual("over-target", measure(plain).status)
 
     def test_a_shrunk_or_absent_exempted_skill_is_stale(self) -> None:
+        design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
+        vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])
         shrunk = Measurement("design-prototype", TARGET_BYTES, "ok")
-        justified = Measurement("vault-review", TARGET_BYTES + 1, "exempt-over-target")
+        justified = Measurement("vault-review", vault_bytes, "exempt-over-target")
         # Per entry, not all-or-nothing: one shrunk entry goes stale while a still
         # justified sibling does not. Without this pair the assertion would pass on a
-        # `stale_exemptions` that simply returned every key it was given.
+        # `stale_exemptions` that simply returned every key it was given. The
+        # "justified" sizes are each entry's own recorded figure, not an arbitrary
+        # over-target value — the drift check below would otherwise flag them too.
         exempt_design = Measurement(
-            "design-prototype", TARGET_BYTES + 1, "exempt-over-target"
+            "design-prototype", design_bytes, "exempt-over-target"
         )
         shrunk_vault = Measurement("vault-review", TARGET_BYTES, "ok")
         self.assertEqual(["design-prototype"], stale_exemptions([shrunk, justified]))
@@ -108,6 +113,53 @@ class TargetExemptionTests(unittest.TestCase):
             ["vault-review"], stale_exemptions([exempt_design, shrunk_vault])
         )
         self.assertEqual(["design-prototype", "vault-review"], stale_exemptions([]))
+
+    def test_a_drifted_figure_is_stale_even_while_still_over_target(self) -> None:
+        """The drift half of IV-06: over target is necessary but no longer sufficient.
+
+        Before this card, `stale_exemptions` only asked "is it still over target?" —
+        a recorded figure could drift by any amount above that and never be caught.
+        """
+        design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
+        vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])
+        drifted = Measurement(
+            "design-prototype", design_bytes + 1, "exempt-over-target"
+        )
+        matching = Measurement("vault-review", vault_bytes, "exempt-over-target")
+        self.assertEqual(["design-prototype"], stale_exemptions([drifted, matching]))
+
+    def test_a_figure_matching_the_live_measurement_is_not_stale(self) -> None:
+        design_bytes = recorded_bytes(TARGET_EXEMPTIONS["design-prototype"])
+        vault_bytes = recorded_bytes(TARGET_EXEMPTIONS["vault-review"])
+        matching = [
+            Measurement("design-prototype", design_bytes, "exempt-over-target"),
+            Measurement("vault-review", vault_bytes, "exempt-over-target"),
+        ]
+        self.assertEqual([], stale_exemptions(matching))
+
+    def test_recorded_bytes_parses_the_thousands_separated_figure(self) -> None:
+        self.assertEqual(39_579, recorded_bytes("39,579 B measured 2026-08-03: reason"))
+        self.assertEqual(999, recorded_bytes("999 B measured 2026-08-03: reason"))
+
+    def test_recorded_bytes_fails_loudly_on_an_unparseable_reason(self) -> None:
+        """An entry with no figure is a defect of the entry, not a silent no-op.
+
+        Returning a sentinel here (0, None, ...) would let `stale_exemptions`
+        either treat every such entry as maximally stale or, worse, quietly skip
+        it — either way the drift check would stop meaning anything for it.
+        """
+        with self.assertRaises(ValueError):
+            recorded_bytes("no figure recorded here")
+
+    def test_stale_exemptions_propagates_an_unparseable_reason(self) -> None:
+        with mock.patch.dict(
+            TARGET_EXEMPTIONS, {"design-prototype": "not a parseable figure"}
+        ):
+            measurements = [
+                Measurement("design-prototype", TARGET_BYTES + 1, "exempt-over-target")
+            ]
+            with self.assertRaises(ValueError):
+                stale_exemptions(measurements)
 
     def test_main_reports_the_exemption_and_fails_on_a_stale_entry(self) -> None:
         out, err = io.StringIO(), io.StringIO()

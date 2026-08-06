@@ -312,6 +312,36 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.assertIn("the static screens continue to work normally", phase)
         self.assertIn("every state axis and every option has `doc`", phase)
 
+    def test_the_built_usecase_payload_feeds_the_page_not_the_panel(self) -> None:
+        """`usecases.built.json` is consumed by `usecases.html`, not the panel.
+
+        IMPL-6 of a previous round removed the panel's use-case renderer
+        (`design-prototype/templates/proto-tools.js` carries zero
+        `global.fetch(` call sites, pinned by
+        ``test_panel_options_and_one_page_link_path_are_pinned`` above), but
+        PHASE 12 kept naming the panel as the built payload's consumer for two
+        rounds after that removal (`…-1948#IV-05`). Pin what the payload
+        **feeds** — never incidental wording — so the next renderer move
+        cannot leave this phase behind again the same way.
+        """
+        phase = normalized(self.phase_twelve)
+        self.assertIn("`usecases.built.json` for `usecases.html`", phase)
+        self.assertIn(
+            "`usecases.html` uses the compact payload to explain a switch and "
+            "open a documented situation",
+            phase,
+        )
+        self.assertIn(
+            "let the generator and `usecases.html` consume the same file", phase
+        )
+        for stale in (
+            "for the panel",
+            "the panel uses the compact payload",
+            "let the generator and panel consume the same file",
+        ):
+            with self.subTest(stale=stale):
+                self.assertNotIn(stale, phase)
+
     def test_changelog_excludes_commits_with_only_generated_artifacts(self) -> None:
         self.assertIn("function generatedArtifactOnly(files)", self.changelog_tool)
         for fragment in (

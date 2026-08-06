@@ -27,7 +27,9 @@ in the cycle plan's metadata header.
 Read `references/goal-loop.md` before emitting anything. It owns the handoff-package procedure, the
 condition-string template, and the guardrail rationale. This skill extends that mechanism from one
 delivery loop to the whole cycle; it does not invent a second one, and it does not restate the
-rationale already written there.
+rationale already written there. Its own condition string carries a whole pipeline's steps,
+terminators and ledger contract against the same ceiling that reference states for one guide's
+loop — measure the filled string before pasting it, never after `/goal` refuses it.
 
 ## What this skill emits
 

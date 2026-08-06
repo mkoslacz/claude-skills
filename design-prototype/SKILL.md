@@ -556,9 +556,9 @@ node tools/build-usecases.js
 ```
 
 It validates first and writes `docs/usecases.md` for engineering plus
-`usecases.built.json` for the panel. The generated document includes declared
-use cases, state meanings, deep links and captures; the panel uses the compact
-payload to explain a switch and open a documented situation.
+`usecases.built.json` for `usecases.html`. The generated document includes
+declared use cases, state meanings, deep links and captures; `usecases.html`
+uses the compact payload to explain a switch and open a documented situation.
 
 `usecases.html`, from `templates/usecases.html`, is the reviewer-facing page
 over that same payload; its contract is in
@@ -566,8 +566,8 @@ over that same payload; its contract is in
 
 #### `usecases.json` schema
 
-Document the state matrix with these keys, then let the generator and panel
-consume the same file:
+Document the state matrix with these keys, then let the generator and
+`usecases.html` consume the same file:
 
 - `states`
 - `label`

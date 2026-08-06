@@ -711,6 +711,269 @@ class NamedModelInReportsTests(unittest.TestCase):
         )
 
 
+# --- confirmation-style measurement evidence ------------------------------------------
+#
+# The operator's own addition to IMPL-1 of the …-2039 guide: "a confirmation that happened
+# and was written into no artifact a reader can check" reached the Step 1.6 recurrence gate
+# at three prior cycles. Every fix before this one was an instruction to write the
+# confirmation down, and every one of the three lost it at integration — the identical
+# vocabulary, twice, in two different immutable reports:
+# `…-1025-impl-report-20260806-1342.md`'s `IMPL-1`/`IMPL-2`/`IMPL-3` rows ("**nothing
+# changed; measurement recorded**") and `…-1517-impl-report-20260806-1857.md`'s `IMPL-9`
+# row ("DoD 4/4; measurement only — nothing changed; measurement recorded"). Neither report
+# carries a quoted sentence or a command's recorded result anywhere near the claim; both
+# assert a confirmation a reader cannot check. This mirrors `NamedModelInReportsTests`
+# above on purpose — read that class first — with the same four-vector defense:
+#
+#   subject set  Every tracked report matching REPORT_ROLE_NAME under docs/impl-guides/
+#                that also carries the confirmation-claim vocabulary below — narrowed the
+#                same two ways: report-role shape, then presence of the trigger — never a
+#                literal list of paths.
+#   scope        Not whole-document. Measured directly against both known defective
+#                reports while designing this guard: each legitimately quotes *something*
+#                unrelated elsewhere in its own many-card round, so a whole-document check
+#                false-passes both. `confirmation_claim_scopes` narrows the check to the
+#                same table row (a `| ... |` line — the shape both known defects actually
+#                are) or the same blank-line-delimited paragraph, so an unrelated card's
+#                quote can no longer license this card's unevidenced claim.
+#   boundary     A report whose adding commit is an ancestor of
+#                CONFIRMATION_EVIDENCE_RULE_COMMIT (this round's own base) is outside the
+#                class — both measured instances predate the obligation and are committed
+#                and immutable, so an ungated sweep would deadlock with no legal repair.
+#   exception    Deliberately absent, not merely empty. Both known defects are pre-rule;
+#                manufacturing a post-rule exception with nothing real to except would be
+#                exactly the "fixture merely shaped like the failure" CLAUDE.md already
+#                records as a defanging pattern. If a genuine future case needs one — an
+#                operator-confirmed "nothing left to measure", the shape IMPL-11/IMPL-13 of
+#                the …-1517 guide already use for a bare no-probe-by-design decision — it is
+#                added with the exact non-blank, exactly-one-match shape TIER_ROW_EXCEPTIONS
+#                enforces above, not a second design invented from scratch.
+CONFIRMATION_EVIDENCE_RULE_COMMIT = "f140905"  # 2026-08-06 20:53, this round's own base
+CONFIRMATION_CLAIM = re.compile(r"measurement (?:only|recorded)", re.IGNORECASE)
+QUOTED_SENTENCE = re.compile(r'"[^"\n]{15,}"')
+# A bare command *mention* with nothing recorded after it is not evidence — the same
+# "identified but not resolved" distinction NamedModelInReportsTests draws for a tier row
+# that names *the* model without saying which one.
+COMMAND_RESULT = re.compile(r"`(?:git|npm|python3|node)\b[^`]*`\s*(?:→|->|:|,)\s*\S")
+
+PRE_RULE_CONFIRMATION_FLOOR = 2
+PRE_RULE_CONFIRMATION_SCOPE_FLOOR = 4
+POST_RULE_CONFIRMATION_FLOOR = 1
+
+
+def confirmation_claim_scopes(text: str) -> list[str]:
+    """Text spans containing a confirmation-style measurement claim.
+
+    The enclosing table row for a `| ... |` line (the shape both measured defects are), or
+    the enclosing blank-line-delimited paragraph otherwise. Scoped rather than
+    whole-document: a report can legitimately quote something unrelated anywhere else in a
+    many-card round, and a whole-document check would let that license an unevidenced claim
+    elsewhere in the same file — measured directly against both known defective reports
+    while this guard was designed.
+    """
+    lines = text.splitlines()
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for line in lines:
+        if line.strip():
+            current.append(line)
+        elif current:
+            paragraphs.append("\n".join(current))
+            current = []
+    if current:
+        paragraphs.append("\n".join(current))
+    line_to_paragraph: dict[str, str] = {}
+    for paragraph in paragraphs:
+        for line in paragraph.splitlines():
+            line_to_paragraph.setdefault(line, paragraph)
+    scopes: list[str] = []
+    for line in lines:
+        if not CONFIRMATION_CLAIM.search(line):
+            continue
+        if line.lstrip().startswith("|"):
+            scopes.append(line)
+        else:
+            scopes.append(line_to_paragraph.get(line, line))
+    return scopes
+
+
+def has_checkable_evidence(scope: str) -> bool:
+    """Whether `scope` carries a quoted sentence or a command's recorded result.
+
+    Either shape is admissible on its own: the defect this guard names is "no quoted
+    sentence **and** no command output", so either one present is evidence present.
+    """
+    return bool(QUOTED_SENTENCE.search(scope) or COMMAND_RESULT.search(scope))
+
+
+class ConfirmationEvidenceInReportsTests(unittest.TestCase):
+    """The operator's addition to IMPL-1 of the …-2039 guide (this round): a
+    confirmation-style measurement claim ("measurement only" / "measurement recorded" —
+    the exact words this repository's own reports have now used for the identical defect,
+    twice, immutably) must carry a quoted sentence or a recorded command result in its own
+    row or paragraph. See the module-level comment above `CONFIRMATION_EVIDENCE_RULE_COMMIT`
+    for the four-vector defense this mirrors from `NamedModelInReportsTests`.
+    """
+
+    def reports(self) -> tuple[list[str], list[str]]:
+        """Post-rule and pre-rule report paths carrying the confirmation-claim vocabulary."""
+        records = tracked_markdown_records()
+        if records is None:
+            self.skipTest("no Git work tree; cannot enumerate committed reports")
+        before = paths_added_before(CONFIRMATION_EVIDENCE_RULE_COMMIT)
+        if before is None:
+            self.skipTest(
+                f"no Git work tree, or {CONFIRMATION_EVIDENCE_RULE_COMMIT} does not "
+                "resolve here; the pre-rule boundary cannot be derived"
+            )
+        post: list[str] = []
+        pre: list[str] = []
+        for record in records:
+            if not record.startswith("docs/impl-guides/"):
+                continue
+            if not REPORT_ROLE_NAME.search(record):
+                continue
+            path = ROOT / record
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            if not CONFIRMATION_CLAIM.search(text):
+                continue
+            (pre if record in before else post).append(record)
+        return post, pre
+
+    def test_every_post_rule_confirmation_claim_carries_checkable_evidence(
+        self,
+    ) -> None:
+        post, _ = self.reports()
+        self.assertGreaterEqual(
+            len(post),
+            POST_RULE_CONFIRMATION_FLOOR,
+            f"the sweep found {len(post)} post-rule report(s) claiming a confirmation-"
+            f"style measurement, below the {POST_RULE_CONFIRMATION_FLOOR} measured — this "
+            "report has stopped carrying the phrase or the trigger no longer matches, and "
+            "the check below is running on air",
+        )
+        scopes_checked = 0
+        for record in post:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            scopes = confirmation_claim_scopes(text)
+            scopes_checked += len(scopes)
+            for index, scope in enumerate(scopes):
+                with self.subTest(report=record, occurrence=index):
+                    self.assertTrue(
+                        has_checkable_evidence(scope),
+                        f"{record}: a confirmation-style measurement claim "
+                        "('measurement only' / 'measurement recorded') carries neither a "
+                        f"quoted sentence nor a recorded command result in its own row or "
+                        f"paragraph ({scope[:200]!r})",
+                    )
+        self.assertGreaterEqual(
+            scopes_checked,
+            POST_RULE_CONFIRMATION_FLOOR,
+            f"only {scopes_checked} post-rule confirmation-claim scope(s) found, below "
+            f"the {POST_RULE_CONFIRMATION_FLOOR} measured — the scoping function is "
+            "matching less than it did and the check above is running on air",
+        )
+
+    def test_the_pre_rule_corpus_is_excluded_and_would_have_failed(self) -> None:
+        # Non-vacuity and the boundary gate in one measurement, taken from real artifacts:
+        # this card adds no file under docs/impl-guides/ besides its own post-rule report,
+        # so the pre-rule set is a stable control. Both measured reports fail every one of
+        # their combined scopes, so gating on the boundary is load-bearing rather than
+        # decorative — ungated, this sweep would redden two immutable reports with no
+        # legal repair available.
+        _, pre = self.reports()
+        self.assertGreaterEqual(
+            len(pre),
+            PRE_RULE_CONFIRMATION_FLOOR,
+            f"the pre-rule set holds {len(pre)} report(s), below the "
+            f"{PRE_RULE_CONFIRMATION_FLOOR} measured; that set cannot shrink legally",
+        )
+        would_fail_scopes = 0
+        for record in pre:
+            text = (ROOT / record).read_text(encoding="utf-8")
+            for scope in confirmation_claim_scopes(text):
+                if not has_checkable_evidence(scope):
+                    would_fail_scopes += 1
+        self.assertGreaterEqual(
+            would_fail_scopes,
+            PRE_RULE_CONFIRMATION_SCOPE_FLOOR,
+            f"only {would_fail_scopes} pre-rule scope(s) would fail the confirmation-"
+            f"evidence rule, below the {PRE_RULE_CONFIRMATION_SCOPE_FLOOR} measured — "
+            "neither the rule nor its boundary gate is doing anything measurable",
+        )
+
+    def test_the_pre_rule_instances_are_the_two_measured_reports(self) -> None:
+        # Names the two reports this rule was written against, so a rename or a move that
+        # coincidentally kept the pre-rule count and scope count unchanged still reddens
+        # here.
+        _, pre = self.reports()
+        self.assertIn(
+            "docs/impl-guides/operator-findings-20260806-0750-impl-guide-20260806-0846-"
+            "verify-report-20260806-0935-impl-guide-20260806-1025-impl-report-"
+            "20260806-1342.md",
+            pre,
+        )
+        self.assertIn(
+            "docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517-"
+            "impl-report-20260806-1857.md",
+            pre,
+        )
+
+    def test_the_evidence_predicate_reads_shape_not_keyword(self) -> None:
+        # Both directions, constructed rather than read from the live corpus, so the
+        # predicate's correctness does not depend on which real reports currently exist —
+        # the same non-vacuity shape test_the_field_parser_reads_resolution_row_by_row
+        # uses above for the tier-row predicate.
+        self.assertTrue(
+            has_checkable_evidence(
+                'measurement recorded: "The assertion is literal, not derived, and '
+                'stands as recorded." (report.md:53)'
+            )
+        )
+        self.assertTrue(
+            has_checkable_evidence(
+                "measurement only — `git log abc123..HEAD -- report.md` → empty."
+            )
+        )
+        self.assertFalse(
+            has_checkable_evidence(
+                "DoD 4/4; measurement only — nothing changed; measurement recorded"
+            )
+        )
+        # A command mention with no recorded result is a mention, not evidence.
+        self.assertFalse(
+            has_checkable_evidence(
+                "measurement recorded, re-checked with `git log abc123..HEAD -- x.md`."
+            )
+        )
+
+    def test_the_scope_function_isolates_rows_and_paragraphs(self) -> None:
+        table_text = (
+            "| card A | implemented | unrelated evidence |\n"
+            '| card B | implemented | measurement recorded, "a long enough quoted '
+            'sentence right here" |\n'
+            "| card C | implemented | measurement only — nothing else on this row |\n"
+        )
+        scopes = confirmation_claim_scopes(table_text)
+        self.assertEqual(len(scopes), 2, scopes)
+        self.assertTrue(has_checkable_evidence(scopes[0]))
+        self.assertFalse(has_checkable_evidence(scopes[1]))
+
+        prose_text = (
+            'Unrelated paragraph with a quote: "a long enough quoted sentence sitting '
+            'here".\n\nA different paragraph says measurement only, nothing more, and '
+            "carries no quote or command result of its own.\n"
+        )
+        prose_scopes = confirmation_claim_scopes(prose_text)
+        self.assertEqual(len(prose_scopes), 1, prose_scopes)
+        self.assertFalse(
+            has_checkable_evidence(prose_scopes[0]),
+            "an unrelated paragraph's quote leaked into this paragraph's scope",
+        )
+
+
 class ReviewCycleTerminationContractTests(unittest.TestCase):
     """IV-01 (…-1041.md): `review-cycle/SKILL.md`'s termination contract, no-auto-invoke
     boundary, and operator-gate list are the round's headline deliverable and shipped

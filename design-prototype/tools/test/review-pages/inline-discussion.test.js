@@ -87,27 +87,14 @@ function entry(id) {
   return node;
 }
 
-// The layer and the module, in one context, over one injected store.
-function mountPage(options = {}) {
+// The DOM shim and the vm context, shared by every mount below: the layer and
+// the module run in one context so a store built inside it (createFirebaseClient
+// populates STORE_PRIVATE, a module-private WeakMap) and the CommentLayer that
+// reads it are the *same* module instantiation. Split out of the original
+// mountPage so a caller wanting a real store does not have to duplicate the
+// DOM shim to get it, and every existing call site keeps its exact shape.
+function buildDiscussionContext(options = {}) {
   const entries = (options.entries || ['uc-checkout', 'uc-search']).map(entry);
-  const writes = [];
-  const store = {
-    add: (thread, msg) => {
-      writes.push(['add', thread.anchor.selector, msg.body]);
-      return Promise.resolve('new-thread');
-    },
-    list: () => Promise.resolve(options.threads || []),
-    reply: (id, msg) => {
-      writes.push(['reply', id, msg.body]);
-      return Promise.resolve();
-    },
-    resolve: id => {
-      writes.push(['resolve', id]);
-      return Promise.resolve();
-    },
-    subscribe: () => () => {},
-  };
-
   const location = {
     assign() {},
     hash: '',
@@ -146,6 +133,29 @@ function mountPage(options = {}) {
   const modulePath = path.join(TEMPLATES, 'proto-discussion.js');
   vm.runInNewContext(fs.readFileSync(layerPath, 'utf8'), context, { filename: layerPath });
   vm.runInNewContext(fs.readFileSync(modulePath, 'utf8'), context, { filename: modulePath });
+  return { browser, entries };
+}
+
+// The layer and the module, in one context, over one injected store.
+function mountPage(options = {}) {
+  const { browser, entries } = buildDiscussionContext(options);
+  const writes = [];
+  const store = {
+    add: (thread, msg) => {
+      writes.push(['add', thread.anchor.selector, msg.body]);
+      return Promise.resolve('new-thread');
+    },
+    list: () => Promise.resolve(options.threads || []),
+    reply: (id, msg) => {
+      writes.push(['reply', id, msg.body]);
+      return Promise.resolve();
+    },
+    resolve: id => {
+      writes.push(['resolve', id]);
+      return Promise.resolve();
+    },
+    subscribe: () => () => {},
+  };
 
   const layer = new browser.protoComments.__test.CommentLayer(
     { prototypeId: 'discussion-test' },
@@ -153,6 +163,55 @@ function mountPage(options = {}) {
   );
   browser.protoDiscussion.mount(layer);
   return { entries, layer, writes };
+}
+
+// The layer and the module, over a store built the way production builds one:
+// through the module's own createFirebaseClient, so its detail seam (reached
+// through STORE_PRIVATE) actually answers. `dependencies.loadModule` supplies
+// the three Firebase SDK modules createFirebaseClient awaits at start.
+async function mountPageWithRealStore(options = {}) {
+  const { browser, entries } = buildDiscussionContext(options);
+  const client = await browser.protoComments.__test.createFirebaseClient(options.config, options.dependencies);
+  const layer = new browser.protoComments.__test.CommentLayer(
+    { prototypeId: 'discussion-test' },
+    { overview: true, store: client.store, user: options.user }
+  );
+  browser.protoDiscussion.mount(layer);
+  return { entries, layer };
+}
+
+// A minimal Firebase SDK triple that answers exactly the calls
+// createFirebaseClient's detail seam makes for one thread: doc() + getDoc()
+// for the thread snapshot, then collection()/query()/getDocs() for its
+// messages subcollection. Nothing else — list()/subscribe() are never called
+// by this file's tests, so the threads-collection query path is not modelled.
+function detailFirebaseModules(threadId, data, messages) {
+  const threadRef = { id: threadId, kind: 'thread' };
+  const messagesCollection = { kind: 'messages', threadId };
+  const snapshot = { data: () => data, exists: () => true, id: threadId, ref: threadRef };
+  const messageDocs = messages.map((message, index) => ({ data: () => message, id: `m${index + 1}` }));
+  const dbApi = {
+    collection: (parent, ...parts) =>
+      parent === threadRef && parts[0] === 'messages' ? messagesCollection : { kind: 'threads' },
+    doc: (_collection, docId) => {
+      if (docId !== threadId) throw new Error(`unexpected doc lookup for ${docId}`);
+      return threadRef;
+    },
+    documentId: () => '__document_id__',
+    getDoc: async ref => (ref === threadRef ? snapshot : { exists: () => false }),
+    getDocs: async query => {
+      if (query.collection !== messagesCollection) throw new Error('unexpected getDocs call');
+      return { docs: messageDocs };
+    },
+    getFirestore: () => ({ kind: 'database' }),
+    orderBy: field => ({ field, kind: 'orderBy' }),
+    query: (collection, ...constraints) => ({ collection, constraints }),
+  };
+  return {
+    appApi: { getApps: () => [], initializeApp: config => ({ options: config }) },
+    authApi: { getAuth: () => ({}), onAuthStateChanged: () => () => {} },
+    dbApi,
+  };
 }
 
 function thread(id, selector, extra = {}) {
@@ -265,6 +324,55 @@ test('the real loadDetail answers a summary the store cannot detail, and short-c
   const whole = thread('t2', '[data-c="uc-search"]');
   const early = await page.layer.loadDetail(whole);
   assert.equal(early, whole, 'a thread already carrying its messages is returned without a second read');
+});
+
+test('a store whose detail seam does answer reaches setThreads as a merge, not just the return value', async () => {
+  // The sibling above proves the two return-value branches against the
+  // object-literal store `mountPage` builds, which has no STORE_PRIVATE entry
+  // and so always answers null — replacing the whole middle of loadDetail
+  // with `return thread;` still passes it, because nothing there reads a
+  // store that can actually detail. This one mounts against a store built the
+  // production way, through createFirebaseClient, so the store read and the
+  // setThreads([detail], true) merge are the thing under test. Measured as
+  // VP-05 of IMPL-2: the same `return thread;` mutation left all 199 tests green.
+  const summary = thread('t1', '[data-c="uc-checkout"]');
+  delete summary.messages;
+  const detailBody = 'The store answered with the full messages array.';
+  const modules = detailFirebaseModules(
+    't1',
+    { anchor: summary.anchor, createdBy: summary.createdBy, status: summary.status },
+    [{ agent: false, author: { name: 'Anna' }, body: detailBody, createdAt: '2026-08-06T09:20:00.000Z' }]
+  );
+  const page = await mountPageWithRealStore({
+    config: {
+      firebase: { apiKey: 'k', appId: 'a:b:web:c', authDomain: 'test.firebaseapp.com', projectId: 'test-project' },
+      prototypeId: 'discussion-test',
+    },
+    dependencies: {
+      loadModule: async url => {
+        if (url.endsWith('firebase-app.js')) return modules.appApi;
+        if (url.endsWith('firebase-auth.js')) return modules.authApi;
+        if (url.endsWith('firebase-firestore.js')) return modules.dbApi;
+        throw new Error(`unexpected module ${url}`);
+      },
+    },
+    user: { uid: 'u1' },
+  });
+
+  page.layer.setThreads([summary]);
+  assert.deepEqual(bodies(discussion(page.entries[0])), ['Loading…']);
+
+  const answered = await page.layer.loadDetail(summary);
+  assert.deepEqual(
+    answered.messages.map(message => message.body),
+    [detailBody],
+    'the store read reached the caller'
+  );
+
+  // The merge, not only the return value: the layer's own subsequent render —
+  // driven by the setThreads([detail], true) call inside loadDetail, not by
+  // anything this test calls directly — now shows what the store answered.
+  assert.deepEqual(bodies(discussion(page.entries[0])), [detailBody], 'the detail reached setThreads as a merge');
 });
 
 test('resolving an open thread reaches the store through the layer', async () => {
