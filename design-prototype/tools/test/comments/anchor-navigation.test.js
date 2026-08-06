@@ -652,3 +652,58 @@ test('an overview mount builds no pin chrome, and nothing that reads it breaks',
   assert.equal(screen.appended.length, 3, 'a real screen still gets toolbar, tray and popover');
   assert.ok(screen.layer.toolbar && screen.layer.tray && screen.layer.popover);
 });
+
+// A click target inside a marked block, with the geometry a browser would give.
+function markedBlock() {
+  const block = {
+    getBoundingClientRect: () => ({ height: 200, left: 100, top: 50, width: 400 }),
+    getAttribute: name => (name === 'data-c' ? 'cl-9f3c1ab' : null),
+    hasAttribute: name => name === 'data-c',
+    id: '',
+    innerText: 'Entry subject and its body',
+    parentElement: null,
+    tagName: 'ARTICLE',
+    textContent: 'Entry subject and its body',
+  };
+  const child = {
+    closest: selector => (selector === '[data-c]' ? block : null),
+    getBoundingClientRect: () => ({ height: 20, left: 120, top: 180, width: 200 }),
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    id: '',
+    innerText: 'a paragraph inside it',
+    parentElement: null,
+    tagName: 'P',
+    textContent: 'a paragraph inside it',
+  };
+  block.closest = selector => (selector === '[data-c]' ? block : null);
+  return { block, child };
+}
+
+test('a click inside a marked block anchors to the block, and the pin lands where it was put', () => {
+  // The changelog is rebuilt on every commit, so an entry's position in the DOM
+  // is the one thing certain to change. A path anchor would detach the comment
+  // on the next build; the block carries the commit, which never moves.
+  const { api } = loadTemplate({ document: { body: { dataset: {} }, documentElement: { lang: 'en' } } });
+  const { block, child } = markedBlock();
+
+  const onChild = api.anchorFor(child, { clientX: 220, clientY: 190 }, {});
+  assert.equal(onChild.selector, '[data-c="cl-9f3c1ab"]', 'the block, not a positional path');
+  assert.equal(onChild.selectorKind, 'data');
+  // Measured against the block: (220-100)/400 and (190-50)/200. Measured against
+  // the child it would be 0.5/0.5, putting the pin in the middle of the entry.
+  assert.equal(onChild.rx, 0.3);
+  assert.equal(onChild.ry, 0.7);
+  assert.equal(onChild.text, 'Entry subject and its body', 'and the stored text is the block’s');
+
+  // A click on the block itself resolves identically — closest() returns the
+  // element, and resolving to yourself must not change the geometry.
+  const onBlock = api.anchorFor(block, { clientX: 220, clientY: 190 }, {});
+  assert.equal(onBlock.selector, onChild.selector);
+  assert.equal(onBlock.rx, onChild.rx);
+  assert.equal(onBlock.ry, onChild.ry);
+
+  // An element with an id of its own keeps it: identity beats inheritance.
+  const identified = Object.assign({}, child, { id: 'uc-checkout' });
+  assert.equal(api.anchorFor(identified, { clientX: 130, clientY: 185 }, {}).selector, '#uc-checkout');
+});

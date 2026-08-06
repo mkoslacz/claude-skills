@@ -22,6 +22,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Use cases — {{PRODUCT}} {{WHAT}}</title>
 <link rel="stylesheet" href="proto-review.css">
+<link rel="stylesheet" href="proto-comments.css">
 <script>if (location.protocol === 'file:') document.documentElement.dataset.origin = 'file';</script>
 <style>
   /* Page-local additions the shared shell does not carry. Kept out of
@@ -102,6 +103,7 @@
   </main>
 </div>
 
+<script src="proto-comments.js"></script>
 <script>
 (function () {
   'use strict';
@@ -155,6 +157,10 @@
 
   function renderUsecase(usecase, states) {
     var item = el('article', 'rp-card uc-item');
+    /* The comment anchor, taken from the declared id rather than from the
+       item's position: usecases.json is reordered and extended between rounds,
+       and a comment has to survive that. */
+    if (usecase.id) item.setAttribute('data-c', 'uc-' + usecase.id);
 
     var head = el('div', 'uc-head');
     head.appendChild(el('span', 'uc-id', usecase.id || 'UC'));
@@ -266,12 +272,30 @@
     return;
   }
 
+  /* The comment layer, started only once the page has built what there is to
+     comment on. Both of these pages render from a sibling JSON file, so a layer
+     mounted at load time would sweep a document with no entries in it, find
+     every stored anchor unresolvable, and write each thread back to the store
+     as orphaned — the reviewer's comments would detach themselves on every
+     visit. Starting after the render is the whole mechanism; there is no second
+     one to keep in step with it.
+
+     Absent configuration, and file://, are silent no-ops inside init(): the
+     page stays a readable document either way, exactly as the screens do. */
+  function startComments() {
+    if (!window.protoComments) return;
+    protoComments.init().catch(function (error) {
+      if (window.console && console.error) console.error('[usecases.html] comment layer failed to start:', error);
+    });
+  }
+
   fetch(SRC)
     .then(function (response) {
       if (response && response.ok === false) throw new Error('HTTP ' + response.status);
       return response.json();
     })
     .then(render)
+    .then(startComments)
     .catch(function () {
       listEl.textContent = '';
       listEl.appendChild(el('p', 'rp-msg', 'The use-case payload could not be loaded. Run node tools/build-usecases.js.'));

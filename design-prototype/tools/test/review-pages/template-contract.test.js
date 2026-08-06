@@ -209,3 +209,40 @@ test('the use-case page cites the developer document instead of restating it', (
     'usecases.html must link docs/usecases.md — a page that only mentions it is a page that will restate it'
   );
 });
+
+test('a page that takes comments loads the pin styles and starts the layer after its render', () => {
+  // Both halves are failures a reader cannot see. Without the stylesheet the
+  // pins are placed and invisible. Started before the render, the layer sweeps
+  // a document with no entries in it, finds every stored anchor unresolvable
+  // and writes each thread back as orphaned — the reviewer's comments detach
+  // themselves on every visit.
+  // The subject is a page that mounts the layer in its pin-rendering mode. The
+  // overview mounts the same layer with `overview: true` and draws no pins, so
+  // it owes neither the stylesheet nor the ordering.
+  const commenting = templates().filter(
+    ({ source }) => /<script\s+src="proto-comments\.js"/.test(source) && !/overview:\s*true/.test(source)
+  );
+  assert.ok(commenting.length >= 2, `expected the data-driven review pages as subjects, saw ${commenting.length}`);
+
+  for (const { name, source } of commenting) {
+    assert.match(
+      source,
+      /<link[^>]+rel="stylesheet"[^>]+href="proto-comments\.css"/,
+      `${name} places pins, so it has to carry the stylesheet that makes them visible`
+    );
+    const body = withoutComments(source, 'html');
+    if (!/\bfetch\(/.test(body)) continue;
+    // The order is the mechanism: the mount is chained behind the render, not
+    // called beside it.
+    assert.match(
+      body,
+      /\.then\(render\)\s*\n\s*\.then\(startComments\)/,
+      `${name} renders from a sibling file, so the layer must start after that render, not at load`
+    );
+    assert.match(
+      body,
+      /setAttribute\('data-c'/,
+      `${name} is rebuilt from data, so its entries need an anchor taken from the data — a positional one detaches on the next build`
+    );
+  }
+});

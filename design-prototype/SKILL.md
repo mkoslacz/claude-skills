@@ -106,10 +106,8 @@ own pieces:
 - the floating prototype settings panel;
 - the `index.html` review hub and its real `preview-*.png` images;
 - the review pages the prototype's own opt-ins imply, over the shared
-  `proto-review.css`: `changelog.html` wherever `changelog.json` is generated,
-  `usecases.html` wherever `usecases.json` exists, `comments.html` wherever the
-  comment layer is configured — a page counts as present only together with its
-  data source, and an absent opt-in is not a gap;
+  `proto-review.css` — a page counts as present only together with its data
+  source, and an absent opt-in is not a gap;
 - `research/`, `tools/`, assets, and `prototype.json` needed to reproduce the
   artifact; and
 - one current, editable `.fig` export.
@@ -349,15 +347,21 @@ Regenerate `preview-*.png` whenever a screen changes; a stale screenshot on the 
 
 **The review pages the hub links** are `changelog.html`, `usecases.html` and
 `comments.html`, from the templates of those names over the shared
-`templates/proto-review.css` — one back-link, one nav strip, one look, so the
-hub and the three pages read as one family. They are pages, not panel sheets: a
-sheet previews the newest few entries in the screen you are already on, a page
-carries all of them for someone who came to read. Each sheet therefore links to
-its page **beside** the sheet, where the link survives every redraw and every
-failure path. All three read a sibling JSON file, which `file://` forbids, so
-each says so *before* it fetches — the boot line stamps `data-origin="file"`,
-and `.rp-file-note` / `.rp-needs-url` do the rest. The screens themselves still
-open from `file://`; that rule is untouched.
+`templates/proto-review.css` — one back-link, one nav strip, one look. They are
+pages, not panel sheets: a sheet previews the newest few entries in the screen
+you are already on, a page carries all of them for someone who came to read, so
+each sheet links to its page **beside** the sheet, where the link survives every
+redraw and failure path. All three read a sibling file, which `file://` forbids,
+so each says so *before* it fetches — the boot line stamps `data-origin="file"`,
+`.rp-file-note`/`.rp-needs-url` do the rest. The screens still open from
+`file://`.
+
+The changelog and use-case pages **take comments too**, through the same layer
+and the same pins. Two rules make that work where a page is built from data:
+start the layer *after* the render, since a layer that sweeps an empty document
+marks every stored thread orphaned; and anchor each entry with a `data-c` taken
+from the data — its commit, its use-case id — never from its position, because
+both files are rebuilt. A click inside a marked block anchors to the block.
 
 ---
 
@@ -498,15 +502,14 @@ marks the thread orphaned and puts it in the detached tray — archive a thread;
 never silently lose it. A `#c=<threadId>` deep link restores page, language,
 viewport and the stored panel state before opening the pin.
 
-`page` is judged first, and it is the whole resolved **path** — a file name alone
-makes `docs/listing.html` and `/listing.html` one page. Language siblings have
-identical markup, so a selector written on one resolves on the other: without
-the page check a thread drew its pin on both. A thread belonging to another page
-renders as nothing here — not a pin, and emphatically not detached, because this
-page cannot establish that another page's markup broke, and saying so writes a
-false orphan marker on every load. It stays reachable through its deep link and
-through the overview. A thread stored with **no** page belongs to no page rather
-than to every one; that is the same rule, not an exception to it.
+`page` is judged first and it is the whole resolved **path**: a file name alone
+makes `docs/listing.html` and `/listing.html` one page, and language siblings
+have identical markup, so the selector alone cannot tell them apart. A thread
+belonging to another page renders as nothing here — not a pin, and emphatically
+not detached, because this page cannot establish that another page's markup
+broke and saying so writes a false orphan marker on every load. It stays
+reachable through its deep link and the overview. A thread with **no** page
+belongs to no page rather than to every one: the same rule, not an exception.
 
 ### The overview page
 
@@ -515,19 +518,23 @@ grouped by page, filtered open/resolved, each linking to its pin. It answers the
 question a workshop round opens with, which no single screen can. It goes
 through the same `protoComments.init()` — never a second backend client, because
 two clients mean two auth states and the reviewer gets to watch them disagree —
-and passes `overview: true`, which stops the layer drawing pins on a page that
-has no anchors. Hiding them in CSS is not the same thing: a pin that fails to
-place writes `orphaned: true` to the store, so a page framed as read-only issues
-a write on every load.
+and passes `overview: true`, which stops the layer building pin chrome at all on
+a page that has no anchors. Hiding it in CSS is not the same thing: a pin that
+fails to place writes `orphaned: true`, so a read-only page issues a write.
 
-**Two link kinds, and they must not share a base.** `pageBase()` / `deepLink()`
-resolve against the origin the reviewer is on, and everything in-page uses them:
-`history.replaceState`, `location.assign`, the `needsRestore` comparison, and
-any `<a href>` a reviewer clicks — including every row on the overview.
-`shareBase()` / `shareLink()` resolve against the configured `prototypeUrl` and
-are for a link pasted somewhere else, nothing more. The distinction is the whole
-of the `SecurityError` fix; used at an in-page call site, `shareLink` walks the
-reviewer off their own copy exactly as the old single base did.
+**Two link kinds, and they must not share a base.** `pageBase()`/`deepLink()`
+resolve against the origin the reviewer is on, and every in-page consumer takes
+them: `history.replaceState`, `location.assign`, the `needsRestore` comparison,
+and any `<a href>` a reviewer clicks, the overview's rows included.
+`shareBase()`/`shareLink()` resolve against the configured `prototypeUrl` and
+are for a link pasted elsewhere, nothing more.
+
+**A DoD bullet phrased as a universal over a queried set must also assert the
+set is non-empty, because the empty set satisfies every universal** — this
+page's rendered card is `.rp-card`, not `.cm-thread`, and
+`document.querySelectorAll('.cm-thread a')` against it returns an empty
+NodeList that vacuously passes "every link is same-origin" on a page that
+rendered nothing at all.
 
 ### The workshop loop and its boundary
 
@@ -636,8 +643,8 @@ Most of the value arrives in rounds 3 through 9, live with stakeholders. Rules t
 | A pin appears in a Figma frame | Comment layer ignored export mode | Keep the early `?nopanel=1` return before every comment UI effect |
 | Comment controls silently do nothing | Config is absent or the page is opened from `file://` | Treat both as intentional no-ops; use the published URL with `comments.config.json` and `comments.config.schema.json` |
 | Google popup closes with no useful error | Pages domain is not authorized for OAuth | Add the published domain to the Google provider's authorized-domain list |
-| A pin is clicked, the console says `SecurityError`, no thread opens | The deep link was built from the configured absolute `prototypeUrl`, so `replaceState` refused it cross-origin and aborted its caller mid-method | Resolve in-page links against `location`; keep `prototypeUrl` for the shareable link alone, and wrap the history write |
-| An error message never appears, or lands off-screen | The error popover was shown without being positioned and inherited the last thread's coordinates | Position it on every show — centred — clear the active thread, and give it a close control |
+| A pin is clicked, the console says `SecurityError`, no thread opens | The deep link was built from the configured `prototypeUrl`, so `replaceState` refused it cross-origin and aborted its caller | Resolve in-page links against `location`; keep `prototypeUrl` for the shareable link alone, and wrap the history write |
+| An error message never appears, or lands off-screen | The error popover was shown unpositioned and kept the last thread's coordinates | Position it on every show, centred; clear the active thread; give it a close control |
 | Refresh fails before it publishes | A state option has no `doc`, or no use case covers it | Complete `usecases.json`; the validation is the handoff guard |
 | A use-case capture contains the panel | `nopanel=1` was dropped from its deep link | Preserve export mode while generating captures |
 | Refresh loops on its own commit | One of the trigger guards was removed | Keep `paths-ignore`, `[skip ci]` and `concurrency` together |

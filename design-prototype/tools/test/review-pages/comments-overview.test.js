@@ -201,6 +201,34 @@ test('a thread whose detail fetch fails is fetched again on the next delivery', 
   assert.equal(page.history.replaceState, page.nativeReplaceState, 'and the history patch still unwound');
 });
 
+test('a populated overview renders more than zero of the card class the page actually uses', async () => {
+  // The card class is `rp-card` — `.cm-thread` matches nothing in this page,
+  // so a bullet that only checks "every `.cm-thread a` is same-origin" passes
+  // hardest when the page renders no cards at all. This test pins the real
+  // class name and requires the queried set to be non-empty before it will
+  // let the same-origin check count as having proven anything.
+  const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
+  layer.openThread = () => Promise.resolve();
+  const page = await runPage(layer);
+
+  layer.setThreads([thread('t1', 'listing.html'), thread('t2', 'checkout.html')]);
+
+  const cards = page.elements
+    .get('cm-groups')
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.className === 'rp-card');
+  assert.ok(cards.length > 0, 'the populated overview renders at least one .rp-card');
+  assert.equal(cards.length, 2, 'one card per thread');
+
+  const links = cards
+    .flatMap(card => card.descendants())
+    .filter(node => node instanceof FakeNode && node.tag === 'a' && node.href);
+  assert.ok(links.length > 0, 'at least one card rendered an openable row link');
+  for (const link of links) {
+    assert.ok(link.href.startsWith(`${REVIEWER_ORIGIN}/`), `row link ${link.href} stays on the reviewer's own origin`);
+  }
+});
+
 test('a thread with no openable pin renders the sentence instead of a link', async () => {
   // deepLink never throws — an anchor it cannot resolve falls back to the page
   // being viewed, which on the overview is the overview. The old catch block

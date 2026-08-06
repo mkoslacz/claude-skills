@@ -283,11 +283,20 @@
   function selectorFor(element) {
     if (element.hasAttribute && element.hasAttribute('data-c')) {
       const value = element.getAttribute('data-c');
-      if (value) return { selector: '[data-c="' + escapeCss(value) + '"]', selectorKind: 'data' };
-      return { selector: '[data-c]', selectorKind: 'data' };
+      if (value) return { element, selector: '[data-c="' + escapeCss(value) + '"]', selectorKind: 'data' };
+      return { element, selector: '[data-c]', selectorKind: 'data' };
     }
-    if (element.id) return { selector: '#' + escapeCss(element.id), selectorKind: 'id' };
-    return { selector: nthPath(element), selectorKind: 'path' };
+    if (element.id) return { element, selector: '#' + escapeCss(element.id), selectorKind: 'id' };
+    /* An element with no identity of its own inherits the nearest marked
+       ancestor's, rather than falling straight to a positional path. On a page
+       built from data — the changelog is rebuilt on every commit — a path
+       anchor is guaranteed to drift, so a reviewer commenting on the text
+       inside an entry would lose the comment on the next build. The block that
+       carries `data-c` is the thing they meant. rx/ry are measured against the
+       element the anchor resolves to, so the pin still lands where it was put. */
+    const marked = typeof element.closest === 'function' ? element.closest('[data-c]') : null;
+    if (marked && marked !== element) return selectorFor(marked);
+    return { element, selector: nthPath(element), selectorKind: 'path' };
   }
 
   function labelFor(element) {
@@ -307,8 +316,12 @@
   }
 
   function anchorFor(element, event, config) {
-    const rect = element.getBoundingClientRect();
     const selector = selectorFor(element);
+    /* Measured against the element the selector resolves to, not the one that
+       was clicked: when a click inside a marked block resolves to the block,
+       a fraction of the child would place the pin somewhere else entirely. */
+    const anchored = selector.element;
+    const rect = anchored.getBoundingClientRect();
     const clientX = event && event.clientX != null ? event.clientX : rect.left + rect.width / 2;
     const clientY = event && event.clientY != null ? event.clientY : rect.top + rect.height / 2;
     const viewport = config.viewport || document.body.dataset.viewport || (/^m[-.]/.test(pageName()) ? 'mobile' : 'desktop');
@@ -321,8 +334,8 @@
       selectorKind: selector.selectorKind,
       rx: rect.width ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0.5,
       ry: rect.height ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) : 0.5,
-      label: labelFor(element),
-      text: text(element.innerText || element.textContent),
+      label: labelFor(anchored),
+      text: text(anchored.innerText || anchored.textContent),
     };
   }
 
@@ -1130,6 +1143,7 @@
       COMMENTS_CONFIG_SCHEMA_FILE,
       CommentLayer,
       DETAIL_CONCURRENCY,
+      anchorFor,
       THREAD_PAGE_SIZE,
       createFirebaseClient,
       hasNextPage: privateHasNextPage,

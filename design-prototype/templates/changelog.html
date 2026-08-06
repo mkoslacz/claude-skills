@@ -18,6 +18,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Changelog — {{PRODUCT}} {{WHAT}}</title>
 <link rel="stylesheet" href="proto-review.css">
+<link rel="stylesheet" href="proto-comments.css">
 <style>
   /* Commit bodies wrap long unbroken tokens (file paths, URLs) so a card never
      forces the page wider than the viewport — .rp-body only preserves line
@@ -57,6 +58,7 @@
   </main>
 </div>
 
+<script src="proto-comments.js"></script>
 <script>
 (function () {
   'use strict';
@@ -156,6 +158,11 @@
 
   function renderEntry(entry) {
     var card = el('article', 'rp-card');
+    /* The comment anchor, and it has to come from the data. This file is
+       rebuilt on every commit, so an entry's position in the DOM is the one
+       thing about it that is certain to change; its commit is the one thing
+       that never does. */
+    if (entry.sha) card.setAttribute('data-c', 'cl-' + entry.sha);
 
     var meta = el('div', 'rp-meta');
     meta.appendChild(document.createTextNode((entry.date || 'Date unknown') + ' · '));
@@ -250,12 +257,30 @@
     return;
   }
 
+  /* The comment layer, started only once the page has built what there is to
+     comment on. Both of these pages render from a sibling JSON file, so a layer
+     mounted at load time would sweep a document with no entries in it, find
+     every stored anchor unresolvable, and write each thread back to the store
+     as orphaned — the reviewer's comments would detach themselves on every
+     visit. Starting after the render is the whole mechanism; there is no second
+     one to keep in step with it.
+
+     Absent configuration, and file://, are silent no-ops inside init(): the
+     page stays a readable document either way, exactly as the screens do. */
+  function startComments() {
+    if (!window.protoComments) return;
+    protoComments.init().catch(function (error) {
+      if (window.console && console.error) console.error('[changelog.html] comment layer failed to start:', error);
+    });
+  }
+
   fetch('changelog.json')
     .then(function (response) {
       if (response && response.ok === false) throw new Error('HTTP ' + response.status);
       return response.json();
     })
     .then(render)
+    .then(startComments)
     .catch(function () {
       status.textContent = 'The changelog could not be loaded.';
     });
