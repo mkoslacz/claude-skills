@@ -597,3 +597,58 @@ test('no in-page consumer resolves against the configured prototype URL', async 
     'an anchor on the configured origin names no page of the copy being read, so it triggers no navigation'
   );
 });
+
+// A document that can actually build the layer's chrome, so "was it built?" is
+// a question with two answers rather than always the same one.
+function shellHarness(options = {}) {
+  const appended = [];
+  const node = tag => ({
+    append(...nodes) {
+      appended.push(...nodes);
+    },
+    children: [],
+    querySelector: () => ({ disabled: false, hidden: false, onchange: null, onclick: null }),
+    setAttribute() {},
+    style: {},
+    tag,
+  });
+  const harness = loadTemplate({
+    document: {
+      body: {
+        append(...nodes) {
+          appended.push(...nodes);
+        },
+      },
+      createElement: node,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    window: { addEventListener() {} },
+  });
+  const layer = new harness.api.CommentLayer({ prototypeId: 'prototype-comments-test' }, { store: {}, ...options });
+  layer.buildShell();
+  return { appended, layer };
+}
+
+test('an overview mount builds no pin chrome, and nothing that reads it breaks', () => {
+  // The page used to build the toolbar, tray and popover and then hide all three
+  // in its own CSS — two mechanisms that have to agree with each other for ever.
+  // The flag is the one mechanism; this asserts it is, and that every consumer
+  // survives their absence rather than the page stepping into a hole.
+  const overview = shellHarness({ overview: true });
+  assert.deepEqual(overview.appended, [], 'nothing was added to the document');
+  assert.equal(overview.layer.toolbar, null);
+  assert.equal(overview.layer.tray, null);
+  assert.equal(overview.layer.popover, null);
+
+  overview.layer.setUser({ uid: 'u1' });
+  overview.layer.positionPins();
+  overview.layer.renderDetached([{ anchor: {}, id: 't1' }]);
+  overview.layer.showComposer({ anchor: { label: 'x' }, id: 't1' });
+  overview.layer.showError('This comment could not be opened.');
+  assert.equal(overview.layer.user.uid, 'u1', 'the delivery path the overview mounts for still runs');
+
+  const screen = shellHarness();
+  assert.equal(screen.appended.length, 3, 'a real screen still gets toolbar, tray and popover');
+  assert.ok(screen.layer.toolbar && screen.layer.tray && screen.layer.popover);
+});

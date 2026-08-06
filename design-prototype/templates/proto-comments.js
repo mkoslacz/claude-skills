@@ -243,6 +243,18 @@
     return url ? fileNameOf(url.pathname) : pageName();
   }
 
+  /* The same judgement at the granularity belongsToThisPage renders by. The
+     navigate-or-not decision has to agree with the render decision, or a thread
+     anchored to `docs/listing.html` draws no pin on `/listing.html` (correct)
+     and yet opening it from the overview refuses to navigate there (wrong) —
+     the reviewer lands on the wrong file with the address bar rewritten to the
+     right one. A refused or absent value still reads as the page being viewed,
+     so openThread cannot assign in a loop. */
+  function safePagePath(page, base) {
+    const url = page ? navigableUrl(page, base) : null;
+    return url ? pagePath(url) : pagePath(base);
+  }
+
   function stateFromBody(config) {
     const ignored = new Set(['page', 'export', 'commenting']);
     const keys = Array.isArray(config.stateKeys) && config.stateKeys.length
@@ -571,6 +583,12 @@
       this.client = null;
       this.user = options.user || null;
       this.threads = [];
+      /* "A delivery has happened" is not "there are threads". An overview page
+         replaces setThreads after init() resolves and has to catch up on a
+         delivery that beat it there; asking `threads.length` instead reads an
+         empty store and a store that has not answered yet as the same state,
+         so an empty prototype sat on "Loading comment threads…" for ever. */
+      this.threadsDelivered = false;
       this.hasNextPage = false;
       this.showResolved = false;
       this.activeThread = null;
@@ -596,6 +614,13 @@
     }
 
     buildShell() {
+      /* An overview page has no anchors to pin against, no composer to open and
+         no tray to fill, so it gets none of this chrome. Building it and then
+         hiding it in the page's own CSS is two mechanisms that have to agree
+         with each other for ever; not building it is one. Every consumer below
+         is null-guarded, so "no chrome" is a state the layer holds rather than a
+         hole its callers step into. */
+      if (this.overview) return;
       this.toolbar = document.createElement('aside');
       this.toolbar.className = 'proto-comments-tools';
       this.toolbar.setAttribute('aria-label', 'Prototype comments');
@@ -631,8 +656,12 @@
     setUser(user) {
       this.user = user || null;
       const signedIn = Boolean(this.user);
-      $('.pc-signin', this.toolbar).hidden = signedIn;
-      $('.pc-add', this.toolbar).disabled = !signedIn;
+      // No toolbar on an overview page. The delivery below still has to happen:
+      // that is the whole reason the page mounts the layer.
+      if (this.toolbar) {
+        $('.pc-signin', this.toolbar).hidden = signedIn;
+        $('.pc-add', this.toolbar).disabled = !signedIn;
+      }
       if (signedIn && this.store) this.loadThreads();
     }
 
@@ -680,6 +709,7 @@
         this.threads = incoming;
       }
       this.threads.sort(compareByTimestampThenId);
+      this.threadsDelivered = true;
       this.renderThreads();
       if (!this.deepLinkHandled) this.openHashThread();
     }
@@ -775,10 +805,11 @@
         const target = thread && elementFor(thread.anchor);
         if (thread && target) this.positionPin(pin, target, thread.anchor);
       });
-      if (this.activeThread && !this.popover.hidden) this.positionPopover(this.activeThread);
+      if (this.popover && this.activeThread && !this.popover.hidden) this.positionPopover(this.activeThread);
     }
 
     renderDetached(threads) {
+      if (!this.tray) return;
       this.tray.hidden = threads.length === 0;
       this.tray.replaceChildren();
       if (!threads.length) return;
@@ -815,6 +846,11 @@
     }
 
     showComposer(thread, anchor, hint) {
+      /* openThread ends here, and the overview reaches openThread on every
+         hydration. There is no popover to open there and nothing to open it
+         for: the fetched detail has already been merged into the store by the
+         caller, which is what the overview actually wanted. */
+      if (!this.popover) return;
       this.activeThread = thread || null;
       this.popover.hidden = false;
       this.popover.replaceChildren();
@@ -985,7 +1021,8 @@
 
     needsRestore(thread) {
       const anchor = thread.anchor || {};
-      if (pageName() !== safePageName(anchor.page, this.pageBase())) return true;
+      const base = this.pageBase();
+      if (pagePath(base) !== safePagePath(anchor.page, base)) return true;
       const state = anchor.state || {};
       if (Object.keys(state).some(key => qp.get(key) !== String(state[key]))) return true;
       return Boolean(anchor.lang && qp.get('lang') !== anchor.lang)
@@ -1102,6 +1139,7 @@
       navigableUrl,
       optionBag,
       safePageName,
+      safePagePath,
       validateCommentsConfig,
     };
   }

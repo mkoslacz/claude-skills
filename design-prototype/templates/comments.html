@@ -12,9 +12,12 @@
 
      The layer's own on-screen UI (pin toolbar, detached tray, popover) is
      addressed to a screen with anchors to pin against, which this page is not.
-     It is started with `overview: true`, which stops it drawing pins at all —
-     the CSS below only stops the chrome being seen, and hiding a pin does not
-     stop the store write that failing to place it would issue.
+     It is started with `overview: true`, which stops it building that chrome at
+     all. That flag is the whole mechanism. This page also carried a
+     `display:none` rule over the same elements; it is gone, because hiding a
+     pin never stopped the store write that failing to place it issued, and a
+     second mechanism that has to agree with the first one for ever is worse
+     than none.
 
      Replace every {{PLACEHOLDER}}. Nothing else is product-specific.
      ============================================================ -->
@@ -25,11 +28,6 @@
 <title>Comments — {{PRODUCT}} {{WHAT}}</title>
 <link rel="stylesheet" href="proto-review.css">
 <script>if (location.protocol === 'file:') document.documentElement.dataset.origin = 'file';</script>
-<style>
-  /* The layer toggles these elements' `hidden` attribute itself, so
-     display:none has to win regardless of that toggle. */
-  .proto-comments-tools, .proto-comments-tray, .proto-comments-popover { display: none !important; }
-</style>
 </head>
 <body class="rp-page">
 <div class="rp-wrap">
@@ -286,12 +284,21 @@
     }
     hydrateDepth += 1;
     Promise.all(pending.map(function (thread) {
-      return layer.openThread(thread).catch(function (error) {
-        // Release the in-flight marker, or a thread whose detail fetch failed
-        // once is never retried and its card stays on "Loading the text…".
+      // Release the in-flight marker, or a thread whose detail fetch failed
+      // once is never retried and its card stays on "Loading the text…".
+      var failed = function (error) {
         delete hydrating[thread.id];
         if (window.console && console.error) console.error('[comments.html] thread detail failed:', thread.id, error);
-      });
+      };
+      // A throw *before* the promise exists is caught here too: uncaught it
+      // would skip Promise.all entirely and leave the counter above 0, which is
+      // the one way a counter still loses replaceState for good.
+      try {
+        return Promise.resolve(layer.openThread(thread)).catch(failed);
+      } catch (error) {
+        failed(error);
+        return Promise.resolve();
+      }
     })).finally(function () {
       hydrateDepth -= 1;
       if (hydrateDepth > 0) return;
@@ -349,11 +356,15 @@
     // future change.
     signedOutEl.hidden = Boolean(layer.user);
     // Hydrate as well as render: a delivery that landed before wire() replaced
-    // setThreads would otherwise leave every card on "Loading the text…". The
-    // length guard stays — rendering an empty list here would replace "Loading
-    // comment threads…" with "No comment threads yet" while the first read is
-    // still in flight.
-    if (Array.isArray(layer.threads) && layer.threads.length) {
+    // setThreads would otherwise leave every card on "Loading the text…".
+    // The condition is "has a delivery happened", not "are there threads":
+    // `threads.length` reads an empty store and a store that has not answered
+    // yet as the same state, so an empty prototype sat on "Loading comment
+    // threads…" for ever instead of showing the empty state. Re-running both on
+    // a delivery the patched setThreads already handled is harmless —
+    // replaceChildren makes render idempotent, the hydrating map makes hydrate
+    // idempotent.
+    if (layer.threadsDelivered) {
       render(layer);
       hydrate(layer, layer.threads);
     }
