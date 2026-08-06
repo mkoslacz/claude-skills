@@ -273,8 +273,9 @@ protoTools.init({
   title: 'Prototype · settings',
   carry: ['q','from','to','adults'],                              // carried across panel links
   view:  { current:'desktop', desktop: location.pathname.split('/').pop(), mobile:'m-home.html' },
-  changelog: { src:'changelog.json', label:'Changelog', limit:25 },
-  usecases: { src:'usecases.built.json', label:'Use cases', docs:'docs/usecases.md' },
+  changelog: true,                                                // button → changelog.html
+  usecases:  { label:'Use cases' },                               // button → usecases.html
+  comments:  true,                                                // button → comments.html
   // `usecases.json` is the documentation source: each state and option has `doc`.
   switches: [
     { key:'auth',    label:'Account',        persist:true, default:'out',
@@ -316,13 +317,18 @@ The standard rows, and why each earns its place:
 | **Account** | guest ↔ member | Loyalty bands, saved data and member pricing are half the commercial argument, and both states must be seen |
 | **Card view** | density A/B/C | Density is the most-argued listing decision; make it a click, not a rebuild |
 | **Demo inventory** | many / some / few / none | The empty state and the scarcity state are where a funnel actually fails. Reviewers never see them by accident |
-| **Changelog** | generated commit history | A sheet is read-only content, not a state axis: fetch it only when the reviewer opens it |
-| **Use cases** | declared product situations and state documentation | A sheet explains a state and deep-links into it; a switch only changes the current view |
+| **Changelog** | button → `changelog.html` | Read-only content is not a state axis, and the page that carries it already exists. The panel's job is to reach it |
+| **Use cases** | button → `usecases.html` | Same reason, plus what a panel drawer never fits: captures, grouping, and discussion under an entry |
+| **Comments** | button → `comments.html` | Every thread in one place — the question a workshop round opens with |
 
-The **Changelog** and **Use cases** rows are content sheets, not fake switches.
-They share one lazy fetch-and-render mechanism in `proto-tools.js`; no configured
-sheet means no row. Keep the panels opt-in so an existing prototype still opens
-unchanged from `file://`.
+The review-page rows are **links, not fake switches and not sheets**. The panel
+used to fetch each source and re-render it inside a lazily-toggled drawer: a
+second, cramped rendering of content that already had a dedicated page with its
+own affordances. One `pageLinkConfig` now normalises all three the same three
+ways (`true` | href string | object override) and builds a button; no configured
+page means no row, and the carried query string travels across the hop so the
+demo state the reviewer set survives. Keep the rows opt-in so an existing
+prototype still opens unchanged from `file://`.
 
 Mechanics the template already enforces:
 
@@ -533,8 +539,8 @@ service before they first comment.
 ## PHASE 12 — Product use-case documentation
 
 Use cases are opt-in: without `usecases.json`, `node tools/refresh.js` reports
-the use-case step as skipped, the panel has no sheet, and the static screens
-continue to work normally.
+the use-case step as skipped, the panel has no use-case button, and the static
+screens continue to work normally.
 
 Every demo state needs a developer-readable meaning as well as a visual switch.
 Author `usecases.json` whenever a state is added, then run:

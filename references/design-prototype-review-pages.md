@@ -80,8 +80,9 @@ protoComments
 
 Anchor each entry with a `data-c` **taken from the data**: `changelog.html` marks
 each card with `'cl-' + entry.sha`, `usecases.html` marks each item with
-`'uc-' + usecase.id`. Never derive it from the entry's position, because both
-pages are regenerated from their data source on every round — a positional
+`'uc-' + usecase.id`, and `comments.html` marks each row with
+`'th-' + thread.id`. Never derive it from the entry's position, because every one
+of these pages is regenerated from its data source on every round — a positional
 identity is a comment with an expiry date, and it breaks silently: the thread is
 not lost, it simply reappears under the wrong entry or as an orphan.
 

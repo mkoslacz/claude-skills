@@ -29,6 +29,7 @@ COMMENTS_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "comments.js"
 CHANGELOG_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-changelog.js"
 PANEL_TEMPLATE = REPOSITORY_ROOT / "design-prototype" / "templates" / "proto-tools.js"
 USECASES_TOOL = REPOSITORY_ROOT / "design-prototype" / "tools" / "build-usecases.js"
+USECASES_PAGE = REPOSITORY_ROOT / "design-prototype" / "templates" / "usecases.html"
 REFRESH_WORKFLOW = (
     REPOSITORY_ROOT / "design-prototype" / "templates" / "prototype-refresh.yml"
 )
@@ -80,6 +81,7 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.changelog_tool = CHANGELOG_TOOL.read_text(encoding="utf-8")
         self.panel = PANEL_TEMPLATE.read_text(encoding="utf-8")
         self.usecases_tool = USECASES_TOOL.read_text(encoding="utf-8")
+        self.usecases_page = USECASES_PAGE.read_text(encoding="utf-8")
         self.workflow = REFRESH_WORKFLOW.read_text(encoding="utf-8")
 
     def test_new_phases_follow_phase_ten_without_renumbering_it(self) -> None:
@@ -217,30 +219,57 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             f"the tool stopped carrying documented fields: {sorted(documented - tool_fields)}",
         )
 
-    def test_panel_options_and_one_lazy_fetch_render_path_are_pinned(self) -> None:
+    def test_panel_options_and_one_page_link_path_are_pinned(self) -> None:
+        """The panel reaches each review page; it no longer renders one itself.
+
+        This pinned the opposite until `…-1400#OP-04`: the panel lazily fetched
+        `changelog.json` and `usecases.built.json` and re-rendered them in a
+        drawer, a second cramped copy of content that already had a page. The
+        invariant kept here is what replaced it — one normaliser, one button per
+        configured page, and **no fetch at all** — because a fetch creeping back
+        is how the second rendering returns.
+        """
+
         phase = normalized(self.phase_six)
         for fragment in (
-            "changelog: { src:'changelog.json'",
-            "usecases: { src:'usecases.built.json'",
+            # `normalized()` collapses the alignment padding these lines carry.
+            "changelog: true,",
+            "usecases: { label:'Use cases' },",
+            "comments: true,",
             "each state and option has `doc`",
             "An option without `doc` is an incomplete state",
             "Keep the matching `usecases.json` beside this `protoTools.init` call",
             '"out": { "label": "Guest", "doc":',
-            "The **Changelog** and **Use cases** rows are content sheets, not fake switches.",
+            "The review-page rows are **links, not fake switches and not sheets**.",
         ):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, phase)
-        self.assertIn("const changelog = sheetConfig(cfg.changelog", self.panel)
-        self.assertIn("const usecases = sheetConfig(cfg.usecases", self.panel)
-        self.assertEqual(1, self.panel.count("function addContentSheet(options)"))
-        self.assertEqual(1, self.panel.count("global.fetch(options.src)"))
-        self.assertEqual(1, self.panel.count("function renderChangelog(sheet, data)"))
-        self.assertEqual(1, self.panel.count("function renderUsecases(sheet, data)"))
+        for row in ("changelog", "usecases", "comments"):
+            with self.subTest(row=row):
+                self.assertIn(f"const {row} = pageLinkConfig(cfg.{row}", self.panel)
+        self.assertEqual(
+            1, self.panel.count("function pageLinkConfig(value, defaults)")
+        )
+        self.assertEqual(
+            0,
+            self.panel.count("global.fetch("),
+            "the panel fetches nothing: a fetch here is the in-panel rendering "
+            "returning, which is the whole subject of the finding that removed it",
+        )
+        for gone in ("addContentSheet", "renderChangelog", "renderUsecases"):
+            with self.subTest(removed=gone):
+                self.assertNotIn(gone, self.panel)
 
-    def test_documented_usecase_schema_is_contained_in_the_generator_and_panel(
+    def test_documented_usecase_schema_is_contained_in_the_generator_and_page(
         self,
     ) -> None:
-        """The skill may grow the schema; the code must grow with every documented key."""
+        """The skill may grow the schema; the code must grow with every documented key.
+
+        The second consumer was the panel until `…-1400#OP-04` removed its
+        renderer. `usecases.html` is the renderer now, so the containment moved
+        with the responsibility rather than being dropped — a documented key no
+        code reads is exactly what this test exists to catch.
+        """
 
         schema = section(
             self.phase_twelve,
@@ -255,10 +284,10 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             for field in documented
             if re.search(rf"\b{re.escape(field)}\b", self.usecases_tool)
         }
-        panel_fields = {
+        page_fields = {
             field
             for field in documented
-            if re.search(rf"\b{re.escape(field)}\b", self.panel)
+            if re.search(rf"\b{re.escape(field)}\b", self.usecases_page)
         }
 
         self.assertGreater(
@@ -269,8 +298,8 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             f"the generator misses documented keys: {sorted(documented - generator_fields)}",
         )
         self.assertTrue(
-            documented <= panel_fields,
-            f"the panel misses documented keys: {sorted(documented - panel_fields)}",
+            documented <= page_fields,
+            f"the use-case page misses documented keys: {sorted(documented - page_fields)}",
         )
 
     def test_use_cases_remain_an_opt_in_documentation_layer(self) -> None:
@@ -279,7 +308,7 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
         self.assertIn(
             "`node tools/refresh.js` reports the use-case step as skipped", phase
         )
-        self.assertIn("the panel has no sheet", phase)
+        self.assertIn("the panel has no use-case button", phase)
         self.assertIn("the static screens continue to work normally", phase)
         self.assertIn("every state axis and every option has `doc`", phase)
 

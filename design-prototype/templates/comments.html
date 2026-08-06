@@ -27,6 +27,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Comments — {{PRODUCT}} {{WHAT}}</title>
 <link rel="stylesheet" href="proto-review.css">
+<link rel="stylesheet" href="proto-discussion.css">
 <script>if (location.protocol === 'file:') document.documentElement.dataset.origin = 'file';</script>
 </head>
 <body class="rp-page">
@@ -80,6 +81,7 @@
 </div>
 
 <script src="proto-comments.js"></script>
+<script src="proto-discussion.js"></script>
 <script>
 (function () {
   'use strict';
@@ -158,6 +160,14 @@
     var link = pinLink(layer, thread);
 
     var card = el('article', 'rp-card');
+    /* The anchor for a second, in-page discussion about this row — proto-
+       discussion's own contract: the identity has to come from the data,
+       never from position, because this page's rows are regenerated on every
+       delivery and a positional identity would silently drift onto a
+       different thread the moment the store's order shifts. thread.id is the
+       store's own document id, so it survives every re-render, re-sort and
+       reload. */
+    if (thread.id) card.setAttribute('data-c', 'th-' + thread.id);
 
     var title = el('h3');
     var resolved = thread.status === 'resolved';
@@ -220,6 +230,36 @@
     return card;
   }
 
+  /* proto-discussion is the second, in-page presentation over this same
+     layer — the third caller, after changelog.html and usecases.html. It
+     discovers threads by matching an element's data-c against a stored
+     thread's own anchor.selector *and* anchor.page, so a discussion mounted
+     here only ever surfaces threads anchored to comments.html itself: a
+     remark left through one of these rows, not the pinned thread's own reply
+     chain, which stays reachable through "Open the pin" above.
+
+     mount() walks the DOM once per call and wraps layer.setThreads/setUser to
+     redraw its own fixed set of elements — built for a page that renders once
+     and then sits still. This page rebuilds #cm-groups on every delivery, so
+     mount() has to run again after every render against the new elements, and
+     calling it repeatedly would otherwise chain another wrapper onto
+     layer.setThreads/setUser forever. discussionBase is the wire()-installed
+     pair captured once, on the first call; every later call resets to that
+     same clean base before re-wrapping, so exactly one mount-layer sits on
+     top of it at a time instead of one per delivery. */
+  var discussionBase = null;
+
+  function refreshDiscussion(layer) {
+    if (!window.protoDiscussion) return;
+    if (discussionBase) {
+      layer.setThreads = discussionBase.setThreads;
+      layer.setUser = discussionBase.setUser;
+    } else {
+      discussionBase = { setThreads: layer.setThreads, setUser: layer.setUser };
+    }
+    protoDiscussion.mount(layer, { root: groupsEl });
+  }
+
   function render(layer) {
     loadingEl.hidden = true;
     var threads = layer.threads.slice();
@@ -252,63 +292,36 @@
         .forEach(function (thread) { section.appendChild(threadCard(layer, thread)); });
       groupsEl.appendChild(section);
     });
+
+    refreshDiscussion(layer);
   }
 
   /* The store keeps thread summaries; a message body lives in a subcollection
-     and reaches the browser only through CommentLayer.openThread. That method
-     is written for a pin on the page it belongs to, so two of its defaults
-     would break an overview listing threads from every screen: it navigates
-     the whole tab away when the anchor's page differs from this one (true for
-     nearly every thread here), and it rewrites the address bar to that page.
-     Both are neutralised for the duration of the hydration call only — the
-     fetch itself, and the layer's concurrency limiter around it, is untouched,
-     so this is still the one store this page reads from. */
+     and reaches the browser only through CommentLayer.loadDetail — the fetch
+     without the navigation, the scroll or the popover, all of which
+     CommentLayer.openThread carries for a pin on the page it belongs to and
+     none of which this overview wants. loadDetail touches no history and no
+     location, so hydrating every row here needs nothing saved and nothing
+     restored: the stub-and-restore machinery this function used to carry
+     existed only to neutralise behaviour loadDetail does not have. */
   var hydrating = {};
-  var hydrateDepth = 0;
-  var savedNeedsRestore = null;
-  var savedReplaceState = null;
 
   function hydrate(layer, threads) {
     var pending = threads.filter(function (thread) {
       return !Array.isArray(thread.messages) && !hydrating[thread.id];
     });
-    if (!pending.length) return;
-    pending.forEach(function (thread) { hydrating[thread.id] = true; });
-    /* Patch on 0 → 1 and restore on 1 → 0, never per batch. Batches overlap
-       here — the initial delivery and the first subscription update arrive
-       together — and a save/restore pair per batch makes the second one capture
-       the *stub* as the original. Restoring it then installs the stub for good,
-       and the page has lost history.replaceState for the rest of its life. */
-    if (hydrateDepth === 0) {
-      savedNeedsRestore = layer.needsRestore;
-      savedReplaceState = history.replaceState;
-      layer.needsRestore = function () { return false; };
-      history.replaceState = function () {};
-    }
-    hydrateDepth += 1;
-    Promise.all(pending.map(function (thread) {
-      // Release the in-flight marker, or a thread whose detail fetch failed
-      // once is never retried and its card stays on "Loading the text…".
-      var failed = function (error) {
-        delete hydrating[thread.id];
-        if (window.console && console.error) console.error('[comments.html] thread detail failed:', thread.id, error);
-      };
-      // A throw *before* the promise exists is caught here too: uncaught it
-      // would skip Promise.all entirely and leave the counter above 0, which is
-      // the one way a counter still loses replaceState for good.
-      try {
-        return Promise.resolve(layer.openThread(thread)).catch(failed);
-      } catch (error) {
-        failed(error);
-        return Promise.resolve();
-      }
-    })).finally(function () {
-      hydrateDepth -= 1;
-      if (hydrateDepth > 0) return;
-      layer.needsRestore = savedNeedsRestore;
-      history.replaceState = savedReplaceState;
-      savedNeedsRestore = null;
-      savedReplaceState = null;
+    pending.forEach(function (thread) {
+      hydrating[thread.id] = true;
+      // Release the in-flight marker on both paths, or a thread whose detail
+      // fetch failed once is never retried and its card stays on "Loading the
+      // text…" for the life of the page.
+      Promise.resolve(layer.loadDetail(thread))
+        .catch(function (error) {
+          if (window.console && console.error) console.error('[comments.html] thread detail failed:', thread.id, error);
+        })
+        .finally(function () {
+          delete hydrating[thread.id];
+        });
     });
   }
 

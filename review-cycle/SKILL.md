@@ -113,6 +113,19 @@ of the earlier one and never a decision row. **The boundary:** this branch close
 a new guide — an iteration carrying either one runs the ordinary `/impl-guide` step, not the
 shortcut.
 
+**Scope, restated here so the loop does not re-derive it.** Re-measure a card when it is not
+`verified` in the most recently committed verification report, or when any file in its declared
+scope changed since the commit that report names; every other card abstains, and its row records
+`not checked` — the abstention a non-re-measured card records, never a `partial`, and outside the
+downgrade rule. This needs no state beyond that commit — no manifest, cache or sidecar.
+
+The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
+block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
+needs that full look to catch a card an earlier committed report marked `verified` being regressed
+by the very repair made for a `partial` one. Scoping the per-card walk without this exemption is a
+**worse** outcome than scoping neither — it ships the toolkit faster and blinder in one commit; if
+only one half can be written, write neither and say so.
+
 Every step whose own skill demands a fresh session gets one on its step row: `impl-verify`,
 `outcome-review`, and `redo-code-review` each say so in their own instructions.
 

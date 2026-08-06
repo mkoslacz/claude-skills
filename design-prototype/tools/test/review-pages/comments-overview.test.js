@@ -3,15 +3,21 @@
 /**
  * `templates/comments.html` ships executable code and nothing in this
  * repository loads it, so its script is run here against the real
- * `templates/proto-comments.js` and a document shim just large enough for the
- * page's own rendering. The script is taken from the file rather than copied,
- * so a change to the template is a change to the subject under test.
+ * `templates/proto-comments.js`, the real `templates/proto-discussion.js` and
+ * a document shim just large enough for the page's own rendering. The script
+ * is taken from the file rather than copied, so a change to the template is a
+ * change to the subject under test.
  *
- * What is pinned: the row link stays on the reviewer's own origin, and the
- * history patch the detail fetch installs survives two overlapping batches.
- * Both were reproduced defects, and both are invisible to a structural check —
- * the first because `shareLink` and `deepLink` differ only at run time, the
- * second because the naive save/restore pair reads as correct.
+ * What is pinned: the row link stays on the reviewer's own origin; a thread
+ * needing its body reads it through `loadDetail`, which carries no navigation
+ * and touches no history, so overlapping batches need nothing saved and
+ * nothing restored; and a row's discussion anchor (`data-c`) comes from the
+ * thread's own id, never from where it lands in a delivery — a positional
+ * anchor would drift onto a different thread the moment the store's order
+ * shifts. All three were reproduced defects, and none is visible to a
+ * structural check — the first because `shareLink` and `deepLink` differ only
+ * at run time, the second because the old save/restore pair read as correct,
+ * the third because a single, stable delivery never exercises a reorder.
  */
 
 const assert = require('node:assert/strict');
@@ -22,6 +28,7 @@ const vm = require('node:vm');
 
 const TEMPLATES = path.resolve(__dirname, '..', '..', '..', 'templates');
 const LAYER_PATH = path.join(TEMPLATES, 'proto-comments.js');
+const DISCUSSION_PATH = path.join(TEMPLATES, 'proto-discussion.js');
 const PAGE_PATH = path.join(TEMPLATES, 'comments.html');
 const REVIEWER_ORIGIN = 'https://proto.example.test';
 const PUBLISHED = 'https://published.example.test/p/index.html';
@@ -41,19 +48,67 @@ class FakeNode {
   constructor(tag) {
     this.tag = tag;
     this.children = [];
+    this.parent = null;
     this.className = '';
+    this.attributes = {};
+    // protoDiscussion.js toggles `.pd-empty` through classList rather than
+    // className — the same shim shape `inline-discussion.test.js` already
+    // uses for the same module.
+    this.classList = {
+      toggle: (name, on) => {
+        this.attributes['class-' + name] = Boolean(on);
+      },
+    };
     this.style = {};
     this.hidden = false;
     this.textContent = '';
   }
   appendChild(child) {
+    if (child instanceof FakeNode) child.parent = this;
     this.children.push(child);
     return child;
   }
   replaceChildren(...nodes) {
     this.children = nodes;
   }
-  querySelectorAll() {
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this);
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+  }
+  getAttribute(name) {
+    return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
+  }
+  hasAttribute(name) {
+    return Object.prototype.hasOwnProperty.call(this.attributes, name);
+  }
+  // selectorFor() falls back to the nearest `[data-c]` ancestor for an
+  // element with no identity of its own; every element this page ever mounts
+  // discussion on carries data-c directly, so this only has to be correct,
+  // not exercised.
+  closest(selector) {
+    if (selector === '[data-c]' && this.hasAttribute('data-c')) return this;
+    return this.parent ? this.parent.closest(selector) : null;
+  }
+  getBoundingClientRect() {
+    return { height: 100, left: 0, top: 0, width: 200 };
+  }
+  querySelector(selector) {
+    const wanted = selector.replace('.', '');
+    return (
+      this.descendants().find(
+        node => node instanceof FakeNode && String(node.className).split(/\s+/).includes(wanted)
+      ) || null
+    );
+  }
+  // proto-discussion.js mounts against `root.querySelectorAll('[data-c]')`;
+  // comments.html passes `#cm-groups` as that root, so the FakeNode standing
+  // in for it has to answer the one selector the module ever asks for.
+  querySelectorAll(selector) {
+    if (selector === '[data-c]') {
+      return this.descendants().filter(node => node instanceof FakeNode && node.hasAttribute('data-c'));
+    }
     return [];
   }
   descendants() {
@@ -113,9 +168,12 @@ function loadLayer(options) {
 
 // Runs the page script with `protoComments.init` already resolved to `layer`,
 // which is the documented seam: the page reads one store through one layer.
+// proto-discussion.js is run for real too, into the same document shim, so a
+// discussion section mounted here is the real module's own DOM, not a stand-in.
 async function runPage(layer) {
   const elements = new Map(PAGE_IDS.map(id => [id, new FakeNode('p')]));
   const document = {
+    body: { dataset: {} },
     createElement: tag => new FakeNode(tag),
     createTextNode: value => String(value),
     getElementById: id => elements.get(id),
@@ -125,12 +183,18 @@ async function runPage(layer) {
   const history = { replaceState: nativeReplaceState };
   const location = { hash: '', href: `${REVIEWER_ORIGIN}/proto/comments.html`, protocol: 'https:' };
   const protoComments = { init: () => Promise.resolve(layer) };
-  const window = { console: { error() {} }, protoComments };
+  const window = { console: { error() {} }, document, protoComments };
+  // proto-discussion.js reads `global.document` once, at module load, where
+  // `global` is the `window` it is invoked with — so it has to see the same
+  // shim the page script itself renders into, not a separate one.
+  vm.runInNewContext(fs.readFileSync(DISCUSSION_PATH, 'utf8'), { window }, { filename: DISCUSSION_PATH });
+  const protoDiscussion = window.protoDiscussion;
   vm.runInNewContext(
     pageScript(),
-    // `protoComments` is a global the layer script installs on window; the page
-    // reads it both ways, so the shim has to offer it both ways too.
-    { document, history, location, protoComments, window },
+    // `protoComments`/`protoDiscussion` are globals the layer/module scripts
+    // install on window; the page reads them both ways, so the shim offers
+    // them both ways too.
+    { document, history, location, protoComments, protoDiscussion, window },
     { filename: PAGE_PATH }
   );
   // Let the resolved init() promise reach wire().
@@ -151,7 +215,6 @@ function thread(id, page) {
 
 test('an overview row links to the pin on the origin the reviewer is reading from', async () => {
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = () => Promise.resolve();
   const page = await runPage(layer);
 
   layer.setThreads([thread('t1', 'listing.html')]);
@@ -167,38 +230,38 @@ test('an overview row links to the pin on the origin the reviewer is reading fro
   assert.ok(!links[0].href.startsWith('https://published.example.test'), 'not the configured site');
 });
 
-test('overlapping detail batches leave history.replaceState native', async () => {
-  const settle = {};
+test('a delivered thread has its detail fetched through loadDetail, and history.replaceState is never touched', async () => {
+  // loadDetail is the fetch without the navigation, the scroll or the
+  // popover — CommentLayer.openThread carries all three, written for a pin on
+  // the page it belongs to, none of which this overview wants. The old
+  // stub-and-restore machinery existed only to neutralise behaviour loadDetail
+  // does not have; this pins that it is gone, not merely that it unwinds.
+  const requested = [];
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = target =>
-    new Promise(resolve => {
-      settle[target.id] = resolve;
-    });
+  layer.openThread = () => {
+    throw new Error('the overview must read through loadDetail, never openThread');
+  };
+  layer.loadDetail = target => {
+    requested.push(target.id);
+    return Promise.resolve(Object.assign({}, target, { messages: [] }));
+  };
   const page = await runPage(layer);
 
   // Batch one, then batch two while one is still in flight — the initial
   // delivery and the first subscription update arrive exactly like this.
   layer.setThreads([thread('t1', 'listing.html')]);
-  assert.notEqual(page.history.replaceState, page.nativeReplaceState, 'patched while a batch is open');
+  assert.equal(page.history.replaceState, page.nativeReplaceState, 'never patched — loadDetail carries no navigation');
   layer.setThreads([thread('t2', 'checkout.html')], true);
-
-  settle.t1();
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.notEqual(page.history.replaceState, page.nativeReplaceState, 'still patched — one batch remains');
 
-  settle.t2();
-  await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(
-    page.history.replaceState,
-    page.nativeReplaceState,
-    'a per-batch save/restore pair made the second batch capture the stub and install it for good'
-  );
+  assert.deepEqual(requested.sort(), ['t1', 't2'], 'both overlapping rows were hydrated through loadDetail');
+  assert.equal(page.history.replaceState, page.nativeReplaceState, 'still native — there was never anything to unwind');
 });
 
 test('a thread whose detail fetch fails is fetched again on the next delivery', async () => {
   const attempts = [];
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = target => {
+  layer.loadDetail = target => {
     attempts.push(target.id);
     return Promise.reject(new Error('permission-denied'));
   };
@@ -209,8 +272,12 @@ test('a thread whose detail fetch fails is fetched again on the next delivery', 
   layer.setThreads([thread('t1', 'listing.html')], true);
   await new Promise(resolve => setTimeout(resolve, 0));
 
-  assert.deepEqual(attempts, ['t1', 't1'], 'the in-flight marker was released on failure');
-  assert.equal(page.history.replaceState, page.nativeReplaceState, 'and the history patch still unwound');
+  assert.deepEqual(
+    attempts,
+    ['t1', 't1'],
+    'the in-flight marker was released on failure, so the next delivery retries'
+  );
+  assert.equal(page.history.replaceState, page.nativeReplaceState, 'and history was never touched to begin with');
 });
 
 test('a populated overview renders more than zero of the card class the page actually uses', async () => {
@@ -220,7 +287,6 @@ test('a populated overview renders more than zero of the card class the page act
   // class name and requires the queried set to be non-empty before it will
   // let the same-origin check count as having proven anything.
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = () => Promise.resolve();
   const page = await runPage(layer);
 
   layer.setThreads([thread('t1', 'listing.html'), thread('t2', 'checkout.html')]);
@@ -247,7 +313,6 @@ test('a thread with no openable pin renders the sentence instead of a link', asy
   // therefore had no input at all, while every one of these three rows got a
   // live-looking link back to this very page.
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = () => Promise.resolve();
   const page = await runPage(layer);
 
   layer.setThreads([
@@ -279,7 +344,6 @@ test('a truthy non-string page is coerced to a string for grouping and sorting',
   // the sort safe and groups threads with non-string pages by their stringified
   // value, not as separate groups keyed by the raw value.
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = () => Promise.resolve();
   const page = await runPage(layer);
 
   layer.setThreads([
@@ -372,7 +436,6 @@ test('a non-string page that stringifies onto an existing group joins that group
   // render under a single heading with both cards grouped together, not in
   // separate, differently-keyed headings that happen to render the same text.
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
-  layer.openThread = () => Promise.resolve();
   const page = await runPage(layer);
 
   layer.setThreads([thread('t1', 'listing.html'), thread('t2', ['listing.html'])]);
@@ -386,4 +449,82 @@ test('a non-string page that stringifies onto an existing group joins that group
 
   const cards = groupsEl.descendants().filter(node => node instanceof FakeNode && node.className === 'rp-card');
   assert.equal(cards.length, 2, 'both threads render, inside the single group');
+});
+
+test('a row carries its own thread id as data-c, and a remark anchored to it renders in its discussion section', async () => {
+  // The third caller of proto-discussion, after changelog.html and
+  // usecases.html. threadsAt() matches on anchor.selector *and* anchor.page
+  // together, so a discussion mounted on a row here only ever surfaces a
+  // remark anchored to comments.html itself through that row's own data-c —
+  // never the pinned thread's own reply chain, which lives on its origin page
+  // and stays reachable through "Open the pin".
+  const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
+  const page = await runPage(layer);
+
+  const pinned = thread('t1', 'listing.html');
+  const remark = thread('remark-1', 'comments.html');
+  remark.anchor.selector = '[data-c="th-t1"]';
+  remark.messages = [
+    { author: { name: 'Anna' }, body: 'Still valid after the redesign?', createdAt: '2026-08-06T08:00:00.000Z' },
+  ];
+
+  layer.setThreads([pinned, remark]);
+
+  const groupsEl = page.elements.get('cm-groups');
+  const card = groupsEl.descendants().find(node => node instanceof FakeNode && node.getAttribute('data-c') === 'th-t1');
+  assert.ok(card, "the pinned thread's own row carries its id as data-c");
+
+  const discussionBodies = card
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.className === 'pd-body')
+    .map(node => node.textContent);
+  assert.deepEqual(
+    discussionBodies,
+    ['Still valid after the redesign?'],
+    "the remark anchored to this row's data-c shows up in its discussion section"
+  );
+
+  // The remark is itself a real thread, so it also lists as its own row —
+  // and its own row must not fall into its own discussion section: its
+  // stored anchor.selector points at t1's card, not at its own.
+  const remarkCard = groupsEl
+    .descendants()
+    .find(node => node instanceof FakeNode && node.getAttribute('data-c') === 'th-remark-1');
+  assert.ok(remarkCard, 'the remark renders its own row too');
+  const remarkOwnDiscussion = remarkCard
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.className === 'pd-body');
+  assert.equal(remarkOwnDiscussion.length, 0, 'a remark does not discuss itself');
+});
+
+test("data-c on a row comes from the thread's own id, not from where it lands in a delivery", async () => {
+  // The exact failure the card names: this page's rows are regenerated on
+  // every delivery, and a row identified by its rendered position rather than
+  // its data drifts onto a different thread the moment the store's order
+  // shifts. Two deliveries here shift thread `a` from first place to second;
+  // a positional data-c ('th-' + index) would silently reassign 'th-0' from a
+  // to c, detaching any remark already anchored to a's row.
+  const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
+  const page = await runPage(layer);
+  const groupsEl = page.elements.get('cm-groups');
+  const cardsByPosition = () =>
+    groupsEl.descendants().filter(node => node instanceof FakeNode && node.className === 'rp-card');
+
+  const a = thread('a', 'listing.html');
+  a.createdAt = '2026-08-06T07:00:00.000Z';
+  const b = thread('b', 'listing.html');
+  b.createdAt = '2026-08-06T06:00:00.000Z';
+
+  layer.setThreads([a, b]);
+  let cards = cardsByPosition();
+  assert.equal(cards[0].getAttribute('data-c'), 'th-a', 'a renders first (the later createdAt)');
+  assert.equal(cards[1].getAttribute('data-c'), 'th-b', 'b renders second');
+
+  const c = thread('c', 'listing.html');
+  c.createdAt = '2026-08-06T08:00:00.000Z';
+  layer.setThreads([c, a, b]);
+  cards = cardsByPosition();
+  assert.equal(cards[0].getAttribute('data-c'), 'th-c', 'c now renders first');
+  assert.equal(cards[1].getAttribute('data-c'), 'th-a', 'a moved to second position...');
+  assert.equal(cards[2].getAttribute('data-c'), 'th-b', '...and a still answers to its own id there, not to th-1');
 });

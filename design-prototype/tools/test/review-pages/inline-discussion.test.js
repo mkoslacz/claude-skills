@@ -247,6 +247,40 @@ test('a resolved thread keeps its text and loses only the way to resolve it agai
   assert.equal(section.querySelector('.pd-count').textContent, '0 open · 1 resolved');
 });
 
+test('the real loadDetail answers a summary the store cannot detail, and short-circuits one it already has', async () => {
+  // Deliberately does NOT stub layer.loadDetail. Its sibling below overrides the
+  // method before the render can reach it, and `state.hydrate` reads the property
+  // at call time, so the shipped implementation was executed by no test at all:
+  // deleting it left the file green. Measured as PROBE-02 of IMPL-2.
+  const page = mountPage({ user: { uid: 'u1' } });
+  const summary = thread('t1', '[data-c="uc-checkout"]');
+  delete summary.messages;
+
+  page.layer.setThreads([summary]);
+  assert.deepEqual(bodies(discussion(page.entries[0])), ['Loading…'], 'the render asked through the real method');
+
+  const answered = await page.layer.loadDetail(summary);
+  assert.equal(answered, summary, 'a store with no detail seam answers with the summary rather than with nothing');
+
+  const whole = thread('t2', '[data-c="uc-search"]');
+  const early = await page.layer.loadDetail(whole);
+  assert.equal(early, whole, 'a thread already carrying its messages is returned without a second read');
+});
+
+test('resolving an open thread reaches the store through the layer', async () => {
+  // `.pd-resolve`'s onclick is the only call site of layer.resolveThread, and no
+  // test clicked it: the sibling above starts from an already-resolved thread and
+  // asserts the button is absent, so the method never ran. Measured as PROBE-05.
+  const page = mountPage({ user: { uid: 'u1' } });
+  page.layer.setThreads([thread('t1', '[data-c="uc-checkout"]')]);
+  const button = discussion(page.entries[0]).querySelector('.pd-resolve');
+  assert.ok(button, 'an open thread offers the way to resolve it');
+
+  button.onclick();
+  await Promise.resolve();
+  assert.deepEqual(page.writes, [['resolve', 't1']], 'the click reached the store through the layer, once');
+});
+
 test('a thread whose bodies have not arrived asks for them once and says it is waiting', async () => {
   const detail = [];
   const page = mountPage({ user: { uid: 'u1' } });

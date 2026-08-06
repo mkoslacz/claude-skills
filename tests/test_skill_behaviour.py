@@ -2569,6 +2569,60 @@ class ReMeasurementBranchTests(unittest.TestCase):
                 )
 
 
+class ReMeasurementScopeGuardTests(unittest.TestCase):
+    """IMPL-8 (`operator-findings-20260806-1433.md#OP-01`, merged with
+    `…-1416.md#IV-06`) — a re-measurement pass may narrow Step 2's per-card walk only
+    together with an explicit exemption for the regression sweep. The scoping half
+    without the regression half is a WORSE outcome than shipping neither: it makes the
+    toolkit faster and blinder in one commit. The two halves are asserted in separate
+    test methods, each `subTest`-ed per file, so a revert probe deleting only one
+    sentence from only one file reddens exactly that one subTest — never its sibling
+    half, and never the other file."""
+
+    SCOPE_SENTENCE = (
+        "Re-measure a card when it is not `verified` in the most recently committed "
+        "verification report, or when any file in its declared scope changed since the "
+        "commit that report names; every other card abstains, and its row records "
+        "`not checked` — the abstention a non-re-measured card records, never a "
+        "`partial`, and outside the downgrade rule."
+    )
+
+    REGRESSION_EXEMPTION_SENTENCE = (
+        "The regression sweep is never scoped by this mode: the full test suite, the "
+        "full quality-gate block, and the holistic regression audit run whole, every "
+        "time, because the `IV-nn` downgrade rule needs that full look to catch a card "
+        "an earlier committed report marked `verified` being regressed by the very "
+        "repair made for a `partial` one."
+    )
+
+    def test_each_file_states_the_scope_half(self) -> None:
+        files = skill_files()
+        for skill in ("impl-verify", "review-cycle"):
+            with self.subTest(skill=skill):
+                text = re.sub(r"\s+", " ", read(files[skill]))
+                self.assertIn(
+                    self.SCOPE_SENTENCE,
+                    text,
+                    f"{skill}/SKILL.md no longer states the re-measurement pass's "
+                    "scoping half — the selection rule (not `verified`, or scope "
+                    "changed since the verifying commit) and the `not checked` "
+                    "abstention it needs, outside the downgrade rule",
+                )
+
+    def test_each_file_states_the_regression_exemption_half(self) -> None:
+        files = skill_files()
+        for skill in ("impl-verify", "review-cycle"):
+            with self.subTest(skill=skill):
+                text = re.sub(r"\s+", " ", read(files[skill]))
+                self.assertIn(
+                    self.REGRESSION_EXEMPTION_SENTENCE,
+                    text,
+                    f"{skill}/SKILL.md no longer exempts the regression sweep from the "
+                    "re-measurement pass's scope — the scoping half without this half "
+                    "is worse than shipping neither",
+                )
+
+
 class FindingVocabularyTests(unittest.TestCase):
     """CR-30 — `EFF-nn` belongs in the shared contract's stable-ID vocabulary."""
 
@@ -3067,7 +3121,11 @@ class DesignPrototypeReviewPagesTests(unittest.TestCase):
                         "reference does not record it",
                     )
         prose = " ".join(self.reference.split())
-        for phrase in ("from the entry's position", "both pages are regenerated"):
+        # The reason, not a page count: this pinned "both pages are regenerated"
+        # until `comments.html` became a third caller and made the phrase false.
+        # A guard whose subject set is derived must not carry a literal that the
+        # derivation can outgrow, so pin the rule and its cause separately.
+        for phrase in ("from the entry's position", "regenerated"):
             with self.subTest(phrase=phrase):
                 self.assertIn(
                     phrase,
@@ -3075,6 +3133,12 @@ class DesignPrototypeReviewPagesTests(unittest.TestCase):
                     "the reference no longer says WHY the anchor comes from the data; "
                     "without the reason a later author restores a positional anchor",
                 )
+        self.assertRegex(
+            prose,
+            r"regenerated[^.]*(silently|wrong entry|orphan)",
+            "the reference states the cause but not the consequence; 'regenerated' "
+            "alone reads as trivia rather than as the reason a positional anchor rots",
+        )
 
     def test_the_reference_documents_the_layer_flag_the_pages_start_with(self) -> None:
         flags = {

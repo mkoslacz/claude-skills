@@ -66,6 +66,22 @@ and never write a `## Finding decisions` row — `discharged` does not authorise
 still converge. A card still `partial` after re-measurement says so in the new report; a second
 `partial` is not a licence to re-measure a third time hoping the answer changes.
 
+**Scope of the pass — this is what resolves Step 2's "EVERY" for this mode.** A re-measurement
+pass does not repeat Step 2's per-card walk for every card in the guide; that reading is this
+skill's own cost, not its rule (measured: ten agents and 1,377,957 subagent tokens to close a
+guide in which six of seven cards were already `verified`). Re-measure a card when it is not
+`verified` in the most recently committed verification report, or when any file in its declared
+scope changed since the commit that report names; every other card abstains, and its row records
+`not checked` — the abstention a non-re-measured card records, never a `partial`, and outside the
+downgrade rule. This needs no state beyond that commit — no manifest, cache or sidecar.
+
+The regression sweep is never scoped by this mode: the full test suite, the full quality-gate
+block, and the holistic regression audit run whole, every time, because the `IV-nn` downgrade rule
+needs that full look to catch a card an earlier committed report marked `verified` being regressed
+by the very repair made for a `partial` one. Scoping the per-card walk without this exemption is a
+**worse** outcome than scoping neither — it ships the toolkit faster and blinder in one commit; if
+only one half can be written, write neither and say so.
+
 **The boundary.** Re-measurement closes a card that **can still converge**. A finding no card
 plans, and a card that `failed` on a blocker, still need a new guide — this mode never substitutes
 for planning either one. A card `partial` because its DoD names text inside a committed, immutable
@@ -74,7 +90,9 @@ re-measurement.
 
 ### Step 2: Per-card verification
 
-For EVERY IMPL-{N} card from the guide, perform verification:
+For EVERY IMPL-{N} card from the guide, perform verification — except inside a re-measurement
+pass (Step 1), where that pass's own scope decides which cards are walked and which abstain as
+`not checked`:
 
 #### 2a. Implementation status
 - ✅ **Implemented** — code exists, satisfies DoD
@@ -110,7 +128,9 @@ For each point in the Definition of Done:
 
 ### Step 3: Holistic consistency audit
 
-After verifying individual cards — evaluate the WHOLE:
+After verifying individual cards — evaluate the WHOLE. **Nothing in this step is scoped by a
+re-measurement pass** (Step 1) — every subsection below runs against the whole tree regardless of
+how narrow the per-card walk was:
 
 #### 3a. Consistency across cards
 - Do cards from different workstreams conflict with each other

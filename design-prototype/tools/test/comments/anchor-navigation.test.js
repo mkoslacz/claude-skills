@@ -598,6 +598,44 @@ test('no in-page consumer resolves against the configured prototype URL', async 
   );
 });
 
+test('belongsToThisPage judges the page being viewed against pageBase(), not shareBase()', () => {
+  // The fourth in-page consumer of the split above, and the one IV-05 found the
+  // suite silent about: no test here configured a cross-origin prototypeUrl and
+  // asked belongsToThisPage which page it thought it was on. An anchor stored
+  // as this page's own absolute URL is the input that tells the two bases
+  // apart — it resolves and matches under pageBase(), and is refused outright
+  // under shareBase() by navigableUrl's own origin check, since the configured
+  // share URL lives on another origin entirely.
+  const CONFIGURED = 'https://canonical.example.test/p/index.html';
+  const harness = loadTemplate();
+  const layer = makeLayer(harness, { prototypeUrl: CONFIGURED });
+  const thisPage = { anchor: { page: CURRENT_PAGE, selector: '#x' }, id: 'thread-1', orphaned: false };
+
+  // The root gate, called directly: the page actually being viewed must judge
+  // itself as belonging to itself, regardless of what prototypeUrl is configured.
+  assert.equal(layer.belongsToThisPage(thisPage), true, 'the page actually being viewed belongs to itself');
+
+  // The consequence a pin-only assertion would miss: belongsToThisPage also
+  // gates the orphan bookkeeping in renderThreads, through the very same filter
+  // — a thread this page owns must still reach the branch that either clears or
+  // sets its orphaned flag. This DOM-free harness resolves no element for the
+  // anchor, so what is under test here is specifically the orphan-write path
+  // (`detached.push` and the `privateOrphanUpdate` call beside it), not pin
+  // placement, which this assertion does not cover at all.
+  // Primitives only, out of the sandboxed `detached` array — a value pulled
+  // across the vm boundary with `.map()` would carry the sandbox's own Array
+  // prototype and fail a strict deepEqual by realm, not by content.
+  const seen = [];
+  layer.renderDetached = threads => seen.push([threads.length, threads[0] && threads[0].id]);
+  layer.threads = [thisPage];
+  layer.renderThreads();
+  assert.deepEqual(
+    seen,
+    [[1, 'thread-1']],
+    'this page’s own thread still reaches the detached/orphan branch, not silence'
+  );
+});
+
 // A document that can actually build the layer's chrome, so "was it built?" is
 // a question with two answers rather than always the same one.
 function shellHarness(options = {}) {

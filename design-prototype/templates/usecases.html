@@ -45,9 +45,12 @@
   }
   .uc-screens { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .uc-shot-wrap { margin-top: 10px; }
+  /* A bounded thumbnail, not a full-bleed screenshot: the click-to-open
+     overlay (proto-review.css, .rp-shot-*) is what shows it at full size, so
+     the inline copy only has to read as a preview between two stories. */
   .uc-shot {
-    display: block; width: 100%; height: auto; border-radius: 10px;
-    border: 1px solid var(--rp-line); background: var(--rp-bg);
+    display: block; width: auto; max-width: 320px; max-height: 220px; height: auto;
+    border-radius: 10px; border: 1px solid var(--rp-line); background: var(--rp-bg);
   }
   .uc-shot-missing {
     padding: 14px; border-radius: 10px; border: 1px dashed var(--rp-line);
@@ -113,6 +116,9 @@
   var listEl = document.getElementById('uc-list');
   var countEl = document.getElementById('uc-count');
   var statesEl = document.getElementById('uc-states');
+  /* A capture pass for this page too: no thumbnail affordance and no overlay
+     chrome get built under it, so an exported frame can never contain one. */
+  var EXPORT = new URLSearchParams(location.search).has('nopanel');
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -154,6 +160,63 @@
   function capturePath(usecaseId, screenFile) {
     var base = String(screenFile || '').replace(/\.html?$/, '');
     return base ? 'docs/usecases/' + usecaseId + '-' + base + '.png' : null;
+  }
+
+  /* One overlay, built once and reused by every use case's trigger — only one
+     capture is ever open at a time, so there is no reason for more than one
+     node. Never built at all under EXPORT; see the call site in renderUsecase. */
+  var shotOverlay = null;
+  var shotOverlayTrigger = null;
+
+  function closeShotOverlay() {
+    if (!shotOverlay) return;
+    shotOverlay.overlay.classList.remove('rp-shot-overlay-open');
+    shotOverlay.image.src = '';
+    var trigger = shotOverlayTrigger;
+    shotOverlayTrigger = null;
+    if (trigger && typeof trigger.focus === 'function') trigger.focus();
+  }
+
+  function buildShotOverlay() {
+    var overlay = el('div', 'rp-shot-overlay');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Capture');
+
+    var closeBtn = el('button', 'rp-shot-overlay-close', '✕');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.onclick = closeShotOverlay;
+
+    var image = document.createElement('img');
+    image.className = 'rp-shot-overlay-img';
+    image.decoding = 'async';
+
+    overlay.appendChild(closeBtn);
+    overlay.appendChild(image);
+
+    /* Only a click landing on the backdrop itself closes the overlay — one on
+       the image or the close button is handled by its own listener above and
+       must not also read as a backdrop click. */
+    overlay.onclick = function (event) {
+      if (event.target === overlay) closeShotOverlay();
+    };
+    overlay.onkeydown = function (event) {
+      if (event.key === 'Escape' || event.keyCode === 27) closeShotOverlay();
+    };
+
+    document.body.appendChild(overlay);
+    return { close: closeBtn, image: image, overlay: overlay };
+  }
+
+  function openShotOverlay(src, alt, trigger) {
+    if (!src) return; /* nothing resolved yet — never open on an empty image */
+    if (!shotOverlay) shotOverlay = buildShotOverlay();
+    shotOverlay.image.src = src;
+    shotOverlay.image.alt = alt || '';
+    shotOverlayTrigger = trigger;
+    shotOverlay.overlay.classList.add('rp-shot-overlay-open');
+    shotOverlay.close.focus();
   }
 
   function renderUsecase(usecase, states) {
@@ -218,7 +281,22 @@
         img.src = path;
       }
       img.onerror = tryNext;
-      shotWrap.appendChild(img);
+
+      /* EXPORT (?nopanel=1) is a capture pass: no trigger and no overlay get
+         built, so a captured frame can never contain one and nothing sits
+         hidden in the DOM waiting to be opened. */
+      if (EXPORT) {
+        shotWrap.appendChild(img);
+      } else {
+        var trigger = el('button', 'rp-shot-trigger');
+        trigger.type = 'button';
+        trigger.setAttribute('aria-label', 'Open full-size capture' + (usecase.name ? ': ' + usecase.name : ''));
+        trigger.appendChild(img);
+        trigger.onclick = function () {
+          openShotOverlay(img.src, img.alt, trigger);
+        };
+        shotWrap.appendChild(trigger);
+      }
       tryNext();
       item.appendChild(shotWrap);
     }

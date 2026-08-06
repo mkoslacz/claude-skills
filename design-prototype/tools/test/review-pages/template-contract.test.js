@@ -19,6 +19,21 @@ const TOOLS = path.resolve(__dirname, '..', '..');
 const SKILL = path.resolve(__dirname, '..', '..', '..', 'SKILL.md');
 const SHARED_STYLESHEET = 'proto-review.css';
 
+// The review-page contract moved off SKILL.md's mandatory invocation path into an
+// on-demand reference the skill cites conditionally, so the prose these rules read
+// lives there now. Resolve it from the citation rather than hardcoding the name:
+// a rule that reads a path the skill no longer names is a rule about nothing.
+function citedReviewPageReference() {
+  const skill = fs.readFileSync(SKILL, 'utf8');
+  const cited = [...skill.matchAll(/references\/(design-prototype-[a-z0-9-]+\.md)/g)].map(m => m[1]);
+  assert.ok(cited.length > 0, 'SKILL.md still cites its review-page reference');
+  const unique = [...new Set(cited)];
+  assert.equal(unique.length, 1, `exactly one review-page reference, saw ${unique.join(', ')}`);
+  const file = path.resolve(__dirname, '..', '..', '..', '..', 'references', unique[0]);
+  assert.ok(fs.existsSync(file), `${unique[0]} is cited and exists`);
+  return fs.readFileSync(file, 'utf8');
+}
+
 function templates() {
   return fs
     .readdirSync(TEMPLATES)
@@ -123,11 +138,10 @@ test('the overview links its rows with the in-page base, and the skill says so',
     'the overview has no in-page use for shareLink; a call here is a link that leaves the reviewer’s origin'
   );
 
-  const section = fs
-    .readFileSync(SKILL, 'utf8')
-    .split(/^### /m)
-    .find(part => part.startsWith('The overview page'));
-  assert.ok(section, 'SKILL.md still documents the overview page');
+  const section = citedReviewPageReference()
+    .split(/^#{2,3} /m)
+    .find(part => /^The comment overview page\b/.test(part));
+  assert.ok(section, 'the cited reference still documents the overview page');
   assert.match(
     section,
     /deepLink/,
@@ -144,11 +158,36 @@ test('the overview reads one store through one layer, and starts no client of it
   const entries = [...overview.matchAll(/protoComments\.init\(/g)];
   assert.equal(entries.length, 1, 'exactly one entry into the comment layer');
   assert.doesNotMatch(overview, /initializeApp|getAuth\(|getFirestore\(/, 'and no backend client of its own');
-  assert.equal(
-    [...overview.matchAll(/<script\s+src=/g)].length,
+  // The rule is "no second client", not "no second script": this page now also
+  // loads the discussion module, which is a presentation over the same layer.
+  // Counting tags would forbid that legitimately, so read what each script
+  // actually does instead — a src that stands up its own backend fails here
+  // however many siblings it has, and an unknown src fails because it cannot be
+  // read at all.
+  const sources = [...overview.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1]);
+  assert.ok(sources.length >= 1, 'the overview loads at least the comment layer');
+  const bodies = new Map();
+  for (const src of sources) {
+    const file = path.join(TEMPLATES, src);
+    assert.ok(fs.existsSync(file), `${src} is a template this skill ships, not an unvetted third party`);
+    bodies.set(src, fs.readFileSync(file, 'utf8'));
+  }
+  // The layer is whichever script defines the global the page initialises — derived,
+  // so renaming the file does not silently exempt a new one.
+  const layers = [...bodies].filter(([, body]) => /global\.protoComments\s*=/.test(body)).map(([src]) => src);
+  assert.deepEqual(
+    layers.length,
     1,
-    'one script tag, the layer itself — a second would be a second client'
+    `exactly one script defines the comment layer, saw ${layers.join(', ') || 'none'}`
   );
+  for (const [src, body] of bodies) {
+    if (src === layers[0]) continue;
+    assert.doesNotMatch(
+      body,
+      /initializeApp|getAuth\(|getFirestore\(/,
+      `${src} stands up no backend client of its own — two clients mean two auth states, and the reviewer gets to watch them disagree`
+    );
+  }
 });
 
 test('every review page says the file:// story before it fetches, and the shell can tell it', () => {
@@ -208,8 +247,9 @@ test('the shell declares every review class the pages wear', () => {
     //   possessive apostrophes inside JS comments (e.g., // the shell's CSS) can create
     //   false quoted-string boundaries.
     // - Measured harmless today: stripping JS comments first yields byte-identical token sets
-    //   on all three templates (29 tokens, 0 undeclared). If the derivation is ever widened
-    //   to external scripts or template-owned .js files, strip JS comments before scanning.
+    //   on all three templates (34 tokens as of the usecases.html capture-overlay classes,
+    //   0 undeclared). If the derivation is ever widened to external scripts or
+    //   template-owned .js files, strip JS comments before scanning.
     const scriptBlocks = cleaned.match(/<script[^>]*>[\s\S]*?<\/script>/g) || [];
     for (const block of scriptBlocks) {
       // Skip external scripts (src=...)
