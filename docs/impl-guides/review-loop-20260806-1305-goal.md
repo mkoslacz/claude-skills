@@ -114,6 +114,32 @@ If Scope A stops on this bound with work still open, do not work around it: say 
 chain by writing a fresh short-named `docs/audits/operator-findings-*.md` from the last verification
 report's still-open findings.
 
+## Handoff of Scope B — recorded 2026-08-06 15:55, operator direction
+
+**Scope A converged in this loop. Scope B's execution was handed to its own cycle and did not run
+here.** Recorded so the document states what happened rather than leaving the transcript to carry it.
+
+| | |
+|---|---|
+| Scope A | 7/7 `verified`, completion 100 %, **BC-1…BC-5 5/5 green** |
+| Scope B | 13 cards planned in `docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517.md`, **0 implemented**, **BC-6…BC-14 0/9** |
+| Handed to | `docs/impl-guides/review-cycle-delivery-20260806-1542.md` + its `-goal-condition.txt` (3,625 chars) |
+| Open refs | 196 → 204 — 6 closed by Scope A, 3 closed by operator decision, 17 emitted |
+
+BC-6…BC-14 measured at handoff, all unmet because nothing was implemented: `proto-discussion` in
+`SKILL.md` **0**; `design` headroom **24 B**; probes over `81839d8`'s nine mechanisms **0**;
+`history.replaceState = ` stub **2** (the BC-8 row records `1` at emission — **2** is what measurement
+returns, and the row is left as written because this document is not rewritten to match a later
+reading); `loadDetail` **0**; chrome-language tests **0**; thumbnail affordances **0**; `data-c` and
+`proto-discussion.js` in `comments.html` **0** and **0**; panel links to the review pages **0**; the
+comments-to-release procedure absent; `impl-verify/SKILL.md` still contradicts itself at `:62` against
+`:77`; tests asserting the 4,000-character bound **0**.
+
+**Why it stopped here rather than continuing.** None of the five stop conditions below fired. The
+operator redirected: the Scope B guide was written in this session, and implementing it here would
+break the separation of planning from execution that the handover exists to preserve. No loop
+terminator covers an operator changing the mandate mid-loop, and none should.
+
 ## Termination
 
 **Met** when every ref in the live scope has left the open set, `/impl-verify` reports 100 % with no
