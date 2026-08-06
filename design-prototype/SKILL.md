@@ -346,22 +346,10 @@ It must carry, in this order: what this is and what it is built on → **which v
 Regenerate `preview-*.png` whenever a screen changes; a stale screenshot on the hub is worse than none, because it is what people scan.
 
 **The review pages the hub links** are `changelog.html`, `usecases.html` and
-`comments.html`, from the templates of those names over the shared
-`templates/proto-review.css` — one back-link, one nav strip, one look. They are
-pages, not panel sheets: a sheet previews the newest few entries in the screen
-you are already on, a page carries all of them for someone who came to read, so
-each sheet links to its page **beside** the sheet, where the link survives every
-redraw and failure path. All three read a sibling file, which `file://` forbids,
-so each says so *before* it fetches — the boot line stamps `data-origin="file"`,
-`.rp-file-note`/`.rp-needs-url` do the rest. The screens still open from
-`file://`.
-
-The changelog and use-case pages **take comments too**, through the same layer
-and the same pins. Two rules make that work where a page is built from data:
-start the layer *after* the render, since a layer that sweeps an empty document
-marks every stored thread orphaned; and anchor each entry with a `data-c` taken
-from the data — its commit, its use-case id — never from its position, because
-both files are rebuilt. A click inside a marked block anchors to the block.
+`comments.html`, each opt-in with its own data source. Only when the prototype
+builds one of them, `references/design-prototype-review-pages.md` carries their
+whole contract: the shared chrome, the `file://` notice, the inline-discussion
+module (`proto-discussion.js`) the first two mount, and the comment overview.
 
 ---
 
@@ -511,30 +499,10 @@ broke and saying so writes a false orphan marker on every load. It stays
 reachable through its deep link and the overview. A thread with **no** page
 belongs to no page rather than to every one: the same rule, not an exception.
 
-### The overview page
-
-`comments.html`, from `templates/comments.html`: every thread in one place,
-grouped by page, filtered open/resolved, each linking to its pin. It answers the
-question a workshop round opens with, which no single screen can. It goes
-through the same `protoComments.init()` — never a second backend client, because
-two clients mean two auth states and the reviewer gets to watch them disagree —
-and passes `overview: true`, which stops the layer building pin chrome at all on
-a page that has no anchors. Hiding it in CSS is not the same thing: a pin that
-fails to place writes `orphaned: true`, so a read-only page issues a write.
-
-**Two link kinds, and they must not share a base.** `pageBase()`/`deepLink()`
-resolve against the origin the reviewer is on, and every in-page consumer takes
-them: `history.replaceState`, `location.assign`, the `needsRestore` comparison,
-and any `<a href>` a reviewer clicks, the overview's rows included.
-`shareBase()`/`shareLink()` resolve against the configured `prototypeUrl` and
-are for a link pasted elsewhere, nothing more.
-
-**A DoD bullet phrased as a universal over a queried set must also assert the
-set is non-empty, because the empty set satisfies every universal** — this
-page's rendered card is `.rp-card`, not `.cm-thread`, and
-`document.querySelectorAll('.cm-thread a')` against it returns an empty
-NodeList that vacuously passes "every link is same-origin" on a page that
-rendered nothing at all.
+`comments.html` lists every thread in one place, and the changelog and use-case
+pages take comments of their own through this same layer. Only when you publish
+those pages, `references/design-prototype-review-pages.md` carries that
+overview, its two link kinds, and the inline-discussion module.
 
 ### The workshop loop and its boundary
 
@@ -581,11 +549,8 @@ use cases, state meanings, deep links and captures; the panel uses the compact
 payload to explain a switch and open a documented situation.
 
 `usecases.html`, from `templates/usecases.html`, is the reviewer-facing page
-over that same payload: every declared case with its story, rules, resolved
-state, per-screen deep links and its capture, then the complete state reference.
-It **cites** `docs/usecases.md` rather than restating it — two documents that
-repeat each other diverge by the second round, and only one of them is
-generated.
+over that same payload; its contract is in
+`references/design-prototype-review-pages.md`, needed only when you publish it.
 
 #### `usecases.json` schema
 

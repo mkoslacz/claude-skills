@@ -2914,5 +2914,199 @@ class DoDQualifierGuidelineTests(unittest.TestCase):
         )
 
 
+# --- OP-01: design-prototype's review-page surface ------------------------------------
+#
+# `design-prototype` sat at 24 B of headroom against its family ceiling and documented the
+# inline-discussion module nowhere at all. The answer was structural: the review-page
+# material moved into `references/design-prototype-review-pages.md`, cited CONDITIONALLY so
+# its bytes stay off the mandatory path and the file can absorb further documentation for
+# free. Two things silently undo that — dropping the citation (a reference nobody is sent
+# to), and letting the citation become unconditional (the same bytes in a new place, buying
+# nothing). Both are asserted through `mandatory_references()`/`invocation_files()`, the
+# measure itself, never by reading the sentence.
+#
+# Every documented subject below is DERIVED from the shipped templates rather than listed
+# here: the module's files from the global it assigns, the pages from the ones that call
+# `mount`, the mounted attribute from the module's own selector, the anchor prefixes from
+# the pages' own `setAttribute` calls, and the layer flag from their own `init` calls. A
+# rename in the templates therefore reddens this sweep until the reference follows it,
+# which is what stops it from being a guard listing only what is already correct
+# (`CLAUDE.md`, the seven measured shapes).
+TEMPLATES = ROOT / "design-prototype" / "templates"
+REVIEW_PAGES_REFERENCE = REFERENCES / "design-prototype-review-pages.md"
+DISCUSSION_GLOBAL = "protoDiscussion"
+DISCUSSION_SELECTOR = re.compile(r"querySelectorAll\('\[([A-Za-z][\w-]*)\]'\)")
+LAYER_INIT_FLAG = re.compile(r"\.init\(\{\s*([A-Za-z]\w*):\s*true\s*\}\)")
+
+
+def discussion_module_assets() -> list[Path]:
+    """Every file of the inline-discussion module, found by the global its script assigns.
+
+    The stem comes from the script, so the stylesheet is discovered rather than named:
+    renaming either file changes what this returns, and the reference must follow.
+    """
+    scripts = [
+        path
+        for path in sorted(TEMPLATES.glob("*.js"))
+        if f"global.{DISCUSSION_GLOBAL} =" in read(path)
+    ]
+    return [
+        asset
+        for script in scripts
+        for asset in sorted(TEMPLATES.glob(f"{script.stem}.*"))
+    ]
+
+
+def discussion_pages() -> dict[str, str]:
+    """Template pages that mount the module: name -> source."""
+    return {
+        path.name: read(path)
+        for path in sorted(TEMPLATES.glob("*.html"))
+        if f"{DISCUSSION_GLOBAL}.mount(" in read(path)
+    }
+
+
+def anchor_expressions(source: str, attribute: str) -> set[tuple[str, str]]:
+    """`(prefix, expression)` for every `attribute` built from a data field, not a position.
+
+    Only a concatenation of a literal prefix with an identifier path matches, which is what
+    makes "the anchor comes from the data" a derivable claim: a positional anchor
+    (`setAttribute('data-c', index)`) yields nothing here.
+    """
+    pattern = re.compile(
+        rf"setAttribute\('{re.escape(attribute)}',\s*'([^']*)'\s*\+\s*([A-Za-z_$][\w.$]*)\)"
+    )
+    return set(pattern.findall(source))
+
+
+class DesignPrototypeReviewPagesTests(unittest.TestCase):
+    """The moved review-page documentation stays reachable, conditional, and complete."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = read(skill_files()["design-prototype"])
+        cls.reference = read(REVIEW_PAGES_REFERENCE)
+        cls.pages = discussion_pages()
+        cls.assets = discussion_module_assets()
+
+    def test_the_reference_is_cited_and_stays_off_the_mandatory_path(self) -> None:
+        name = REVIEW_PAGES_REFERENCE.name
+        self.assertIn(
+            f"references/{name}",
+            self.skill,
+            f"design-prototype/SKILL.md no longer cites references/{name}, so the "
+            "review-page contract is documentation nothing sends a reader to",
+        )
+        self.assertNotIn(
+            name,
+            mandatory_references(self.skill),
+            f"references/{name} is now classified as a mandatory read, so its bytes "
+            "are back inside the design family's invocation cost — the move bought "
+            "nothing. Condition the sentence that cites it",
+        )
+        self.assertNotIn(
+            REVIEW_PAGES_REFERENCE,
+            invocation_files("design-prototype"),
+            "the review-page reference entered the measured invocation path",
+        )
+
+    def test_the_reference_names_the_module_files_the_pages_load(self) -> None:
+        self.assertTrue(
+            self.assets, "no inline-discussion module found in the templates"
+        )
+        self.assertEqual(
+            {".js", ".css"},
+            {asset.suffix for asset in self.assets},
+            "the inline-discussion module is no longer a script plus a stylesheet",
+        )
+        self.assertGreaterEqual(len(self.pages), 2, "no page mounts the module")
+        for asset in self.assets:
+            with self.subTest(asset=asset.name):
+                self.assertIn(
+                    asset.name,
+                    self.reference,
+                    f"references/{REVIEW_PAGES_REFERENCE.name} stopped naming "
+                    f"{asset.name}, so the module's existence is undocumented",
+                )
+            for page, source in self.pages.items():
+                with self.subTest(page=page, asset=asset.name):
+                    self.assertIn(asset.name, source)
+
+    def test_the_reference_names_the_attribute_the_module_mounts_on(self) -> None:
+        scripts = [asset for asset in self.assets if asset.suffix == ".js"]
+        self.assertEqual(1, len(scripts))
+        attributes = set(DISCUSSION_SELECTOR.findall(read(scripts[0])))
+        self.assertEqual(
+            1,
+            len(attributes),
+            f"{scripts[0].name} no longer sweeps for exactly one attribute: {attributes}",
+        )
+        attribute = attributes.pop()
+        self.assertIn(
+            f"`{attribute}`",
+            self.reference,
+            f"the module mounts on [{attribute}] and the reference does not say so",
+        )
+
+    def test_the_reference_says_where_each_page_takes_its_anchor_from(self) -> None:
+        scripts = [asset for asset in self.assets if asset.suffix == ".js"]
+        attribute = set(DISCUSSION_SELECTOR.findall(read(scripts[0]))).pop()
+        for page, source in self.pages.items():
+            anchors = anchor_expressions(source, attribute)
+            with self.subTest(page=page):
+                self.assertTrue(
+                    anchors,
+                    f"{page} no longer builds its {attribute} from a data field",
+                )
+            for prefix, expression in sorted(anchors):
+                with self.subTest(page=page, anchor=expression):
+                    self.assertIn(
+                        prefix,
+                        self.reference,
+                        f"{page} anchors on '{prefix}' + {expression} and the "
+                        "reference does not record it",
+                    )
+        prose = " ".join(self.reference.split())
+        for phrase in ("from the entry's position", "both pages are regenerated"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(
+                    phrase,
+                    prose,
+                    "the reference no longer says WHY the anchor comes from the data; "
+                    "without the reason a later author restores a positional anchor",
+                )
+
+    def test_the_reference_documents_the_layer_flag_the_pages_start_with(self) -> None:
+        flags = {
+            flag
+            for source in self.pages.values()
+            for flag in LAYER_INIT_FLAG.findall(source)
+        }
+        self.assertEqual(
+            1, len(flags), f"the discussion pages start the layer with {flags}"
+        )
+        flag = flags.pop()
+        self.assertIn(
+            f"`{flag}: true`",
+            self.reference,
+            f"the pages start the comment layer `{flag}: true` and the reference "
+            "does not document the flag",
+        )
+
+    def test_the_anchor_matcher_reads_a_data_field_rather_than_any_attribute(
+        self,
+    ) -> None:
+        """Non-vacuity for the predicate above, independent of the shipped templates:
+        another attribute and a positional anchor must both be invisible to it, or
+        `test_the_reference_says_where_each_page_takes_its_anchor_from` is asserting
+        against whatever happens to be in the file."""
+        source = (
+            "node.setAttribute('data-x', 'zz-' + other.id);\n"
+            "card.setAttribute('data-c', 'cl-' + entry.sha);\n"
+            "card.setAttribute('data-c', index);\n"
+        )
+        self.assertEqual({("cl-", "entry.sha")}, anchor_expressions(source, "data-c"))
+
+
 if __name__ == "__main__":
     unittest.main()
