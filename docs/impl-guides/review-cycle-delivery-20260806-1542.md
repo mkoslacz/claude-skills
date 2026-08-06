@@ -5,7 +5,16 @@
 **Commit:** `c8debd2575f11d3e7d2bf6f4835617747559ae82` — docs: reject IV-09, IV-10, IV-11; the goal-prompt bound is guarded nowhere [operator decision, OP-01]
 **Branch:** main
 **Entry artifact:** `docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517.md`
-**Goal loop available:** yes — condition string emitted below
+**Goal loop available:** yes — the condition string is
+`docs/impl-guides/review-cycle-delivery-20260806-1542-goal-condition.txt`
+
+> **Do not paste this file into `/goal`.** This plan is the operator-facing artifact — 8,299
+> characters, twice the 4,000-character ceiling `/goal` enforces. The paste-ready condition string is
+> the separate `.txt` named above, measured at **3,625 characters / 3,778 bytes**. Measured, not
+> predicted: pasting this plan was tried and `/goal` refused it with
+> `Goal condition is limited to 4000 characters (got 8306)`. Two artifacts, one ceiling, and only one
+> of them is bounded by it — which is the substance of
+> `docs/audits/operator-findings-20260806-1540.md#OP-01`.
 
 This plan invokes nothing. It is text for the harness to run, and the operator can stop between any
 two steps. The only command this skill ran while writing it is `finding_guard.py open`, a read-only

@@ -1,0 +1,37 @@
+Prowadź pętlę delivery wg planu docs/impl-guides/review-cycle-delivery-20260806-1542.md aż do terminatora. Artefakt wejściowy: docs/impl-guides/operator-findings-20260806-1300-impl-guide-20260806-1517.md (13 kart, 5 rund, 12 agentów).
+
+KROKI JEDNEJ ITERACJI
+1. /start-impl na aktualnym guide. Iteracja 1 pomija /impl-guide — wejściem jest gotowy guide.
+2. /impl-verify na tym samym guide, w świeżej sesji.
+3. /outcome-review na raporcie źródłowym i raporcie, który domknął jego findings. Pomiń, gdy iteracja nic nie zamknęła.
+4. /impl-guide na najnowszym raporcie weryfikacyjnym, filtr severity: brak.
+Skrót re-measurement: jeśli całą otwartą pracę niosą karty `partial` tego guide i każda może jeszcze skonwergować — ta iteracja to samo /impl-verify na ORYGINALNYM guide, bez /impl-guide. Finding, którego nie planuje żadna karta, i karta `failed` na blokerze nadal wymagają /impl-guide.
+
+POMIAR POSTĘPU
+Co iterację uruchom `python3 references/finding_guard.py open --root .` i zapisz dokładny ZBIÓR refów O(n). Postępem jest left(n) = O(n-1) \ O(n) — zbiór, nie liczba. entered(n) zapisuj osobno i NIGDY nie odejmuj od left(n). |O(n)| drukuj, ale nigdy nie traktuj jako terminatora: ten cykl w jednej iteracji zamknął 6 findings i wyemitował 16.
+Porównuj zawsze ze zbiorem z POPRZEDNIEJ iteracji, nie z O(0) w planie — inna sesja też pisze do tego drzewa.
+
+TERMINATORY — każdy kończy raportem, żaden nie kończy po cichu
+- Podłoga severity: medium. Sukces = żaden otwarty ref z 18 w zakresie tego cyklu nie jest ⚠️ med. ani ❌ crit. Na starcie takich jest 11; pozostałe 7 to 💡 low i zostają otwarte.
+- Stall: 2 kolejne iteracje z pustym left(n) → koniec, wymień refy, które nie drgnęły.
+- Bound: 5 iteracji delivery, licząc cały cykl → koniec, wypisz cały otwarty zbiór.
+- Bramka operatora → pauza z pytaniem i stanem.
+Wszystkie cztery są „warunek spełniony" — nie zapętlaj się po nich.
+
+BRAMKI — pętla pyta, nigdy nie decyduje
+- Proponowane odrzucenie findingu: tylko wiersz potwierdzony przez operatora zamyka.
+- Bump wersji (version.txt, CHANGELOG.md).
+- Zmiana zakresu: każdy ref spoza 18 w planie. Repo ma 207 otwartych; 189 to backlog POZA mandatem tej pętli.
+- IMPL-1: decyzja o 24 B zapasu w design-prototype/SKILL.md. Jeśli przeniesienie do pliku on-demand nie kupuje realnego miejsca — to decyzja operatora o suficie, nie implementera.
+- IMPL-11 i IMPL-13 są komentarzowe i celowo NIE mają revert probe. Potwierdź, że „nic nie zaczerwieni się z konstrukcji" jest przyjętą odpowiedzią, zamiast dorabiać sztuczny probe.
+- Nawracający podmiot: liczbę cykli liczy /impl-guide Step 1; pętla wnosi ją do ledgera i staje na tej bramce.
+
+GUARDRAILS
+- Nigdy nie osłabiaj testu ani nie obniżaj podłogi, żeby bramka przeszła. Node 176, repo 506 — żadna liczba nie może spaść.
+- Probes wykonuje wyłącznie integrator, seryjnie, w izolowanym `git clone --local` na commicie pod testem. Odmowa `payload-absent` to sygnał STOP do przeczytania, nigdy do obejścia.
+- Gate, którego wejściem są artefakty tej rundy, mierz z nimi ZASTAGE'OWANYMI: `git add` raport, potem pełny suite.
+- Nie edytuj żadnego skomitowanego raportu. Poprawka to nowy plik ze znacznikiem minutowym.
+
+CO WYPISAĆ W KAŻDEJ TURZE
+numer iteracji; left(n) i entered(n) jako ZBIORY refów; |O(n)|; ważona liczba otwartych 3×crit+2×med+low; % completion z /impl-verify i findings wg severity; liczby testów Node i repo; najdłuższa nazwa pliku, jaką iteracja zapisze, w bajtach; tabela bramek, które zadziałały.
+Po terminatorze zapisz ledger raz do docs/impl-guides/review-cycle-delivery-20260806-1542-ledger-RRRRMMDD-GGMM.md i podaj, KTÓRY terminator zakończył pętlę.
