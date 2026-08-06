@@ -33,15 +33,28 @@ const DIACRITICS = /[ąćęłńóśźżĄĆĘŁŃÓŚŹŻáéíöőúüűÁÉÍ�
 // on-demand reference the skill cites conditionally, so the prose these rules read
 // lives there now. Resolve it from the citation rather than hardcoding the name:
 // a rule that reads a path the skill no longer names is a rule about nothing.
+// Selection is by ROLE, not by "there is only one". The first version asserted
+// that `design-prototype-*.md` matched exactly one file, which read as strict and
+// was really a ban: it made the second such reference unaddable, and the round
+// that added `design-prototype-publishing.md` reddened five sibling tests for a
+// reason none of them was about. The role marker is the inline-discussion module
+// the review pages mount — a code identifier, which survives a heading being
+// reworded — and exactly one cited reference may hold it.
 function citedReviewPageReference() {
   const skill = fs.readFileSync(SKILL, 'utf8');
-  const cited = [...skill.matchAll(/references\/(design-prototype-[a-z0-9-]+\.md)/g)].map(m => m[1]);
+  const cited = [...new Set([...skill.matchAll(/references\/(design-prototype-[a-z0-9-]+\.md)/g)].map(m => m[1]))];
   assert.ok(cited.length > 0, 'SKILL.md still cites its review-page reference');
-  const unique = [...new Set(cited)];
-  assert.equal(unique.length, 1, `exactly one review-page reference, saw ${unique.join(', ')}`);
-  const file = path.resolve(__dirname, '..', '..', '..', '..', 'references', unique[0]);
-  assert.ok(fs.existsSync(file), `${unique[0]} is cited and exists`);
-  return fs.readFileSync(file, 'utf8');
+  const dir = path.resolve(__dirname, '..', '..', '..', '..', 'references');
+  const present = cited.filter(name => fs.existsSync(path.join(dir, name)));
+  assert.ok(present.length > 0, `every cited reference is missing from disk: ${cited.join(', ')}`);
+  const bodies = new Map(present.map(name => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
+  const holders = [...bodies].filter(([, body]) => body.includes('proto-discussion')).map(([name]) => name);
+  assert.equal(
+    holders.length,
+    1,
+    `exactly one cited reference documents the inline-discussion module, saw ${holders.join(', ') || 'none'} of ${present.join(', ')}`
+  );
+  return bodies.get(holders[0]);
 }
 
 function templates() {

@@ -391,38 +391,46 @@ A public repo plus GitHub Pages, so the hub is a URL anyone can open — no buil
 ```bash
 git init && git add -A && git commit -m "prototype: initial screens"
 gh repo create <name> --public --source=. --push
-# Settings → Pages → main / root.  First build ~1 min.
+# Settings → Pages → Source: GitHub Actions.  First deploy ~1 min.
 ```
 
 - **Never commit the source `.fig` exports** — design-system files run to hundreds of MB and GitHub rejects >100 MB without LFS. They exist in Figma already; say so in the README.
 - Commit `tools/` and `research/`. A pipeline that lives only in a scratchpad dies with the session, and the next round starts from zero.
 - Ask before the first push: it is a public artifact of unreleased work. Once the user has approved the repo, later pushes to it need no fresh approval.
 
-### Optional generated-artifact refresh
+### The publishing workflow
 
-For a published prototype, copy
-`templates/prototype-refresh.yml` to `.github/workflows/prototype-refresh.yml`,
-commit the minimal schema donor at `tools/.schema/canvas.fig`, and confirm the
-first run on a screen change. The donor is a small structural fragment needed by
-the Figma generator in CI; it is not a source design export, so it does not
-weaken the rule above.
+`templates/prototype-refresh.yml` is what publishes the site. Copy it to
+`.github/workflows/prototype-refresh.yml`, commit the minimal schema donor at
+`tools/.schema/canvas.fig`, and set the Pages source to GitHub Actions — a
+branch source keeps serving the branch and ignores what the workflow uploads.
+The donor is a small structural fragment needed by the Figma generator in CI; it
+is not a source design export, so it does not weaken the rule above.
+
+One push runs one chain: check out, install the tools, regenerate the derived
+artifacts, assemble the published package from an explicit include list, upload
+it, deploy it. The workflow publishes; it never pushes. It holds `contents: read`
+and writes nothing back, so **one round is one deployment**. The generated `.fig`
+is one of those include entries, so it lands at a stable URL beside the hub from
+the same run — never a second commit, never an expiring workflow artifact.
 
 The workflow is **not a build step for screens**: the screens still open from
-`file://` with no toolchain (PHASE 4). CI only regenerates committed derivative
-artifacts after a screen commit. Keep its three loop guards intact:
-
-- `paths-ignore` excludes generated artifacts from the trigger;
-- `[skip ci]` marks the bot's refresh commit; and
-- `concurrency` cancels an obsolete run when another push arrives.
+`file://` with no toolchain (PHASE 4). It regenerates derived artifacts and
+ships them; it compiles nothing.
 
 There are two valid changelog orders. Without the workflow, make the content
 commit, then run `node tools/build-changelog.js`, then commit the generated
 file — two commits, because a commit cannot contain its own final SHA. With the
-workflow, the refresh runs after the content commit and therefore writes that
-real SHA automatically. Before the first public push that invites reviewers,
+workflow, the changelog is built inside the publishing job after the content
+commit, so it carries that real SHA and is committed nowhere. Before the first
+public push that invites reviewers,
 say that the configured third-party backend stores their threads and that a
 dump contains names and email addresses. Keep every dump private and never
 commit it.
+
+Only when a prototype already runs the older branch-served template,
+`references/design-prototype-publishing.md` carries the migration: the workflow
+swap, the Pages-source change it depends on, and the symptom of skipping it.
 
 ---
 
@@ -599,7 +607,7 @@ Most of the value arrives in rounds 3 through 9, live with stakeholders. Rules t
 
 - **Never touch an approved variant.** Build C *from* A by copying the file; leave A byte-identical. Approval is a state you can destroy silently.
 - **Gate new shared-engine behaviour behind a body flag** so the variant that did not ask for it stays unchanged.
-- **One round = one deploy = one regenerated `.fig`**, and say in the hub what changed. A stakeholder comparing against yesterday's screenshot needs to know which one they are holding. With the refresh workflow, the changelog, `.fig` and use-case document are automatic; a human still writes the product prose and decides what the round means.
+- **One round = one deploy = one regenerated `.fig`**, and say in the hub what changed. A stakeholder comparing against yesterday's screenshot needs to know which one they are holding. With the publishing workflow, the changelog, `.fig` and use-case document are regenerated inside the deployment that publishes them, so the push that changed a screen is the only one; a human still writes the product prose and decides what the round means.
 - **Record the round in the repo README** (what changed, why, what was rejected). The rationale is worth more than the diff — and next session's context window will not contain this conversation.
 
 ---
@@ -624,7 +632,7 @@ Most of the value arrives in rounds 3 through 9, live with stakeholders. Rules t
 | An error message never appears, or lands off-screen | The error popover was shown unpositioned and kept the last thread's coordinates | Position it on every show, centred; clear the active thread; give it a close control |
 | Refresh fails before it publishes | A state option has no `doc`, or no use case covers it | Complete `usecases.json`; the validation is the handoff guard |
 | A use-case capture contains the panel | `nopanel=1` was dropped from its deep link | Preserve export mode while generating captures |
-| Refresh loops on its own commit | One of the trigger guards was removed | Keep `paths-ignore`, `[skip ci]` and `concurrency` together |
+| The deploy job is green and the published site never changes | Pages is still served from a branch, so the uploaded package is not what is served | Settings → Pages → Source: GitHub Actions; a workflow that uploads what nobody serves fails silently |
 | Changelog's newest entry is missing | The manual tool ran before the content commit | Commit first, then generate and commit the artifact; use the workflow when available |
 | `.fig` generation fails only in CI | The minimal schema donor was never committed | Commit `tools/.schema/canvas.fig`, never a source design export |
 

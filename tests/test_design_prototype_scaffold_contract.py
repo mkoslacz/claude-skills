@@ -28,20 +28,38 @@ def phase_zero_scope(raw: str) -> str:
 
 
 def cited_review_page_reference(raw: str) -> str:
-    """Resolve the on-demand reference from SKILL.md's own citation.
+    """Resolve the on-demand review-page reference from SKILL.md's own citation.
 
     Mirrors `citedReviewPageReference()` in
     `design-prototype/tools/test/review-pages/template-contract.test.js`: reading
     the name from the citation, rather than hardcoding it, means a rule about
     what the reference contains fails if the citation itself is ever removed.
+
+    Selection is by ROLE, not by "there is only one". The first version asserted
+    that `design-prototype-*.md` matched exactly one file, which read as strict
+    and was really a ban: it made the *second* such reference unaddable, and the
+    round that added `design-prototype-publishing.md` reddened five tests in
+    `setUp` for a reason none of them was about. The role marker is the
+    inline-discussion module the review pages mount — a code identifier, which
+    survives a heading being reworded — and exactly one cited reference may hold
+    it, so a genuine duplicate still fails.
     """
 
     names = sorted(set(REFERENCE_CITATION.findall(raw)))
     assert names, "SKILL.md still cites its review-page reference"
-    assert len(names) == 1, f"exactly one review-page reference cited, saw {names}"
-    path = REFERENCES_DIR / names[0]
-    assert path.is_file(), f"{names[0]} is cited and exists"
-    return path.read_text(encoding="utf-8")
+    present = [name for name in names if (REFERENCES_DIR / name).is_file()]
+    assert present, f"every cited reference is missing from disk: {names}"
+    holders = [
+        name
+        for name in present
+        if "proto-discussion" in (REFERENCES_DIR / name).read_text(encoding="utf-8")
+    ]
+    assert holders, (
+        "no cited design-prototype reference documents the inline-discussion "
+        f"module the review pages mount; cited: {present}"
+    )
+    assert len(holders) == 1, f"exactly one reference holds that role, saw {holders}"
+    return (REFERENCES_DIR / holders[0]).read_text(encoding="utf-8")
 
 
 class PrototypeScaffoldContractTests(unittest.TestCase):
