@@ -105,6 +105,11 @@ own pieces:
 - the shared desktop and mobile interaction engines;
 - the floating prototype settings panel;
 - the `index.html` review hub and its real `preview-*.png` images;
+- the review pages the prototype's own opt-ins imply, over the shared
+  `proto-review.css`: `changelog.html` wherever `changelog.json` is generated,
+  `usecases.html` wherever `usecases.json` exists, `comments.html` wherever the
+  comment layer is configured — a page counts as present only together with its
+  data source, and an absent opt-in is not a gap;
 - `research/`, `tools/`, assets, and `prototype.json` needed to reproduce the
   artifact; and
 - one current, editable `.fig` export.
@@ -338,9 +343,21 @@ Mechanics the template already enforces:
 
 `index.html`, from `templates/index.html`. The only URL you send anyone, and the thing that makes the work legible to someone who was not in the workshop.
 
-It must carry, in this order: what this is and what it is built on → **which variant is the proposal** and where the others went → that this is a clickable prototype, naming three or four real interactions to try → what the floating panel does and that its controls are demo scaffolding → a card per screen with a **real screenshot** and per-language buttons → the mobile set → the archive → the brand-mapping table → "decisions that are business rules, not taste" → the handoff block.
+It must carry, in this order: what this is and what it is built on → **which variant is the proposal** and where the others went → that this is a clickable prototype, naming three or four real interactions to try → what the floating panel does and that its controls are demo scaffolding → a card per screen with a **real screenshot** and per-language buttons → the mobile set → the review pages → the archive → the brand-mapping table → "decisions that are business rules, not taste" → the handoff block.
 
 Regenerate `preview-*.png` whenever a screen changes; a stale screenshot on the hub is worse than none, because it is what people scan.
+
+**The review pages the hub links** are `changelog.html`, `usecases.html` and
+`comments.html`, from the templates of those names over the shared
+`templates/proto-review.css` — one back-link, one nav strip, one look, so the
+hub and the three pages read as one family. They are pages, not panel sheets: a
+sheet previews the newest few entries in the screen you are already on, a page
+carries all of them for someone who came to read. Each sheet therefore links to
+its page **beside** the sheet, where the link survives every redraw and every
+failure path. All three read a sibling JSON file, which `file://` forbids, so
+each says so *before* it fetches — the boot line stamps `data-origin="file"`,
+and `.rp-file-note` / `.rp-needs-url` do the rest. The screens themselves still
+open from `file://`; that rule is untouched.
 
 ---
 
@@ -481,6 +498,37 @@ marks the thread orphaned and puts it in the detached tray — archive a thread;
 never silently lose it. A `#c=<threadId>` deep link restores page, language,
 viewport and the stored panel state before opening the pin.
 
+`page` is judged first, and it is the whole resolved **path** — a file name alone
+makes `docs/listing.html` and `/listing.html` one page. Language siblings have
+identical markup, so a selector written on one resolves on the other: without
+the page check a thread drew its pin on both. A thread belonging to another page
+renders as nothing here — not a pin, and emphatically not detached, because this
+page cannot establish that another page's markup broke, and saying so writes a
+false orphan marker on every load. It stays reachable through its deep link and
+through the overview. A thread stored with **no** page belongs to no page rather
+than to every one; that is the same rule, not an exception to it.
+
+### The overview page
+
+`comments.html`, from `templates/comments.html`: every thread in one place,
+grouped by page, filtered open/resolved, each linking to its pin. It answers the
+question a workshop round opens with, which no single screen can. It goes
+through the same `protoComments.init()` — never a second backend client, because
+two clients mean two auth states and the reviewer gets to watch them disagree —
+and passes `overview: true`, which stops the layer drawing pins on a page that
+has no anchors. Hiding them in CSS is not the same thing: a pin that fails to
+place writes `orphaned: true` to the store, so a page framed as read-only issues
+a write on every load.
+
+**Two link kinds, and they must not share a base.** `pageBase()` / `deepLink()`
+resolve against the origin the reviewer is on, and everything in-page uses them:
+`history.replaceState`, `location.assign`, the `needsRestore` comparison, and
+any `<a href>` a reviewer clicks — including every row on the overview.
+`shareBase()` / `shareLink()` resolve against the configured `prototypeUrl` and
+are for a link pasted somewhere else, nothing more. The distinction is the whole
+of the `SecurityError` fix; used at an in-page call site, `shareLink` walks the
+reviewer off their own copy exactly as the old single base did.
+
 ### The workshop loop and its boundary
 
 Run `node tools/comments.js dump` to create the private comment dump. **Before
@@ -524,6 +572,13 @@ It validates first and writes `docs/usecases.md` for engineering plus
 `usecases.built.json` for the panel. The generated document includes declared
 use cases, state meanings, deep links and captures; the panel uses the compact
 payload to explain a switch and open a documented situation.
+
+`usecases.html`, from `templates/usecases.html`, is the reviewer-facing page
+over that same payload: every declared case with its story, rules, resolved
+state, per-screen deep links and its capture, then the complete state reference.
+It **cites** `docs/usecases.md` rather than restating it — two documents that
+repeat each other diverge by the second round, and only one of them is
+generated.
 
 #### `usecases.json` schema
 
@@ -581,6 +636,8 @@ Most of the value arrives in rounds 3 through 9, live with stakeholders. Rules t
 | A pin appears in a Figma frame | Comment layer ignored export mode | Keep the early `?nopanel=1` return before every comment UI effect |
 | Comment controls silently do nothing | Config is absent or the page is opened from `file://` | Treat both as intentional no-ops; use the published URL with `comments.config.json` and `comments.config.schema.json` |
 | Google popup closes with no useful error | Pages domain is not authorized for OAuth | Add the published domain to the Google provider's authorized-domain list |
+| A pin is clicked, the console says `SecurityError`, no thread opens | The deep link was built from the configured absolute `prototypeUrl`, so `replaceState` refused it cross-origin and aborted its caller mid-method | Resolve in-page links against `location`; keep `prototypeUrl` for the shareable link alone, and wrap the history write |
+| An error message never appears, or lands off-screen | The error popover was shown without being positioned and inherited the last thread's coordinates | Position it on every show — centred — clear the active thread, and give it a close control |
 | Refresh fails before it publishes | A state option has no `doc`, or no use case covers it | Complete `usecases.json`; the validation is the handoff guard |
 | A use-case capture contains the panel | `nopanel=1` was dropped from its deep link | Preserve export mode while generating captures |
 | Refresh loops on its own commit | One of the trigger guards was removed | Keep `paths-ignore`, `[skip ci]` and `concurrency` together |

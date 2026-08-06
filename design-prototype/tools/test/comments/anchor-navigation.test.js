@@ -68,17 +68,25 @@ function loadTemplate(options = {}) {
     search: '',
     ...(options.location || {}),
   };
-  const browser = { __PROTO_COMMENTS_TESTING__: true, console: { info() {} } };
+  const browser = { __PROTO_COMMENTS_TESTING__: true, console: { info() {}, error() {} } };
   browser.location = location;
   if (options.protoTools) browser.protoTools = options.protoTools;
+  Object.assign(browser, options.window || {});
+  // Enough of a document for the pin sweep and the anchor lookup to run and find
+  // nothing, which is the state every screen starts in. A test that needs a real
+  // target or a real viewport supplies its own pieces.
+  const document = { querySelector: () => null, querySelectorAll: () => [], ...(options.document || {}) };
   vm.runInNewContext(
     fs.readFileSync(TEMPLATE_PATH, 'utf8'),
     {
       URL,
       URLSearchParams,
-      document: {},
+      document,
       history: {
         replaceState(state, title, href) {
+          // A cross-origin base, a sandboxed document or a history quota all
+          // surface here as a throw, and the layer has to survive it.
+          if (options.replaceStateThrows) throw new Error('SecurityError: refused to write history');
           replaced.push(href);
         },
       },
@@ -88,7 +96,7 @@ function loadTemplate(options = {}) {
     },
     { filename: TEMPLATE_PATH }
   );
-  return { api: browser.protoComments.__test, assigned, location, replaced };
+  return { api: browser.protoComments.__test, assigned, document, location, replaced };
 }
 
 function makeLayer(harness, config = {}) {
@@ -213,25 +221,260 @@ test('the carried query string is judged as part of the reference, and survives 
   );
 });
 
-test('a configured prototypeUrl is the base the anchor is judged against', () => {
+test('a configured prototypeUrl is the base only for a link meant to be shared', () => {
   const harness = loadTemplate();
   const layer = makeLayer(harness, { prototypeUrl: 'https://canonical.example.test/p/index.html' });
+
+  // In-page navigation resolves against the origin the reviewer is actually
+  // on. Built from the configured URL instead, history.replaceState threw
+  // SecurityError and aborted openThread before the thread ever opened, and
+  // location.assign walked a reviewer off their own copy.
   assert.equal(
     layer.deepLink(pageOnlyThread('m-index.html')).href,
+    `${PROTOTYPE_ORIGIN}/proto/m-index.html#c=thread-1`
+  );
+  assert.equal(layer.needsRestore(pageOnlyThread('index.html')), false, 'the page being viewed still needs no restore');
+
+  // shareLink is the one consumer of the configured URL, and it judges the
+  // anchor against that base exactly as strictly.
+  assert.equal(
+    layer.shareLink(pageOnlyThread('m-index.html')).href,
     'https://canonical.example.test/p/m-index.html#c=thread-1'
   );
   assert.equal(
-    layer.deepLink(pageOnlyThread(CURRENT_PAGE)).href,
+    layer.shareLink(pageOnlyThread(CURRENT_PAGE)).href,
     'https://canonical.example.test/p/index.html#c=thread-1',
-    'an anchor on a different origin than the configured prototype is refused too'
+    'an anchor on a different origin than the configured prototype is refused there too'
   );
 
   // The schema rejects a non-http prototypeUrl, but the base is derived on the
   // read path too: a config that reached the layer some other way must not
   // become the base a relative anchor is resolved against.
-  const bypassed = loadTemplate();
+  const bypassed = makeLayer(loadTemplate(), { prototypeUrl: 'javascript:alert(1)' });
   assert.equal(
-    makeLayer(bypassed, { prototypeUrl: 'javascript:alert(1)' }).deepLink(pageOnlyThread('m-index.html')).href,
+    bypassed.deepLink(pageOnlyThread('m-index.html')).href,
     `${PROTOTYPE_ORIGIN}/proto/m-index.html#c=thread-1`
   );
+  assert.equal(
+    bypassed.shareLink(pageOnlyThread('m-index.html')).href,
+    `${PROTOTYPE_ORIGIN}/proto/m-index.html#c=thread-1`,
+    'a refused share base falls back to the page base rather than to no link at all'
+  );
+});
+
+test('a refused history write leaves the thread open rather than aborting openThread', async () => {
+  const harness = loadTemplate({ replaceStateThrows: true });
+  const layer = makeLayer(harness);
+  // No selector and no text, so elementFor resolves to nothing and the DOM-free
+  // harness is enough: what is under test is the history write, not the scroll.
+  const thread = { anchor: { label: 'Buy now', page: 'index.html', state: {} }, id: 'thread-1' };
+  let opened = null;
+  layer.showComposer = detail => {
+    opened = detail;
+  };
+  await layer.openThread(thread);
+  assert.deepEqual(harness.assigned, [], 'the same page needs no assign');
+  assert.deepEqual(harness.replaced, [], 'the write was refused');
+  assert.equal(opened, thread, 'the thread opened anyway');
+});
+
+test('every option the bag names survives being passed on its own', () => {
+  // An option bag naming no recognised key is read as a bare config object, so
+  // an option omitted from that list silently becomes configuration and never
+  // reaches the layer — `overview: true` would have been read as a config
+  // field, the pins would have rendered, and the read-only page would have
+  // resumed writing. The key list is read out of the template rather than
+  // restated, so removing a key from it fails here.
+  const { api } = loadTemplate();
+  const source = fs.readFileSync(TEMPLATE_PATH, 'utf8');
+  const discriminator = source.match(/if \(input\.[\s\S]*?\) return input;/);
+  assert.ok(discriminator, 'optionBag still discriminates a bag from a config');
+  const keys = [...discriminator[0].matchAll(/input\.(\w+)/g)].map(match => match[1]);
+  assert.ok(keys.length >= 10, `expected the whole option list as subjects, saw ${keys.length}`);
+  assert.ok(keys.includes('overview'), 'the read-only overview flag is one of them');
+  for (const key of keys) {
+    const bag = { [key]: 'x' };
+    // Identity, not shape: a recognised bag is returned as itself, an
+    // unrecognised one comes back wrapped as `{ config: … }`.
+    assert.equal(api.optionBag(bag), bag, `\`${key}\` alone must stay an option bag, not become a config`);
+  }
+  const unknown = { notAnOption: 'x' };
+  assert.notEqual(api.optionBag(unknown), unknown, 'and an unrecognised bag is still read as a config');
+  assert.equal(api.optionBag(unknown).config, unknown, 'wrapped whole, under `config`');
+});
+
+test('a thread anchored to another page is neither this page’s pin nor this page’s orphan', () => {
+  const { api } = loadTemplate();
+  const layer = new api.CommentLayer({ prototypeId: 'prototype-comments-test' }, { store: {} });
+  const on = page => layer.belongsToThisPage({ anchor: { page }, id: 't' });
+
+  assert.equal(on('index.html'), true, 'the page being viewed');
+  assert.equal(on(`${PROTOTYPE_ORIGIN}/proto/index.html`), true, 'the same page, spelled absolutely');
+  // The language sibling has identical markup, so the selector resolves here
+  // too — the page name is the only thing that separates the two.
+  assert.equal(on('index-en.html'), false, 'a language sibling');
+  assert.equal(on('m-index.html'), false, 'the mobile file');
+  assert.equal(on('flows/checkout.html'), false, 'a same-origin page in a subdirectory');
+  // Ownership is the whole resolved path. Comparing file names alone made every
+  // same-named file in every directory one page, so a thread anchored one
+  // directory down drew its pin here.
+  assert.equal(on('docs/index.html'), false, 'the same file name one directory down');
+  assert.equal(on('./docs/../index.html'), true, 'a path that normalises back to this page');
+  for (const [label, page] of REFUSED_PAGES) {
+    assert.equal(on(page), false, `${label} names no page of this prototype`);
+  }
+});
+
+test('a directory URL is the same page as the index file it serves', () => {
+  // A prototype published at a bare directory is the ordinary case, and there
+  // the reviewer's own path carries no file name at all. Normalising only one
+  // side of the comparison would make every thread on that page foreign to it.
+  const harness = loadTemplate({ location: { href: `${PROTOTYPE_ORIGIN}/proto/`, pathname: '/proto/' } });
+  const layer = new harness.api.CommentLayer({ prototypeId: 'prototype-comments-test' }, { store: {} });
+  const on = page => layer.belongsToThisPage({ anchor: { page }, id: 't' });
+
+  assert.equal(on('index.html'), true, 'the index file this directory serves');
+  assert.equal(on(`${PROTOTYPE_ORIGIN}/proto/`), true, 'the directory, spelled absolutely');
+  assert.equal(on('m-index.html'), false, 'a sibling file is still a different page');
+  assert.equal(on('docs/index.html'), false, 'and so is the same name one directory down');
+});
+
+test('a thread stored with no page belongs to no page, not to every page', () => {
+  // "Belongs to every page" is what page-scoping exists to prevent: such a
+  // thread reached elementFor on every screen, so its orphaned flag was
+  // rewritten each way as the reviewer navigated — one store write per step.
+  // anchorFor has always written `page`, so this reaches only threads stored by
+  // an older layer, and they stay whole: the overview lists them and their
+  // `#c=` deep link still opens them, which the two assertions below pin.
+  const here = loadTemplate();
+  const elsewhere = loadTemplate({
+    location: { href: `${PROTOTYPE_ORIGIN}/proto/checkout.html`, pathname: '/proto/checkout.html' },
+  });
+  const pageless = { anchor: { label: 'Buy now', state: {} }, id: 'thread-1' };
+
+  const layerHere = new here.api.CommentLayer({ prototypeId: 'prototype-comments-test' }, { store: {} });
+  const layerElsewhere = new elsewhere.api.CommentLayer({ prototypeId: 'prototype-comments-test' }, { store: {} });
+  assert.equal(layerHere.belongsToThisPage(pageless), false, 'not this page');
+  assert.equal(layerElsewhere.belongsToThisPage(pageless), false, 'and not that one either');
+  assert.equal(layerHere.belongsToThisPage({ anchor: { page: '' }, id: 't' }), false, 'an empty page too');
+
+  assert.equal(layerHere.needsRestore(pageless), false, 'still no restore, so openThread cannot assign in a loop');
+  assert.equal(layerHere.deepLink(pageless).href, `${PROTOTYPE_ORIGIN}/proto/index.html#c=thread-1`, 'still openable');
+});
+
+test('an overview page never reaches the branch that marks a thread detached', async () => {
+  // comments.html mounts the layer to read the store, on a page that owns no
+  // anchors. Every thread would miss, take the detached branch, and be written
+  // back as orphaned — a store write issued by opening a read-only page. Hiding
+  // the pins in CSS does not stop that; not rendering them does.
+  const thread = { anchor: { label: 'Buy now', page: 'index.html', state: {} }, id: 'thread-1' };
+
+  const seen = [];
+  const overview = new (loadTemplate().api.CommentLayer)(
+    { prototypeId: 'prototype-comments-test' },
+    { overview: true, store: {} }
+  );
+  overview.renderDetached = threads => seen.push(['detached', threads.length]);
+  overview.positionPins = () => seen.push(['positionPins']);
+  overview.threads = [thread];
+  overview.renderThreads();
+  assert.deepEqual(seen, [], 'no detached bookkeeping and no pin placement');
+
+  const screen = new (loadTemplate().api.CommentLayer)({ prototypeId: 'prototype-comments-test' }, { store: {} });
+  const onScreen = [];
+  screen.renderDetached = threads => onScreen.push(['detached', threads.length]);
+  screen.positionPins = () => onScreen.push(['positionPins']);
+  screen.threads = [thread];
+  screen.renderThreads();
+  assert.deepEqual(
+    onScreen,
+    [['detached', 1], ['positionPins']],
+    'a real screen still reaches it — the flag is what differs, not the fixture'
+  );
+});
+
+test('the initial thread delivery reaches a setThreads replaced after init resolved', async () => {
+  // `this.setThreads(await …)` resolves the method before awaiting, so the
+  // overview page — which replaces setThreads once init() has resolved — never
+  // saw the first delivery and sat on "Loading" with no cards. Production won
+  // that race only by the backend's scheduling.
+  const harness = loadTemplate();
+  let deliver;
+  const listing = new Promise(resolve => {
+    deliver = resolve;
+  });
+  const layer = new harness.api.CommentLayer(
+    { prototypeId: 'prototype-comments-test' },
+    { overview: true, store: { list: () => listing, subscribe: () => () => {} } }
+  );
+
+  const loading = layer.loadThreads();
+  const original = layer.setThreads.bind(layer);
+  const delivered = [];
+  layer.setThreads = function (threads, merge) {
+    delivered.push((threads || []).length);
+    original(threads, merge);
+  };
+
+  deliver([{ anchor: { page: 'index.html' }, id: 'thread-1' }]);
+  await loading;
+  assert.deepEqual(delivered, [1], 'the replacement saw the first delivery');
+  assert.equal(layer.threads.length, 1);
+});
+
+// A popover placed at an anchor, on a viewport whose usable width is narrower
+// than window.innerWidth — which is what a classic scrollbar does to a page.
+function placedPopover(
+  anchor,
+  box = { height: 400, width: 350 },
+  rect = { height: 20, left: 1300, top: 800, width: 100 },
+  view = { height: 885, width: 1425 }
+) {
+  const target = { getBoundingClientRect: () => rect };
+  const harness = loadTemplate({
+    document: { documentElement: { clientHeight: view.height, clientWidth: view.width }, querySelector: () => target },
+    window: { innerHeight: 900, innerWidth: 1440 },
+  });
+  const layer = makeLayer(harness);
+  layer.popover = { getBoundingClientRect: () => box, style: {} };
+  layer.positionPopover({ anchor: { selector: '#anchor', ...anchor }, id: 'thread-1' });
+  return { box, style: layer.popover.style, view };
+}
+
+test('the popover keeps the layer’s gutter on every edge and measures the width the page really has', () => {
+  const gutter = 18;
+  const bottomRight = placedPopover({ rx: 1, ry: 1 });
+  const left = parseFloat(bottomRight.style.left);
+  const top = parseFloat(bottomRight.style.top);
+  assert.ok(left >= gutter, `left inset ${left} is at least the gutter`);
+  assert.ok(top >= gutter, `top inset ${top} is at least the gutter`);
+  // The decisive number: clamped against innerWidth (1440) this lands at 1062
+  // and spills to 1412, past the 1407 the page actually has.
+  assert.equal(left + bottomRight.box.width, bottomRight.view.width - gutter, 'flush to the gutter, not to innerWidth');
+  assert.ok(top + bottomRight.box.height <= bottomRight.view.height - gutter, 'and inside the usable height');
+
+  // The opposite corner is where a zero floor showed: the box has room on both
+  // sides, so nothing clamps it except the floor itself.
+  const corner = { height: 10, left: 0, top: 0, width: 10 };
+  const topLeft = placedPopover({}, { height: 400, width: 350 }, corner);
+  assert.equal(parseFloat(topLeft.style.left), gutter, 'a corner anchor keeps the gutter rather than sitting flush');
+  assert.equal(parseFloat(topLeft.style.top), gutter);
+
+  // Larger than the viewport allows: both insets cannot hold, and the leading
+  // one wins so the head of the thread stays readable.
+  const oversized = placedPopover({}, { height: 2000, width: 4000 }, corner);
+  assert.equal(parseFloat(oversized.style.left), gutter);
+  assert.equal(parseFloat(oversized.style.top), gutter);
+});
+
+test('a document with no element falls back to the window dimensions rather than throwing', () => {
+  const target = { getBoundingClientRect: () => ({ height: 20, left: 10, top: 10, width: 100 }) };
+  const harness = loadTemplate({
+    document: { querySelector: () => target },
+    window: { innerHeight: 900, innerWidth: 1440 },
+  });
+  const layer = makeLayer(harness);
+  layer.popover = { getBoundingClientRect: () => ({ height: 400, width: 350 }), style: {} };
+  layer.positionPopover({ anchor: { rx: 0.5, ry: 0.5, selector: '#anchor' }, id: 'thread-1' });
+  assert.ok(parseFloat(layer.popover.style.left) >= 18, 'still placed, still inset');
 });

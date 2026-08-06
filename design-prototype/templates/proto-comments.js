@@ -49,7 +49,10 @@
 
   function optionBag(input) {
     if (!input) return {};
-    if (input.config || input.schema || input.store || input.user || input.signIn || input.fetchConfig || input.configUrl || input.schemaUrl || input.createFirebaseClient) return input;
+    // Every recognised key has to be listed here: an option bag naming none of
+    // them is read as a bare config object, so a new option added without a
+    // line here silently becomes configuration and never reaches the layer.
+    if (input.config || input.schema || input.store || input.user || input.signIn || input.fetchConfig || input.configUrl || input.schemaUrl || input.createFirebaseClient || input.overview) return input;
     return { config: input };
   }
 
@@ -189,6 +192,16 @@
 
   function pageName() {
     return fileNameOf(location.pathname);
+  }
+
+  /* Page identity for a comparison between two resolved URLs. The file name
+     alone is not identity — `docs/listing.html` and `/listing.html` share one —
+     and the raw pathname is not either, because a prototype served at `/proto/`
+     is the same page as `/proto/index.html`. Normalise the directory form to
+     the index file pageName() already assumes it serves, then compare paths. */
+  function pagePath(url) {
+    const pathname = String(url.pathname || '/');
+    return pathname.endsWith('/') ? pathname + fileNameOf(pathname) : pathname;
   }
 
   /* A thread's anchor.page is written by whoever wrote the thread and stored in
@@ -549,6 +562,12 @@
       this.config = config;
       this.options = options;
       this.store = options.store || null;
+      /* An overview page reads the same store through the same layer, but owns
+         no anchors to pin against. Told so, the layer stops before every
+         thread's anchor fails to resolve and gets written back as orphaned — a
+         page that presents itself as read-only must not write. Hiding the pins
+         in CSS does not stop the write; only not rendering them does. */
+      this.overview = Boolean(options.overview);
       this.client = null;
       this.user = options.user || null;
       this.threads = [];
@@ -605,7 +624,7 @@
         if (this.options.signIn) await this.options.signIn();
         else if (this.client) await this.client.signIn();
       } catch (error) {
-        this.showError('Google sign-in could not start. Check the authorised domain and try again.');
+        this.showError('Google sign-in could not start. Check the authorised domain and try again.', error);
       }
     }
 
@@ -619,7 +638,13 @@
 
     async loadThreads() {
       try {
-        this.setThreads(await this.store.list());
+        /* Two statements, not one. `this.setThreads(await …)` resolves the
+           method **before** awaiting, so a page that replaces `setThreads`
+           after `init()` resolves — which is what the overview page does to
+           learn about deliveries — is bypassed for the first one and never
+           renders. Production only won that race by the backend's scheduling. */
+        const initial = await this.store.list();
+        this.setThreads(initial);
         this.hasNextPage = privateHasNextPage(this.store);
         this.updateLoadMoreControl();
         if (this.unsubscribe) this.unsubscribe();
@@ -627,9 +652,9 @@
           this.setThreads(threads, true);
           this.hasNextPage = privateHasNextPage(this.store);
           this.updateLoadMoreControl();
-        }, error => this.showError(error.message));
+        }, error => this.showError((error && error.message) || 'Subscription error', error));
       } catch (error) {
-        this.showError('Comments are unavailable. Confirm that this account is allowed to review this prototype.');
+        this.showError('Comments are unavailable. Confirm that this account is allowed to review this prototype.', error);
       }
     }
 
@@ -666,14 +691,56 @@
         this.hasNextPage = privateHasNextPage(this.store);
         this.updateLoadMoreControl();
       } catch (error) {
-        this.showError('Older comments could not be loaded. Try again.');
+        this.showError('Older comments could not be loaded. Try again.', error);
       }
+    }
+
+    /* A pin belongs to the page its comment was written on. The language
+       siblings of one screen are separate files with identical structure, so a
+       selector written on one resolves on the other and the anchor alone cannot
+       tell them apart — a thread on `listing-en.html` drew its pin on
+       `listing.html` too. Page identity is the *file*: the mobile set is a
+       different file anyway, and language and viewport are restored by the deep
+       link rather than used to decide ownership.
+
+       A thread belonging to another page renders as nothing here, and
+       emphatically not as detached: detached asserts that the anchor broke, a
+       fact this page cannot establish about another page's markup, and
+       asserting it writes a false orphan marker to the store on every load.
+       The thread stays whole, reachable through its `#c=<id>` deep link (which
+       restores its page) and through the comments overview, which is the one
+       surface that shows every page at once.
+
+       anchor.page is store input, so it is judged only after resolving, exactly
+       as deepLink and needsRestore judge it — and compared as a whole path.
+       A file name alone makes `docs/listing.html` and `/listing.html` one page,
+       which is a second way for one thread to pin itself onto two screens.
+
+       A thread with no page at all belongs to **no** page rather than to every
+       one. "Every page" is what page-scoping exists to prevent: such a thread
+       reached elementFor everywhere, so its `orphaned` flag was rewritten on
+       every screen the reviewer walked through — flapping true and false, one
+       backend write each way. `anchorFor` has always written `page`, so this
+       only reaches threads stored by an older layer, and they stay whole: the
+       overview lists them, and their `#c=` deep link still opens them. */
+    belongsToThisPage(thread) {
+      const anchor = (thread && thread.anchor) || {};
+      if (!anchor.page) return false;
+      const base = this.pageBase();
+      const url = navigableUrl(anchor.page, base);
+      // A value that resolves to no navigable same-origin URL names no page of
+      // this prototype, so it is nobody's pin.
+      return Boolean(url) && pagePath(url) === pagePath(base);
     }
 
     renderThreads() {
       $$('.proto-comment-pin').forEach(pin => pin.remove());
+      // An overview page has no anchors, so every thread would miss, take the
+      // detached branch below and be written back as orphaned. It reads
+      // `this.threads` directly instead of being drawn on.
+      if (this.overview) return;
       const detached = [];
-      this.threads.forEach(thread => {
+      this.threads.filter(thread => this.belongsToThisPage(thread)).forEach(thread => {
         const target = elementFor(thread.anchor);
         if (!target) {
           detached.push(thread);
@@ -688,7 +755,7 @@
         pin.dataset.threadId = thread.id;
         pin.setAttribute('aria-label', 'Open comment: ' + (thread.anchor && thread.anchor.label || 'comment'));
         pin.textContent = thread.status === 'resolved' ? '✓' : '●';
-        pin.onclick = () => this.openThread(thread).catch(() => this.showError('This comment could not be opened.'));
+        pin.onclick = () => this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
         document.body.appendChild(pin);
         this.positionPin(pin, target, thread.anchor);
       });
@@ -725,7 +792,7 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = (thread.anchor && thread.anchor.label) || thread.id;
-        button.onclick = () => this.openThread(thread).catch(() => this.showError('This comment could not be opened.'));
+        button.onclick = () => this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
         item.appendChild(button);
         list.appendChild(item);
       });
@@ -780,7 +847,7 @@
           box.value = '';
           if (!thread) this.popover.hidden = true;
         } catch (error) {
-          this.showError('The comment was not saved. Check reviewer access and try again.');
+          this.showError('The comment was not saved. Check reviewer access and try again.', error);
         } finally {
           submit.disabled = false;
         }
@@ -795,7 +862,7 @@
         resolve.onclick = async () => {
           resolve.disabled = true;
           try { await this.store.resolve(thread.id, actor(this.user)); }
-          catch (error) { this.showError('This comment could not be resolved.'); }
+          catch (error) { this.showError('This comment could not be resolved.', error); }
           finally { resolve.disabled = false; }
         };
         actions.appendChild(resolve);
@@ -834,19 +901,72 @@
         this.popover.style.transform = 'translate(-50%, -50%)';
         return;
       }
+      /* Clamping the anchor point is not clamping the popover: an 18px inset on
+         a point says nothing about the ~320×400 box hung off it, so a pin near
+         the right or bottom edge put most of the thread outside the viewport.
+         Measure the box, then place it — and when the side the box normally
+         opens towards has run out, open it towards the other one instead of
+         sliding it over its own pin. */
       const rect = target.getBoundingClientRect();
-      this.popover.style.left = Math.min(global.innerWidth - 18, Math.max(18, rect.left + rect.width * (Number(thread.anchor.rx) || 0.5))) + 'px';
-      this.popover.style.top = Math.min(global.innerHeight - 18, Math.max(18, rect.top + rect.height * (Number(thread.anchor.ry) || 0.5))) + 'px';
-      this.popover.style.transform = 'translate(-12px, 12px)';
+      const anchorX = rect.left + rect.width * (Number(thread.anchor.rx) || 0.5);
+      const anchorY = rect.top + rect.height * (Number(thread.anchor.ry) || 0.5);
+      const gap = 12;
+      // The gutter the layer keeps everywhere else. One constant, used by both
+      // ends of both clamps — a zero floor put a corner-anchored popover flush
+      // against the edge while the ceiling still inset it.
+      const gutter = 18;
+      /* innerWidth counts a classic scrollbar as usable space, so clamping
+         against it slides the box under one. clientWidth is what the page
+         actually has; the fallback is for a document with no element, which is
+         what a minimal harness gives. */
+      const root = document.documentElement;
+      const viewWidth = (root && root.clientWidth) || global.innerWidth;
+      const viewHeight = (root && root.clientHeight) || global.innerHeight;
+
+      // Position first so the box has a layout to measure, then correct it. The
+      // offset moves into left/top, so the transform is dropped: a translate
+      // would move the measured result back out of the viewport.
+      this.popover.style.left = anchorX + 'px';
+      this.popover.style.top = anchorY + 'px';
+      this.popover.style.transform = 'none';
+      const box = this.popover.getBoundingClientRect();
+
+      let left = anchorX - gap;
+      if (left + box.width > viewWidth - gutter) left = anchorX - box.width + gap;
+      let top = anchorY + gap;
+      if (top + box.height > viewHeight - gutter) top = anchorY - box.height - gap;
+
+      // A box too large to satisfy both insets keeps the leading one: the head
+      // of a thread is what has to be readable, and the popover scrolls.
+      this.popover.style.left = Math.max(gutter, Math.min(left, viewWidth - box.width - gutter)) + 'px';
+      this.popover.style.top = Math.max(gutter, Math.min(top, viewHeight - box.height - gutter)) + 'px';
     }
 
-    linkBase() {
-      return httpUrl(this.config.prototypeUrl || location.href) || new URL(location.href);
+    /* Two kinds of link live here and they must not share a base. In-page
+       navigation — history.replaceState, location.assign and the needsRestore
+       comparison that chooses between them — resolves against the origin the
+       reviewer is actually on: replaceState throws SecurityError on a
+       cross-origin URL and aborts its caller mid-method, and assigning one
+       walks a reviewer off their own copy onto the published site, where the
+       layer may not even be configured. Only a link meant to be handed to
+       somebody else carries config.prototypeUrl. */
+    pageBase() {
+      return httpUrl(location.href) || new URL(location.href);
     }
 
-    deepLink(thread) {
+    shareBase() {
+      return httpUrl(this.config.prototypeUrl || location.href) || this.pageBase();
+    }
+
+    /* The one place prototypeUrl belongs: an absolute link the reviewer pastes
+       to somebody else. It never reaches history or location. */
+    shareLink(thread) {
+      return this.deepLink(thread, this.shareBase());
+    }
+
+    deepLink(thread, base) {
       const anchor = thread.anchor || {};
-      const base = this.linkBase();
+      const root = base || this.pageBase();
       const carried = global.protoTools && typeof global.protoTools.carryQS === 'function'
         ? global.protoTools.carryQS(Object.keys(anchor.state || {}))
         : '';
@@ -854,8 +974,8 @@
       // location.assign is the resolved concatenation. A refused anchor falls
       // back to the page being viewed, which is derived from location and never
       // from the store, so the fallback cannot be steered.
-      const url = navigableUrl((anchor.page || pageName()) + carried, base)
-        || new URL(pageName() + carried, base);
+      const url = navigableUrl((anchor.page || pageName()) + carried, root)
+        || new URL(pageName() + carried, root);
       Object.keys(anchor.state || {}).sort().forEach(key => url.searchParams.set(key, anchor.state[key]));
       if (anchor.lang) url.searchParams.set('lang', anchor.lang);
       if (anchor.viewport) url.searchParams.set('viewport', anchor.viewport);
@@ -865,7 +985,7 @@
 
     needsRestore(thread) {
       const anchor = thread.anchor || {};
-      if (pageName() !== safePageName(anchor.page, this.linkBase())) return true;
+      if (pageName() !== safePageName(anchor.page, this.pageBase())) return true;
       const state = anchor.state || {};
       if (Object.keys(state).some(key => qp.get(key) !== String(state[key]))) return true;
       return Boolean(anchor.lang && qp.get('lang') !== anchor.lang)
@@ -877,7 +997,15 @@
         location.assign(this.deepLink(thread).href);
         return;
       }
-      history.replaceState(null, '', this.deepLink(thread).href);
+      // The address bar is a convenience, never a precondition. A refused
+      // replaceState — a sandboxed document, a history quota, a base this
+      // origin may not write — must degrade to "the URL was not updated", not
+      // to a thread that never opens.
+      try {
+        history.replaceState(null, '', this.deepLink(thread).href);
+      } catch (error) {
+        note('deep link not written to history: ' + ((error && error.message) || String(error)));
+      }
       const target = elementFor(thread.anchor);
       if (target) {
         target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
@@ -896,17 +1024,42 @@
       const thread = this.threads.find(item => item.id === id);
       if (!thread) return;
       this.deepLinkHandled = true;
-      this.openThread(thread).catch(() => this.showError('This comment could not be opened.'));
+      this.openThread(thread).catch(error => this.showError('This comment could not be opened.', error));
     }
 
-    showError(message) {
+    showError(message, cause) {
       note(message);
+      // The reviewer gets the sentence, the console gets the cause. Swallowing
+      // it made a rules rejection and a missing document look identical, and
+      // the sentence alone cannot tell the two apart.
+      if (cause && global.console && global.console.error) {
+        global.console.error('[proto-comments] cause:', (cause && cause.code) || '', cause);
+      }
       if (!this.popover) return;
       this.popover.hidden = false;
+      // The error replaces whatever thread was open, so nothing may still be
+      // treated as active: positionPins would otherwise drag this popover back
+      // onto that thread's anchor on the next scroll.
+      this.activeThread = null;
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'pc-close';
+      close.textContent = '×';
+      close.setAttribute('aria-label', 'Close error');
+      close.onclick = () => { this.popover.hidden = true; };
+      const header = document.createElement('header');
+      header.appendChild(close);
       const error = document.createElement('p');
       error.className = 'pc-error';
       error.textContent = message;
-      this.popover.replaceChildren(error);
+      this.popover.replaceChildren(header, error);
+      // An unpositioned error popover inherits the last thread's coordinates,
+      // which on a long page put it far below the fold: the reviewer saw a
+      // control that did nothing at all. Centre it, like the new-comment
+      // composer, and give it a way out.
+      this.popover.style.left = '50%';
+      this.popover.style.top = '50%';
+      this.popover.style.transform = 'translate(-50%, -50%)';
     }
   }
 
@@ -947,6 +1100,7 @@
       loadNextPage: privateLoadNextPage,
       loadThreadDetail: privateLoadThreadDetail,
       navigableUrl,
+      optionBag,
       safePageName,
       validateCommentsConfig,
     };
