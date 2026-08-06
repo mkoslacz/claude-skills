@@ -167,12 +167,13 @@ carries a worked findings row and its matching effects row.
   and reports the reddened set as a difference against that same command's baseline. The author
   specifies; whoever integrates the round runs it.
 - **A probe mutates the working tree, so probes never run concurrently against a shared one.**
-  Serialise them to one runner, or give each runner its own checkout — `git clone --local`, not a
-  worktree, whose `core.symlinks=false` checkout breaks every `{skill}/references` link here.
-  Measured: three agents re-executing probes in one tree corrupted each other's measurements while
-  every restore still succeeded, so the tree stayed clean and the numbers were fiction. An
-  implementing agent specifies and never runs, so it is already outside this; a round whose agents
-  re-execute probes owes the rule.
+  The rule binds the checkout, not the role: an implementing agent is exempt only while it does not
+  itself write to the probed tree. A verification that re-executes probes defaults to
+  `git clone --local`, not a worktree, whose `core.symlinks=false` checkout breaks every
+  `{skill}/references` link here, at the commit under test — a shared tree is the fallback, only
+  where nothing else writes to it. Measured: three agents re-executing probes in one tree corrupted
+  each other's measurements while every restore still succeeded, so the tree stayed clean and the
+  numbers were fiction.
 - `Read how` may name a manual observation when the observable lives outside the repository,
   provided it names what is read and by whom: the bar is reproducibility, not automation.
 - An inadmissible or absent expected effect is a defect **of the finding**, not of the implementation

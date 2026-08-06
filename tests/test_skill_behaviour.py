@@ -2533,6 +2533,42 @@ class DowngradeVocabularyTests(unittest.TestCase):
         self.assertNotIn("not checked", guard_downgrade_vocabulary())
 
 
+class ReMeasurementBranchTests(unittest.TestCase):
+    """OP-01/IMPL-7 — `impl-verify` and `review-cycle` must each state the short closure
+    path for a `partial` card that can still converge together with its own boundary: a
+    finding no card plans, and a card that `failed` on a blocker, still need a new guide.
+    Checked per file (one `subTest` per skill) so one file's compliance cannot cover the
+    other's gap — a revert probe deleting the boundary sentence from only one file must
+    redden only that file's subtest."""
+
+    BOUNDARY_SENTENCE = (
+        "A finding no card plans, and a card that `failed` on a blocker, "
+        "still need a new guide"
+    )
+
+    def test_each_skill_states_the_branch_and_its_own_boundary(self) -> None:
+        files = skill_files()
+        for skill in ("impl-verify", "review-cycle"):
+            with self.subTest(skill=skill):
+                # Prose in these files is hard-wrapped at ~100 columns, so the boundary
+                # sentence's own line break falls in a different place in each file.
+                # Collapse whitespace before matching rather than pin one file's wrap.
+                text = re.sub(r"\s+", " ", read(files[skill]))
+                self.assertIn(
+                    "re-measur",
+                    text,
+                    f"{skill}/SKILL.md no longer names the re-measurement branch for a "
+                    "`partial` card that a later commit repaired",
+                )
+                self.assertIn(
+                    self.BOUNDARY_SENTENCE,
+                    text,
+                    f"{skill}/SKILL.md states the re-measurement branch without its "
+                    "boundary: a finding no card plans, and a card that `failed` on a "
+                    "blocker, still need a new guide",
+                )
+
+
 class FindingVocabularyTests(unittest.TestCase):
     """CR-30 — `EFF-nn` belongs in the shared contract's stable-ID vocabulary."""
 

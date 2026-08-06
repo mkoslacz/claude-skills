@@ -69,6 +69,18 @@ function pageScript() {
   return body;
 }
 
+// `groupKey` reads only its own parameter — no closure over the page's other
+// locals — so it can be pulled out of the loaded script text and exercised
+// directly, the same discipline `pageScript()` already applies to the whole
+// inline script: taken from the file, never re-implemented here. The body has
+// no nested braces, so matching up to the first `}` is exact, not a guess.
+function loadGroupKey() {
+  const source = pageScript();
+  const match = source.match(/function groupKey\(thread\) \{[^}]*\}/);
+  assert.ok(match, 'templates/comments.html still defines groupKey the same way');
+  return new Function(`return (${match[0]});`)();
+}
+
 function loadLayer(options) {
   const location = {
     assign() {},
@@ -306,4 +318,71 @@ test('a truthy non-string page is coerced to a string for grouping and sorting',
   const hasUnknown = headings.includes('Unknown page');
   assert.ok(hasListing, 'threads grouped by valid page name');
   assert.ok(hasUnknown, 'falsy pages grouped under Unknown page');
+});
+
+test('groupKey coerces every input to a string', () => {
+  // Direct unit coverage of groupKey in isolation. The page-level tests above
+  // only prove render() does not crash and that falsy inputs still land on
+  // 'Unknown page' — nothing pins the function's own return type across the
+  // input space the card names, so a future edit that returns a non-string
+  // for one of these (e.g. an early `return page` before the coercion) would
+  // pass every other test here and still reintroduce the localeCompare crash.
+  const groupKey = loadGroupKey();
+  const cases = [
+    [undefined, 'Unknown page'],
+    [null, 'Unknown page'],
+    ['', 'Unknown page'],
+    [0, 'Unknown page'],
+    [false, 'Unknown page'],
+    ['listing.html', 'listing.html'],
+    [123, '123'],
+    [true, 'true'],
+    [{}, '[object Object]'],
+    [['a'], 'a'],
+  ];
+  for (const [page, expected] of cases) {
+    const result = groupKey({ anchor: { page } });
+    assert.equal(typeof result, 'string', `groupKey(${String(page)}) must return a string, got ${typeof result}`);
+    assert.equal(result, expected, `groupKey(${String(page)})`);
+  }
+});
+
+test('a Symbol page does not throw — the String() coercion is total, not partial', () => {
+  // Decision, stated: the coercion IS total. A Symbol is truthy, so it
+  // survives the `|| 'Unknown page'` fallback and reaches String(page).
+  // Implicit coercion of a Symbol (template literals, `+`) throws TypeError,
+  // but String() called as a function is the documented spec exception
+  // (SymbolDescriptiveString, ECMA-262 21.1.1.1) and does not throw. So no
+  // input to groupKey is fatal, including the one type '||' cannot filter out
+  // because it is always truthy.
+  const groupKey = loadGroupKey();
+  const page = Symbol('malformed');
+  let result;
+  assert.doesNotThrow(() => {
+    result = groupKey({ anchor: { page } });
+  });
+  assert.equal(result, 'Symbol(malformed)');
+});
+
+test('a non-string page that stringifies onto an existing group joins that group, not a second one', async () => {
+  // ['listing.html'] stringifies to 'listing.html' via Array#toString — the
+  // exact collision the card names as intended behaviour, not a defect. This
+  // must land in the SAME section as the genuine string page: one heading,
+  // both cards under it — never a second, differently-keyed heading that
+  // happens to render the same text.
+  const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
+  layer.openThread = () => Promise.resolve();
+  const page = await runPage(layer);
+
+  layer.setThreads([thread('t1', 'listing.html'), thread('t2', ['listing.html'])]);
+
+  const groupsEl = page.elements.get('cm-groups');
+  const headings = groupsEl
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.tag === 'h2')
+    .map(h => h.textContent);
+  assert.deepEqual(headings, ['listing.html'], 'one heading, not two — the collision merged into the existing group');
+
+  const cards = groupsEl.descendants().filter(node => node instanceof FakeNode && node.className === 'rp-card');
+  assert.equal(cards.length, 2, 'both threads render, inside the single group');
 });

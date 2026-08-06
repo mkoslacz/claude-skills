@@ -250,13 +250,14 @@ COMMITTED_PROBE_TABLE_FLOOR = 16
 COMMITTED_COLUMN_DEFECT_FLOOR = 16
 COMMITTED_COUNT_DEFECT_FLOOR = 9
 
-# `IV-18`. The shortest label per clause that no other sentence in the file satisfies —
-# not the paragraph verbatim, which is what `IV-05` caught the off-scale pins doing.
-# Uniqueness is asserted rather than assumed.
+# `IV-18`, plus `IV-06`'s corrected scoping clause. The shortest label per clause that no
+# other sentence in the file satisfies — not the paragraph verbatim, which is what
+# `IV-05` caught the off-scale pins doing. Uniqueness is asserted rather than assumed.
 PROBE_CONCURRENCY_LABELS = (
     "never run concurrently against a shared one",
     "`git clone --local`, not a worktree",
     "the numbers were fiction",
+    "binds the checkout, not the role",
 )
 # The rule's normative wording, never its topic: "probe" belongs in several files by
 # design and a topic-keyed sweep would assert something false. This matches a

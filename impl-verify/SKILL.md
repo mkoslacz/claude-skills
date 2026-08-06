@@ -39,6 +39,9 @@ This skill accepts an optional argument — the path to the impl-guide:
 - If no argument — consider only guides whose `## Handoff` has Source, Scope, State, Evidence,
   and Next; select one only when unambiguous
 - If no guide exists at all — inform the user and suggest `/impl-guide`
+- **Re-measurement of the same, original guide a second time is a first-class mode, not an
+  error and not a request to point at a different guide.** It is how a `partial` card that a
+  later commit repaired gets closed — see Step 1 for what it does and does not authorise.
 
 Load only the source reports and implementation report linked from that exact guide and its handoff.
 For a pre-5.0 guide, require explicit source/report paths when they cannot be derived without guessing.
@@ -52,6 +55,22 @@ For a pre-5.0 guide, require explicit source/report paths when they cannot be de
 3. Collect metadata — `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 4. Read CLAUDE.md — extract project conventions, architecture patterns, and "When Writing New Code" checklist. These are the patterns you verify against in step 2d. If CLAUDE.md does not exist, note this as a finding.
 5. Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill). Focus on `feedback` memories (verification preferences, known acceptable deviations).
+
+**Re-measurement of an original guide, a second time, is a first-class mode here.** When the
+argument names a guide this skill has already verified, and a prior round's card sits at
+`partial` only because a later commit is believed to have repaired it, run this same procedure
+again against that **original** guide and re-measure the card's own DoD against the current tree
+— do not treat the repeat invocation as an error, and do not ask for a different guide. Write a
+new minute-stamped report per `## REPORT FORMAT` below; never edit or overwrite the earlier one,
+and never write a `## Finding decisions` row — `discharged` does not authorise a card that can
+still converge. A card still `partial` after re-measurement says so in the new report; a second
+`partial` is not a licence to re-measure a third time hoping the answer changes.
+
+**The boundary.** Re-measurement closes a card that **can still converge**. A finding no card
+plans, and a card that `failed` on a blocker, still need a new guide — this mode never substitutes
+for planning either one. A card `partial` because its DoD names text inside a committed, immutable
+report can never converge here either; `discharged` is the right tool for that one, not
+re-measurement.
 
 ### Step 2: Per-card verification
 

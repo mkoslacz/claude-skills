@@ -103,6 +103,16 @@ the boundary above.
 terminators, entered from an artifact that already exists. It runs no review skill and never
 reaches `/redo-code-review`. This is the shape for a round already in flight.
 
+**The re-measurement branch.** When every ref in the open set is carried by a `partial` card of
+the entry guide, and each one can still converge, that iteration is `/impl-verify {the original
+guide path}` alone — `/impl-guide` is skipped for it, because there is nothing left to plan.
+`impl-verify/SKILL.md`'s own re-measurement mode is what makes the shortcut legal: it re-measures
+each card's own DoD against the current tree and writes a new minute-stamped report, never an edit
+of the earlier one and never a decision row. **The boundary:** this branch closes a card that
+**can still converge**. A finding no card plans, and a card that `failed` on a blocker, still need
+a new guide — an iteration carrying either one runs the ordinary `/impl-guide` step, not the
+shortcut.
+
 Every step whose own skill demands a fresh session gets one on its step row: `impl-verify`,
 `outcome-review`, and `redo-code-review` each say so in their own instructions.
 
