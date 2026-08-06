@@ -134,3 +134,35 @@ test('the overview links its rows with the in-page base, and the skill says so',
     'the skill contract has to name the in-page base too — documenting shareLink here is how the defect got written into the design'
   );
 });
+
+test('the overview reads one store through one layer, and starts no client of its own', () => {
+  // Two clients mean two auth states and two answers to "am I signed in", and
+  // the reviewer gets to watch them disagree.
+  // The file's own header comment names the entry point too, so read the markup
+  // rather than the documentation about it.
+  const overview = withoutComments(fs.readFileSync(path.join(TEMPLATES, 'comments.html'), 'utf8'), 'html');
+  const entries = [...overview.matchAll(/protoComments\.init\(/g)];
+  assert.equal(entries.length, 1, 'exactly one entry into the comment layer');
+  assert.doesNotMatch(overview, /initializeApp|getAuth\(|getFirestore\(/, 'and no backend client of its own');
+  assert.equal(
+    [...overview.matchAll(/<script\s+src=/g)].length,
+    1,
+    'one script tag, the layer itself — a second would be a second client'
+  );
+});
+
+test('every review page says the file:// story before it fetches, and the shell can tell it', () => {
+  // All three read a sibling JSON file or a backend, which a browser refuses
+  // over file://. A page that only hides its content there sits empty with no
+  // explanation; both halves of the mechanism have to be present together.
+  const pages = templates().filter(({ name }) => name !== 'index.html');
+  assert.ok(pages.length >= 3, `expected the three review pages as subjects, saw ${pages.length}`);
+  for (const { name, source } of pages) {
+    assert.match(source, /data-origin\s*=\s*'file'|dataset\.origin\s*=\s*'file'/, `${name} stamps the origin`);
+    assert.match(source, /class="[^"]*\brp-file-note\b/, `${name} carries the note shown over file://`);
+    assert.match(source, /class="[^"]*\brp-needs-url\b/, `${name} marks the content that needs a URL`);
+  }
+  const shell = withoutComments(fs.readFileSync(path.join(TEMPLATES, SHARED_STYLESHEET), 'utf8'), 'css');
+  assert.match(shell, /:root\[data-origin="file"\]\s+\.rp-file-note/, 'the shell reveals the note');
+  assert.match(shell, /:root\[data-origin="file"\]\s+\.rp-needs-url/, 'and hides what cannot load');
+});

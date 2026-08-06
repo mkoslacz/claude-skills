@@ -478,3 +478,82 @@ test('a document with no element falls back to the window dimensions rather than
   layer.positionPopover({ anchor: { rx: 0.5, ry: 0.5, selector: '#anchor' }, id: 'thread-1' });
   assert.ok(parseFloat(layer.popover.style.left) >= 18, 'still placed, still inset');
 });
+
+// A document big enough for showError to build its popover contents.
+function errorHarness() {
+  const created = [];
+  const node = tag => {
+    const element = {
+      appendChild(child) {
+        element.children.push(child);
+        return child;
+      },
+      children: [],
+      className: '',
+      setAttribute(name, value) {
+        element[name] = value;
+      },
+      style: {},
+      tag,
+      textContent: '',
+    };
+    created.push(element);
+    return element;
+  };
+  const logged = [];
+  const harness = loadTemplate({
+    document: { createElement: node, querySelector: () => null, querySelectorAll: () => [] },
+    window: { console: { error: (...args) => logged.push(args), info() {} } },
+  });
+  const layer = makeLayer(harness);
+  layer.popover = {
+    children: [],
+    hidden: true,
+    replaceChildren(...nodes) {
+      layer.popover.children = nodes;
+    },
+    style: {},
+  };
+  return { created, layer, logged };
+}
+
+test('the reviewer gets the sentence and the console gets the cause', () => {
+  // A rules rejection, an absent document and a cross-origin SecurityError all
+  // surfaced as one sentence, so the SecurityError could not be diagnosed until
+  // a call site was widened by hand.
+  const { layer, logged } = errorHarness();
+  const cause = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+  layer.showError('This comment could not be opened.', cause);
+
+  assert.equal(logged.length, 1, 'the console was told');
+  assert.ok(logged[0].includes(cause), 'and told the original error object, not a string of it');
+  assert.ok(logged[0].includes('permission-denied'), 'with the backend code beside it');
+  const sentence = layer.popover.children.find(child => child.className === 'pc-error');
+  assert.equal(sentence.textContent, 'This comment could not be opened.', 'the reviewer sentence is unchanged');
+
+  const { layer: quiet, logged: quietLog } = errorHarness();
+  quiet.showError('This comment could not be opened.');
+  assert.deepEqual(quietLog, [], 'and a cause-less call stays quiet rather than logging undefined');
+});
+
+test('an error popover is positioned on every show and stops tracking the last anchor', () => {
+  // showError only unhid the popover, so it kept whatever coordinates the last
+  // opened thread left behind — measured 8941 px down a long page, where the
+  // reviewer saw neither the thread nor the error explaining its absence.
+  const { layer } = errorHarness();
+  layer.popover.style.left = '640px';
+  layer.popover.style.top = '8941px';
+  layer.activeThread = { anchor: { selector: '#x' }, id: 'thread-1' };
+
+  layer.showError('This comment could not be opened.');
+
+  assert.equal(layer.popover.hidden, false);
+  assert.equal(layer.popover.style.left, '50%', 'centred, not left where the last thread was');
+  assert.equal(layer.popover.style.top, '50%');
+  assert.equal(layer.popover.style.transform, 'translate(-50%, -50%)');
+  assert.equal(layer.activeThread, null, 'so a scroll cannot drag it back onto that thread’s anchor');
+  const close = layer.popover.children.flatMap(child => child.children || []).find(c => c.className === 'pc-close');
+  assert.ok(close, 'and it carries a way out');
+  close.onclick();
+  assert.equal(layer.popover.hidden, true);
+});
