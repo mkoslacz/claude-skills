@@ -166,3 +166,46 @@ test('every review page says the file:// story before it fetches, and the shell 
   assert.match(shell, /:root\[data-origin="file"\]\s+\.rp-file-note/, 'the shell reveals the note');
   assert.match(shell, /:root\[data-origin="file"\]\s+\.rp-needs-url/, 'and hides what cannot load');
 });
+
+test('the shell declares every review class the pages wear', () => {
+  // A class used by a page and declared nowhere is markup the shared sheet does
+  // not own: it renders unstyled, it drifts silently, and — having no `display`
+  // of its own — it can never become a subject of the `[hidden]` sweep above.
+  const declared = new Set();
+  for (const { selectors } of cssRules()) {
+    for (const selector of selectors) {
+      // Any position in a compound or descendant selector counts: `.rp-mono` is
+      // declared only as `.rp-meta .rp-mono`, and that is a declaration.
+      for (const token of selector.matchAll(/\.(rp-[a-z0-9-]+)/g)) declared.add(token[1]);
+    }
+  }
+
+  const worn = new Map();
+  for (const { name, source } of templates()) {
+    for (const attribute of withoutComments(source, 'html').matchAll(/class="([^"]*)"/g)) {
+      for (const token of attribute[1].split(/\s+/).filter(value => value.startsWith('rp-'))) {
+        if (!worn.has(token)) worn.set(token, name);
+      }
+    }
+  }
+
+  assert.ok(worn.size >= 15, `expected the review classes as subjects, saw ${worn.size}`);
+  const undeclared = [...worn].filter(([token]) => !declared.has(token));
+  assert.deepEqual(
+    undeclared,
+    [],
+    `these classes are worn by a template and declared by no rule in ${SHARED_STYLESHEET}`
+  );
+});
+
+test('the use-case page cites the developer document instead of restating it', () => {
+  // Two documents that repeat each other diverge by the second round, and only
+  // one of them is generated. The citation had no assertion at all: replacing it
+  // with prose left the suite green.
+  const page = fs.readFileSync(path.join(TEMPLATES, 'usecases.html'), 'utf8');
+  assert.match(
+    page,
+    /<a\s+href="docs\/usecases\.md"/,
+    'usecases.html must link docs/usecases.md — a page that only mentions it is a page that will restate it'
+  );
+});

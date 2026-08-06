@@ -151,6 +151,13 @@
 
 .rp-msg { margin: 0; padding: 18px 0; color: var(--rp-muted); font-size: 15px; }
 
+/* The page's content container. `<main>` is already a block, so this rule adds
+   no appearance — it exists because the shell has to *declare* every class the
+   pages wear. An undeclared class is documented markup the sheet does not own,
+   and a class with no `display` of its own is invisible to the `[hidden]` sweep,
+   so it could never become a subject of it. */
+.rp-main { display: block; }
+
 /* file:// split — see THE file:// STORY above. Both rules are keyed on the
    same attribute, so a page cannot implement half of the contract. */
 .rp-file-note { display: none; }

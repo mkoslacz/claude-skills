@@ -557,3 +557,43 @@ test('an error popover is positioned on every show and stops tracking the last a
   close.onclick();
   assert.equal(layer.popover.hidden, true);
 });
+
+test('no in-page consumer resolves against the configured prototype URL', async () => {
+  // The split itself is asserted elsewhere on deepLink's default base. This is
+  // the other half — the three call sites — and without it each could be pointed
+  // back at the share base and the whole suite stayed green: OP-01 reintroducible
+  // in full, three times over, reddening nothing.
+  const CONFIGURED = 'https://canonical.example.test/p/index.html';
+
+  const assigning = loadTemplate();
+  await makeLayer(assigning, { prototypeUrl: CONFIGURED }).openThread(restoringThread('m-index.html'));
+  assert.equal(assigning.assigned.length, 1);
+  assert.equal(
+    new URL(assigning.assigned[0]).origin,
+    PROTOTYPE_ORIGIN,
+    'location.assign must not walk the reviewer onto the configured site'
+  );
+
+  const writing = loadTemplate();
+  const writer = makeLayer(writing, { prototypeUrl: CONFIGURED });
+  // No composer in a DOM-free harness; what is under test is the base the write
+  // resolves against, not the thread UI that follows it.
+  writer.showComposer = () => {};
+  await writer.openThread(pageOnlyThread('index.html'));
+  assert.equal(writing.replaced.length, 1);
+  assert.equal(
+    new URL(writing.replaced[0]).origin,
+    PROTOTYPE_ORIGIN,
+    'the history write must stay same-origin, or replaceState throws SecurityError and aborts openThread'
+  );
+
+  // needsRestore's own base. An anchor stored while someone read the published
+  // copy is same-origin to the share base and foreign to this one, so the two
+  // bases disagree here and nowhere else — this is the input that separates them.
+  const comparing = makeLayer(loadTemplate(), { prototypeUrl: CONFIGURED });
+  assert.equal(
+    comparing.needsRestore(pageOnlyThread('https://canonical.example.test/p/m-index.html')),
+    false,
+    'an anchor on the configured origin names no page of the copy being read, so it triggers no navigation'
+  );
+});
