@@ -216,7 +216,15 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `6.1.0`.
+- Version: `7.0.0`.
+- `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
+  `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
+  `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
+  guard the workflow against re-triggering *itself* and never reached the Pages build — which is why
+  one push published twice for as long as that template shipped. `tests/test_prototype_refresh_workflow_contract.py`
+  parses the YAML and is the first test that ever read it; migration for an existing prototype needs
+  a **repository setting** change (Pages source → GitHub Actions) that no file in the prototype can
+  carry, which is what makes 7.0.0 breaking.
 - 20 discovered skills.
 - Review areas: code 24, UX 18, conversion 28, legal 24.
 - Review tracking is Markdown-authoritative with an ephemeral derived graph; the retired persisted

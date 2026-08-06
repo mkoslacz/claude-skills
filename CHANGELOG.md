@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.0.0] - 2026-08-06
+
+### Changed
+
+- **BREAKING — `design-prototype`'s publishing architecture was defective and is replaced.** This is
+  a repair of a shipped architecture, not a local exception for one repository. The refresh template
+  regenerated derived artifacts and then **committed and pushed them to the published branch**,
+  while the skill instructed the operator to serve GitHub Pages from that same branch. One human
+  push therefore produced **two** publications, and the skill asserted the opposite in its own
+  words ("One round = one deploy"). The three loop guards the skill told operators to keep intact —
+  `paths-ignore`, `[skip ci]`, `concurrency` — guard the refresh workflow against re-triggering
+  *itself*; the template's own comment says so, and none of them reaches the Pages build. The
+  template ships byte-for-byte into every generated prototype, so the defect was in the artifact the
+  skill ships. Introduced in `bc1f901`. [OP-01]
+- `templates/prototype-refresh.yml` is now one publishing chain in two jobs: check out → configure
+  Pages → set up Node → `npm ci` → `node tools/refresh.js` → assemble the package →
+  `actions/upload-pages-artifact` → `actions/deploy-pages`. It performs **no** `git commit` and
+  **no** `git push`. [OP-01]
+- **Permissions are reduced from repository write to the three a publishing job needs**:
+  `contents: read`, `pages: write`, `id-token: write`, with `environment: github-pages`. The old
+  `contents: write` existed only for the branch write that is gone. [OP-02]
+- The published package is an **explicit include list**, not an exclude list — an exclude list
+  silently ships the next directory someone adds. `.git`, `tools/`, `tools/node_modules` and
+  `research/` are out by construction; `comments/` dumps are excluded deliberately because they
+  carry names and email addresses. `fetch-depth: 0` stays, because `build-changelog.js` refuses a
+  shallow history rather than publishing a truncated changelog that looks complete. [OP-02]
+- The generated `.fig` now has a **stated delivery contract**: it is published inside the Pages
+  package, so it has a stable URL beside the hub. An expiring workflow artifact was weighed and
+  declined in the file — the retention window expires while the hub's link does not — and a second
+  push is the defect itself. [OP-03]
+- `concurrency` changes from `cancel-in-progress: true` to `false`. Cancelling a job whose output
+  was a commit cost nothing; cancelling a deployment mid-publication leaves the live site half
+  swapped. [OP-01]
+- The fork / protected-branch condition is **removed rather than carried forward**, and the file
+  says so. It existed only to avoid a red job where the token could not write; with no write there
+  is no such failure mode. [OP-01]
+
+### Added
+
+- A migration route for prototypes already running the old template, in a new on-demand
+  `references/design-prototype-publishing.md`. **This is the breaking part in practice:** migration
+  is not a file swap. The operator must also change the repository's Pages source from
+  branch-served to GitHub Actions, and a prototype that swaps the workflow while leaving
+  `main / root` keeps publishing from the branch while the new workflow uploads an artifact nobody
+  serves — a silent no-op that reads as a broken deploy. No file inside the prototype can carry that
+  setting. [OP-05]
+- `tests/test_prototype_refresh_workflow_contract.py` — the shipped template's **first** contract
+  test. Nothing had ever parsed it. Every assertion is derived from the parsed YAML graph rather
+  than from text: the permission resolver merges workflow- and job-level blocks and expands the
+  write-all shorthand, so `contents: 'write'` cannot slip past a substring check; the self-push
+  sweep reads every `run:` block in every step of every job; and the package check identifies the
+  include list by its **shape** rather than by today's variable name. A companion test pairs the
+  template against the skill's PHASE 9 text, so a round landing only one half cannot pass. [OP-04]
+- `pyyaml` as a **test-only** dev extra. `project.dependencies` still has exactly one entry and
+  `tests/test_dependency_contract.py` is unedited — that is the visible boundary marker. [OP-04]
+
 ## [6.1.0] - 2026-08-06
 
 ### Added
