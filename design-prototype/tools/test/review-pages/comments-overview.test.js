@@ -348,13 +348,14 @@ test('groupKey coerces every input to a string', () => {
 });
 
 test('a Symbol page does not throw — the String() coercion is total, not partial', () => {
-  // Decision, stated: the coercion IS total. A Symbol is truthy, so it
-  // survives the `|| 'Unknown page'` fallback and reaches String(page).
-  // Implicit coercion of a Symbol (template literals, `+`) throws TypeError,
-  // but String() called as a function is the documented spec exception
-  // (SymbolDescriptiveString, ECMA-262 21.1.1.1) and does not throw. So no
-  // input to groupKey is fatal, including the one type '||' cannot filter out
-  // because it is always truthy.
+  // Decision, stated: the coercion IS total for values the Firestore SDK can
+  // return for a document field. A Symbol is truthy, so it survives the
+  // `|| 'Unknown page'` fallback and reaches String(page). Implicit coercion of
+  // a Symbol (template literals, `+`) throws TypeError, but String() called as
+  // a function is the documented spec exception (SymbolDescriptiveString,
+  // ECMA-262 21.1.1.1) and does not throw. Values that cannot reach the
+  // function — Object.create(null) and objects whose toString throws — would
+  // crash the render, but the Firestore SDK does not return those.
   const groupKey = loadGroupKey();
   const page = Symbol('malformed');
   let result;
@@ -365,11 +366,11 @@ test('a Symbol page does not throw — the String() coercion is total, not parti
 });
 
 test('a non-string page that stringifies onto an existing group joins that group, not a second one', async () => {
-  // ['listing.html'] stringifies to 'listing.html' via Array#toString — the
-  // exact collision the card names as intended behaviour, not a defect. This
-  // must land in the SAME section as the genuine string page: one heading,
-  // both cards under it — never a second, differently-keyed heading that
-  // happens to render the same text.
+  // This documents the intended behaviour: ['listing.html'] stringifies to
+  // 'listing.html' via Array#toString — the exact collision the card names as
+  // intended. When two threads share the same stringified page value, they
+  // render under a single heading with both cards grouped together, not in
+  // separate, differently-keyed headings that happen to render the same text.
   const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
   layer.openThread = () => Promise.resolve();
   const page = await runPage(layer);

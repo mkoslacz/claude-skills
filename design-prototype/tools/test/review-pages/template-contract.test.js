@@ -200,6 +200,16 @@ test('the shell declares every review class the pages wear', () => {
     // applies classes through JavaScript. A single quoted string may contain multiple
     // class tokens separated by spaces: 'rp-tag ' + condition ? 'rp-tag-done' : 'rp-tag-open'.
     // Extract each token matching ^rp-[a-z0-9-]+$ per space-split piece of each quoted string.
+    //
+    // Measured limits of the Surface 2 extraction (IV-08):
+    // - The regex /['"]([^'"]*rp-[^'"]*)['"]/g pairs any quote character with the next one
+    //   regardless of type: 'text" is matched as a quoted string. This is quote-type-agnostic.
+    // - The extraction runs on the full script block text and is NOT JS-comment-aware, so
+    //   possessive apostrophes inside JS comments (e.g., // the shell's CSS) can create
+    //   false quoted-string boundaries.
+    // - Measured harmless today: stripping JS comments first yields byte-identical token sets
+    //   on all three templates (29 tokens, 0 undeclared). If the derivation is ever widened
+    //   to external scripts or template-owned .js files, strip JS comments before scanning.
     const scriptBlocks = cleaned.match(/<script[^>]*>[\s\S]*?<\/script>/g) || [];
     for (const block of scriptBlocks) {
       // Skip external scripts (src=...)
