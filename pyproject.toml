@@ -28,10 +28,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# `pyyaml` is test-only: it parses `design-prototype/templates/prototype-refresh.yml`
+# as the structured document it is, in `tests/test_prototype_refresh_workflow_contract.py`
+# and in the paired-architecture assertions of `tests/test_design_prototype_stakeholder_loop.py`.
+# It is never imported by `references/finding_guard.py` or by anything else that
+# runs at operator install time — `project.dependencies` stays the single runtime
+# entry `tests/test_dependency_contract.py` pins, and this comment is the short
+# version of the reasoning `docs/impl-guides/operator-findings-20260806-2119-impl-guide-20260806-2158.md`
+# (`IMPL-3`) records in full: a second runtime dependency would rewrite the whole
+# install story for a test's benefit, and a text-level sweep cannot express "no
+# write permission survives, however the mapping is spelled".
 dev = [
   "ruff==0.16.0",
   "mypy==2.3.0",
   "coverage==7.15.2",
+  "pyyaml==6.0.3",
 ]
 
 [tool.setuptools]

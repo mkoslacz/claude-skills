@@ -12,6 +12,8 @@ import re
 import unittest
 from pathlib import Path
 
+import yaml
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = REPOSITORY_ROOT / "design-prototype" / "SKILL.md"
@@ -356,22 +358,88 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertIn(fragment, self.changelog_tool)
 
-    def test_refresh_workflow_keeps_all_loop_guards_and_full_history(self) -> None:
+    def test_refresh_workflow_publishes_once_from_one_process_and_keeps_full_history(
+        self,
+    ) -> None:
+        """OP-01/OP-04 (IMPL-3): the self-push this test used to pin is gone.
+
+        `fetch-depth: 0` is the one loop-guard-era fragment that survives —
+        `build-changelog.js` still refuses a shallow history — so it is
+        asserted present while everything that guarded the retired
+        self-triggering commit is asserted absent. The structural half of
+        this contract (permissions, jobs, the Pages actions, the package
+        contents) lives in `tests/test_prototype_refresh_workflow_contract.py`;
+        this module stays scoped to text this repository authors and executes,
+        matching `tests/test_npm_audit_workflow_contract.py`'s precedent.
+        """
+        self.assertIn("fetch-depth: 0", self.workflow)
         for fragment in (
-            "paths-ignore:",
-            "[skip ci]",
-            "concurrency:",
-            "cancel-in-progress: true",
-            "fetch-depth: 0",
             "contents: write",
+            "[skip ci]",
+            "paths-ignore:",
             'git commit -m "chore(prototype): refresh generated artifacts [skip ci]"',
         ):
             with self.subTest(fragment=fragment):
-                self.assertIn(fragment, self.workflow)
+                self.assertNotIn(fragment, self.workflow)
         phase = normalized(self.phase_nine)
-        self.assertIn("The workflow is **not a build step for screens**", phase)
+        self.assertIn("The workflow publishes; it never pushes.", phase)
         self.assertIn("There are two valid changelog orders.", phase)
-        self.assertIn("Keep its three loop guards intact", phase)
+        self.assertNotIn("Keep its three loop guards intact", phase)
+
+    def test_refresh_workflow_and_skill_documentation_describe_the_same_architecture(
+        self,
+    ) -> None:
+        """DoD 6 (IMPL-3): the template and PHASE 9 must not describe two
+        different architectures after OP-01/OP-02/OP-03 land in one file and
+        OP-04's documentation half lands in another — three paired facts,
+        each read structurally off the template and textually off PHASE 9.
+        """
+        data = yaml.safe_load(self.workflow)
+        jobs = data.get("jobs", {})
+        phase = normalized(self.phase_nine)
+
+        # 1. The template deploys with the official Pages actions, and PHASE 9
+        #    tells the operator to point Pages at GitHub Actions.
+        uses = {
+            step.get("uses")
+            for job in jobs.values()
+            for step in job.get("steps", [])
+            if isinstance(step, dict) and step.get("uses")
+        }
+        self.assertTrue(
+            any(str(u).startswith("actions/deploy-pages") for u in uses),
+            "the template no longer deploys with actions/deploy-pages",
+        )
+        self.assertIn("set the Pages source to GitHub Actions", phase)
+
+        # 2. The template writes nothing back to the repository, and PHASE 9
+        #    says so in the operator's own words.
+        for job in jobs.values():
+            for step in job.get("steps", []) if isinstance(job, dict) else []:
+                run = step.get("run") if isinstance(step, dict) else None
+                if isinstance(run, str):
+                    self.assertNotRegex(run, r"\bgit\s+(commit|push)\b")
+        self.assertIn("The workflow publishes; it never pushes.", phase)
+
+        # 3. The template packages the generated `.fig`, and PHASE 9 states
+        #    where it ends up.
+        include_entries: list[str] = []
+        for job in jobs.values():
+            for step in job.get("steps", []) if isinstance(job, dict) else []:
+                env = step.get("env") if isinstance(step, dict) else None
+                if not isinstance(env, dict):
+                    continue
+                for value in env.values():
+                    if isinstance(value, str) and "\n" in value:
+                        include_entries.extend(
+                            line.strip() for line in value.splitlines() if line.strip()
+                        )
+        self.assertIn("*.fig", include_entries)
+        self.assertIn(
+            "The generated `.fig` is one of those include entries, so it "
+            "lands at a stable URL beside the hub",
+            phase,
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover - convenience entry point
