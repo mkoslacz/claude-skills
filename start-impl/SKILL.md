@@ -173,12 +173,26 @@ If the pattern doesn't exist yet, create it. That's the actual fix.
 6. **Run tests** — all must pass (not just new ones).
 7. **Run linter** if the project has one.
 8. **Verify DoD** — check every criterion from the card. If you can't satisfy one, note why.
-9. **Where a DoD names a revert probe, specify it — never run it.** The spec's shape lives with the
+9. **Where a DoD names a revert probe, specify it.** The spec's shape lives with the
    sibling rubric in `references/review-lifecycle.md` (`## Expected effects`): target path,
    byte-exact payload old → new, the command, the predicted reddened set, and no prose inside the
    payload. Confirm the payload is present verbatim in the target before handing it over. The
    integrator validates and executes it with `python3 tools/probe_runner.py --spec {file}.json`,
    which refuses a stale, ambiguous or inert payload before measuring anything.
+10. **To satisfy yourself that a guard you just wrote can actually fail, use your own scratch
+    clone.** `git clone --local . "$(mktemp -d)/probe"` gives you a tree nobody else is writing.
+    Copy the files you own into it first — a clone carries HEAD and your round is uncommitted, so
+    an uncopied clone measures the tree as it was before your card. Then mutate it freely, run the
+    command there, and delete it when you are done. Clone rather than `git worktree`: a worktree
+    checkout with `core.symlinks=false` materialises every `{skill}/references` symlink as a
+    13-byte text file and fails the symlink contract 18 times.
+11. **The shared working directory stays the integrator's, and a scratch run is not a recorded
+    measurement.** Every row of `## Probe results` is the integrator's run, on the round's commit,
+    against a spec the runner validated; when you ran your own, say so in the workstream report and
+    keep its numbers out of the round's. The scratch clone widens nothing in the tree you were
+    launched into: ownership there, and not committing, stashing, checking out, branching or
+    resetting, are exactly as `references/runtime-execution.md` states them, and why a probe is not
+    run there is `references/review-lifecycle.md`'s rule rather than one this skill restates.
 
 ### Step 5: Quality feedback loop
 

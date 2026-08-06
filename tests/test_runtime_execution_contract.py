@@ -273,6 +273,70 @@ PROBE_CONCURRENCY_WORDING = re.compile(
 PROBE_CONCURRENCY_PARAGRAPH_ANCHOR = "A probe mutates the working tree, so probes"
 
 
+# --- `IV-07`: the route that replaced a prohibition two agents broke -----------------
+#
+# Two of twelve implementing agents ran probe mutations against the shared working
+# directory, against an explicit ban in their own briefs. Both disclosed it, both
+# restored byte-for-byte, and no residue was found — the finding is about the rule, not
+# about damage. A ban losing twice in one round is a missing route, so `start-impl` now
+# names one (a per-agent `git clone --local`) and reserves the shared tree for the
+# integrator. Both halves are prose, this repository's recorded sixth vacuous-guard
+# shape — text shipping with no guard at all — so both are pinned.
+#
+# What is *derived* rather than listed is the subject. The route is asserted inside the
+# section `start-impl` promises to copy into the agent prompt, located from that promise
+# itself, so a route relocated into text no launched agent ever receives fails even
+# while its words survive somewhere in the file. The checkout form is read out of
+# `references/review-lifecycle.md`'s own paragraph, so the executor cannot drift to a
+# checkout the probe contract does not record.
+BRIEF_COPIED_SECTION = re.compile(
+    r"\"([^\"\n]+)\"[^\"\n]{0,40}?copy it into the agent prompt", re.IGNORECASE
+)
+CHECKOUT_FORM = re.compile(r"`(git clone --[a-z]+)`")
+# The shortest phrase discriminating each half of the route. Two tuples, never one:
+# deleting the route must redden a different test than deleting the reservation, which
+# a single merged tuple cannot express.
+SCRATCH_ROUTE_PHRASES = (
+    "use your own scratch clone",
+    "delete it when you are done",
+)
+INTEGRATOR_RESERVATION_PHRASES = (
+    "The shared working directory stays the integrator's",
+    "a scratch run is not a recorded measurement",
+)
+# The shared tree's write ban, which the scratch route must leave exactly as it was.
+# Matched in the adapter that owns it *and* in the executor's copied section, so a
+# widened route cannot quietly take the ban with it.
+NO_WRITE_VERBS = re.compile(
+    r"commit, stash, checkout, branch,? or reset", re.IGNORECASE
+)
+
+
+def section_by_title(text: str, title: str) -> str:
+    """The body of the `##` section whose heading matches `title`, case-insensitively.
+
+    Read through markdown-it for the reason `governing_heading` gives: `start-impl`
+    fences whole report templates whose lines start with `## `, and a scanner keyed on
+    line starts ends the file at the first of them.
+    """
+    lines = text.splitlines()
+    tokens = MarkdownIt("commonmark").parse(text)
+    headings = [
+        (token.map[0], tokens[index + 1].content)
+        for index, token in enumerate(tokens)
+        if token.type == "heading_open" and token.tag == "h2" and token.map
+    ]
+    for position, (start, content) in enumerate(headings):
+        if content.casefold() == title.casefold():
+            end = (
+                headings[position + 1][0]
+                if position + 1 < len(headings)
+                else len(lines)
+            )
+            return "\n".join(lines[start:end])
+    return ""
+
+
 def probe_concurrency_paragraph(text: str) -> str:
     """The one bulleted paragraph in `review-lifecycle.md` stating the probe-concurrency
     rule, located by its fixed lead-in sentence rather than a line range — an edit above
@@ -1148,6 +1212,114 @@ class ProbeConcurrencyContractTests(unittest.TestCase):
             )
         )
         self.assertEqual(homes, ["references/review-lifecycle.md"])
+
+
+class ProbeScratchRouteContractTests(unittest.TestCase):
+    """`IV-07` — an implementing agent has a legal place to run a probe, and it is not
+    the tree it was launched into.
+
+    The three assertions split the way the failure does. The route half is what did not
+    exist and is why the ban was broken; the reservation half is what the ban was
+    protecting and must survive the route being added; the write-ban half is the edge
+    case the card names — widening the scratch route must not read as widening what an
+    agent may do in the shared tree.
+    """
+
+    def executor(self) -> str:
+        return (ROOT / "start-impl" / "SKILL.md").read_text(encoding="utf-8")
+
+    def copied_section(self) -> str:
+        """The one section `start-impl` hands verbatim to every launched agent.
+
+        Derived from the launch step's own promise rather than named here: the route is
+        only a route if it reaches the process that would otherwise mutate the shared
+        tree, and text sitting in a section no brief carries reaches nobody.
+        """
+        text = self.executor()
+        promise = BRIEF_COPIED_SECTION.search(" ".join(text.split()))
+        self.assertIsNotNone(
+            promise,
+            "start-impl no longer promises to copy a named section into the agent "
+            "prompt, so nothing here can say which text a launched agent receives",
+        )
+        assert promise is not None
+        body = section_by_title(text, promise.group(1))
+        self.assertTrue(
+            body,
+            f"start-impl promises to copy its {promise.group(1)!r} section into the "
+            "agent prompt and carries no `##` heading of that name",
+        )
+        return " ".join(body.split())
+
+    def recorded_checkout_form(self) -> str:
+        """The checkout the probe contract itself records, read from its own paragraph."""
+        lifecycle = (ROOT / "references" / "review-lifecycle.md").read_text(
+            encoding="utf-8"
+        )
+        forms = CHECKOUT_FORM.findall(probe_concurrency_paragraph(lifecycle))
+        self.assertEqual(
+            len(forms),
+            1,
+            "the probe-concurrency paragraph no longer records exactly one checkout "
+            f"form, so the executor's route has nothing to agree with: {forms}",
+        )
+        return forms[0]
+
+    def test_an_implementing_agent_gets_a_scratch_clone_route(self) -> None:
+        section = self.copied_section()
+        checkout = self.recorded_checkout_form()
+        self.assertIn(
+            checkout,
+            section,
+            f"start-impl's copied section does not name {checkout!r} — an agent told "
+            "not to probe the shared tree is told nowhere else to probe",
+        )
+        self.assertEqual(
+            len(SCRATCH_ROUTE_PHRASES),
+            2,
+            "SCRATCH_ROUTE_PHRASES no longer has its two recorded entries; emptying it "
+            "leaves the loop below with no subject",
+        )
+        for phrase in SCRATCH_ROUTE_PHRASES:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    section.count(phrase),
+                    1,
+                    f"{phrase!r} occurs {section.count(phrase)} times in the section "
+                    "start-impl copies into the agent prompt, not once",
+                )
+
+    def test_the_shared_tree_stays_the_integrators(self) -> None:
+        section = self.copied_section()
+        self.assertEqual(
+            len(INTEGRATOR_RESERVATION_PHRASES),
+            2,
+            "INTEGRATOR_RESERVATION_PHRASES no longer has its two recorded entries; "
+            "emptying it leaves the loop below with no subject",
+        )
+        for phrase in INTEGRATOR_RESERVATION_PHRASES:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    section.count(phrase),
+                    1,
+                    f"{phrase!r} occurs {section.count(phrase)} times in the section "
+                    "start-impl copies into the agent prompt, not once — the route may "
+                    "not be added without the reservation it depends on",
+                )
+
+    def test_the_scratch_route_does_not_widen_the_shared_tree_write_ban(self) -> None:
+        adapter = " ".join(RUNTIME_REFERENCE.read_text(encoding="utf-8").split())
+        self.assertTrue(
+            NO_WRITE_VERBS.search(adapter),
+            "references/runtime-execution.md no longer states the shared tree's write "
+            "ban, so this cross-file check has no source",
+        )
+        self.assertTrue(
+            NO_WRITE_VERBS.search(self.copied_section()),
+            "the section start-impl copies into the agent prompt no longer repeats the "
+            "shared tree's write ban; a scratch clone widens what an agent may mutate "
+            "outside that tree and nothing inside it",
+        )
 
 
 class ProbeResultsReportTests(unittest.TestCase):

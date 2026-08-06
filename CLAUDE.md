@@ -147,6 +147,16 @@ Local vault availability never implies MCP/network health.
   independently. Never fold the off-scale answer into the model half to make the row look resolved,
   and never add a list of accepted effort values — `references/runtime-execution.md:51` carries none
   on purpose, because a stale list silently downgrades work. That file owns the branch.
+- An implementing agent that wants to know whether the guard it just wrote can fail has a **route,
+  not a ban**: its own `git clone --local` with the owned files copied in — a clone carries HEAD and
+  the round is uncommitted, so an uncopied clone measures the tree as it was *before* the card —
+  mutated freely and deleted afterwards. Clone rather than `git worktree`, for the `core.symlinks=false`
+  reason recorded in the gotchas. The shared working directory and the recorded `## Probe results`
+  row stay the integrator's alone, and the scratch clone widens nothing an agent may do in the tree
+  it was launched into. `start-impl/SKILL.md` Step 4 items 10–11 own the route;
+  `references/review-lifecycle.md` still owns the rule — the rule binds the checkout, not the role.
+  Measured cause: two of twelve agents in one round broke the flat prohibition that preceded it,
+  both disclosed, both restored, no residue — which reads as a missing route rather than two lapses.
 - An autonomous loop's termination contract has four required elements — `review-cycle/SKILL.md`
   is where the pattern first landed, and any future autonomous loop in this toolkit owes it too:
   the progress measure is the open **set** `finding_guard.py open` returns, not just its count,
