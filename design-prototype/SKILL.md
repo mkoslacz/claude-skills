@@ -35,7 +35,11 @@ This is a **build** skill, not a review skill. It writes a design artifact; it d
 to this skill) for every repository-facing artifact this skill writes. Keep
 prototype code, comments, documentation, reports, and handoff material in
 English; preserve the product language for user-visible copy and fixtures that
-assert it.
+assert it. **Reviewer-facing chrome is a third bucket, always English:** the
+settings panel, the sign-in surface, the review hub, and the three review
+pages are user-visible but are not product copy. Only when you touch one of
+them, `references/design-prototype-review-pages.md` names the exact surfaces
+and the guard.
 
 ---
 
@@ -527,7 +531,9 @@ A comment dump is **not a review** and opens no case. `design-prototype` records
 no lineage event; a dump is not an `/impl-guide` source. The loop feeds a
 workshop round of this skill. `/ux-review`, `/conversion-review`, and
 `/legal-review` remain the routes that turn a published prototype into
-findings.
+findings. Only when you need the exact hops from a dump to a closed finding,
+`references/design-prototype-review-pages.md` names them end to end, the
+boundary above included.
 
 Comment dumps carry reviewer names and email addresses. Keep them in the
 gitignored `comments/` directory, never commit them or put them in `research/`,

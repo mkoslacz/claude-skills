@@ -19,6 +19,16 @@ const TOOLS = path.resolve(__dirname, '..', '..');
 const SKILL = path.resolve(__dirname, '..', '..', '..', 'SKILL.md');
 const SHARED_STYLESHEET = 'proto-review.css';
 
+// Polish, Hungarian and Romanian diacritics only — the three languages
+// docs/audits/operator-findings-20260806-1400.md#OP-01 named as the
+// near-term risk, not every accented Latin letter. This is narrower than "is
+// this English": a translation rendered entirely in the plain Latin alphabet
+// passes silently, and an English string borrowing an accented loanword
+// (café, naïve) would false-positive — none of the shipped chrome does.
+// references/design-prototype-review-pages.md's "Reviewer-facing chrome
+// stays English" section carries the same caveat for a human reader.
+const DIACRITICS = /[ąćęłńóśźżĄĆĘŁŃÓŚŹŻáéíöőúüűÁÉÍÖŐÚÜŰăâîșțşţĂÂÎȘȚŞŢ]/;
+
 // The review-page contract moved off SKILL.md's mandatory invocation path into an
 // on-demand reference the skill cites conditionally, so the prose these rules read
 // lives there now. Resolve it from the citation rather than hardcoding the name:
@@ -341,6 +351,46 @@ test('a page that takes comments carries the discussion module, after its own re
       body,
       /setAttribute\('data-c'/,
       `${name} is rebuilt from data, so its entries need an anchor taken from the data — a positional one detaches on the next build`
+    );
+  }
+});
+
+test('reviewer-facing chrome carries no Polish, Hungarian or Romanian diacritic', () => {
+  // Every .html/.js/.css this skill ships under templates/ IS the reviewing
+  // apparatus (panel, sign-in, hub, review pages) — no per-product screen is
+  // ever committed here, those are generated per prototype at build time.
+  // Reading the whole directory, rather than naming files, is what makes a
+  // fourth review page or a fifth chrome script a subject the moment it
+  // exists, per the derivation discipline this suite already follows above.
+  const chrome = fs.readdirSync(TEMPLATES).filter(name => /\.(html|js|css)$/.test(name));
+  assert.ok(chrome.length >= 8, `expected the shipped chrome files as subjects, saw ${chrome.length}`);
+  for (const name of chrome) {
+    const source = fs.readFileSync(path.join(TEMPLATES, name), 'utf8');
+    const hit = source.match(DIACRITICS);
+    assert.equal(
+      hit,
+      null,
+      `${name} carries '${hit && hit[0]}' — reviewer-facing chrome stays English regardless of the product language (SKILL.md's third language bucket)`
+    );
+  }
+});
+
+test('the diacritic sweep would catch a translation, and is scoped away from product copy', () => {
+  // Positive case: what a translated chrome string actually looks like in
+  // each of the three named languages — the sweep has to flag all three.
+  assert.match('Ustawienia prototypu — zaloguj się przez Google', DIACRITICS, 'a Polish translation is caught');
+  assert.match('Beállítások — Bejelentkezés Google-lal', DIACRITICS, 'a Hungarian translation is caught');
+  assert.match('Setările prototipului — Conectează-te cu Google', DIACRITICS, 'a Romanian translation is caught');
+
+  // Negative case: a product-copy string in one of the same languages is
+  // never read as a violation, because the sweep walks
+  // design-prototype/templates/ only, and no per-product screen ships there.
+  const productCopy = 'Cena: 129 zł · dostępność: dziś';
+  assert.match(productCopy, DIACRITICS, 'the fixture really carries the diacritics a translation would');
+  for (const productFile of ['home.html', 'listing.html', 'detail.html', 'checkout.html', 'thankyou.html']) {
+    assert.ok(
+      !fs.existsSync(path.join(TEMPLATES, productFile)),
+      `${productFile} is a per-product screen and never ships inside templates/ — that is what keeps the sweep from ever reading one`
     );
   }
 });

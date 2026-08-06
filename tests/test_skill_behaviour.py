@@ -2546,9 +2546,15 @@ class ReMeasurementBranchTests(unittest.TestCase):
         "still need a new guide"
     )
 
+    # `IV-07` — named so `test_skills_membership_is_derived_both_directions` below can
+    # assert its membership instead of only iterating it: an emptied or trimmed tuple
+    # still passes `test_each_skill_states_the_branch_and_its_own_boundary` with zero (or
+    # fewer) `subTest`s, because running fewer checks is not itself a unittest failure.
+    SKILLS = ("impl-verify", "review-cycle")
+
     def test_each_skill_states_the_branch_and_its_own_boundary(self) -> None:
         files = skill_files()
-        for skill in ("impl-verify", "review-cycle"):
+        for skill in self.SKILLS:
             with self.subTest(skill=skill):
                 # Prose in these files is hard-wrapped at ~100 columns, so the boundary
                 # sentence's own line break falls in a different place in each file.
@@ -2567,6 +2573,38 @@ class ReMeasurementBranchTests(unittest.TestCase):
                     "boundary: a finding no card plans, and a card that `failed` on a "
                     "blocker, still need a new guide",
                 )
+
+    def test_skills_membership_is_derived_both_directions(self) -> None:
+        """`IV-07` — `CLAUDE.md` shape 4 in miniature: `SKILLS` is a constant nothing
+        derived or counted. Unlike the probe-concurrency labels (`IV-02`, a fixed set of
+        hand-authored prose fragments with no independent source of truth), the correct
+        member set here *is* independently derivable: it is exactly the shipped skills
+        whose own `SKILL.md` states `BOUNDARY_SENTENCE`, discovered the same way
+        `test_each_skill_states_the_branch_and_its_own_boundary` reads each file, just
+        run over every skill rather than only the two named ones. That derivation makes
+        a bare length check unnecessary here, and both directions fall out of one
+        equality: trimming `SKILLS` to one entry still finds both files stating the
+        boundary, so the derived set stays `{impl-verify, review-cycle}` and no longer
+        equals the trimmed tuple; naming a skill that does not actually state the
+        boundary grows `SKILLS` past what the derived set contains. Either mismatch
+        reddens this test on its own, independent of how many `subTest`s the other test
+        method happens to run.
+        """
+        files = skill_files()
+        boundary = re.sub(r"\s+", " ", self.BOUNDARY_SENTENCE)
+        derived = frozenset(
+            name
+            for name, path in files.items()
+            if boundary in re.sub(r"\s+", " ", read(path))
+        )
+        self.assertEqual(
+            frozenset(self.SKILLS),
+            derived,
+            "ReMeasurementBranchTests.SKILLS no longer matches the shipped skills "
+            "whose SKILL.md actually states the re-measurement boundary sentence — "
+            "either a skill was trimmed from SKILLS while its file still states the "
+            "boundary, or SKILLS names a skill whose file does not",
+        )
 
 
 class ReMeasurementScopeGuardTests(unittest.TestCase):

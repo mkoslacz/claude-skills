@@ -267,6 +267,23 @@ PROBE_CONCURRENCY_WORDING = re.compile(
     r"serialise (?:them|probes)",
     re.IGNORECASE,
 )
+# `IV-02` — a fixed piece of the bullet's own lead-in prose, independent of the mutable
+# label tuple above, so `probe_concurrency_paragraph` still finds the right bullet even
+# after a label in `PROBE_CONCURRENCY_LABELS` is trimmed or an extra one appended.
+PROBE_CONCURRENCY_PARAGRAPH_ANCHOR = "A probe mutates the working tree, so probes"
+
+
+def probe_concurrency_paragraph(text: str) -> str:
+    """The one bulleted paragraph in `review-lifecycle.md` stating the probe-concurrency
+    rule, located by its fixed lead-in sentence rather than a line range — an edit above
+    this bullet must not silently point this at the wrong span. Whitespace is collapsed
+    the same way `test_the_probe_contract_forbids_a_shared_tree` collapses it, because
+    the source wraps at ~100 columns and a label can straddle a line break (`"the\\n
+    numbers were fiction"` is not `"the numbers were fiction"`).
+    """
+    start = text.index(PROBE_CONCURRENCY_PARAGRAPH_ANCHOR)
+    end = text.index("\n- ", start)
+    return " ".join(text[start:end].split())
 
 
 def markdown_cells(line: str) -> list[str]:
@@ -1031,6 +1048,48 @@ class ProbeConcurrencyContractTests(unittest.TestCase):
                     f"{label!r} matches {occurrences} places in "
                     "references/review-lifecycle.md, not one — it no longer pins a "
                     "single sentence of the probe-concurrency rule",
+                )
+
+    def test_probe_concurrency_labels_membership_both_directions(self) -> None:
+        """`IV-02` — `PROBE_CONCURRENCY_LABELS` is a 4-tuple iterated by `subTest` above,
+        and nothing there asserts its length or derives its membership: fewer `subTest`s
+        is not a unittest failure, so trimming the fourth entry (the only one absent from
+        the wording this rule replaced — the round `IV-06` recorded) would silently drop
+        the only coverage of that repair, and appending an unrecorded fifth entry would
+        change what this constant claims to assert without anything noticing.
+
+        The count is checked directly rather than derived, and that is a deliberate
+        rejection, not an oversight: the four labels are hand-picked fragments of one
+        paragraph's prose, and the only artifact-derived alternative — reconstructing the
+        paragraph from the labels plus a residual template — breaks on any harmless
+        reword of the paragraph's own connective prose ("verification", "checkout",
+        "worktree", "corrupted", ... none of which belongs to any label), which is a
+        *less* stable regression guard than a literal count, not a more stable one. What
+        the count check cannot catch on its own — a label swapped for an unrelated real
+        quote elsewhere in the file — the narrower-than-file-wide check below does: it
+        ties every surviving label to the one paragraph these four discriminate, not to
+        the whole file the way `test_the_probe_contract_forbids_a_shared_tree` does.
+        """
+        self.assertEqual(
+            len(PROBE_CONCURRENCY_LABELS),
+            4,
+            "PROBE_CONCURRENCY_LABELS no longer has its four recorded entries — a "
+            "trim silently drops IV-06's only discriminating coverage, and an "
+            "unrecorded addition changes what this constant asserts without "
+            "anything noticing",
+        )
+        paragraph = probe_concurrency_paragraph(self.lifecycle_text())
+        for label in PROBE_CONCURRENCY_LABELS:
+            with self.subTest(label=label):
+                occurrences = paragraph.count(label)
+                self.assertEqual(
+                    occurrences,
+                    1,
+                    f"{label!r} does not sit exactly once inside the bounded "
+                    "probe-concurrency paragraph itself (narrower than the "
+                    "file-wide check above) — a label that only matches unrelated "
+                    "prose elsewhere in review-lifecycle.md is not a member of "
+                    "this discriminator set",
                 )
 
     def test_the_rule_sits_in_the_section_that_owns_the_probe_contract(self) -> None:
