@@ -119,9 +119,12 @@
   /* A thread stored before the anchor carried a page, or one whose page no
      longer resolves, has no reliable home. Group it apart rather than guessing
      it belongs to whatever page this overview happens to be — comments.html
-     owns no anchors at all. */
+     owns no anchors at all. Coerce the page value to a string once, so the same
+     value keys both the groups map and enters the order list; a non-string page
+     would call localeCompare on a non-string and throw. */
   function groupKey(thread) {
-    return (thread && thread.anchor && thread.anchor.page) || 'Unknown page';
+    var page = (thread && thread.anchor && thread.anchor.page) || 'Unknown page';
+    return String(page);
   }
 
   /* Two link kinds, and this page must not confuse them. deepLink resolves

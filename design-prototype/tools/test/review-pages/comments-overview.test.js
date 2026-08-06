@@ -260,3 +260,50 @@ test('a thread with no openable pin renders the sentence instead of a link', asy
   assert.match(unlinked[0], /^No pin to open/);
   assert.equal(rows.size, 2, 'four threads, one link and one sentence — no link back to this page');
 });
+
+test('a truthy non-string page is coerced to a string for grouping and sorting', async () => {
+  // A thread with anchor.page as a number, boolean, array, or object would throw
+  // TypeError when order.sort() called localeCompare on it. The coercion makes
+  // the sort safe and groups threads with non-string pages by their stringified
+  // value, not as separate groups keyed by the raw value.
+  const layer = loadLayer({ overview: true, store: {}, user: { uid: 'u1' } });
+  layer.openThread = () => Promise.resolve();
+  const page = await runPage(layer);
+
+  layer.setThreads([
+    thread('t1', 'listing.html'),
+    thread('t2', 123), // number page
+    thread('t3', true), // boolean page
+  ]);
+
+  const cards = page.elements
+    .get('cm-groups')
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.className === 'rp-card');
+  assert.equal(cards.length, 3, 'three threads render three cards — the non-string page did not crash the sort');
+
+  // Verify falsy values still group under 'Unknown page'
+  layer.setThreads([
+    thread('t4', 'listing.html'),
+    thread('t5', 0), // falsy number
+    thread('t6', false), // falsy boolean
+    thread('t7', null), // null (coerced via || 'Unknown page')
+  ]);
+
+  const cardsAfter = page.elements
+    .get('cm-groups')
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.className === 'rp-card');
+  assert.equal(cardsAfter.length, 4, 'four threads render four cards');
+
+  // Check group headings to verify grouping
+  const headings = page.elements
+    .get('cm-groups')
+    .descendants()
+    .filter(node => node instanceof FakeNode && node.tag === 'h2')
+    .map(h => h.textContent);
+  const hasListing = headings.includes('listing.html');
+  const hasUnknown = headings.includes('Unknown page');
+  assert.ok(hasListing, 'threads grouped by valid page name');
+  assert.ok(hasUnknown, 'falsy pages grouped under Unknown page');
+});

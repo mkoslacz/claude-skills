@@ -171,6 +171,11 @@ test('the shell declares every review class the pages wear', () => {
   // A class used by a page and declared nowhere is markup the shared sheet does
   // not own: it renders unstyled, it drifts silently, and — having no `display`
   // of its own — it can never become a subject of the `[hidden]` sweep above.
+  //
+  // The derivation collects rp-* tokens from two surfaces: (1) class="..." attributes
+  // in HTML, and (2) quoted strings inside <script> blocks where classes are applied
+  // by the templates' own JavaScript through el(tag, className, ...). HTML and CSS
+  // comments are stripped first.
   const declared = new Set();
   for (const { selectors } of cssRules()) {
     for (const selector of selectors) {
@@ -182,14 +187,54 @@ test('the shell declares every review class the pages wear', () => {
 
   const worn = new Map();
   for (const { name, source } of templates()) {
-    for (const attribute of withoutComments(source, 'html').matchAll(/class="([^"]*)"/g)) {
+    const cleaned = withoutComments(source, 'html');
+
+    // Surface 1: class="..." attributes
+    for (const attribute of cleaned.matchAll(/class="([^"]*)"/g)) {
       for (const token of attribute[1].split(/\s+/).filter(value => value.startsWith('rp-'))) {
         if (!worn.has(token)) worn.set(token, name);
       }
     }
+
+    // Surface 2: quoted strings inside <script> blocks, where el(tag, className, ...)
+    // applies classes through JavaScript. A single quoted string may contain multiple
+    // class tokens separated by spaces: 'rp-tag ' + condition ? 'rp-tag-done' : 'rp-tag-open'.
+    // Extract each token matching ^rp-[a-z0-9-]+$ per space-split piece of each quoted string.
+    const scriptBlocks = cleaned.match(/<script[^>]*>[\s\S]*?<\/script>/g) || [];
+    for (const block of scriptBlocks) {
+      // Skip external scripts (src=...)
+      if (/src=/i.test(block.match(/<script[^>]*>/)[0])) continue;
+
+      // Find all quoted strings that may contain rp-* tokens
+      for (const quoted of block.matchAll(/['"]([^'"]*rp-[^'"]*)['"]/g)) {
+        const quotedContent = quoted[1];
+        // Split on whitespace and extract tokens matching the rp-* pattern
+        for (const token of quotedContent.split(/\s+/)) {
+          if (/^rp-[a-z0-9-]+$/.test(token)) {
+            if (!worn.has(token)) worn.set(token, name);
+          }
+        }
+      }
+    }
   }
 
-  assert.ok(worn.size >= 15, `expected the review classes as subjects, saw ${worn.size}`);
+  assert.ok(worn.size >= 29, `expected the review classes as subjects, saw ${worn.size}`);
+
+  // Assert that at least one class is applied only through scripts, not attributes.
+  // This ensures the widening actually captures script-applied classes.
+  const scriptAppliedClasses = new Set(['rp-tag-done', 'rp-tag-open', 'rp-tag', 'rp-body', 'rp-links']);
+  let hasScriptApplied = false;
+  for (const className of scriptAppliedClasses) {
+    if (worn.has(className)) {
+      hasScriptApplied = true;
+      break;
+    }
+  }
+  assert.ok(
+    hasScriptApplied,
+    `expected at least one script-applied class (one of ${[...scriptAppliedClasses].join(', ')}) to be captured, but none were found`
+  );
+
   const undeclared = [...worn].filter(([token]) => !declared.has(token));
   assert.deepEqual(
     undeclared,
