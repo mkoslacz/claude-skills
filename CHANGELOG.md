@@ -5,6 +5,66 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.1.0] - 2026-08-06
+
+### Added
+
+- An on-demand reference for `design-prototype`, `references/design-prototype-review-pages.md`,
+  cited conditionally from PHASE 7, PHASE 11 and PHASE 12. Review-page and comment-loop
+  documentation now lives off the mandatory invocation path, which took the `design` context family
+  from **24 B** of headroom to 1,119 B without the ceiling moving. It also documents the
+  inline-discussion module the previous round shipped undocumented — including why `data-c` must
+  come from the data rather than from position, because every page carrying it is regenerated and a
+  positional identity breaks silently. [IMPL-1]
+- A third bucket in the repository language policy: reviewer-facing chrome — the settings panel, the
+  sign-in surface, the review hub and the three review pages — is English regardless of the product
+  language, guarded by a sweep over the shipped templates. The guard's stated limit travels with it:
+  it proves "not translated into one of three named languages", not "is English". [IMPL-4]
+- The end-to-end route from a Firebase comment dump to a closed finding, with the boundary — a dump
+  is not a review and opens no case — stated in the same breath and guarded as a separate assertion,
+  so a half-stated procedure fails. [IMPL-7]
+- Entry-level discussion on the comment overview page, a third caller of the module the changelog and
+  use-case pages already mount. [IMPL-3]
+- A thumbnail affordance for use-case captures, keyboard-reachable and dismissible, absent entirely
+  under `?nopanel=1`. [IMPL-5]
+- Assertions for `loadDetail` and `resolveThread`, two shipped mechanisms that had a test each and no
+  test that reddened when they were removed. Found by specifying revert probes for nine mechanisms
+  and measuring two of them as green controls. [IMPL-2]
+- A cross-origin assertion for `belongsToThisPage`, a fourth in-page consumer the previous round's
+  enumeration missed. [IMPL-12]
+
+### Changed
+
+- **A re-measurement pass has one stated scope.** `impl-verify/SKILL.md` contradicted itself: one
+  step said the mode re-measures the card's own DoD, the procedure it handed the reader to said
+  every card. The expensive reading won, at a measured ten agents and 1,377,957 subagent tokens to
+  close a guide in which six of seven cards were already `verified`. The selection rule now needs no
+  state beyond the commit the verifying report already records, `not checked` is named as the
+  abstention a non-re-measured card writes, and the **regression audit is explicitly not scoped** —
+  guarded per file so the faster-and-blinder half cannot ship alone. `review-cycle/SKILL.md` carries
+  the same scope so the loop does not re-derive it. [IMPL-8]
+- **The demo panel navigates instead of re-rendering.** `sheetConfig`, `addContentSheet`,
+  `renderChangelog` and `renderUsecases` are gone; `pageLinkConfig` normalises the same three config
+  shapes into one button per configured review page, carrying the demo state across the hop. A
+  prototype configuring the panel with `changelog: { src: 'changelog.json', … }` still works — the
+  normaliser accepts the object form — but it now yields a link, not a drawer. `proto-tools.js`
+  contains zero `global.fetch(` call sites, and that is the pinned invariant. [IMPL-6]
+- Two guard constants assert their own membership in both directions. The skill tuple needed no
+  length literal at all: which skills state the boundary sentence is re-derivable by sweeping the
+  shipped `SKILL.md` files, and that is the form to copy. [IMPL-10]
+
+### Fixed
+
+- Two overclaiming comments in the overview tests: the `String()` coercion is total for the value
+  space the Firestore SDK can return, not universally, and the collision test documents intended
+  behaviour rather than guarding the coercion. [IMPL-11]
+- The Surface-2 quoted-string extraction's measured limits are recorded where the derivation lives —
+  quote-type-agnostic pairing, no JS-comment awareness, and the equality with a comment-stripped
+  derivation measured rather than assumed. [IMPL-13]
+- The overview page reads through `loadDetail` instead of borrowing `openThread` behind a
+  `history.replaceState` stub and an in-flight counter that existed only to neutralise behaviour the
+  new method does not have. [IMPL-3]
+
 ## [6.0.1] - 2026-08-05
 
 ### Removed
