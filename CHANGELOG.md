@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.2.0] - 2026-08-07
+
+### Added
+
+- Review Cycle now has two explicit change entries: reference-backed `capability` and reference-free
+  `direct-change`; the bounded handoff, target lineage and scope gate are contract-tested.
+- `design-prototype` supplies anchor-first stakeholder comment controls with exact owner-only deletion
+  across browser, Admin and Firestore boundaries.
+
+### Changed
+
+- `outcome-review` distinguishes a settled historical Class-B baseline from a repairable effect and
+  provides proposal-only handling for legacy historical EFFs.
+- CI and the published quality-gate command retain npm audit stdout, stderr and exit provenance, and
+  native coverage measures under Node.js 22 exactly.
+
+### Fixed
+
+- Npm-audit evidence now fails closed while distinguishing clean, vulnerable, unavailable and invalid
+  input; audit observation is reconciled with captured exit status and the bounded current npm 11
+  outage envelope.
+- Node version-specific V8 instrumentation can no longer appear as a product coverage regression.
+
 ## [7.1.1] - 2026-08-07
 
 ### Fixed

@@ -229,7 +229,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `7.1.0`.
+- Version: `7.2.0`.
 - `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
   `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
   `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
@@ -244,95 +244,24 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   graph remains recoverable from Git history.
 - Known environmental limitation: new Codex hooks require manual trust; MCP status depends on
   DNS/Tailscale/SSH and is independent from local memory.
-- `design-prototype/tools` pins `firebase-admin@^14` with an `overrides: {uuid: "^11.1.1"}` —
-  the Google transitive deps still resolve a vulnerable `uuid` on their own (advisory 1119441),
-  and npm audit's "fix: downgrade to 10.3.0" suggestion is an artifact, not a fix. Remove the
-  override only when `npm ls uuid` is clean without it; the audit-policy exception list is empty
-  again and must stay empty absent a reviewed entry.
-- A finding the operator decided against is closed by a `## Finding decisions` row, the only
-  closure outside an independent `verified` outcome. `references/review-lifecycle.md` owns the
-  contract; a skill proposes rejections and never writes one itself.
-- `Confirmed by` on a decision row names the operator only; the conversation identity is the
-  containing minute-stamped decision report itself — unique per round, immutable, already the
-  artifact `impl-guide/SKILL.md` mandates for a confirmed row — not a second value inside the cell.
-  The checker enforces the row's location, its ref shape, the five-cell (six for `discharged`) and
-  two-word vocabulary presence, and the no-override-of-a-planned-card rule; it never reads what a
-  filled cell says, so `Confirmed by` naming the operator and `Revisit when` naming a fact rather
-  than a date are both the author's rule, not the checker's.
-- `discharged` is the decision vocabulary's second word and the only exception to "a rejection
-  closes only work no active guide plans" — narrower than that rule, not weaker. It requires a
-  mandatory sixth `Convergence evidence` cell naming exactly two exact card refs: the `verified`
-  card that carries the finding's substance, and the card that cannot converge. The checker
-  re-derives every structural half from the graph — both cards plan the finding, exactly one is
-  `verified`, and every other card planning it is `verified` too. A card that could still converge
-  and merely awaits re-verification is refused as ordinary open work; a finding no guide plans
-  takes `rejected` instead. A refused discharge is dropped from decisions, so a refusal never
-  doubles as the closure it refuses. First real use:
-  `docs/impl-guides/code-review-report-v10-impl-guide-20260803-1455-verify-report-20260803-2053.md#IV-01`,
-  taking the open count from 8 to 7.
-- A probe's spec lives with the sibling rubric, `references/review-lifecycle.md`'s
-  `## Expected effects`: the target path, a byte-exact payload (old → new, or an empty new for a
-  delete), the command, and the predicted reddened set — no prose inside the payload.
-  `tools/probe_runner.py` is the validating runner: before measuring anything it refuses a
-  target-missing, payload-absent, payload-ambiguous, payload-inert, or predicted-test-unknown
-  payload, and an undeclared-green prediction. It restores from a **working-tree** snapshot rather
-  than `HEAD` — the round is uncommitted while probes run — and verifies the restore byte-for-byte,
-  then reports the reddened set as a difference against that command's own baseline. Results are
-  recorded under `## Probe results` in both delivery templates (`start-impl`, `impl-verify`),
-  retiring the ad-hoc `## Integrator probe execution` heading. Measured this round: 10 probes, 10
-  match, tree restored byte-for-byte every time, three of them on scoped commands
-  (`ran=103`, `ran=103`, `ran=23`).
-- Every emitted finding carries an expected effect: the observable, how to read it, and its value
-  at emission (`references/review-lifecycle.md` `## Expected effects`). The guard enforces the
-  shape **only where the section is present** — presence-gating is deliberate and load-bearing,
-  because every committed report predates the obligation and the immutability guard forbids
-  repairing them; an unconditional rule deadlocks with no legal repair. The forcing function for
-  new reports is the templates (all ten emitting skills carry the section) plus the Property 6
-  sweep, not the parser.
-- `outcome-review` measures those observables against the current artifact and emits `EFF-nn`
-  rows. It closes nothing, reopens nothing, and mutates no earlier outcome — an unmet effect
-  travels forward as a new finding, the same mechanic as the `IV-nn` downgrade rule.
-- `design-prototype` now has an on-demand home for its review-page and comment-loop documentation:
-  `references/design-prototype-review-pages.md`, cited **conditionally** from PHASE 7, PHASE 11 and
-  PHASE 12. That move is what took the `design` family from **24 B** of headroom to 1,119 B without
-  the ceiling moving at all, and it is where further documentation of those pages belongs — the
-  mandatory path pays for none of it. Reviewer-facing chrome (panel, sign-in surface, review hub,
-  the three review pages) is a **third** language bucket, always English regardless of the product's
-  language; the guard sweeps the shipped templates for Polish/Hungarian/Romanian diacritics and
-  proves "not translated into one of three named languages", not "is English".
-- Review Cycle accepts a direct English or Polish change brief when it names a target and independently
-  checkable outcomes: it emits one English `OP-nn` source row per outcome before normal planning;
-  references are optional evidence, legacy refs remain outside the first guide until the scope gate,
-  and both manual and Goal handoffs re-plan from the latest verification report.
-- Stakeholder comments are anchor-first and fail closed at browser, Admin, and Firestore boundaries.
-  The only deletion authority is `allowed/{exact verified email}.user == "owner"`; deletion persists
-  `deleting`, removes messages before the parent, retries safely, and relies on authoritative document
-  nonexistence rather than a limited-query removal. The Node 22 coverage parser accepts both `ℹ` and
-  `#` native test-report prefixes; emulator tests own their Java-backed lifecycle.
-- The demo panel **navigates**; it renders no review content. `sheetConfig`, `addContentSheet`,
-  `renderChangelog` and `renderUsecases` are gone, `pageLinkConfig` builds one button per configured
-  page, and the pinned invariant is that `proto-tools.js` contains **zero** `global.fetch(` call
-  sites — a fetch reappearing there is the second, cramped rendering coming back.
+- Production gates preserve `npm audit` stdout, stderr, and exit-status evidence and fail closed on
+  unavailable or invalid input; native coverage is a Node 22 measurement contract.
+  `firebase-admin@^14` retains the `uuid ^11.1.1` override until `npm ls uuid` is clean without it;
+  audit-policy exceptions remain reviewed and empty by default.
+- A decision row in `docs/audits/` is the only operator-driven closure besides independent
+  `verified`; `references/review-lifecycle.md` owns its validated vocabulary and convergence rules.
+- Every new finding carries a mutable expected effect; `outcome-review` re-reads it without changing
+  prior outcomes. A historical-only Class B with an exact verified prospective guard stays a visible
+  settled baseline; otherwise it emits a repairable `EFF-nn`.
+- `references/design-prototype-review-pages.md` is the on-demand home for review-page and
+  comment-loop documentation; reviewer-facing chrome is always English.
+- Stakeholder comments are anchor-first and fail closed at browser, Admin, and Firestore boundaries;
+  exact verified owner identity is the only deletion authority.
+- The demo panel navigates; `proto-tools.js` contains no `global.fetch(` call site.
 - Open review backlog lives in the graph, not here — `finding_guard.py check` prints the open
   count on every run; `open` lists the exact refs.
-- **The toolkit is usable on a real repository, and that is measured rather than asserted.**
-  `tests/test_foreign_repo_gate.py` builds a repository from scratch and runs the shipped `check`
-  against it: one open finding derived, a lifecycle table hidden in an HTML comment closing nothing,
-  a Polish (NFC) report filename reached like any other, a dangling source ref refused, a rewritten
-  committed report refused. It is the **only** suite here that measures the toolkit against
-  something other than the toolkit's own corpus, and that absence is why every production-facing
-  defect so far surfaced through an adversarial audit instead of a gate. It was written red — the
-  hidden-table case printed `ok … 0 open` at `d9b177e` — and reverting `QUOTED_BLOCKS` still
-  reddens exactly that case. Add to it whenever a finding is about what an operator's repository
-  meets, not about this repository's own rigour.
-- Audit v11 → v12 → the seven-card round closed the fence subject and the layer under it. What
-  survives as knowledge, not history: a rule about **fence structure** no longer exists here
-  (`_read_markdown` is markdown-it's block pipeline), and the two rules that replaced it were both
-  wrong once and are now measured — `_visible_lines` takes **content**, never a pre-split list, and
-  `QUOTED_BLOCKS` holds `fence`, `code_block` **and `html_block`**. Both defects were the same
-  shape: the guard answering "is this line content?" with a rule of ours after the round that was
-  supposed to remove exactly that. Independent verification of the seven cards returned 7/7
-  `verified`, 32/32 DoD, no downgrade; open findings went 199 → 183.
+- `tests/test_foreign_repo_gate.py` is the end-to-end guard for an external repository; extend it
+  when a finding concerns what a target repository encounters.
 - Lifecycle identity has one reader-visible representation: CommonMark first identifies quoted
   blocks, then `_reader_visible` masks HTML comments and strikethrough without moving source-line
   positions. Every identity parser and naming-cell residue consumes it; never add a separate
@@ -344,71 +273,29 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 - `test_ci_runs_the_lossless_guard` derives the named workflow step and fail-closed extracts each
   physical `base=` assignment without executing shell text. Keep the four approved values together
   with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
-- Persisting at medium since v10: the `comments.js` split (deferred by triage, still 1,403 LOC).
-  The `.claude/settings.json` breadth is **closed** — `cp *`, `cd *` and the broad `find *` are
-  gone, `git stash*` is narrowed to its reversible subcommands, and a test now reads both the live
-  settings and `references/baseline-allowlist.md`. That absence of a test was the reason the
-  breadth half outlived a round that fixed its stale-entry sibling: nothing in the repository read
-  its own allowlist.
+- Medium debt: split `design-prototype/tools/comments.js` (currently ~1,403 LOC); the project
+  allowlist is constrained and tested.
 
 ## Gotchas
 
 - A verdict or finding table a skill writes into a target project's `docs/audits/` either mints a
   permanently open finding with a Handoff or is an INACTIVE artifact without one; write claim
   verdicts under `docs/context/` instead. [OP-04]
-- **The chained artifact naming scheme has hit the filesystem, and this is the first thing to fix
-  before any long iterative cycle.** Each lifecycle hop appends `-{role}-YYYYMMDD-HHMM` (25–28 B) to
-  the previous artifact's name. A fresh repository gets **seven clean hops**; hop 8 lands at 236 B
-  and is writable only by composing the file elsewhere and moving it, because the ordinary editor
-  path writes through a `<name>.tmp.<pid>.<hash>` sibling ~20 B longer; hop 9 computes past 255 B
-  and **cannot be written by any means**. Measured, not predicted: the `…-1800` verification report
-  failed with `ENAMETOOLONG` on its first write. The chain grows only when a round **re-plans from a
-  verification report** — an ordinary review → guide → impl → verify costs two hops and a new
-  `code-review-report-v{N+1}.md` resets it, so a normal project never approaches this. The fix
-  cannot be planned in-chain: the guide that would repair it is itself unwritable. Start it from a
-  short-named operator-findings report, and floor the longest tracked path component with a test.
-- **`python3 -m pip install …` does not survive an externally-managed interpreter**, which is the
-  default for Homebrew Python and for most Linux distributions since PEP 668. All three publishers
-  of the install command now name the right *interpreter* (`IV-16`), and on this machine the command
-  still fails: `/usr/local/bin/python3` is Homebrew 3.14 with `EXTERNALLY-MANAGED` present and there
-  is no `python-markdown-it` formula. A new adopter therefore reads a correct message, follows it
-  exactly, and still has a guard that will not start. The messages are not wrong — they are
-  incomplete about a case that is now the majority. **Measured alternatives:** `--user` is blocked
-  too, so pip has no route that does not break something; `--break-system-packages` works but writes
-  into an interpreter `brew upgrade python` will later disturb. The clean answer touches nothing
-  system-wide — a dedicated venv plus `PYTHONPATH` at its `site-packages`, verified importing
-  `markdown_it` 4.2.0 under the untouched Homebrew `python3`, reversible by deleting the venv. When
-  this becomes a card, that is the guidance the three publishers should carry.
-- The `## Finding decisions` heading location is now checked, not merely stated: `_parse_decisions`
-  refuses the section outright in any artifact outside `docs/audits/`, names the offending path, and
-  leaves the finding open. Measured before the fix: an identical table under `docs/impl-guides/`
-  closed its finding and `check` exited 0, byte-for-byte the same as the correct location — the
-  location read as enforced and was not.
-- The orchestrating session's own effort is a live value the operator states, never read from
-  `~/.claude/settings.json` or its equivalents — the measured case this round read `high` there
-  while the session was running at `max`. Where the launch call carries no effort parameter, that
-  live value becomes every launched agent's effort; a coordinate the call cannot carry at all stays
-  missing and recorded, and never licenses substituting a different model to restore an on-table
-  pair.
+- Long chained report names exhaust filesystem component limits; after several re-plans start from
+  a short `operator-findings` report and guard the longest component.
+- Under PEP 668, use a dedicated venv with `markdown-it-py` rather than global pip or
+  `--break-system-packages`.
+- `## Finding decisions` belongs only in `docs/audits/`; the parser refuses it elsewhere.
 - Moving the repository leaves installed symlinks dangling; rerun `./install.sh` — it replaces
   dangling links regardless of origin and still refuses foreign links that resolve.
 - `install.sh` is idempotent and does not replace foreign same-named links that resolve.
-- `check` defaults `--base` to `HEAD` inside a Git work tree, so a bare run enforces the immutability
-  and Handoff guards instead of printing a hollow `ok`. There are **three** outcomes, not two.
-  Outside a work tree, or before the first commit, it warns on stderr and still exits 0. A *wedged*
-  git is the third case and is an error, never "no HEAD": `_default_base` returns `(base, errors)`
-  and a `_git` timeout string travels in that list, so a bare `check` prints
-  `ERROR: git rev-parse timed out (60s)` and exits 1. Folding the timeout into the warn path is what
-  let a fully wedged git print `ok` and exit 0 with every Git-backed guard silently skipped. `open`
-  never defaults a base — it stays a pure derivation, because the documented `open` flows run
-  against in-progress drafts.
+- In a Git worktree `check` defaults to `HEAD`; outside Git it warns, while a Git timeout is an
+  error. `open` stays a base-free derivation.
 - Git status and diff paths are read as `-z` NUL records. Reverting to line splitting silently
   reintroduces bogus keys for renames and for any path with a space or non-ASCII character — a
   Polish report filename was the measured case, and the miss is silent, not an error.
-- A worktree makes a healthy repo look broken: checkouts with `core.symlinks=false` materialize every
-  `{skill}/references` symlink as a 13-byte text file, so the symlink contract test fails 18 times.
-  Run that check in the main tree; never "repair" the links from inside a worktree. This is also
-  why implementation rounds here run in a shared working directory, not isolated worktrees.
+- Do not run symlink-contract tests in a worktree with `core.symlinks=false`; implementation rounds
+  use the shared directory.
 - Every non-test `.js` on disk under `design-prototype/` needs a floor entry in
   `executable-quality-baseline.json` — the coverage checker fails `INVENTORY_UNFLOORED` otherwise.
   The only exclusions are one named list in `check-node-coverage.js` (config, `node_modules/`,
@@ -416,10 +303,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   alike. The root is the exported `INVENTORY_ROOT`; import it rather than recomputing a root
   locally, which is how `run-node-coverage.js` silently narrowed the sweep back to `tools/`
   after IMPL-19 widened it.
-- `ruff`'s `extend-exclude` anchors with `./`, not with a leading `/`. A bare `docs` matches any
-  directory of that name at any depth; `"/docs"` matches nothing at all and silently un-excludes
-  the root, which is the failure mode — the sweep jumps from 97 to 401 files and the immutable
-  `docs/` corpus enters the format gate. `"./docs"` is the form that anchors.
+- Ruff's root docs exclusion is `./docs`, not `/docs`.
 - A rule about what a **report says** needs an assertion that opens a report.
   `NamedModelInReportsTests` in `tests/test_report_content_contract.py` is the shape to copy: derive
   the subject set from `tracked_markdown_records()` (narrowed by report-role name shape *and* by
@@ -434,10 +318,11 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   unconstrained — `"row": ""` satisfies `startswith` for every row, so `row` is now asserted
   non-blank and a prefix of exactly one row, checked over all rows.
 - `latest-changes-review` skips context-only commits and reviews the current diff.
-- Review → plan → implementation → verification is user-driven; skills do not auto-invoke one another.
-  `review-cycle` is the skill whose entire job is that sequence, and it holds the boundary by
-  emitting a goal-loop plan the *harness* executes — it invokes no skill itself. That is what keeps
-  this line true with a cycle orchestrator installed, not an exception to it.
+- Review → plan → implementation → verification is user-driven; skills never invoke one another.
+  Review Cycle only emits a bounded, user-approved handoff: `capability` requires an exact target,
+  reference evidence, and checkable outcomes, while `direct-change` requires target and outcomes
+  without reference evidence. Both mint canonical English `OP-nn` source findings; legacy refs
+  remain out until the scope gate, and manual/Goal delivery re-plans from the latest verification.
 - A missing finding in a later review is not evidence of resolution.
 - A quick review with actionable findings must save them; clean quick reviews stay chat-only.
 - `### IMPL-nn:` with a colon creates card identity, so only a guide may use it. A report that
