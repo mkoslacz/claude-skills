@@ -170,7 +170,21 @@ function auditInvalid(error) {
 }
 
 function canonicalUnavailableReport(audit) {
-  if (!isPlainObject(audit) || Object.keys(audit).sort().join(',') !== 'error') return false;
+  if (!isPlainObject(audit)) return false;
+  const topLevelFields = Object.keys(audit).sort().join(',');
+  if (topLevelFields === 'error,message') {
+    const error = audit.error;
+    return (
+      typeof audit.message === 'string' &&
+      !/[\r\n\0\u2028\u2029]/.test(audit.message) &&
+      /^request to \S+ failed, reason: \S(?:.*\S)?$/.test(audit.message) &&
+      isPlainObject(error) &&
+      Object.keys(error).sort().join(',') === 'detail,summary' &&
+      typeof error.detail === 'string' &&
+      typeof error.summary === 'string'
+    );
+  }
+  if (topLevelFields !== 'error') return false;
   const error = audit.error;
   if (!isPlainObject(error)) return false;
   const fields = Object.keys(error).sort().join(',');
@@ -178,6 +192,13 @@ function canonicalUnavailableReport(audit) {
   if (typeof error.code !== 'string' || !error.code.trim() || /[\r\n\0]/.test(error.code)) return false;
   if (typeof error.summary !== 'string' || !error.summary.trim() || /\0/.test(error.summary)) return false;
   return error.detail === undefined || (typeof error.detail === 'string' && !/\0/.test(error.detail));
+}
+
+function observationStatusError(observation, exitStatus) {
+  const contradictory =
+    (observation === 'clean' && exitStatus !== 0) || (observation === 'unavailable' && exitStatus === 0);
+  if (!contradictory) return undefined;
+  return new NpmAuditPolicyError('AUDIT_INVALID', 'npm audit observation contradicts captured exit status');
 }
 
 function sortAdvisories(advisories) {
@@ -481,6 +502,13 @@ function main(argv = process.argv.slice(2), overrides = {}) {
     } catch (error) {
       auditError = auditInvalid(error);
       observation = auditError.code === 'AUDIT_UNAVAILABLE' ? 'unavailable' : 'invalid';
+    }
+  }
+  if (!capture.exitStatus.error) {
+    const statusError = observationStatusError(observation, capture.exitStatus.value);
+    if (statusError) {
+      auditError = statusError;
+      observation = 'invalid';
     }
   }
   if (output !== undefined) {

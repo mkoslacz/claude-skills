@@ -251,6 +251,25 @@ test('dependency-audit checker writes byte-exact external normalized evidence be
   assert.doesNotMatch(evidenceBytes.toString('utf8'), new RegExp(REPOSITORY_ROOT.replaceAll('/', '\\/')));
 });
 
+test('dependency-audit checker rejects a clean observation whose captured exit status is nonzero', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'contradictory-clean.normalized.json');
+  const raw = fs.readFileSync(auditFile('clean.json'));
+  const capture = captureFiles(directory, { status: '1\n' });
+
+  assertPolicyError(
+    () => runChecker(checkerArguments(auditFile('clean.json'), emptyPolicyFile(directory), output, capture)),
+    'AUDIT_INVALID'
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'invalid',
+    capture: expectedCapture(raw, capture, 1),
+    advisories: [],
+    error_code: 'AUDIT_INVALID',
+  });
+});
+
 test('dependency-audit checker preserves a vulnerable report with a nonzero npm exit before policy', t => {
   const directory = externalDirectory(t);
   const output = path.join(directory, 'approved-vulnerable.json');
@@ -273,6 +292,38 @@ test('dependency-audit checker preserves a vulnerable report with a nonzero npm 
     schema: EVIDENCE_SCHEMA,
     observation: 'vulnerable',
     capture: expectedCapture(raw, capture, 1),
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+  });
+});
+
+test('dependency-audit checker leaves a vulnerable report policy-driven when audit-level yields exit status zero', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'approved-vulnerable-zero-status.json');
+  const raw = fs.readFileSync(auditFile('new-advisory.json'));
+  const capture = captureFiles(directory);
+  const policy = path.join(directory, 'approved-policy.json');
+  fs.writeFileSync(policy, `${JSON.stringify(exception())}\n`, { encoding: 'utf8', mode: 0o600 });
+
+  assert.deepEqual(runChecker(checkerArguments(auditFile('new-advisory.json'), policy, output, capture)), {
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+    exceptions: exception().exceptions,
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'vulnerable',
+    capture: expectedCapture(raw, capture, 0),
     advisories: [
       {
         id: '110001',
@@ -328,6 +379,80 @@ test('dependency-audit checker records canonical npm unavailability without leak
     error_code: 'AUDIT_UNAVAILABLE',
   });
   assert.doesNotMatch(normalizedBytes.toString('utf8'), /registry token/);
+});
+
+test('dependency-audit checker records the bounded npm 11 transport envelope as unavailable without leaking stderr', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'npm11-unavailable.normalized.json');
+  const raw = fs.readFileSync(auditFile('npm11-unavailable.json'));
+  const secret = 'registry token must not enter normalized evidence\n';
+  const capture = captureFiles(directory, { status: '1\n', stderr: secret });
+
+  assertPolicyError(
+    () =>
+      runChecker(checkerArguments(auditFile('npm11-unavailable.json'), emptyPolicyFile(directory), output, capture)),
+    'AUDIT_UNAVAILABLE'
+  );
+  const normalizedBytes = fs.readFileSync(output);
+  assert.deepEqual(JSON.parse(normalizedBytes), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'unavailable',
+    capture: expectedCapture(raw, capture, 1),
+    advisories: [],
+    error_code: 'AUDIT_UNAVAILABLE',
+  });
+  assert.doesNotMatch(normalizedBytes.toString('utf8'), /registry token|registry\.npmjs\.org/);
+});
+
+test('dependency-audit checker rejects an npm 11 unavailable observation whose captured exit status is zero', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'contradictory-npm11-unavailable.normalized.json');
+  const raw = fs.readFileSync(auditFile('npm11-unavailable.json'));
+  const capture = captureFiles(directory);
+
+  assertPolicyError(
+    () =>
+      runChecker(checkerArguments(auditFile('npm11-unavailable.json'), emptyPolicyFile(directory), output, capture)),
+    'AUDIT_INVALID'
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'invalid',
+    capture: expectedCapture(raw, capture, 0),
+    advisories: [],
+    error_code: 'AUDIT_INVALID',
+  });
+});
+
+test('dependency-audit checker rejects npm 11 lookalikes outside the exact key, type, and message envelope', t => {
+  const directory = externalDirectory(t);
+  const capture = captureFiles(directory, { status: '1\n' });
+  const fixtures = [
+    'npm11-unavailable-extra-top-level.json',
+    'npm11-unavailable-extra-error-field.json',
+    'npm11-unavailable-multiline-message.json',
+    'npm11-unavailable-nul-message.json',
+    'npm11-unavailable-string-error.json',
+    'npm11-unavailable-wrong-message.json',
+    'npm11-unavailable-nonstring-detail.json',
+    'npm11-unavailable-nonstring-summary.json',
+  ];
+
+  for (const fixture of fixtures) {
+    const output = path.join(directory, `${fixture}.normalized.json`);
+    const raw = fs.readFileSync(auditFile(fixture));
+    assertPolicyError(
+      () => runChecker(checkerArguments(auditFile(fixture), emptyPolicyFile(directory), output, capture)),
+      'AUDIT_INVALID'
+    );
+    assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+      schema: EVIDENCE_SCHEMA,
+      observation: 'invalid',
+      capture: expectedCapture(raw, capture, 1),
+      advisories: [],
+      error_code: 'AUDIT_INVALID',
+    });
+  }
 });
 
 test('dependency-audit checker records malformed audit JSON as invalid, not unavailable', t => {
