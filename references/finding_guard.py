@@ -80,7 +80,13 @@ WORD_CHARACTER = re.compile(r"\w")
 # is a live reference, so both are removed — marker and content together —
 # before a cell is read for naming or for residue.
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-STRIKETHROUGH = re.compile(r"~~.*?~~", re.DOTALL)
+# A delimiter is exactly two tildes. Longer runs are different Markdown
+# syntax (most importantly the `~~~` fence literal our own guides discuss),
+# and taking a two-character slice out of one can pair two unrelated code
+# examples across an entire document and erase live lifecycle rows between
+# them. The lookarounds retain the existing multi-line span while making the
+# delimiter boundary explicit.
+STRIKETHROUGH = re.compile(r"(?<!~)~~(?!~).*?(?<!~)~~(?!~)", re.DOTALL)
 # Every heading this module parses for identity. `_swallowed_lifecycle` reads
 # the set to tell a report whose content a fence ate from a document that
 # simply is not a report; `_finding_sections` reads the pattern.

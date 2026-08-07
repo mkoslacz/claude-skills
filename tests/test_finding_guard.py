@@ -2805,6 +2805,54 @@ class FindingGuardTests(unittest.TestCase):
             ],
         )
 
+    def test_tilde_fence_literals_do_not_mask_a_card_between_them(self) -> None:
+        """Two inline `~~~` examples cannot become document-wide strike marks.
+
+        This is the minimal shape of the committed v11 guide: prose discusses
+        a tilde fence in an inline code span, a lifecycle card follows, and a
+        later test scenario names the same fence literal. Treating the first
+        two tildes of each literal as `~~` used to erase the card between them.
+        The final struck text is the positive control for real masking.
+        """
+        document = """# Guide
+
+The earlier repair covers a `~~~` fence and list items.
+
+### IMPL-1: Keep this live card
+
+**Source:** `docs/audits/review.md#CR-01`
+
+#### Test scenarios
+
+Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `docs/audits/review.md#CR-01`
+- State: `planned`
+- Evidence: `test:tilde-literal`
+- Next: `start implementation`
+"""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "docs/impl-guides/guide.md"
+            self.write(root, "docs/impl-guides/guide.md", document)
+
+            artifact = GUARD.parse_artifact(root, path)
+            _source, visible, _quoted = GUARD._reader_visible(document)
+
+        self.assertEqual(
+            [card.key for card in artifact.cards],
+            ["docs/impl-guides/guide.md#IMPL-1"],
+        )
+        self.assertEqual(artifact.cards[0].sources, ("docs/audits/review.md#CR-01",))
+        self.assertIn("### IMPL-1: Keep this live card", visible)
+        scenario = next(line for line in visible if line.startswith("Exercise both"))
+        self.assertIn("`~~~`", scenario)
+        self.assertNotIn("withdrawn", scenario)
+        self.assertNotIn("~~This", scenario)
+
     def test_a_wholly_indented_report_emits_nothing_and_is_not_refused(self) -> None:
         """The boundary the second block type puts on the swallowed-report rule.
 
