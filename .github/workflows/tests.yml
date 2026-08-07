@@ -94,13 +94,25 @@ jobs:
         env:
           NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
           NPM_AUDIT_STDERR: ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
-        run: npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true
+          NPM_AUDIT_STATUS: ${{ runner.temp }}/design-prototype-npm-audit.status
+        run: |
+          set +e
+          npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"
+          npm_audit_status=$?
+          set -e
+          printf '%d\n' "$npm_audit_status" > "$NPM_AUDIT_STATUS"
       - name: Enforce npm audit policy
         working-directory: design-prototype/tools
         env:
           NPM_AUDIT_RAW: ${{ runner.temp }}/design-prototype-npm-audit.raw.json
+          NPM_AUDIT_STDERR: ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
+          NPM_AUDIT_STATUS: ${{ runner.temp }}/design-prototype-npm-audit.status
           NPM_AUDIT_NORMALIZED: ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
-        run: node quality/check-npm-audit.js "$NPM_AUDIT_RAW" --normalized-output "$NPM_AUDIT_NORMALIZED"
+        run: |
+          node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \
+            --stderr "$NPM_AUDIT_STDERR" \
+            --exit-status "$NPM_AUDIT_STATUS" \
+            --normalized-output "$NPM_AUDIT_NORMALIZED"
       - name: Upload npm audit evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -110,6 +122,7 @@ jobs:
           path: |
             ${{ runner.temp }}/design-prototype-npm-audit.raw.json
             ${{ runner.temp }}/design-prototype-npm-audit.stderr.log
+            ${{ runner.temp }}/design-prototype-npm-audit.status
             ${{ runner.temp }}/design-prototype-npm-audit.normalized.json
       - name: Node behavior tests
         working-directory: design-prototype/tools

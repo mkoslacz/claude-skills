@@ -80,6 +80,14 @@ node tools/generate-fig.js prototype.json out.fig   # one importable file
 
 ## Node coverage evidence
 
+The tools generally support Node.js **>= 22**. Native coverage is a narrower
+measurement contract: select **Node.js 22 exactly** on `PATH` before running
+`npm run test:coverage`, because later V8 versions can change branch counters
+without changing product behavior. Any other Node major exits with
+`NODE_COVERAGE_RUNTIME_UNSUPPORTED` before allocating evidence or starting the
+child test process. That unsupported-runtime error is deliberate; it is not a
+coverage-regression verdict.
+
 `npm run test:coverage` keeps the child Node test transcript outside the
 repository before it evaluates the coverage ratchet. A passing run prints one
 bounded JSON receipt whose `evidence_path`, `evidence_digest`, `evidence_bytes`,

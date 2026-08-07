@@ -27,6 +27,10 @@ GATE_DOCS = ("CLAUDE.md", "AGENTS.md", "README.md")
 GATE_ANCHOR = "coverage run"
 BASH_FENCE = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
 WORKFLOW_RUN = re.compile(r"^\s*run: (python -m coverage .*)$", re.MULTILINE)
+TOOLS_README = ROOT / "design-prototype" / "tools" / "README.md"
+NODE_22_COVERAGE_PRECONDITION = (
+    "# Node.js 22 must be selected on PATH for comparable native coverage."
+)
 
 
 def read_gate_blocks(root: Path) -> dict[str, str]:
@@ -89,6 +93,50 @@ def write_version_fixture(
 
 
 class VersionConsistencyTests(unittest.TestCase):
+    def assert_documented_gate_contract(self, block: str) -> None:
+        self.assertNotIn("|| true", block)
+        self.assertNotIn("continue-on-error", block)
+        for line in (
+            'npm_audit_evidence_dir="$(mktemp -d)"',
+            'NPM_AUDIT_RAW="${npm_audit_evidence_dir}/audit.raw.json"',
+            'NPM_AUDIT_STDERR="${npm_audit_evidence_dir}/audit.stderr.log"',
+            'NPM_AUDIT_STATUS="${npm_audit_evidence_dir}/audit.status"',
+            'NPM_AUDIT_NORMALIZED="${npm_audit_evidence_dir}/audit.normalized.json"',
+            "set +e",
+            'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"',
+            "npm_audit_status=$?",
+            "set -e",
+            'printf \'%d\\n\' "$npm_audit_status" > "$NPM_AUDIT_STATUS"',
+            'node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \\\n'
+            '  --stderr "$NPM_AUDIT_STDERR" \\\n'
+            '  --exit-status "$NPM_AUDIT_STATUS" \\\n'
+            '  --normalized-output "$NPM_AUDIT_NORMALIZED"',
+            NODE_22_COVERAGE_PRECONDITION,
+            "npm run test:coverage",
+        ):
+            self.assertIn(line, block)
+
+        capture = block.index(
+            'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"'
+        )
+        status = block.index("npm_audit_status=$?")
+        canonical_status = block.index(
+            'printf \'%d\\n\' "$npm_audit_status" > "$NPM_AUDIT_STATUS"'
+        )
+        checker = block.index('node quality/check-npm-audit.js "$NPM_AUDIT_RAW"')
+        disable_errexit = block.index("set +e")
+        enable_errexit = block.index("set -e")
+        node_precondition = block.index(NODE_22_COVERAGE_PRECONDITION)
+        coverage = block.index("npm run test:coverage")
+        self.assertLess(disable_errexit, capture)
+        self.assertLess(capture, status)
+        self.assertLess(status, enable_errexit)
+        self.assertLess(enable_errexit, canonical_status)
+        self.assertLess(canonical_status, checker)
+        self.assertLess(node_precondition, coverage)
+        self.assertNotIn("/opt/homebrew", block)
+        self.assertNotIn("node@22/bin", block)
+
     def test_version_copies_agree_on_the_live_tree(self) -> None:
         sources = read_version_sources(ROOT)
         self.assertEqual(
@@ -139,6 +187,21 @@ class VersionConsistencyTests(unittest.TestCase):
             + " are not byte-identical",
         )
 
+    def test_every_documented_gate_is_fail_closed_and_names_node_22(self) -> None:
+        for name, block in read_gate_blocks(ROOT).items():
+            with self.subTest(document=name):
+                self.assert_documented_gate_contract(block)
+
+    def test_tools_readme_separates_general_support_from_native_coverage(self) -> None:
+        text = TOOLS_README.read_text(encoding="utf-8")
+        self.assertIn("The tools generally support Node.js **>= 22**.", text)
+        self.assertIn("select **Node.js 22 exactly** on `PATH`", text)
+        self.assertIn("`NODE_COVERAGE_RUNTIME_UNSUPPORTED`", text)
+        self.assertIn(
+            "before allocating evidence or starting the\nchild test process", text
+        )
+        self.assertIn("unsupported-runtime error is deliberate", text)
+
     def test_ci_runs_the_coverage_commands_the_docs_publish(self) -> None:
         # The workflow is the fourth copy, but it is not byte-identical by construction:
         # CI calls `python`, the docs call `python3`. The invariant is that the commands
@@ -173,6 +236,36 @@ class VersionConsistencyTests(unittest.TestCase):
                         )
                         (root / name).write_text(f"# doc\n\n{text}", encoding="utf-8")
                     self.assertGreater(len(set(read_gate_blocks(root).values())), 1)
+
+    def test_documented_gate_contract_reddens_provenance_and_runtime_regressions(
+        self,
+    ) -> None:
+        block = read_gate_blocks(ROOT)["CLAUDE.md"]
+        mutations = (
+            ("removed status capture", "npm_audit_status=$?\n", ""),
+            (
+                "removed stderr provenance argument",
+                '  --stderr "$NPM_AUDIT_STDERR" \\\n',
+                "",
+            ),
+            (
+                "removed status provenance argument",
+                '  --exit-status "$NPM_AUDIT_STATUS" \\\n',
+                "",
+            ),
+            (
+                "reintroduced masked audit failure",
+                'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"\n',
+                'npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR" || true\n',
+            ),
+            ("removed Node 22 precondition", f"{NODE_22_COVERAGE_PRECONDITION}\n", ""),
+        )
+        for label, old, new in mutations:
+            with self.subTest(regression=label):
+                self.assertEqual(block.count(old), 1, f"mutation target: {old!r}")
+                mutated = block.replace(old, new, 1)
+                with self.assertRaises(AssertionError):
+                    self.assert_documented_gate_contract(mutated)
 
     def test_matching_copies_pass_in_a_temp_tree(self) -> None:
         # Non-vacuity in the other direction: the check must not always fail.

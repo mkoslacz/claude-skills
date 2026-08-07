@@ -66,9 +66,22 @@ python3 -m mypy
 git ls-files -z -- '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=error
 cd design-prototype/tools
 npm ci
-npm audit --json > /tmp/npm-audit.json || true
-node quality/check-npm-audit.js /tmp/npm-audit.json
+npm_audit_evidence_dir="$(mktemp -d)"
+NPM_AUDIT_RAW="${npm_audit_evidence_dir}/audit.raw.json"
+NPM_AUDIT_STDERR="${npm_audit_evidence_dir}/audit.stderr.log"
+NPM_AUDIT_STATUS="${npm_audit_evidence_dir}/audit.status"
+NPM_AUDIT_NORMALIZED="${npm_audit_evidence_dir}/audit.normalized.json"
+set +e
+npm audit --json > "$NPM_AUDIT_RAW" 2> "$NPM_AUDIT_STDERR"
+npm_audit_status=$?
+set -e
+printf '%d\n' "$npm_audit_status" > "$NPM_AUDIT_STATUS"
+node quality/check-npm-audit.js "$NPM_AUDIT_RAW" \
+  --stderr "$NPM_AUDIT_STDERR" \
+  --exit-status "$NPM_AUDIT_STATUS" \
+  --normalized-output "$NPM_AUDIT_NORMALIZED"
 npm run test
+# Node.js 22 must be selected on PATH for comparable native coverage.
 npm run test:coverage
 npm run format:check
 npm run lint
