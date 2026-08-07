@@ -44,6 +44,13 @@ Use this brief throughout Phase 1 to prioritize discovery. If no brief — proce
 
 Read and analyze EVERYTHING below. Do not skip any step.
 
+Read `references/discovery-record.md` in full and use its schema for every discovery result.
+Phase 1 always returns one structured record with `facts[]`, `gotchas[]`, `gaps[]`, and
+`injection_attempts[]`; repository size changes how the record is collected, never what is
+returned. Materialize it at `docs/context/discovery-record-YYYYMMDD-HHMM.md`, never under
+`docs/audits/` and never with a `## Findings` heading, for the lifecycle-identity reason the
+reference states.
+
 #### 1a. Memory Context
 - Read memory context — follow "How to Read Memory" in `references/memory-schema.md` (relative to this skill).
 - Focus on `user` memories (adapt CLAUDE.md tone/depth) and `feedback` memories (conventions the user cares about).
@@ -65,6 +72,58 @@ find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*
 - Identify entry points
 
 #### 1d. Key Files
+
+Measure the repository before choosing an execution path: run `git ls-files | wc -l` and compare
+the result with **1,500 tracked files**.
+
+- With fewer than 1,500 tracked files, keep the sequential path below unchanged and fill the
+  discovery record in the current context.
+- With at least 1,500 tracked files, use the fan-out path below: partition the tracked tree into
+  disjoint slices by architectural or top-level area and assign one launched agent per slice.
+
+The threshold protects representativeness: beyond it, one context cannot hold a representative
+sample, so 5-10 files stop being a representative sample and become an anecdote. Its calibration
+point is the measured 20,196 tracked files where fan-out was right: 12 agents, 926 tool calls, and
+29 minutes, while the sequential path would have read 5-10 files. Treat 1,500 as a falsifiable
+calibration, not a timeless constant. Below it, if `gaps[]` is dominated by "not established, not
+read", the threshold is too high. Above it, if agents mostly return `gaps[]` about other slices,
+the threshold is too low or the split is wrong.
+
+For the fan-out path:
+
+1. Form disjoint slices whose union is the tracked discovery scope. Record any deliberate filter
+   (for example a tracked `vendor/` subtree) beside the `git ls-files | wc -l` measurement; two
+   agents must never receive the same file.
+2. Before any spend, state a numeric cost using the existing session formula shape:
+   `discovery sessions = 1 orchestrator + N slice agents`. Substitute the slice count for this
+   tree and show the evaluated `1 + N = total sessions`, not only the formula or an adjective.
+3. Wait for explicit operator opt-in in the current turn before any fan-out spend. Approval from a
+   previous turn or run does not carry over.
+4. Use this launch brief as a hard contract:
+
+   Each launched agent receives its slice of the tree, the record shape in `references/discovery-record.md`, `references/untrusted-content.md`, and the expected base commit.
+
+   The agent's first action is `git -C <repo> rev-parse HEAD`; it reports the result before reading
+   anything, and a mismatch with the expected base makes it stop. It reads only its disjoint slice
+   and returns only one discovery record, including the header's `files_opened[]` list.
+5. Only after that opt-in, launch one agent per slice in parallel. If the runtime exposes no agent
+   API, one agent takes the same slices in order and the output states that discovery ran
+   sequentially; the record and coverage obligations do not change.
+6. Treat a silent or failed agent as an unvisited slice: add that slice to `gaps[]` and to the areas
+   never visited. Never count it as checked and empty.
+7. Merge the returned records, deduplicating identical claims only when their evidence identifies
+   the same opened source. Sum unique `files_opened[]` values; overlap is a slicing defect, not
+   corroboration.
+8. Reconcile the merged record for mutually exclusive claims before Phase 2 writes anything.
+   Resolve contradictions by evidence only, never by averaging, hedging, or keeping both. If the
+   evidence cannot settle a pair, remove both from `facts[]` and add one `gaps[]` entry naming the
+   disagreement, both claims and both evidence sets. A `CLAUDE.md` carrying both halves is worse
+   than one carrying neither because it gives both the toolkit's authority without telling the
+   reader which one to act on.
+9. Write coverage into `CLAUDE.md` and every generated discovery artifact: the number of unique
+   files actually opened, the total tracked files used by the branch measurement, and the areas of
+   the tree never visited. This makes "checked and empty" distinguishable from "nobody looked".
+
 Read 5-10 most important files — entry points, main modules, configuration:
 - Main entry point (index.ts, main.py, main.go, App.tsx, etc.)
 - Router / routing (if web)
@@ -142,6 +201,9 @@ Identify EXISTING patterns based on code:
 ### Phase 2: Synthesis — CLAUDE.md
 
 Generate CLAUDE.md in the project root. If it exists — update it, don't blindly overwrite.
+
+Write CLAUDE.md from the reconciled discovery record, not from session recollection. Preserve the
+record's evidence boundary: material in `gaps[]` is uncertainty to disclose, never a fact to promote.
 
 **Read the template from `references/claude-md-template.md` (relative to this skill).** Use it as the structure, filled with REAL content from what you discovered in Phase 1.
 
