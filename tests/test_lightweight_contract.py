@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import tomllib
 import unittest
@@ -101,7 +102,9 @@ def cited_reference_names(paths: list[Path]) -> set[str]:
 # The class is closed by inversion: extract the guard-base step's own lines and require
 # every `base=` assignment inside it to be one of the three expressions the step's
 # design actually uses — any other spelling, literal or computed, is rejected by
-# construction because it is not a member of this set.
+# construction because it is not a member of this set. Extraction is deliberately a
+# bounded shell parser: the live step uses standalone assignments, and any other shell
+# context that can carry a `base=` token is refused rather than guessed at.
 GUARD_BASE_STEP_NAME = "Compute lossless guard base"
 APPROVED_GUARD_BASE_ASSIGNMENTS = {
     "",  # the step's own initialization, before any branch runs
@@ -109,7 +112,90 @@ APPROVED_GUARD_BASE_ASSIGNMENTS = {
     "$before",
     "$merged",
 }
-GUARD_BASE_ASSIGNMENT = re.compile(r'^\s*base="([^"]*)"\s*$', re.MULTILINE)
+
+
+def _shell_tokens(line: str) -> list[str]:
+    """Tokenize one physical shell line without expanding or executing any text."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    return list(lexer)
+
+
+def _direct_base_rhs(line: str, line_number: int) -> str:
+    """Return a standalone `base=` assignment's bounded, source-level RHS.
+
+    The live assignments use either an empty double-quoted word or one double-quoted
+    expansion. Single-quoted and unquoted words are still extracted so the allowlist
+    can reject their values. Shell-word concatenation, escapes outside double quotes,
+    and trailing commands are outside this step's grammar and fail closed.
+    """
+    rhs = line.lstrip()[len("base=") :]
+    if not rhs:
+        return ""
+
+    if rhs[0] == "'":
+        closing = rhs.find("'", 1)
+        if closing < 0:
+            raise ValueError(f"line {line_number}: unterminated base= single quote")
+        value = rhs[: closing + 1]
+        tail = rhs[closing + 1 :]
+    elif rhs[0] == '"':
+        closing = 1
+        while closing < len(rhs):
+            if rhs[closing] == "\\":
+                closing += 2
+                continue
+            if rhs[closing] == '"':
+                break
+            closing += 1
+        if closing >= len(rhs):
+            raise ValueError(f"line {line_number}: unterminated base= double quote")
+        value = rhs[1:closing]
+        tail = rhs[closing + 1 :]
+    else:
+        match = re.match(r"[^\s;&|<>]+", rhs)
+        if match is None:
+            raise ValueError(f"line {line_number}: empty or unsupported base= word")
+        value = match.group(0)
+        tail = rhs[match.end() :]
+
+    if tail and not tail.isspace() and not re.fullmatch(r"\s+#.*", tail):
+        raise ValueError(
+            f"line {line_number}: unsupported shell content after base= assignment"
+        )
+    return value
+
+
+def extract_guard_base_assignments(step: str) -> list[str]:
+    """Extract every standalone `base=` assignment or fail on another effective form.
+
+    Only the named step is passed here. Its one non-assignment occurrence is the exact
+    `echo` that publishes the already-resolved value. A `base=` token in any other
+    command context (`export`, `eval`, an inline `then`, and so on) may assign the
+    variable but is outside the standalone grammar, so it is an explicit refusal.
+    """
+    assignments: list[str] = []
+    output_tokens = ["echo", "base=$base", ">>", "$GITHUB_OUTPUT"]
+    for line_number, line in enumerate(step.splitlines(), start=1):
+        if line.lstrip().startswith("base="):
+            assignments.append(_direct_base_rhs(line, line_number))
+            continue
+        if "base=" not in line:
+            continue
+        try:
+            tokens = _shell_tokens(line)
+        except ValueError as error:
+            raise ValueError(
+                f"line {line_number}: unparseable shell containing base=: {error}"
+            ) from error
+        if tokens == output_tokens:
+            continue
+        if any("base=" in token for token in tokens):
+            raise ValueError(
+                f"line {line_number}: unsupported shell form containing base="
+            )
+    return assignments
 
 
 def extract_workflow_step(workflow: str, step_name: str) -> str:
@@ -678,18 +764,45 @@ class LightweightContractTests(unittest.TestCase):
         # right-hand side to be one of the three the design uses. Any other value —
         # literal or computed — fails by construction, because it is absent from the
         # set rather than present on a list.
-        assignments = GUARD_BASE_ASSIGNMENT.findall(step)
-        self.assertTrue(assignments, "no base= assignment found in the guard-base step")
-        for value in assignments:
-            with self.subTest(assignment=value):
+        def assert_approved_assignments(subject: str) -> None:
+            assignments = extract_guard_base_assignments(subject)
+            self.assertTrue(
+                assignments, "no base= assignment found in the guard-base step"
+            )
+            for value in assignments:
                 self.assertIn(
                     value,
                     APPROVED_GUARD_BASE_ASSIGNMENTS,
-                    f'base="{value}" is not one of the three approved guard-base '
+                    f"base={value!r} is not one of the three approved guard-base "
                     "expressions (the PR base sha, $before, or $merged); any other "
                     "right-hand side narrows the immutability guard to fewer commits "
                     "than the pushed range on some event",
                 )
+
+        assert_approved_assignments(step)
+        self.assertEqual(
+            set(extract_guard_base_assignments(step)),
+            APPROVED_GUARD_BASE_ASSIGNMENTS,
+            "the live step must retain its empty initialization, PR base, $before, "
+            "and $merged assignments",
+        )
+
+        # CR-06 mutation sweep: every subject starts with the named live workflow step,
+        # then gains one physical assignment spelling the shell could execute. Keeping
+        # all cases inside this test is intentional: restoring the former narrow
+        # extractor must redden exactly this contract test, not five fixture-only tests.
+        narrowing_assignments = {
+            "unquoted": "base=HEAD^",
+            "single quoted": "base='HEAD^'",
+            "command substitution": "base=$(git rev-parse HEAD~1)",
+            "double quoted with comment": 'base="HEAD^" # narrow',
+            "unsupported export builtin": "export base=HEAD^",
+        }
+        for spelling, assignment in narrowing_assignments.items():
+            with self.subTest(narrowing_assignment=spelling):
+                mutated_step = f"{step}\n          {assignment}"
+                with self.assertRaises((AssertionError, ValueError)):
+                    assert_approved_assignments(mutated_step)
         # Scoped to the guard-base step itself, not the whole file: a fail-loud
         # branch elsewhere in the workflow must not satisfy this by accident, which
         # is how the old `assertIn("exit 1", workflow)` stayed green with the guard

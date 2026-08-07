@@ -271,6 +271,48 @@ def _read_markdown(content: str) -> tuple[list[str], dict[int, int]]:
     return lines, quoted
 
 
+def _mask_reader_invisible(match: re.Match[str]) -> str:
+    """Blank one reader-invisible span without moving a later source line."""
+    return "".join("\n" if character == "\n" else " " for character in match.group())
+
+
+def _reader_visible(
+    content: str,
+) -> tuple[list[str], list[str], dict[int, int]]:
+    """One reader-facing representation for every identity-producing parser.
+
+    CommonMark still owns block structure: `_read_markdown` first decides which
+    source lines belong to fences, indented code, and HTML blocks. This second
+    step only masks the two inline constructs the lifecycle contract treats as
+    non-identity — HTML comments and Markdown strikethrough — replacing every
+    non-newline character with a space. Joining and splitting uses only the
+    `\n` boundaries `StateBlock` already produced, and the equality assertion
+    makes preserving source-line positions part of the function's contract.
+
+    Every parser below receives this same `visible` line array. A hidden ref
+    therefore cannot mint or close state through a table parser while the
+    visible ref beside it remains available, and `_naming_mentions` reuses this
+    representation instead of maintaining a second masking rule.
+    """
+    source, quoted = _read_markdown(content)
+    if not source:
+        return source, source, quoted
+    # Remove quoted bytes from the inline-mask subject before looking for
+    # `~~`: a tilde fence is block syntax, not a strikethrough delimiter. The
+    # parser has already decided that boundary; this representation consumes
+    # its answer rather than trying to recognise the fence again.
+    subject = [
+        " " * len(line) if index in quoted else line
+        for index, line in enumerate(source)
+    ]
+    masked = "\n".join(subject)
+    for pattern in (HTML_COMMENT, STRIKETHROUGH):
+        masked = pattern.sub(_mask_reader_invisible, masked)
+    visible = masked.split("\n")
+    assert len(visible) == len(source)
+    return source, visible, quoted
+
+
 def _drop_quoted(lines: list[str], quoted: Quoted) -> list[str]:
     """Keep only the lines a reader is shown as content: quoted text has no identity.
 
@@ -300,7 +342,8 @@ def _visible_lines(content: str) -> list[str]:
     So the parser owns the split at every entry point, and a caller holding
     lines has to say what document it means before it can ask.
     """
-    return _drop_quoted(*_read_markdown(content))
+    _source, visible, quoted = _reader_visible(content)
+    return _drop_quoted(visible, quoted)
 
 
 def _is_lifecycle_heading(line: str) -> bool:
@@ -469,7 +512,8 @@ def _naming_mentions(cell: str) -> set[str]:
     / IMPL-4` is therefore prose, not a naming cell, by the same residue test;
     write the bare ref instead.
     """
-    visible = STRIKETHROUGH.sub(" ", HTML_COMMENT.sub(" ", cell))
+    _source, visible_lines, quoted = _reader_visible(cell)
+    visible = "\n".join(_drop_quoted(visible_lines, quoted))
     residue = _masked_refs(visible)
     for bare in ANY_ID.findall(residue):
         residue = residue.replace(bare, " ")
@@ -847,7 +891,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
             )
             errors.append(f"{relative}: {error_type}")
         return artifact
-    raw, quoted = _read_markdown(content)
+    raw, lines, quoted = _reader_visible(content)
     # The swallowed-report error travels on the same unconditional channel as
     # `unreadable`, not on `artifact.errors`, and for the same reason: `analyze`
     # reports `artifact.errors` only for an artifact that is active or carries a
@@ -858,7 +902,7 @@ def parse_artifact(root: Path, path: Path, errors: list[str] | None = None) -> A
     swallowed = _swallowed_lifecycle(raw, quoted)
     if swallowed and errors is not None:
         errors.append(f"{relative}: {swallowed}")
-    lines = _drop_quoted(raw, quoted)
+    lines = _drop_quoted(lines, quoted)
     _parse_handoff(lines, artifact)
     _parse_findings(lines, artifact)
     _parse_cards(lines, artifact)
@@ -1411,7 +1455,8 @@ def _active_at_ref(root: Path, base: str, path: str) -> tuple[bool, list[str]]:
     if shown.returncode:
         return False, []
     artifact = Artifact(path)
-    _parse_handoff(_drop_quoted(*_read_markdown(shown.stdout)), artifact)
+    _source, visible, quoted = _reader_visible(shown.stdout)
+    _parse_handoff(_drop_quoted(visible, quoted), artifact)
     return artifact.active, []
 
 

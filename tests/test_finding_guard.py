@@ -1807,6 +1807,79 @@ class FindingGuardTests(unittest.TestCase):
                 ],
             )
 
+    def test_an_inline_hidden_verification_closes_nothing_but_a_visible_ref_beside_it_does(
+        self,
+    ) -> None:
+        """The outcome parser reads the same reader-visible identity as a person.
+
+        The first report hides its only card ref in an inline HTML comment, so
+        the source finding remains open. The control keeps a hidden, dangling
+        ref in the same cell and adds the real visible ref beside it: only that
+        visible ref is verified, proving the mask does not discard the cell.
+        """
+
+        def report(row: str, scope: str) -> str:
+            return f"""# Verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+{row}
+
+## Handoff
+- Source: `docs/impl-guides/guideA.md`
+- Scope: {scope}
+- State: `verified`
+- Evidence: `test:reader-visible`
+- Next: `none`
+"""
+
+        target = "docs/impl-guides/guideA.md#IMPL-01"
+        finding = "docs/audits/review.md#CR-01"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guideA.md", GUIDE_A)
+            self.write(
+                root,
+                "docs/impl-guides/verify.md",
+                report(
+                    f"| <!-- `{target}` --> | verified | hidden |",
+                    "`hidden verification fixture`",
+                ),
+            )
+
+            hidden = GUARD.analyze(root)
+
+            self.assertEqual(hidden.errors, [])
+            self.assertIn(finding, self.open_refs(hidden))
+            verification = next(
+                artifact
+                for artifact in hidden.artifacts
+                if artifact.path == "docs/impl-guides/verify.md"
+            )
+            self.assertEqual(verification.verifications, {})
+
+            self.write(
+                root,
+                "docs/impl-guides/verify.md",
+                report(
+                    "| <!-- `docs/impl-guides/ghost.md#IMPL-99` --> "
+                    f"`{target}` | verified | visible control |",
+                    f"`{target}`",
+                ),
+            )
+            control = GUARD.analyze(root)
+
+            self.assertEqual(control.errors, [])
+            self.assertNotIn(finding, self.open_refs(control))
+            verification = next(
+                artifact
+                for artifact in control.artifacts
+                if artifact.path == "docs/impl-guides/verify.md"
+            )
+            self.assertEqual(verification.verifications, {target: "verified"})
+
     def test_a_quoted_findings_table_mints_no_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2699,6 +2772,38 @@ class FindingGuardTests(unittest.TestCase):
                     f"{preset} is indistinguishable from the guard's parser; this "
                     "assertion has stopped comparing anything",
                 )
+
+    def test_reader_visible_masking_preserves_every_source_line(self) -> None:
+        """Inline comments and strikes disappear without moving later lines.
+
+        The two spans cross real newlines on purpose. Replacing either match
+        with one space would collapse five parser-owned source lines to three,
+        making every later location point at the wrong row. The final line is
+        the positive control: ordinary visible content survives byte-for-byte.
+        """
+        document = (
+            "alpha <!-- hidden\n"
+            "continued --> omega\n"
+            "next ~~struck\n"
+            "continued~~ tail\n"
+            "last"
+        )
+
+        source, visible, quoted = GUARD._reader_visible(document)
+
+        self.assertEqual(len(source), 5)
+        self.assertEqual(len(visible), len(source))
+        self.assertEqual(quoted, {})
+        self.assertEqual(
+            visible,
+            [
+                "alpha            ",
+                "              omega",
+                "next         ",
+                "            tail",
+                "last",
+            ],
+        )
 
     def test_a_wholly_indented_report_emits_nothing_and_is_not_refused(self) -> None:
         """The boundary the second block type puts on the swallowed-report rule.
@@ -5134,6 +5239,84 @@ class FindingGuardTests(unittest.TestCase):
             )
             self.assertIn("docs/audits/review.md#CR-02", self.open_refs(analysis))
             self.assertIn("docs/audits/review.md#CR-03", self.open_refs(analysis))
+
+    def test_an_inline_hidden_decision_closes_nothing_but_a_visible_ref_beside_it_does(
+        self,
+    ) -> None:
+        """An HTML comment cannot carry rejection identity into the graph."""
+        hidden_ref = "`docs/audits/review.md#CR-02`"
+        visible_ref = "`docs/audits/review.md#CR-03`"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace(hidden_ref, f"<!-- {hidden_ref} -->")
+                ).replace(f"Scope: {hidden_ref}", "Scope: `hidden decision fixture`"),
+            )
+
+            hidden = GUARD.analyze(root)
+
+            self.assertEqual(hidden.errors, [])
+            self.assertEqual(hidden.decided, set())
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(hidden))
+
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace(
+                        hidden_ref, f"<!-- {hidden_ref} --> {visible_ref}"
+                    )
+                ).replace(f"Scope: {hidden_ref}", f"Scope: {visible_ref}"),
+            )
+            control = GUARD.analyze(root)
+
+            self.assertEqual(control.errors, [])
+            self.assertEqual(control.decided, {"docs/audits/review.md#CR-03"})
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(control))
+            self.assertNotIn("docs/audits/review.md#CR-03", self.open_refs(control))
+
+    def test_a_struck_decision_ref_closes_nothing_but_a_visible_ref_beside_it_does(
+        self,
+    ) -> None:
+        """Crossed-out identity is negated; adjacent visible identity stays live."""
+        struck_ref = "`docs/audits/review.md#CR-02`"
+        visible_ref = "`docs/audits/review.md#CR-03`"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", DECIDABLE_SOURCE)
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace(struck_ref, f"~~{struck_ref}~~")
+                ).replace(f"Scope: {struck_ref}", "Scope: `struck decision fixture`"),
+            )
+
+            struck = GUARD.analyze(root)
+
+            self.assertEqual(struck.errors, [])
+            self.assertEqual(struck.decided, set())
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(struck))
+
+            self.write(
+                root,
+                "docs/audits/decisions.md",
+                ONE_DECISION.format(
+                    row=DECISION_ROW.replace(
+                        struck_ref, f"~~{struck_ref}~~ {visible_ref}"
+                    )
+                ).replace(f"Scope: {struck_ref}", f"Scope: {visible_ref}"),
+            )
+            control = GUARD.analyze(root)
+
+            self.assertEqual(control.errors, [])
+            self.assertEqual(control.decided, {"docs/audits/review.md#CR-03"})
+            self.assertIn("docs/audits/review.md#CR-02", self.open_refs(control))
+            self.assertNotIn("docs/audits/review.md#CR-03", self.open_refs(control))
 
     def test_a_quoted_decision_row_closes_nothing(self) -> None:
         """The fence rule holds for this section too: quoted rows create no state."""
