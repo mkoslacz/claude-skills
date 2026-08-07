@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.1.1] - 2026-08-07
+
+### Fixed
+
+- Lifecycle evidence is now evaluated from one reader-visible representation: HTML comments and
+  real strikethrough text cannot create, close or rename findings, while literal `~~~` fence
+  markers remain visible. The guard applies the rule consistently to headings, Handoff fields,
+  finding references and active-state detection. [CR-01] [CR-03]
+- Prototype refresh preview commands declared in `prototype.json` now require explicit operator
+  opt-in through a command-line flag or environment variable on both refresh routes. [CR-02]
+- CI contract tests parse the checkout base assignment as a bounded shell-token subset and reject
+  shell expansion, substitution and comment-based broadening before accepting the four supported
+  literal forms. [CR-04] [CR-05]
+- The v12 implementation plan and its independent verification close the six critical references
+  without weakening the existing test floors. [CR-06]
+
 ## [7.1.0] - 2026-08-07
 
 ### Added
