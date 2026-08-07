@@ -25,7 +25,10 @@ for the guard that keeps it that way.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -41,6 +44,11 @@ WORKFLOW = REPOSITORY_ROOT / "design-prototype" / "templates" / "prototype-refre
 _SHORTHAND_LEVELS = {"write-all": "write", "read-all": "read"}
 
 GIT_MUTATION = re.compile(r"\bgit\s+(commit|push)\b")
+
+# A Pages package must never copy these directories.  `comments` is here for
+# the same reason as build dependencies: comment dumps contain reviewer PII,
+# even though comments.config*.json is intentionally publishable.
+_FORBIDDEN_PACKAGE_ROOTS = (".git", "tools", "node_modules", "research", "comments")
 
 
 def _trigger_keys(data: dict[Any, Any]) -> list[Any]:
@@ -121,6 +129,86 @@ def _declared_include_entries(data: dict[str, Any]) -> list[tuple[str, str]]:
                         if line.strip()
                     )
     return entries
+
+
+def _package_assembly_run(data: dict[str, Any]) -> str:
+    """Return the shell body that assembles the Pages artifact.
+
+    The package guard is about the artifact the workflow can actually make,
+    not whether an include declaration looks harmless in isolation.  Reusing
+    the shipped body keeps its Bash glob settings and recursive-copy behavior
+    in the assertion.
+    """
+    for job in data.get("jobs", {}).values():
+        for step in _steps(job):
+            env = step.get("env")
+            run = step.get("run")
+            if (
+                isinstance(env, dict)
+                and "PACKAGE_INCLUDE" in env
+                and isinstance(run, str)
+            ):
+                return run
+    raise AssertionError("no package-assembly step declares PACKAGE_INCLUDE")
+
+
+def _forbidden_paths_the_package_can_contain(run: str, entries: list[str]) -> set[str]:
+    """Execute the shipped assembler on sentinel paths and return escapes.
+
+    The fixture deliberately contains the sensitive paths a prototype root can
+    carry.  A passing result means the actual shell expansion and `cp -R` in
+    the workflow cannot place any sentinel directory in the Pages artifact.
+    """
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        fixture_root = Path(temporary_directory) / "prototype"
+        package_directory = Path(temporary_directory) / "pages-package"
+        fixture_root.mkdir()
+
+        for relative_path in (
+            ".git/HEAD",
+            "tools/node_modules/reviewer-record.json",
+            "node_modules/installed-package.json",
+            "research/interview-notes.md",
+            "comments/dump.md",
+            "assets/logo.svg",
+            "docs/usecases.md",
+            "docs/usecases/index.html",
+            "index.html",
+            "screen.css",
+            "screen.js",
+            "design.fig",
+            "preview-home.png",
+            "comments.config.json",
+            "changelog.json",
+            "usecases.built.json",
+        ):
+            path = fixture_root / relative_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("sentinel", encoding="utf-8")
+
+        completed = subprocess.run(
+            ["bash", "-c", run],
+            cwd=fixture_root,
+            check=False,
+            capture_output=True,
+            env={
+                **os.environ,
+                "PACKAGE_DIR": str(package_directory),
+                "PACKAGE_INCLUDE": "\n".join(entries),
+            },
+            text=True,
+        )
+        if completed.returncode:
+            raise AssertionError(
+                "the package assembly step did not run against the sentinel fixture:\n"
+                f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+            )
+
+        return {
+            root
+            for root in _FORBIDDEN_PACKAGE_ROOTS
+            if (package_directory / root).exists()
+        }
 
 
 class PrototypeRefreshWorkflowContractTests(unittest.TestCase):
@@ -253,7 +341,7 @@ class PrototypeRefreshWorkflowContractTests(unittest.TestCase):
                     f"the workflow's permissions do not grant {scope}: write",
                 )
 
-    def test_the_published_package_excludes_git_and_build_dependencies(self) -> None:
+    def test_the_published_package_cannot_include_forbidden_paths(self) -> None:
         data = self._data()
         pairs = _declared_include_entries(data)
         entries = [entry for _, entry in pairs]
@@ -263,16 +351,21 @@ class PrototypeRefreshWorkflowContractTests(unittest.TestCase):
             "in the workflow",
         )
 
-        forbidden_roots = {".git", "tools", "node_modules", "research"}
-        for job_id, entry in pairs:
-            first_segment = entry.split("/", 1)[0]
-            with self.subTest(entry=entry):
-                self.assertNotIn(
-                    first_segment,
-                    forbidden_roots,
-                    f"job {job_id!r} declares include entry {entry!r}, whose "
-                    f"first path segment {first_segment!r} is a build "
-                    "dependency or the full Git history",
+        assembly_run = _package_assembly_run(data)
+        self.assertEqual(
+            set(),
+            _forbidden_paths_the_package_can_contain(assembly_run, entries),
+            "the declared include list can copy a forbidden path into the Pages package",
+        )
+
+        for dangerous_entry in ("**", ".", "*"):
+            with self.subTest(entry=dangerous_entry):
+                self.assertTrue(
+                    _forbidden_paths_the_package_can_contain(
+                        assembly_run, ["index.html", dangerous_entry]
+                    ),
+                    f"the sentinel fixture did not prove that {dangerous_entry!r} "
+                    "can copy a forbidden path",
                 )
 
         required = (
