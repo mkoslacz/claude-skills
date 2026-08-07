@@ -22,15 +22,17 @@
 // never the program: the leading "node" is a required declaration tag, the process
 // actually spawned is always this Node executable (process.execPath), and the script
 // must resolve inside the prototype root through the same converter-policy
-// containment every other manifest-derived value in this file goes through.
+// containment every other manifest-derived value in this file goes through. That
+// containment limits what can run; the invocation-level opt-in decides whether any
+// project-supplied script runs at all.
 //
 // Alternatively it can expose an existing `refresh:previews` npm script (in the
 // prototype root or tools/). That route cannot be contained the same way — npm hands
-// the script string to a shell — and package.json is no more trusted than any other
-// file in the prototype root, so it runs only when the operator says so in the
+// the script string to a shell. Both routes read executable choices from the same
+// untrusted prototype root, so either one runs only when the operator says so in the
 // invocation: --allow-package-scripts, or REFRESH_ALLOW_PACKAGE_SCRIPTS in the
-// environment. Without it the step is skipped and the summary prints the script it
-// refused to run. converter-policy.js owns that decision and its reasoning.
+// environment. Without it the step is skipped and the summary identifies the source
+// it refused to run. converter-policy.js owns that decision and its reasoning.
 //
 // There is intentionally no fallback capture path here: the project that owns its hub
 // previews owns the existing renderer too.
@@ -61,11 +63,11 @@ Options:
   --fast        Skip every browser-dependent step (use-case captures, hub previews, Figma export).
   --only <name> Refresh exactly one logical artifact; it does not run the other steps.
   ${EXECUTION_OPT_IN.flag}
-                Allow a refresh:previews script read out of the prototype root's
-                package.json to run. npm hands that string to a shell, so it is
-                arbitrary execution and needs this opt-in (or ${EXECUTION_OPT_IN.env}
-                in the environment). A command declared in prototype.json is
-                contained and never needs it.
+                Allow a preview command read out of the prototype root to run. A
+                prototype.json command is pinned to this Node executable and
+                contained inside the root; npm hands a package.json script to a
+                shell. Both are project-supplied execution and need this opt-in (or
+                ${EXECUTION_OPT_IN.env} in the environment).
   --help        Show this help.
 
 Use cases are opt-in: without usecases.json that step is reported as skipped. The
@@ -73,9 +75,10 @@ Figma export is also opt-in: it needs prototype.json and its declared schema don
 Hub preview generation must call a renderer already provided by the prototype:
 declare refresh.previews.command in prototype.json as ["node", "<script inside the
 prototype root>", ...arguments], or add a refresh:previews script to package.json or
-tools/package.json and pass ${EXECUTION_OPT_IN.flag}. The manifest names the script,
-never the program: the leading "node" is a declaration tag, this Node executable is
-what actually runs, and the script must resolve inside the prototype root.
+tools/package.json. Pass ${EXECUTION_OPT_IN.flag} for either route. The manifest
+names the script, never the program: the leading "node" is a declaration tag, this
+Node executable is what actually runs, and the script must resolve inside the
+prototype root.
 `;
 
 function parseArgs(argv) {
@@ -266,15 +269,12 @@ function packagePreviewCommand(directories = [ROOT, __dirname]) {
 }
 
 function optInRequiredReason(plan) {
+  const declaration =
+    plan.source === 'prototype.json'
+      ? ' declares refresh.previews.command ' + describeUntrustedValue(plan.script)
+      : ' declares refresh:previews ' + describeUntrustedValue(plan.script) + ', which npm would hand to a shell';
   return (
-    plan.source +
-    ' declares refresh:previews ' +
-    describeUntrustedValue(plan.script) +
-    ', which npm would hand to a shell; pass ' +
-    EXECUTION_OPT_IN.flag +
-    ' or set ' +
-    EXECUTION_OPT_IN.env +
-    ' to run it'
+    plan.source + declaration + '; pass ' + EXECUTION_OPT_IN.flag + ' or set ' + EXECUTION_OPT_IN.env + ' to run it'
   );
 }
 
@@ -329,6 +329,9 @@ function declaredPreviewCommand(manifest) {
     args: [declaredScriptPath(declared), ...declared.slice(2)],
     cwd: ROOT,
     timeoutMs: positiveTimeout(previews.timeoutMs, 'prototype.json refresh.previews.timeoutMs'),
+    requiresOptIn: true,
+    script: declared[1],
+    source: 'prototype.json',
   };
 }
 
@@ -379,8 +382,9 @@ async function refreshPreviews(options, summary, manifest, run = spawnStep, look
   const command = declaredPreviewCommand(manifest && manifest.manifest) || lookupPackaged();
   if (!command) return skip(summary, 'previews', 'no preview command configured');
   // The single execution site, so the operator gate cannot be walked around by a
-  // second caller: a plan carrying an unconstrained project-supplied command runs
-  // only when this invocation asked for it.
+  // second caller: every plan carrying a project-supplied command runs only when
+  // this invocation asked for it, whether containment can narrow that command or
+  // not.
   // options.env is a test seam only: parseArgs never sets it, so a real run always
   // asks the process environment.
   if (command.requiresOptIn && !executionOptInGranted({ flag: options.allowPackageScripts, env: options.env }))

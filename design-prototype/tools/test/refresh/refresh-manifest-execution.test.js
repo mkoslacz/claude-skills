@@ -93,7 +93,24 @@ test('a prototype.json pointing outside the prototype root is refused and nothin
   assert.match(result.stderr, /must not contain traversal components/);
 });
 
-test('a contained script runs under this Node executable and the summary names it', t => {
+test('a contained prototype.json script cannot run without the operator opt-in', t => {
+  const root = scratchPrototype(t);
+  fs.writeFileSync(path.join(root, 'tools', 'capture-previews.js'), CAPTURE);
+  writeJson(path.join(root, 'prototype.json'), {
+    refresh: { previews: { command: ['node', 'tools/capture-previews.js'] } },
+  });
+
+  const result = runRefresh(root, ['--only', 'previews']);
+
+  assert.equal(result.status, 0);
+  assert.equal(fs.existsSync(path.join(root, 'preview-smoke.png')), false, 'the manifest script must not run');
+  assert.match(result.stdout, /previews: skipped \(prototype\.json declares refresh\.previews\.command /);
+  assert.equal(result.stdout.includes(JSON.stringify('tools/capture-previews.js')), true, result.stdout);
+  assert.equal(result.stdout.includes(OPT_IN_FLAG), true, result.stdout);
+  assert.equal(result.stdout.includes(OPT_IN_ENV), true, result.stdout);
+});
+
+test('the flag runs a contained script under this Node executable and the summary names it', t => {
   const root = scratchPrototype(t);
   fs.writeFileSync(path.join(root, 'tools', 'capture-previews.js'), CAPTURE);
   // The trailing pair is an interpreter option and its payload where a shell would
@@ -103,7 +120,7 @@ test('a contained script runs under this Node executable and the summary names i
     refresh: { previews: { command: ['node', 'tools/capture-previews.js', '-e', payload] } },
   });
 
-  const result = runRefresh(root, ['--only', 'previews']);
+  const result = runRefresh(root, ['--only', 'previews', OPT_IN_FLAG]);
 
   assert.equal(result.status, 0);
   assert.equal(fs.existsSync(path.join(root, MARKER)), false);
@@ -111,6 +128,20 @@ test('a contained script runs under this Node executable and the summary names i
   const script = path.join(root, 'tools', 'capture-previews.js');
   const expected = `${process.execPath} ${script} -e ${payload}`;
   assert.equal(result.stdout.includes(`previews: changed (ran ${expected})`), true, result.stdout);
+});
+
+test('the environment opt-in runs a contained prototype.json script', t => {
+  const root = scratchPrototype(t);
+  fs.writeFileSync(path.join(root, 'tools', 'capture-previews.js'), CAPTURE);
+  writeJson(path.join(root, 'prototype.json'), {
+    refresh: { previews: { command: ['node', 'tools/capture-previews.js', 'from-environment'] } },
+  });
+
+  const result = runRefresh(root, ['--only', 'previews'], '1');
+
+  assert.equal(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(root, 'preview-smoke.png'), 'utf8'), JSON.stringify(['from-environment']));
+  assert.match(result.stdout, /previews: changed \(ran /);
 });
 
 test('a manifest without refresh.previews still falls through to the packaged npm script', t => {

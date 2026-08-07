@@ -75,7 +75,15 @@ test('a declared preview command maps onto a spawn plan with a bounded timeout',
     declaredPreviewCommand({
       refresh: { previews: { command: ['node', CONTAINED_SCRIPT, '--help'], timeoutMs: 2500 } },
     }),
-    { command: process.execPath, args: [CONTAINED_SCRIPT_PATH, '--help'], cwd: PROTOTYPE_ROOT, timeoutMs: 2500 }
+    {
+      command: process.execPath,
+      args: [CONTAINED_SCRIPT_PATH, '--help'],
+      cwd: PROTOTYPE_ROOT,
+      timeoutMs: 2500,
+      requiresOptIn: true,
+      script: CONTAINED_SCRIPT,
+      source: 'prototype.json',
+    }
   );
   assert.equal(
     declaredPreviewCommand({ refresh: { previews: { command: ['node', CONTAINED_SCRIPT] } } }).timeoutMs,
@@ -117,7 +125,8 @@ test('a prototype manifest can never name the program that runs', () => {
       'a manifest declaring ' + JSON.stringify(command) + ' must be refused'
     );
   }
-  // The one accepted form never carries the manifest's own string into the plan.
+  // The accepted form pins the program and retains the manifest script only for
+  // the opt-in refusal summary.
   const plan = declaredPreviewCommand({ refresh: { previews: { command: ['node', CONTAINED_SCRIPT] } } });
   assert.equal(plan.command, process.execPath);
   assert.equal(path.isAbsolute(plan.command), true);
@@ -188,7 +197,7 @@ test('the previews summary names the command it ran', async () => {
   const manifest = {
     manifest: { refresh: { previews: { command: ['node', CONTAINED_SCRIPT, '--help'], timeoutMs: 1000 } } },
   };
-  await refreshPreviews({ fast: false, only: 'previews' }, summary, manifest, run);
+  await refreshPreviews({ allowPackageScripts: true, fast: false, only: 'previews' }, summary, manifest, run);
   assert.deepEqual(calls, [
     ['hub preview generator', process.execPath, [CONTAINED_SCRIPT_PATH, '--help'], 1000, PROTOTYPE_ROOT],
   ]);
@@ -228,12 +237,11 @@ test('previews fall through to the packaged npm script, and every skip keeps its
   });
 });
 
-// The same invariant as the manifest tests — nothing read out of the prototype root
-// decides what runs — reached by the other route. prototype.json satisfies it by
-// containment; a package.json script cannot, because npm hands the string to a
-// shell, so this route satisfies it by asking the operator instead. The class is
-// every plan built out of the root, not the one file the finding named: the gate
-// reads the plan's marker, so wherever the lookup found it, the answer is the same.
+// The same execution invariant reaches both routes: containment narrows a manifest
+// command, but neither a manifest nor a package script runs until this invocation
+// grants opt-in. The class is every plan built out of the root, not the one file the
+// finding named: the gate reads the plan's marker, so wherever the plan came from,
+// the answer is the same.
 test('a project-supplied previews command runs only when this invocation asked for it', async () => {
   const script = 'id -un > ARBITRARY_CODE_RAN_VIA_PACKAGE_JSON.txt';
   const lookup = () => ({
@@ -288,16 +296,17 @@ test('a project-supplied previews command runs only when this invocation asked f
   );
   assert.equal(fromEnvironment.length, 1);
 
-  // The gate must not reach the contained route: a declared command carries no
-  // marker, so it still runs with the opt-in withheld and the lookup untouched.
+  // A contained command is still project-supplied execution. Without opt-in it is
+  // named and withheld before the spawn seam is reached.
   const declaredCalls = [];
   const declaredRun = await previews({ env: {} }, recorder(declaredCalls), {
     manifest: { refresh: { previews: { command: ['node', CONTAINED_SCRIPT] } } },
   });
-  assert.equal(declaredRun.status, 'unchanged');
-  assert.deepEqual(declaredCalls, [
-    ['hub preview generator', process.execPath, [CONTAINED_SCRIPT_PATH], DEFAULT_TIMEOUT_MS, PROTOTYPE_ROOT],
-  ]);
+  assert.equal(declaredRun.status, 'skipped');
+  assert.equal(declaredCalls.length, 0);
+  assert.equal(declaredRun.reason.includes('prototype.json'), true, declaredRun.reason);
+  assert.equal(declaredRun.reason.includes(EXECUTION_OPT_IN.flag), true, declaredRun.reason);
+  assert.equal(declaredRun.reason.includes(EXECUTION_OPT_IN.env), true, declaredRun.reason);
 });
 
 test('the packaged preview lookup plans npm from the prototype root or from tools/', t => {
