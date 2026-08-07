@@ -1632,6 +1632,224 @@ class ExpectedEffectWiringTests(unittest.TestCase):
                 )
 
 
+# --- OP-03: historical Class-B measurements must have a convergent repair locus -----
+
+CLASS_B_HEADING = "### Class B — closed correctly, observable unchanged"
+LEGACY_EFF_HEADING = "## Legacy historical-only EFF handoff"
+LEGACY_EFFECT_REPORT = (
+    "docs/audits/outcome-review-latest-changes-review-20260807-1305-20260807-1728.md"
+)
+PROSPECTIVE_CARD = (
+    "docs/impl-guides/"
+    "operator-findings-20260807-1423-design-prototype-comment-controls-"
+    "impl-guide-20260807-1423.md#IMPL-03"
+)
+PROSPECTIVE_VERIFICATION = (
+    "docs/impl-guides/"
+    "operator-findings-20260807-1423-design-prototype-comment-controls-"
+    "impl-guide-20260807-1423-verify-report-20260807-1643.md#IMPL-03"
+)
+
+SETTLED_CLASS_B_REPORT = f"""# Settled outcome
+
+## Measurements
+| Finding | Class | Observable | Value at emission | Value now | Read how |
+|---|---|---|---|---|---|
+| `docs/audits/source.md#OP-01` | B — settled historical baseline | immutable report count | 3 | 3 | `rg -c old docs/audits/history.md`; `{PROSPECTIVE_CARD}` verified by `{PROSPECTIVE_VERIFICATION}` |
+
+## Handoff
+- Source: `docs/audits/source.md`, `docs/impl-guides/verify.md`
+- Scope: `none`
+- State: `reviewed`
+- Evidence: `fresh measurement plus exact prospective guard`
+- Next: `none`
+"""
+
+UNRESOLVED_CLASS_B_REPORT = """# Unresolved outcome
+
+## Measurements
+| Finding | Class | Observable | Value at emission | Value now | Read how |
+|---|---|---|---|---|---|
+| `docs/audits/source.md#OP-01` | B | immutable report count | 3 | 3 | `rg -c old docs/audits/history.md` |
+
+## Findings
+| ID | Class | Severity | Problem |
+|---|---|---|---|
+| EFF-01 | B | low | historical baseline has no prospective guard |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/unresolved.md#EFF-01` | fresh outcome emitted by the corrected contract test | `python3 -m unittest tests.test_skill_behaviour.OutcomeReviewHistoricalClassBTests` | no conforming fresh outcome exists |
+
+## Handoff
+- Source: `docs/audits/source.md`, `docs/impl-guides/verify.md`
+- Scope: `EFF-01`
+- State: `reviewed`
+- Evidence: `fresh measurement`
+- Next: `/impl-guide docs/audits/unresolved.md`
+"""
+
+
+def normalized_section(text: str, heading: str) -> str:
+    body = EMPHASIS.sub("", "\n".join(section(text, heading))).replace("`", "")
+    return " ".join(body.split())
+
+
+def historical_class_b_defects(outcome: str, lifecycle: str) -> set[str]:
+    """Named contract losses, split so discriminating mutations redden one boundary."""
+    class_b = normalized_section(outcome, CLASS_B_HEADING)
+    shared = " ".join(EMPHASIS.sub("", lifecycle).replace("`", "").split())
+    legacy = normalized_section(outcome, LEGACY_EFF_HEADING)
+    defects: set[str] = set()
+
+    if not all(
+        phrase in class_b
+        for phrase in (
+            "ordinary repairable case is unchanged",
+            "mutable correction locus",
+            "do not inherit it blindly",
+            "fresh emitter/test artifact",
+        )
+    ):
+        defects.add("class-b-branching")
+    if not all(
+        phrase in shared
+        for phrase in (
+            "New expected effects need a mutable post-emission locus",
+            "committed lifecycle artifacts are only baseline",
+            "never the sole observable",
+            "Otherwise the finding is defective",
+        )
+    ):
+        defects.add("mutable-locus-contract")
+    if not all(
+        phrase in class_b
+        for phrase in (
+            "exact independently verified prospective guard",
+            "B — settled historical baseline",
+            "no new finding or /impl-guide work",
+            "without that guard, emit an EFF-nn",
+        )
+    ):
+        defects.add("settled-guard")
+    if not all(
+        phrase in legacy
+        for phrase in (
+            f"{LEGACY_EFFECT_REPORT}#EFF-01",
+            f"{LEGACY_EFFECT_REPORT}#EFF-02",
+            PROSPECTIVE_CARD,
+            PROSPECTIVE_VERIFICATION,
+            "operator may reject after explicit confirmation",
+            "Until then both refs remain open",
+            "live card still blocks rejection",
+        )
+    ):
+        defects.add("legacy-proposal")
+    if any(line.strip() == "## Finding decisions" for line in outcome.splitlines()):
+        defects.add("automatic-decision")
+    return defects
+
+
+class OutcomeReviewHistoricalClassBTests(unittest.TestCase):
+    """OP-03 — immutable history is evidence, never a new finding's only target."""
+
+    def texts(self) -> tuple[str, str]:
+        return read(skill_files()[OUTCOME_SKILL]), read(
+            REFERENCES / "review-lifecycle.md"
+        )
+
+    def test_class_b_contract_covers_repairable_settled_and_unresolved_paths(
+        self,
+    ) -> None:
+        outcome, lifecycle = self.texts()
+        self.assertEqual(historical_class_b_defects(outcome, lifecycle), set())
+
+        shared = " ".join(EMPHASIS.sub("", lifecycle).replace("`", "").split())
+        class_b = normalized_section(outcome, CLASS_B_HEADING)
+        self.assertIn("New expected effects need a mutable post-emission locus", shared)
+        self.assertIn("committed lifecycle artifacts are only baseline", shared)
+        self.assertIn("no new finding or /impl-guide work", class_b)
+        self.assertIn("exact independently verified prospective guard", class_b)
+        self.assertIn("without that guard, emit an EFF-nn", class_b)
+
+    def test_blind_historical_inheritance_reddens_the_contract(self) -> None:
+        outcome, lifecycle = self.texts()
+        probed = outcome.replace(
+            "do **not** inherit it blindly",
+            "inherit the immutable observable unchanged",
+            1,
+        )
+        self.assertEqual(
+            historical_class_b_defects(probed, lifecycle), {"class-b-branching"}
+        )
+
+    def test_an_unverified_or_missing_prospective_guard_cannot_settle_history(
+        self,
+    ) -> None:
+        outcome, lifecycle = self.texts()
+        probed = outcome.replace(
+            "exact independently `verified`\nprospective guard",
+            "prospective implementation claim",
+            1,
+        )
+        self.assertEqual(
+            historical_class_b_defects(probed, lifecycle), {"settled-guard"}
+        )
+
+    def test_an_automatic_legacy_decision_reddens_the_contract(self) -> None:
+        outcome, lifecycle = self.texts()
+        probed = outcome.replace(
+            "operator may reject after explicit confirmation",
+            "outcome-review rejects automatically",
+        )
+        self.assertEqual(
+            historical_class_b_defects(probed, lifecycle), {"legacy-proposal"}
+        )
+
+    def test_a_canonical_decision_heading_cannot_replace_the_proposal(self) -> None:
+        outcome, lifecycle = self.texts()
+        probed = outcome.replace(
+            LEGACY_EFF_HEADING,
+            "## Finding decisions",
+            1,
+        )
+        self.assertEqual(
+            historical_class_b_defects(probed, lifecycle),
+            {"automatic-decision", "legacy-proposal"},
+        )
+
+    def test_materialized_class_b_reports_have_opposite_graph_shapes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            audits = root / "docs" / "audits"
+            audits.mkdir(parents=True)
+
+            (audits / "settled.md").write_text(SETTLED_CLASS_B_REPORT, encoding="utf-8")
+            settled = GUARD.analyze(root)
+            self.assertEqual(settled.errors, [])
+            self.assertEqual(settled.findings, set())
+            self.assertNotIn("## Findings", SETTLED_CLASS_B_REPORT)
+            self.assertIn("Scope: `none`", SETTLED_CLASS_B_REPORT)
+            self.assertIn(PROSPECTIVE_CARD, SETTLED_CLASS_B_REPORT)
+            self.assertIn(PROSPECTIVE_VERIFICATION, SETTLED_CLASS_B_REPORT)
+
+            (audits / "unresolved.md").write_text(
+                UNRESOLVED_CLASS_B_REPORT, encoding="utf-8"
+            )
+            unresolved = GUARD.analyze(root)
+            self.assertEqual(unresolved.errors, [])
+            self.assertEqual(unresolved.findings, {"docs/audits/unresolved.md#EFF-01"})
+            effect = normalized_section(
+                UNRESOLVED_CLASS_B_REPORT, "## Expected effects"
+            )
+            self.assertIn(
+                "fresh outcome emitted by the corrected contract test", effect
+            )
+            self.assertNotIn("docs/audits/history.md", effect)
+            self.assertIn("Scope: `EFF-01`", UNRESOLVED_CLASS_B_REPORT)
+
+
 # --- CR-38: an ineligible outcome-review run must leave a trace the graph can see -----
 
 EMPTY_RUNS_HEADING = "## Empty runs"

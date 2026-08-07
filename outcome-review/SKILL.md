@@ -136,7 +136,7 @@ Each measured finding gets exactly one class. Three are the detection classes; `
 | Class | Meaning | Emits an `EFF-nn` row |
 |---|---|---|
 | A | effect not achieved | yes |
-| B | closed correctly, observable unchanged | yes |
+| B | closed correctly, observable unchanged | yes, except a settled historical baseline |
 | C | the finding is defective | yes |
 | `achieved` | the value moved as the expected effect said | no |
 | `not read` | the observable could not be read now | yes |
@@ -183,6 +183,14 @@ stays addressable instead of evaporating with the closure. Write the accepted tr
 a later reader should be able to weigh it, not rediscover it. Severity here is usually `💡 low`; the
 value is addressability, not alarm.
 
+The ordinary repairable case is unchanged: when the original observable names a legal mutable
+correction locus, emit an `EFF-nn` and inherit that observable and read procedure. When the reading
+observes only a committed lifecycle artifact, do **not** inherit it blindly. Apply
+the mutable-locus rule in `references/review-lifecycle.md`: an exact independently `verified`
+prospective guard makes the reading a visible `B — settled historical baseline` with no new finding
+or `/impl-guide` work; without that guard, emit an `EFF-nn` whose effect reads a fresh emitter/test
+artifact, while retaining the immutable reading only as baseline evidence.
+
 ### Class C — the finding is defective
 
 There is no admissible expected effect: the section is absent, the row is missing, or the row fails
@@ -196,6 +204,22 @@ The `EFF-nn` row here names the **finding** as its subject, not the implementati
 implementation did what was asked; what was asked carried nothing falsifiable. The recommendation is
 re-emission with an admissible expected effect, or an operator `rejected` decision row — never a
 retroactive edit of the closed finding.
+
+## Legacy historical-only EFF handoff
+
+`finding_guard.py open --root .` may expose historical-only EFFs emitted before the mutable-locus
+rule. Do not edit them, reclassify them, write `## Finding decisions`, or infer operator consent.
+Include a proposal-only block in the new outcome report; it creates no lifecycle state and stays out
+of Handoff Scope. The known legacy proposal is:
+
+| Finding | Proposed action | Prospective guard | Independently verified by | Revisit when |
+|---|---|---|---|---|
+| `docs/audits/outcome-review-latest-changes-review-20260807-1305-20260807-1728.md#EFF-01` | operator may reject after explicit confirmation | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423.md#IMPL-03` | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423-verify-report-20260807-1643.md#IMPL-03` | the verified direct-change contract no longer rejects a fresh source finding whose `Read how` is manual-only |
+| `docs/audits/outcome-review-latest-changes-review-20260807-1305-20260807-1728.md#EFF-02` | operator may reject after explicit confirmation | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423.md#IMPL-03` | `docs/impl-guides/operator-findings-20260807-1423-design-prototype-comment-controls-impl-guide-20260807-1423-verify-report-20260807-1643.md#IMPL-03` | the verified direct-change contract no longer rejects non-English repository-facing prose in a fresh source report |
+
+If the operator confirms, a later session writes a new timestamped decision report under
+`docs/audits/` following `references/review-lifecycle.md#finding-decisions`. Until then both refs
+remain open. A live card still blocks rejection; this proposal cannot override planned work.
 
 ## Out of scope, and said out loud
 
@@ -226,7 +250,9 @@ Severity uses the native `❌ crit.` / `⚠️ med.` / `💡 low` vocabulary tha
 directly, so this skill introduces no new severity mapping.
 
 `## Measurements` is narrative and mints no identity. A row there with no matching `EFF-nn` row in
-`## Findings` is lost work — the measurement happened and nothing carries it forward.
+`## Findings` is lost work unless its class is exactly `B — settled historical baseline` and its
+reading names the exact prospective card plus the independent verification ref required by the
+shared lifecycle contract.
 
 ```markdown
 # Outcome Review — {source report name}
@@ -251,8 +277,9 @@ directly, so this skill introduces no new severity mapping.
 | `docs/audits/code-review-report-v10.md#CR-39` | C | none stated | inadmissible | inadmissible | this skill's admissibility check |
 
 This table is **not** parsed by the lossless checker and mints no identity: a row here with no
-matching `EFF-nn` row below is lost work. One `EFF-nn` row may cover several rows when the defect is
-shared — it then names every finding ref it covers.
+matching `EFF-nn` row below is lost work, except for a row explicitly marked `B — settled historical
+baseline` and carrying its exact prospective card and independent verification refs. One `EFF-nn`
+row may cover several rows when the defect is shared — it then names every finding ref it covers.
 
 The three rows above are the round's real measured cases, kept verbatim so the shape is checkable.
 `OP-03` belongs to a second source report and appears here only so each class is shown once; a real
@@ -301,11 +328,14 @@ This skill's own findings carry expected effects, and it is not decoration — i
 available proof that the contract is satisfiable by the skill that enforces it. Writing an `EFF-nn`
 row whose own expected effect is inadmissible would refute the whole report.
 
-The rows are cheap because they inherit:
+The rows are cheap because they inherit when the inherited effect can legally move:
 
-- **Class A and class B** inherit the observable and the read procedure from the finding they
-  measure. `Value at emission` is the value this report just read — the unmoved one. A later run of
-  the same command decides whether the row landed, with no prose to re-read.
+- **Class A and standard repairable class B** inherit the observable and the read procedure from the
+  finding they measure. `Value at emission` is the value this report just read — the unmoved one. A
+  later run of the same command decides whether the row landed, with no prose to re-read.
+- **Historical-only class B** never inherits the immutable artifact as its sole repair observable.
+  A settled baseline emits no row. An unresolved baseline emits a row that observes the corrected
+  future emitter or executable guard, with the immutable reading retained only in Measurements.
 - **Class C** takes the form the contract already fixes: `Observable:` the source finding carries an
   admissible expected effect; `Read how:` re-run this skill's admissibility check;
   `Value at emission:` inadmissible. `EFF-03` above is that row, written out.
@@ -320,12 +350,13 @@ success, the other is work still owed. They must not share a Handoff shape. The 
 survives only as prose makes that set report zero while a measurement is owed, and the loop
 terminates declaring success. This skill has already written that report twice.
 
-### Every observable moved
+### Nothing needs repair
 
-The measurable set was non-empty and every finding in it classified `achieved`. Nothing carries
-forward: write `Scope: none` and `Next: none`. Save the report anyway — `## Measurements` is the one
-place in this toolkit where success is recorded as readings rather than as conformance, and
-discarding it throws away the artifact the whole loop exists to produce.
+The measurable set was non-empty and every finding either classified `achieved` or became a
+`B — settled historical baseline` under the exact verified-guard rule. Nothing carries forward:
+write `Scope: none` and `Next: none`. Save the report anyway — `## Measurements` is the one place in
+this toolkit where success and settled historical evidence are recorded as readings rather than as
+conformance, and discarding it throws away the artifact the whole loop exists to produce.
 
 ### The eligible set was empty
 

@@ -6,9 +6,13 @@ const evidence = require('./evidence-utils.js');
 
 const { digest, inside, isPlainObject } = evidence;
 
-const EVIDENCE_SCHEMA = 'design-prototype/npm-audit-evidence/v1';
+const EVIDENCE_SCHEMA = 'design-prototype/npm-audit-evidence/v2';
 const POLICY_SCHEMA = 'design-prototype/npm-audit-policy/v1';
 const POLICY_FIELDS = ['expires', 'id', 'owner', 'package', 'path', 'reason', 'reviewed_at'];
+const SEVERITIES = ['info', 'low', 'moderate', 'high', 'critical'];
+const USAGE =
+  'node check-npm-audit.js <stdout-json> [policy-json] --stderr <stderr-capture> ' +
+  '--exit-status <status-capture> [--normalized-output /absolute/path]';
 
 class NpmAuditPolicyError extends Error {
   constructor(code, message) {
@@ -82,21 +86,21 @@ function persistNormalizedEvidence(output, evidence) {
   return { bytes: bytes.length, digest: digest(bytes), file: output };
 }
 
-function requireObject(value, label, code = 'AUDIT_UNAVAILABLE') {
+function requireObject(value, label, code = 'AUDIT_INVALID') {
   if (!isPlainObject(value)) throw new NpmAuditPolicyError(code, label);
   return value;
 }
 
-function requiredText(value, label) {
+function requiredText(value, label, code = 'POLICY_INVALID') {
   if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/.test(value)) {
-    throw new NpmAuditPolicyError('POLICY_INVALID', label);
+    throw new NpmAuditPolicyError(code, label);
   }
   return value;
 }
 
-function canonicalId(value, label) {
+function canonicalId(value, label, code = 'POLICY_INVALID') {
   if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') {
-    throw new NpmAuditPolicyError('POLICY_INVALID', label);
+    throw new NpmAuditPolicyError(code, label);
   }
   return String(value);
 }
@@ -107,10 +111,10 @@ function validDate(value) {
   return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-function canonicalPackagePath(value, label) {
-  const result = requiredText(value, label);
+function canonicalPackagePath(value, label, code = 'POLICY_INVALID') {
+  const result = requiredText(value, label, code);
   if (!result.startsWith('node_modules/') || result.split('/').some(part => !part || part === '.' || part === '..')) {
-    throw new NpmAuditPolicyError('POLICY_INVALID', label);
+    throw new NpmAuditPolicyError(code, label);
   }
   return result;
 }
@@ -157,10 +161,23 @@ function policyExceptions(policy) {
   return exceptions;
 }
 
-function auditUnavailable(error) {
-  if (error instanceof NpmAuditPolicyError && error.code === 'AUDIT_UNAVAILABLE') return error;
+function auditInvalid(error) {
+  if (error instanceof NpmAuditPolicyError && (error.code === 'AUDIT_INVALID' || error.code === 'AUDIT_UNAVAILABLE')) {
+    return error;
+  }
   const message = error && error.message ? error.message : 'npm audit report is malformed';
-  return new NpmAuditPolicyError('AUDIT_UNAVAILABLE', message);
+  return new NpmAuditPolicyError('AUDIT_INVALID', message);
+}
+
+function canonicalUnavailableReport(audit) {
+  if (!isPlainObject(audit) || Object.keys(audit).sort().join(',') !== 'error') return false;
+  const error = audit.error;
+  if (!isPlainObject(error)) return false;
+  const fields = Object.keys(error).sort().join(',');
+  if (fields !== 'code,summary' && fields !== 'code,detail,summary') return false;
+  if (typeof error.code !== 'string' || !error.code.trim() || /[\r\n\0]/.test(error.code)) return false;
+  if (typeof error.summary !== 'string' || !error.summary.trim() || /\0/.test(error.summary)) return false;
+  return error.detail === undefined || (typeof error.detail === 'string' && !/\0/.test(error.detail));
 }
 
 function sortAdvisories(advisories) {
@@ -173,70 +190,110 @@ function sortAdvisories(advisories) {
   });
 }
 
-// CR-65: this cross-check is the only thing standing between "the report
-// declared N vulnerable packages" and "we silently derived fewer than N
-// advisories". The two accounted-for invariants below are independent and
-// each raises AUDIT_UNAVAILABLE on its own shortfall — an unmappable report
-// is an UNKNOWN state, never a clean one:
-//   1. metadata.vulnerabilities.total must equal the number of packages this
-//      function actually iterated (Object.keys(vulnerabilities).length). A
-//      report can decouple those two by omitting an entry from
-//      `vulnerabilities` while still declaring it in the aggregate metadata
-//      (the probed case: an empty `vulnerabilities` object beside
-//      `metadata.vulnerabilities.total: 5`).
-//   2. every `via` entry a package carries must map to something: either an
-//      object-form advisory (carrying its own `source` id), or a string
-//      naming another package that is itself a key of `vulnerabilities` (npm's
-//      transitive-chain shape, where the named package's own object-form
-//      entry is what supplies the real advisory). A string naming no such
-//      package, or any other shape, is unmapped and fails closed.
+// A complete v2 report has two independent accounting layers: metadata must
+// reconcile both by severity and package count, and every transitive string
+// `via` must eventually reach an object-form advisory. Merely naming another
+// package is insufficient: dangling and advisory-free cyclic chains are
+// invalid evidence, even when some unrelated package maps successfully.
 function normalizeAdvisories(audit) {
   try {
-    const raw = requireObject(audit, 'audit report');
-    if (raw.error || raw.auditReportVersion !== 2 || !raw.metadata || !raw.vulnerabilities) {
-      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit did not return a complete v2 report');
+    if (canonicalUnavailableReport(audit)) {
+      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit service did not return a report');
     }
-    const metadata = requireObject(raw.metadata, 'metadata');
-    const declared = requireObject(metadata.vulnerabilities, 'metadata.vulnerabilities');
-    const vulnerabilities = requireObject(raw.vulnerabilities, 'vulnerabilities');
+    const raw = requireObject(audit, 'audit report', 'AUDIT_INVALID');
+    if (raw.error || raw.auditReportVersion !== 2 || !raw.metadata || !raw.vulnerabilities) {
+      throw new NpmAuditPolicyError('AUDIT_INVALID', 'npm audit did not return a complete v2 report');
+    }
+    const metadata = requireObject(raw.metadata, 'metadata', 'AUDIT_INVALID');
+    const declared = requireObject(metadata.vulnerabilities, 'metadata.vulnerabilities', 'AUDIT_INVALID');
+    const vulnerabilities = requireObject(raw.vulnerabilities, 'vulnerabilities', 'AUDIT_INVALID');
     const packageNames = new Set(Object.keys(vulnerabilities));
     const declaredTotal = declared.total;
     if (typeof declaredTotal !== 'number' || !Number.isInteger(declaredTotal) || declaredTotal < 0) {
-      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'metadata.vulnerabilities.total');
+      throw new NpmAuditPolicyError('AUDIT_INVALID', 'metadata.vulnerabilities.total');
+    }
+    if (Object.keys(declared).sort().join(',') !== [...SEVERITIES, 'total'].sort().join(',')) {
+      throw new NpmAuditPolicyError('AUDIT_INVALID', 'metadata.vulnerabilities severity fields');
+    }
+    let severityTotal = 0;
+    for (const severity of SEVERITIES) {
+      const count = declared[severity];
+      if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+        throw new NpmAuditPolicyError('AUDIT_INVALID', `metadata.vulnerabilities.${severity}`);
+      }
+      severityTotal += count;
+    }
+    if (severityTotal !== declaredTotal) {
+      throw new NpmAuditPolicyError(
+        'AUDIT_INVALID',
+        `metadata vulnerability severities (${severityTotal}) do not match total (${declaredTotal})`
+      );
     }
     if (declaredTotal !== packageNames.size) {
       throw new NpmAuditPolicyError(
-        'AUDIT_UNAVAILABLE',
+        'AUDIT_INVALID',
         `metadata.vulnerabilities.total (${declaredTotal}) does not match the ${packageNames.size} package(s) reported in vulnerabilities`
       );
     }
     const advisories = new Map();
+    const viaByPackage = new Map();
     for (const [packageName, vulnerability] of Object.entries(vulnerabilities)) {
-      const record = requireObject(vulnerability, `vulnerability ${packageName}`);
-      const canonicalPackageName = requiredText(packageName, 'vulnerability package');
+      const record = requireObject(vulnerability, `vulnerability ${packageName}`, 'AUDIT_INVALID');
+      const canonicalPackageName = requiredText(packageName, 'vulnerability package', 'AUDIT_INVALID');
       if (!Array.isArray(record.via) || !record.via.length || !Array.isArray(record.nodes) || !record.nodes.length) {
-        throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${packageName}.via or nodes`);
+        throw new NpmAuditPolicyError('AUDIT_INVALID', `${packageName}.via or nodes`);
       }
-      const paths = record.nodes.map(node => canonicalPackagePath(node, `${packageName}.nodes`));
+      const paths = record.nodes.map(node => canonicalPackagePath(node, `${packageName}.nodes`, 'AUDIT_INVALID'));
+      const via = [];
       for (const source of record.via) {
-        if (source && typeof source === 'object' && !Array.isArray(source)) {
-          const id = canonicalId(source.source, `${packageName}.via.source`);
+        if (isPlainObject(source)) {
+          const id = canonicalId(source.source, `${packageName}.via.source`, 'AUDIT_INVALID');
           for (const packagePath of paths) {
             const advisory = { id, package: canonicalPackageName, path: packagePath };
             advisories.set(advisoryKey(advisory), advisory);
           }
+          via.push({ advisory: true });
           continue;
         }
-        if (typeof source === 'string' && packageNames.has(source)) continue;
-        throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${packageName}.via entry does not map to an advisory`);
+        if (typeof source === 'string' && source.trim() && !/[\r\n\0]/.test(source)) {
+          via.push({ package: source });
+          continue;
+        }
+        throw new NpmAuditPolicyError('AUDIT_INVALID', `${packageName}.via entry does not map to an advisory`);
+      }
+      viaByPackage.set(packageName, via);
+    }
+
+    const reachablePackages = new Set(
+      [...viaByPackage].filter(([, via]) => via.some(source => source.advisory)).map(([packageName]) => packageName)
+    );
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const [packageName, via] of viaByPackage) {
+        if (!reachablePackages.has(packageName) && via.some(source => reachablePackages.has(source.package))) {
+          reachablePackages.add(packageName);
+          changed = true;
+        }
+      }
+    }
+
+    for (const [packageName, via] of viaByPackage) {
+      for (const source of via) {
+        if (source.package && !reachablePackages.has(source.package)) {
+          throw new NpmAuditPolicyError(
+            'AUDIT_INVALID',
+            `${packageName}.via entry does not resolve to an object-form advisory`
+          );
+        }
       }
     }
     if (declaredTotal && !advisories.size) {
-      throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'vulnerability advisory mapping');
+      throw new NpmAuditPolicyError('AUDIT_INVALID', 'vulnerability advisory mapping');
     }
     return sortAdvisories(advisories.values());
   } catch (error) {
-    throw auditUnavailable(error);
+    throw auditInvalid(error);
   }
 }
 
@@ -267,95 +324,172 @@ function assertAuditPolicy(audit, policy, now = new Date()) {
   return { advisories, exceptions: [...exceptions.values()] };
 }
 
-function readJson(file, label) {
+function readJson(file, label, code = 'AUDIT_INVALID') {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
-    throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `${label}: ${error.message}`);
+    throw new NpmAuditPolicyError(code, `${label}: ${error.message}`);
   }
 }
 
-function readAuditInput(file) {
-  let raw;
-  try {
-    raw = fs.readFileSync(file);
-  } catch (error) {
-    throw new NpmAuditPolicyError('AUDIT_UNAVAILABLE', `audit report: ${error.message}`);
+function capturedBytes(raw) {
+  return { bytes: raw.length, sha256: digest(raw) };
+}
+
+function unreadableCapture() {
+  return { unreadable: true };
+}
+
+function sameCapture(left, right) {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs;
+}
+
+function readCapture(file, label) {
+  if (typeof file !== 'string' || !file) {
+    return {
+      evidence: unreadableCapture(),
+      error: new NpmAuditPolicyError('AUDIT_INVALID', `${label} capture was not supplied`),
+    };
   }
+  let descriptor;
   try {
-    return { raw, report: JSON.parse(raw.toString('utf8')) };
+    const pathBefore = fs.lstatSync(file);
+    if (!pathBefore.isFile() || pathBefore.isSymbolicLink()) {
+      throw new Error('not a regular capture file');
+    }
+    descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const before = fs.fstatSync(descriptor);
+    const raw = fs.readFileSync(descriptor);
+    const after = fs.fstatSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    const pathAfter = fs.lstatSync(file);
+    if (!sameCapture(before, after) || !sameCapture(after, pathAfter)) {
+      throw new Error('capture changed while it was read');
+    }
+    return { evidence: capturedBytes(raw), raw };
   } catch (error) {
-    return { raw, error: new NpmAuditPolicyError('AUDIT_UNAVAILABLE', 'npm audit JSON is malformed') };
+    if (descriptor !== undefined) {
+      try {
+        fs.closeSync(descriptor);
+      } catch (_closeError) {
+        // The capture is already invalid; preserve the original classification.
+      }
+    }
+    return {
+      evidence: unreadableCapture(),
+      error: new NpmAuditPolicyError('AUDIT_INVALID', `${label} capture is missing, unreadable, or unsafe`),
+    };
   }
 }
 
-function normalizedEvidence(raw, advisories, error) {
-  const evidence = {
+function parseExitStatus(capture) {
+  if (capture.error) return capture;
+  const text = capture.raw.toString('utf8');
+  if (!/^(0|[1-9]\d{0,2})\n$/.test(text)) {
+    return {
+      evidence: capture.evidence,
+      error: new NpmAuditPolicyError('AUDIT_INVALID', 'npm exit-status capture is not a canonical integer'),
+    };
+  }
+  const value = Number(text.slice(0, -1));
+  if (value > 255) {
+    return {
+      evidence: capture.evidence,
+      error: new NpmAuditPolicyError('AUDIT_INVALID', 'npm exit-status capture is outside 0..255'),
+    };
+  }
+  return { evidence: { ...capture.evidence, value }, raw: capture.raw, value };
+}
+
+function readAuditInput(capture) {
+  if (capture.error) return capture;
+  try {
+    return { ...capture, report: JSON.parse(capture.raw.toString('utf8')) };
+  } catch (error) {
+    return { ...capture, error: new NpmAuditPolicyError('AUDIT_INVALID', 'npm audit JSON is malformed') };
+  }
+}
+
+function normalizedEvidence(capture, observation, advisories, error) {
+  const normalized = {
     schema: EVIDENCE_SCHEMA,
-    status: error ? 'unavailable' : 'available',
-    raw_audit: {
-      bytes: raw.length,
-      sha256: digest(raw),
+    observation,
+    capture: {
+      raw_stdout: capture.stdout.evidence,
+      raw_stderr: capture.stderr.evidence,
+      npm_exit_status: capture.exitStatus.evidence,
     },
     advisories: error ? [] : sortAdvisories(advisories),
   };
-  if (error) evidence.error_code = 'AUDIT_UNAVAILABLE';
-  return evidence;
+  if (error) normalized.error_code = error.code;
+  return normalized;
 }
 
 function parseArguments(argv) {
   const positional = [];
-  let normalizedOutput;
+  const options = new Map([
+    ['--exit-status', undefined],
+    ['--normalized-output', undefined],
+    ['--stderr', undefined],
+  ]);
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
-    if (value === '--normalized-output') {
-      if (normalizedOutput !== undefined || index + 1 >= argv.length) {
-        throw new NpmAuditPolicyError(
-          'USAGE',
-          'node check-npm-audit.js <audit-json> [policy-json] [--normalized-output /absolute/path]'
-        );
+    if (options.has(value)) {
+      if (options.get(value) !== undefined || index + 1 >= argv.length) {
+        throw new NpmAuditPolicyError('USAGE', USAGE);
       }
-      normalizedOutput = argv[(index += 1)];
+      options.set(value, argv[(index += 1)]);
       continue;
     }
     if (typeof value !== 'string' || value.startsWith('--')) {
-      throw new NpmAuditPolicyError(
-        'USAGE',
-        'node check-npm-audit.js <audit-json> [policy-json] [--normalized-output /absolute/path]'
-      );
+      throw new NpmAuditPolicyError('USAGE', USAGE);
     }
     positional.push(value);
   }
   if (!positional.length || positional.length > 2) {
-    throw new NpmAuditPolicyError(
-      'USAGE',
-      'node check-npm-audit.js <audit-json> [policy-json] [--normalized-output /absolute/path]'
-    );
+    throw new NpmAuditPolicyError('USAGE', USAGE);
   }
-  return { auditPath: positional[0], normalizedOutput, policyPath: positional[1] };
+  return {
+    auditPath: positional[0],
+    exitStatusPath: options.get('--exit-status'),
+    normalizedOutput: options.get('--normalized-output'),
+    policyPath: positional[1],
+    stderrPath: options.get('--stderr'),
+  };
 }
 
 function main(argv = process.argv.slice(2), overrides = {}) {
   const root = overrides.root || path.resolve(__dirname, '..');
   const log = overrides.log || console.log;
   const now = overrides.now || new Date();
-  const { auditPath, normalizedOutput, policyPath } = parseArguments(argv);
+  const { auditPath, exitStatusPath, normalizedOutput, policyPath, stderrPath } = parseArguments(argv);
   const output = normalizedOutput === undefined ? undefined : normalizedOutputPath(root, normalizedOutput);
-  const input = readAuditInput(auditPath);
+  const capture = {
+    stdout: readCapture(auditPath, 'raw stdout'),
+    stderr: readCapture(stderrPath, 'raw stderr'),
+    exitStatus: parseExitStatus(readCapture(exitStatusPath, 'npm exit status')),
+  };
+  const input = readAuditInput(capture.stdout);
   let advisories = [];
-  let auditError = input.error;
+  let auditError = input.error || capture.stderr.error || capture.exitStatus.error;
+  let observation = 'invalid';
   if (!auditError) {
     try {
       advisories = normalizeAdvisories(input.report);
+      observation = advisories.length ? 'vulnerable' : 'clean';
     } catch (error) {
-      auditError = auditUnavailable(error);
+      auditError = auditInvalid(error);
+      observation = auditError.code === 'AUDIT_UNAVAILABLE' ? 'unavailable' : 'invalid';
     }
   }
-  if (output !== undefined) persistNormalizedEvidence(output, normalizedEvidence(input.raw, advisories, auditError));
+  if (output !== undefined) {
+    persistNormalizedEvidence(output, normalizedEvidence(capture, observation, advisories, auditError));
+  }
   if (auditError) throw auditError;
   const result = assertAuditPolicy(
     input.report,
-    readJson(policyPath || path.join(__dirname, 'npm-audit-policy.json'), 'policy'),
+    readJson(policyPath || path.join(__dirname, 'npm-audit-policy.json'), 'policy', 'POLICY_INVALID'),
     now
   );
   log(

@@ -936,6 +936,62 @@ ONE_DECISION = """# Operator decision
 - Next: `none`
 """
 
+LEGACY_EFF_SOURCE = """# Outcome review with historical-only effects
+
+## Findings
+| ID | Class | Severity | Problem |
+|---|---|---|---|
+| EFF-01 | B | low | first historical-only effect |
+| EFF-02 | B | low | second historical-only effect |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/outcome.md#EFF-01` | immutable historical count | `rg -c old docs/audits/history.md` | 3 |
+| `docs/audits/outcome.md#EFF-02` | immutable historical language | `rg -c old docs/audits/history.md` | 8 |
+
+## Handoff
+- Source: `docs/audits/review.md`
+- Scope: `EFF-01`, `EFF-02`
+- State: `reviewed`
+- Evidence: `uncommitted`
+- Next: `/impl-guide docs/audits/outcome.md`
+"""
+
+LEGACY_EFF_GUIDE = """# Guide retaining one live legacy effect
+
+### IMPL-01: Live repair
+**Source:** `docs/audits/outcome.md#EFF-02`
+
+## Handoff
+- Source: `docs/audits/outcome.md`
+- Scope: `docs/audits/outcome.md#EFF-02`
+- State: `planned`
+- Evidence: `uncommitted`
+- Next: `/start-impl docs/impl-guides/eff-guide.md`
+"""
+
+LEGACY_EFF_DECISION_ROW = (
+    "| `docs/audits/outcome.md#EFF-01` | rejected | operator | "
+    "a verified prospective emitter now guards fresh artifacts | "
+    "that prospective emitter no longer rejects the historical-only shape |"
+)
+
+LEGACY_EFF_DECISION = """# Proposed decision confirmed by the operator
+
+## Finding decisions
+| Finding | Decision | Confirmed by | Reason | Revisit when |
+|---|---|---|---|---|
+{row}
+
+## Handoff
+- Source: `docs/audits/outcome.md`
+- Scope: `docs/audits/outcome.md#EFF-01`
+- State: `reviewed`
+- Evidence: `operator confirmation`
+- Next: `none`
+"""
+
 TWO_DECISIONS = """# Operator decisions
 
 ## Finding decisions
@@ -5090,6 +5146,75 @@ Exercise both ``` and `~~~` markers. ~~This sentence is withdrawn.~~
             result = self.run_guard(root, "open")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("open findings: 1 / 3", result.stdout)
+
+    def test_confirmed_rejection_closes_one_unplanned_eff_but_not_a_live_one(
+        self,
+    ) -> None:
+        """OP-03: a proposal is inert; only one confirmed row closes one free EFF.
+
+        The same decision duplicated is invalid, and changing its subject to the
+        planned EFF is refused. This pins both boundaries without teaching the
+        guard to infer whether prose sounds like operator confirmation.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/outcome.md", LEGACY_EFF_SOURCE)
+            self.write(root, "docs/impl-guides/eff-guide.md", LEGACY_EFF_GUIDE)
+            before = GUARD.analyze(root)
+
+            self.assertEqual(before.errors, [])
+            self.assertEqual(
+                self.open_refs(before),
+                [
+                    "docs/audits/outcome.md#EFF-01",
+                    "docs/audits/outcome.md#EFF-02",
+                ],
+            )
+
+            self.write(
+                root,
+                "docs/audits/eff-decisions.md",
+                LEGACY_EFF_DECISION.format(row=LEGACY_EFF_DECISION_ROW),
+            )
+            confirmed = GUARD.analyze(root)
+
+            self.assertEqual(confirmed.errors, [])
+            self.assertEqual(confirmed.decided, {"docs/audits/outcome.md#EFF-01"})
+            self.assertEqual(
+                self.open_refs(confirmed), ["docs/audits/outcome.md#EFF-02"]
+            )
+
+            self.write(
+                root,
+                "docs/audits/eff-decisions.md",
+                LEGACY_EFF_DECISION.format(
+                    row=f"{LEGACY_EFF_DECISION_ROW}\n{LEGACY_EFF_DECISION_ROW}"
+                ),
+            )
+            duplicate = GUARD.analyze(root)
+            self.assertIn(
+                "docs/audits/eff-decisions.md: duplicate decision rows: "
+                "docs/audits/outcome.md#EFF-01",
+                duplicate.errors,
+            )
+
+            planned_row = LEGACY_EFF_DECISION_ROW.replace("EFF-01", "EFF-02")
+            planned_report = LEGACY_EFF_DECISION.format(row=planned_row).replace(
+                "Scope: `docs/audits/outcome.md#EFF-01`",
+                "Scope: `docs/audits/outcome.md#EFF-02`",
+            )
+            self.write(root, "docs/audits/eff-decisions.md", planned_report)
+            planned = GUARD.analyze(root)
+            self.assertIn(
+                "docs/audits/eff-decisions.md: decision on "
+                "docs/audits/outcome.md#EFF-02 conflicts with "
+                "docs/impl-guides/eff-guide.md#IMPL-01; a rejection closes only "
+                "work no active guide plans",
+                planned.errors,
+            )
+            result = self.run_guard(root, "open")
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("open findings", result.stdout)
 
     def test_rejects_a_bare_id_in_a_decision_row(self) -> None:
         """A bare ID names a row in every report that emitted one.

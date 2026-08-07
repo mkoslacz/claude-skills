@@ -63,6 +63,41 @@ function emptyPolicyFile(directory) {
   return file;
 }
 
+function captureFiles(directory, overrides = {}) {
+  const stderr = overrides.stderr === undefined ? Buffer.alloc(0) : Buffer.from(overrides.stderr);
+  const status = overrides.status === undefined ? Buffer.from('0\n') : Buffer.from(overrides.status);
+  const stderrPath = overrides.stderrPath || path.join(directory, 'audit.stderr');
+  const statusPath = overrides.statusPath || path.join(directory, 'audit.status');
+  if (!overrides.stderrPath) fs.writeFileSync(stderrPath, stderr, { mode: 0o600 });
+  if (!overrides.statusPath) fs.writeFileSync(statusPath, status, { mode: 0o600 });
+  return { status, statusPath, stderr, stderrPath };
+}
+
+function checkerArguments(stdoutPath, policyPath, output, capture) {
+  return [
+    stdoutPath,
+    policyPath,
+    '--stderr',
+    capture.stderrPath,
+    '--exit-status',
+    capture.statusPath,
+    '--normalized-output',
+    output,
+  ];
+}
+
+function capturedBytesForTest(raw) {
+  return { bytes: raw.length, sha256: digest(raw) };
+}
+
+function expectedCapture(stdout, capture, exitStatus) {
+  return {
+    raw_stdout: capturedBytesForTest(stdout),
+    raw_stderr: capturedBytesForTest(capture.stderr),
+    npm_exit_status: { bytes: capture.status.length, sha256: digest(capture.status), value: exitStatus },
+  };
+}
+
 function runChecker(argv) {
   return main(argv, { log: () => {}, now: NOW, root: TOOLS_ROOT });
 }
@@ -123,22 +158,10 @@ test('dependency-audit policy rejects new, expired, unmatched, and unavailable a
   }
 });
 
-// CR-65: normalizeAdvisories must fully account for what the report declares,
-// not merely for what it happens to be able to map. Each case below is a
-// report shape that the pre-fix aggregate guard (`if (Object.keys(vulnerabilities).length
-// && !advisories.size)`) let straight through, because either `vulnerabilities`
-// was empty (so the `&&` short-circuited) or the unmappable entry was a
-// string-form `via` silently `continue`d past.
-//
-// The middle two cases are deliberately built so each isolates ONE of the two
-// accounted-for checks: both carry at least one package with a real,
-// successfully-mapped advisory, so the pre-existing "declaredTotal &&
-// !advisories.size" aggregate guard cannot be what catches them — only the
-// specific check named in the label can. Reverting either check in isolation
-// (leaving the other and the aggregate guard intact) reddens exactly the case
-// naming it; a fixture without a live advisory elsewhere would let the
-// aggregate guard silently cover for the reverted check, exercising nothing.
-test('dependency-audit policy raises AUDIT_UNAVAILABLE when the report is internally inconsistent', () => {
+// Every case isolates one accounting invariant. Fixtures for the severity and
+// `via` checks retain a real mapped advisory, so the aggregate "some advisory
+// exists" guard cannot silently cover for a reverted invariant.
+test('dependency-audit policy raises AUDIT_INVALID when the report is internally inconsistent', () => {
   const cases = [
     // The exact probed shape: metadata declares 5 vulnerable packages while
     // the vulnerabilities object that would carry them is empty.
@@ -147,15 +170,17 @@ test('dependency-audit policy raises AUDIT_UNAVAILABLE when the report is intern
     // regardless), yet metadata.vulnerabilities.total under-declares them as
     // 1 — isolates the total-vs-package-count cross-check specifically.
     ['declared total undercounts the packages actually reported', audit('total-undercount.json')],
+    ['severity subtotals do not reconcile to the declared total', audit('severity-total-mismatch.json')],
     // One package maps cleanly (advisories.size > 0); a second package's
     // sole `via` entry is a string naming no reported package at all —
     // isolates the per-entry via-mapping check specifically.
     ['a string-form via entry names no reported package', audit('dangling-via.json')],
+    ['a string-form via cycle never reaches an object-form advisory', audit('cyclic-via.json')],
   ];
   for (const [label, report] of cases) {
     assert.throws(
       () => assertAuditPolicy(report, EMPTY_POLICY, NOW),
-      error => error instanceof NpmAuditPolicyError && error.code === 'AUDIT_UNAVAILABLE',
+      error => error instanceof NpmAuditPolicyError && error.code === 'AUDIT_INVALID',
       label
     );
   }
@@ -200,8 +225,9 @@ test('dependency-audit checker writes byte-exact external normalized evidence be
   const directory = externalDirectory(t);
   const output = path.join(directory, 'normalized.json');
   const raw = fs.readFileSync(auditFile('clean.json'));
+  const capture = captureFiles(directory);
 
-  assert.deepEqual(runChecker([auditFile('clean.json'), emptyPolicyFile(directory), '--normalized-output', output]), {
+  assert.deepEqual(runChecker(checkerArguments(auditFile('clean.json'), emptyPolicyFile(directory), output, capture)), {
     advisories: [],
     exceptions: [],
   });
@@ -210,8 +236,8 @@ test('dependency-audit checker writes byte-exact external normalized evidence be
   const evidence = JSON.parse(evidenceBytes);
   assert.deepEqual(evidence, {
     schema: EVIDENCE_SCHEMA,
-    status: 'available',
-    raw_audit: { bytes: raw.length, sha256: digest(raw) },
+    observation: 'clean',
+    capture: expectedCapture(raw, capture, 0),
     advisories: [],
   });
   assert.deepEqual(
@@ -225,20 +251,28 @@ test('dependency-audit checker writes byte-exact external normalized evidence be
   assert.doesNotMatch(evidenceBytes.toString('utf8'), new RegExp(REPOSITORY_ROOT.replaceAll('/', '\\/')));
 });
 
-test('dependency-audit checker retains available evidence before a policy refusal', t => {
+test('dependency-audit checker preserves a vulnerable report with a nonzero npm exit before policy', t => {
   const directory = externalDirectory(t);
-  const output = path.join(directory, 'unapproved.json');
+  const output = path.join(directory, 'approved-vulnerable.json');
   const raw = fs.readFileSync(auditFile('new-advisory.json'));
+  const capture = captureFiles(directory, { status: '1\n' });
+  const policy = path.join(directory, 'approved-policy.json');
+  fs.writeFileSync(policy, `${JSON.stringify(exception())}\n`, { encoding: 'utf8', mode: 0o600 });
 
-  assertPolicyError(
-    () => runChecker([auditFile('new-advisory.json'), emptyPolicyFile(directory), '--normalized-output', output]),
-    'UNAPPROVED_ADVISORY'
-  );
-
+  assert.deepEqual(runChecker(checkerArguments(auditFile('new-advisory.json'), policy, output, capture)), {
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+    exceptions: exception().exceptions,
+  });
   assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
     schema: EVIDENCE_SCHEMA,
-    status: 'available',
-    raw_audit: { bytes: raw.length, sha256: digest(raw) },
+    observation: 'vulnerable',
+    capture: expectedCapture(raw, capture, 1),
     advisories: [
       {
         id: '110001',
@@ -249,30 +283,155 @@ test('dependency-audit checker retains available evidence before a policy refusa
   });
 });
 
-test('dependency-audit checker retains unavailable normalized evidence for incomplete and malformed audit bytes', t => {
+test('dependency-audit checker retains vulnerable evidence before an unapproved policy refusal', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'unapproved.json');
+  const raw = fs.readFileSync(auditFile('new-advisory.json'));
+  const capture = captureFiles(directory, { status: '1\n' });
+
+  assertPolicyError(
+    () => runChecker(checkerArguments(auditFile('new-advisory.json'), emptyPolicyFile(directory), output, capture)),
+    'UNAPPROVED_ADVISORY'
+  );
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'vulnerable',
+    capture: expectedCapture(raw, capture, 1),
+    advisories: [
+      {
+        id: '110001',
+        package: 'fixture-package',
+        path: 'node_modules/fixture-package',
+      },
+    ],
+  });
+});
+
+test('dependency-audit checker records canonical npm unavailability without leaking stderr', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'unavailable.normalized.json');
+  const raw = fs.readFileSync(auditFile('unavailable.json'));
+  const secret = 'registry token must not enter normalized evidence\n';
+  const capture = captureFiles(directory, { status: '1\n', stderr: secret });
+
+  assertPolicyError(
+    () => runChecker(checkerArguments(auditFile('unavailable.json'), emptyPolicyFile(directory), output, capture)),
+    'AUDIT_UNAVAILABLE'
+  );
+  const normalizedBytes = fs.readFileSync(output);
+  assert.deepEqual(JSON.parse(normalizedBytes), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'unavailable',
+    capture: expectedCapture(raw, capture, 1),
+    advisories: [],
+    error_code: 'AUDIT_UNAVAILABLE',
+  });
+  assert.doesNotMatch(normalizedBytes.toString('utf8'), /registry token/);
+});
+
+test('dependency-audit checker records malformed audit JSON as invalid, not unavailable', t => {
   const directory = externalDirectory(t);
   const malformed = path.join(directory, 'malformed-audit.json');
-  fs.writeFileSync(malformed, '{this is not JSON}\n', { encoding: 'utf8', mode: 0o600 });
+  const raw = Buffer.from('{this is not JSON}\n');
+  fs.writeFileSync(malformed, raw, { mode: 0o600 });
+  const output = path.join(directory, 'malformed.normalized.json');
+  const capture = captureFiles(directory, { status: '1\n' });
+
+  assertPolicyError(
+    () => runChecker(checkerArguments(malformed, emptyPolicyFile(directory), output, capture)),
+    'AUDIT_INVALID'
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'invalid',
+    capture: expectedCapture(raw, capture, 1),
+    advisories: [],
+    error_code: 'AUDIT_INVALID',
+  });
+});
+
+test('dependency-audit checker persists invalid evidence for missing or unsafe capture inputs', t => {
+  const directory = externalDirectory(t);
+  const missing = path.join(directory, 'missing-audit.json');
+  const stderrTarget = path.join(directory, 'stderr-target');
+  const stderrSymlink = path.join(directory, 'stderr-symlink');
+  fs.writeFileSync(stderrTarget, 'captured stderr\n', { mode: 0o600 });
+  fs.symlinkSync(stderrTarget, stderrSymlink);
   const cases = [
-    ['incomplete', auditFile('unavailable.json')],
-    ['malformed', malformed],
+    {
+      label: 'missing-stdout',
+      stdout: missing,
+      capture: captureFiles(directory),
+      expected: {
+        raw_stdout: { unreadable: true },
+        raw_stderr: { bytes: 0, sha256: digest(Buffer.alloc(0)) },
+        npm_exit_status: { bytes: 2, sha256: digest(Buffer.from('0\n')), value: 0 },
+      },
+    },
+    {
+      label: 'unsafe-stderr',
+      stdout: auditFile('clean.json'),
+      capture: captureFiles(directory, { stderrPath: stderrSymlink }),
+      expected: {
+        raw_stdout: capturedBytesForTest(fs.readFileSync(auditFile('clean.json'))),
+        raw_stderr: { unreadable: true },
+        npm_exit_status: { bytes: 2, sha256: digest(Buffer.from('0\n')), value: 0 },
+      },
+    },
   ];
 
-  for (const [label, input] of cases) {
+  for (const { label, stdout, capture, expected } of cases) {
     const output = path.join(directory, `${label}.normalized.json`);
-    const raw = fs.readFileSync(input);
     assertPolicyError(
-      () => runChecker([input, emptyPolicyFile(directory), '--normalized-output', output]),
-      'AUDIT_UNAVAILABLE'
+      () => runChecker(checkerArguments(stdout, emptyPolicyFile(directory), output, capture)),
+      'AUDIT_INVALID'
     );
     assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
       schema: EVIDENCE_SCHEMA,
-      status: 'unavailable',
-      raw_audit: { bytes: raw.length, sha256: digest(raw) },
+      observation: 'invalid',
+      capture: expected,
       advisories: [],
-      error_code: 'AUDIT_UNAVAILABLE',
+      error_code: 'AUDIT_INVALID',
     });
   }
+});
+
+test('dependency-audit checker rejects a noncanonical exit-status capture without using it as policy', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'invalid-status.normalized.json');
+  const raw = fs.readFileSync(auditFile('clean.json'));
+  const capture = captureFiles(directory, { status: '01\n' });
+
+  assertPolicyError(
+    () => runChecker(checkerArguments(auditFile('clean.json'), emptyPolicyFile(directory), output, capture)),
+    'AUDIT_INVALID'
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), {
+    schema: EVIDENCE_SCHEMA,
+    observation: 'invalid',
+    capture: {
+      raw_stdout: capturedBytesForTest(raw),
+      raw_stderr: capturedBytesForTest(capture.stderr),
+      npm_exit_status: capturedBytesForTest(capture.status),
+    },
+    advisories: [],
+    error_code: 'AUDIT_INVALID',
+  });
+});
+
+test('dependency-audit checker keeps policy parsing failures distinct after persisting audit evidence', t => {
+  const directory = externalDirectory(t);
+  const output = path.join(directory, 'invalid-policy.normalized.json');
+  const invalidPolicy = path.join(directory, 'invalid-policy.json');
+  fs.writeFileSync(invalidPolicy, '{not policy JSON}\n', { mode: 0o600 });
+  const capture = captureFiles(directory);
+
+  assertPolicyError(
+    () => runChecker(checkerArguments(auditFile('clean.json'), invalidPolicy, output, capture)),
+    'POLICY_INVALID'
+  );
+  assert.equal(JSON.parse(fs.readFileSync(output, 'utf8')).observation, 'clean');
 });
 
 test('dependency-audit checker rejects relative, repository, existing, and symlink normalized outputs', t => {
@@ -283,7 +442,7 @@ test('dependency-audit checker rejects relative, repository, existing, and symli
   fs.writeFileSync(existing, 'preserve-existing\n', { encoding: 'utf8', mode: 0o600 });
   fs.writeFileSync(target, 'preserve-symlink-target\n', { encoding: 'utf8', mode: 0o600 });
   fs.symlinkSync(target, symlink);
-  const base = [auditFile('clean.json'), emptyPolicyFile(directory), '--normalized-output'];
+  const capture = captureFiles(directory);
 
   for (const output of [
     'relative-normalized.json',
@@ -291,7 +450,10 @@ test('dependency-audit checker rejects relative, repository, existing, and symli
     existing,
     symlink,
   ]) {
-    assertPolicyError(() => runChecker([...base, output]), 'NORMALIZED_OUTPUT_INVALID');
+    assertPolicyError(
+      () => runChecker(checkerArguments(auditFile('clean.json'), emptyPolicyFile(directory), output, capture)),
+      'NORMALIZED_OUTPUT_INVALID'
+    );
   }
   assert.equal(fs.readFileSync(existing, 'utf8'), 'preserve-existing\n');
   assert.equal(fs.readFileSync(target, 'utf8'), 'preserve-symlink-target\n');

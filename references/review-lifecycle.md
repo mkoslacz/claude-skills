@@ -148,8 +148,8 @@ carries a worked findings row and its matching effects row.
 | `docs/audits/review.md#CR-27` | `design-prototype/SKILL.md` mandatory invocation bytes | `python3 tools/skill_payload_budget.py` | 39,579 B |
 ```
 
-- All four cells are mandatory, one finding per row, and the first cell is an exact `path#ID` ref to
-  a finding **in the same report**; a subject elsewhere is a dangling claim.
+- All four cells are mandatory. The first is an exact `path#ID` ref to a finding **in the same
+  report**; a subject elsewhere dangles.
 - Admissible means a third party with repository access can, **without re-reading the finding's
   prose**, follow `Read how`, get a value comparable to `Value at emission`, and decide from the two
   alone whether the effect landed. `"the code is correct"`, `"the issue is fixed"`, and any
@@ -176,8 +176,8 @@ carries a worked findings row and its matching effects row.
   numbers were fiction.
 - `Read how` may name a manual observation when the observable lives outside the repository,
   provided it names what is read and by whom: the bar is reproducibility, not automation.
-- An inadmissible or absent expected effect is a defect **of the finding**, not of the implementation
-  that addressed it, and `outcome-review` reports it as one.
+- New expected effects need a mutable post-emission locus; committed lifecycle artifacts are only baseline,
+  never the sole observable. Otherwise the finding is defective and `outcome-review` reports it.
 
 The checker enforces the shape above wherever the section is present, plus no duplicate subject and
 one row per `## Findings` row. Admissibility is not machine-checkable; like `Revisit when`, that rule
