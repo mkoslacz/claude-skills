@@ -311,6 +311,17 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   shape: the guard answering "is this line content?" with a rule of ours after the round that was
   supposed to remove exactly that. Independent verification of the seven cards returned 7/7
   `verified`, 32/32 DoD, no downgrade; open findings went 199 → 183.
+- Lifecycle identity has one reader-visible representation: CommonMark first identifies quoted
+  blocks, then `_reader_visible` masks HTML comments and strikethrough without moving source-line
+  positions. Every identity parser and naming-cell residue consumes it; never add a separate
+  comment/strike stripper at one call site.
+- A preview command read from either `prototype.json` or `package.json` is project-supplied
+  execution. Containment and a pinned Node executable narrow the manifest route but do not replace
+  per-invocation opt-in (`--allow-package-scripts` or `REFRESH_ALLOW_PACKAGE_SCRIPTS`); the single
+  refresh execution site enforces the marker on both plans.
+- `test_ci_runs_the_lossless_guard` derives the named workflow step and fail-closed extracts each
+  physical `base=` assignment without executing shell text. Keep the four approved values together
+  with mutation cases; a new shell form must be rejected, not ignored by a narrower regular expression.
 - Persisting at medium since v10: the `comments.js` split (deferred by triage, still 1,403 LOC).
   The `.claude/settings.json` breadth is **closed** — `cp *`, `cd *` and the broad `find *` are
   gone, `git stash*` is narrowed to its reversible subcommands, and a test now reads both the live
