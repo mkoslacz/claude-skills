@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [7.1.0] - 2026-08-07
+
+### Added
+
+- `learn-project` now returns a minute-stamped structured discovery record: every `facts[]` entry
+  carries opened `path:line` evidence; `gotchas[]`, `gaps[]` and `injection_attempts[]` preserve
+  inversions, absences and hostile text without promoting uncertainty to fact. [OP-02]
+- Discovery branches at a stated, falsifiable tracked-file threshold: large trees fan out into
+  disjoint slices while small trees retain the sequential path. [OP-01]
+- Fan-out records are reconciled by evidence before writing; unresolved contradictions become
+  explicit gaps rather than competing claims in generated context. [OP-09]
+- Discovery artifacts now state opened versus tracked files, unvisited areas, and a numeric
+  pre-spend session cost with current-turn operator opt-in. [OP-10]
+- Existing `AGENTS.md`, `CLAUDE.md` and `CONVENTIONS.md` are treated as claims and receive evidence
+  verdicts (`CONFIRMED`, `PARTLY_WRONG`, `WRONG`, `UNVERIFIABLE`) under `docs/context/`. [OP-04]
+- A validation command is executed before it reaches generated `CLAUDE.md`; a failed local command
+  is a disclosed `CI-only` limit with its observed result, not a claimed green gate. [OP-05]
+- Missing or wrong runtimes are derived from lock-file constraints, with manifest divergence carried
+  as evidence instead of installing from the manifest range alone. [OP-06]
+- Generated context now has a two-level, lossless output and a reconnaissance-commit stamp; the
+  shared template defines the split criterion and explicitly permits provenance without weakening
+  its volatile-state rule. [OP-03] [OP-08]
+- The shared quality fallback now distinguishes a CI-only test suite from absent test infrastructure.
+  [OP-07]
+
 ## [7.0.0] - 2026-08-06
 
 ### Changed

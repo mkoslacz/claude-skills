@@ -216,7 +216,7 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Current state
 
-- Version: `7.0.0`.
+- Version: `7.1.0`.
 - `design-prototype`'s refresh template **publishes**; it never pushes. One chain, two jobs,
   `contents: read` / `pages: write` / `id-token: write`, an explicit package include list, and the
   `.fig` inside the package. The three "loop guards" the skill used to tell operators to keep intact
@@ -320,6 +320,9 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
 
 ## Gotchas
 
+- A verdict or finding table a skill writes into a target project's `docs/audits/` either mints a
+  permanently open finding with a Handoff or is an INACTIVE artifact without one; write claim
+  verdicts under `docs/context/` instead. [OP-04]
 - **The chained artifact naming scheme has hit the filesystem, and this is the first thing to fix
   before any long iterative cycle.** Each lifecycle hop appends `-{role}-YYYYMMDD-HHMM` (25–28 B) to
   the previous artifact's name. A fresh repository gets **seven clean hops**; hop 8 lands at 236 B
