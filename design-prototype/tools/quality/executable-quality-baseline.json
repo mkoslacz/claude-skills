@@ -1,7 +1,7 @@
 {
   "schema": "design-prototype/executable-quality-baseline/v1",
   "node": {
-    "minimum_tests": 89,
+    "minimum_tests": 223,
     "required_files": {
       "build-changelog.js": {
         "lines": 79.31,
@@ -24,9 +24,9 @@
         "functions": 89.66
       },
       "comments.js": {
-        "lines": 68.5,
-        "branches": 64.74,
-        "functions": 69.79
+        "lines": 71.61,
+        "branches": 66.42,
+        "functions": 74.26
       },
       "converter-policy.js": {
         "lines": 92.28,
@@ -64,14 +64,14 @@
         "functions": 100
       },
       "proto-comments.js": {
-        "lines": 43.33,
-        "branches": 61.4,
-        "functions": 45.35
+        "lines": 87.89,
+        "branches": 75.14,
+        "functions": 79.78
       },
       "proto-discussion.js": {
-        "lines": 90.78,
-        "branches": 90.0,
-        "functions": 80.0
+        "lines": 99.61,
+        "branches": 91.78,
+        "functions": 93.75
       },
       "proto-tools.js": {
         "lines": 90.58,
@@ -87,6 +87,11 @@
         "lines": 65.5,
         "branches": 41.27,
         "functions": 56.76
+      },
+      "run-comments-emulator-tests.js": {
+        "lines": 91.18,
+        "branches": 54.17,
+        "functions": 100
       },
       "run-node-coverage.js": {
         "lines": 80.63,

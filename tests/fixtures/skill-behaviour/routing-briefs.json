@@ -1,20 +1,27 @@
 {
-  "version": 5,
-  "measured_at_commit": "f140905 working tree (IMPL-5 of the operator-findings-20260806-1300-impl-guide-20260806-1517-verify-report-20260806-1948-impl-guide-20260806-2039 guide, pre-integration)",
+  "version": 6,
+  "measured_at_commit": "68150b9 working tree (IMPL-03 of the operator-findings-20260807-1423 guide, pre-integration)",
   "matcher": "Inverse-description-frequency token overlap over the description: frontmatter of every installed skill. Defined in full in the module docstring of tests/test_skill_behaviour.py; it is deterministic and uses no model.",
   "claim_threshold": 0.5,
   "false_positive_rule": "The claim assertion sweeps EVERY skill outside a brief's expected set — never a curated forbidden list, which only catches competitors someone predicted (the measured gap: brain-memory claimed the full-code-review brief at 0.55 while the curated suite stayed green). An acceptable secondary match is declared per brief in 'allowances' as {skill: reason}; an empty reason is rejected. No global tolerance exists.",
   "known_limit_rule": "CR-38: a brief may carry `paraphrase: true` — deliberately built to avoid the expected owner's own description vocabulary rather than echo it, so the suite tests robustness to real phrasing, not just description separability. When such a paraphrase is honestly measured to lose the ranking outright, it carries `known_limit` instead of a clean win: the actual winner, the expected owner's own score and its ratio to the winner, and a non-empty reason. This is never resolved by rewording the brief, lowering claim_threshold, or adding a global tolerance — `test_known_limit_briefs_stay_accurately_measured` re-measures every one on each run, so an improvement or a further regression cannot drift silently under an unreviewed label. `measured_winner` doubles as that brief's sole allowance for the false-positive sweep. See `routing_escalation_trigger` in families.json for when this stops being tolerable.",
   "measured": {
-    "briefs": 35,
-    "single_owner_briefs": 34,
-    "polish_briefs": 12,
+    "briefs": 37,
+    "single_owner_briefs": 36,
+    "polish_briefs": 13,
     "paraphrase_briefs": 7,
     "known_limits": 5,
     "omissions": 0,
     "false_claims": 0,
-    "strongest_competitor_ratio": 0.424,
+    "strongest_competitor_ratio": 0.435,
     "note": "Measured on the da1ef69 working tree after the CR-12 bilingual trigger round: every declared owner ranks first, and the strongest non-expected skill on any brief reaches 0.428 of the winner's score (session-wrap-up on the full-code-review brief, via the accidental save/code token overlap) — under the 0.5 claim threshold. Before this round brain-memory claimed that same brief at 0.550 through its 'whole vault' token; the description now says 'entire vault' and the sweep watches every skill, so the next accidental-token drift fails loudly instead of hiding outside a curated list. CR-38 round (0faf8af, workstream I): added one paraphrase brief per family (`paraphrase: true`), deliberately avoiding each target's own description vocabulary instead of echoing it. Three route cleanly (review 0.323, design 0.345, memory 0.385 — all comfortably under threshold). Two do not: the `delivery` and `experience` paraphrases lose their ranking outright to an unrelated skill through accidental rare-token overlap having nothing to do with topic, recorded as `known_limit` rather than reworded to pass (four honestly-worded attempts each; see the reason on each). `omissions` and `false_claims` stay 0 because both tests explicitly carve the two known_limit cases out rather than silently accepting them; `known_limits` makes that carve-out visible instead of implied. IMPL-6 round (484cfd7 working tree, workstream F): registered outcome-review (19th skill, delivery family) and added its routing coverage — a direct brief (score 4.4095, next-closest open-threads at 0.393), an optional Polish brief (score 2.3333, next-closest under 0.15), and a paraphrase brief. The paraphrase loses outright to design-prototype (2.281) via accidental overlap on 'signed'/'system' — unrelated to topic — recorded as a third known_limit (outcome-review's own score 0.638, ratio 0.28); brain-memory's incidental 'look'+'just' overlap on the same brief (ratio 0.562) is a named allowance rather than a fourth known_limit. Registering outcome-review's description also perturbed two pre-existing briefs purely through document-frequency shifts, independent of the two new briefs above: the delivery roadmap paraphrase's accidental winner used to be latest-changes-review via 'fix' alone; outcome-review's own natural trigger vocabulary legitimately reuses 'fix' too ('did the fix work'), which doubles that token's document frequency, halves both skills' contribution from it, and leaves outcome-review's remaining overlap ('fix'+'and', after dropping 'each'/'actually' as semantically empty — verified by direct re-measurement) narrowly on top at 0.567 instead of latest-changes-review's now-halved 0.5. The known_limit is re-recorded with outcome-review as the winner, and the compressed top score mechanically pulls three unrelated, score-unchanged skills (latest-changes-review, brain-memory, kickstart, start-impl) over the 0.5 claim threshold on ratio alone — each is now a named allowance on that brief, not a new false positive. The experience family's a11y paraphrase drifts from a recorded ratio of 0.107 to a measured 0.104 (ux-review 0.15 of learn-project's 1.4357) for the same document-frequency reason, with no change of winner and no new claimant — a re-record of the same finding, not a repair. `fix` itself was kept in outcome-review's description rather than reworded away, because it is the one genuinely topical word in the three-token diagnosis (each/actually/fix); the resulting overlaps are handled as allowances, never as a threshold change. IMPL-2 round (7745b34 working tree, operator-findings-20260804-0832 guide): registered review-cycle (20th skill, delivery family) and added its three briefs — a direct brief (review-cycle 13.0213, next-closest impl-guide at 0.227 of it), a Polish brief (review-cycle 5.5, next-closest redo-code-review at 0.091), and a paraphrase recorded as this fixture's fourth known_limit. NO NEW CLAIMANT appeared on any pre-existing brief and no winner changed, which was not free: the first description drafted for review-cycle carried `full`, `whole` and `audit`, halved three of extended-code-review's own tokens on the flagship full-code-review brief (its top score fell 2.1010 to 1.4039), and mechanically pulled four score-unchanged skills over the claim threshold on ratio alone — the exact compression CLAUDE.md records from the outcome-review round. Those three words carried no meaning this skill needs, so they were dropped from the description before anything was recorded; that is a pre-registration measurement, not a reword-until-it-passes, and it is why this round adds no new allowance. What did move is uniform and tiny: adding a 20th description raises the document frequency of the connective tokens every description shares (`and` 0.067 to 0.062, `the` 0.071 to 0.067, `review` 0.062 to 0.059), so every brief's absolute scores drift down a few thousandths with no change of ranking anywhere. Three known_limit records are re-recorded for that drift alone — the delivery roadmap paraphrase (outcome-review 0.5667 to 0.5625, expected ratio still 0.0), the experience a11y paraphrase (learn-project 1.4357 to 1.4137, ux-review's ratio 0.104 to 0.103), and the outcome-review paraphrase (design-prototype 2.281 to 2.272, ratio 0.28 to 0.277) — plus the four allowance ratios that ride on those tops. The strongest non-allowed competitor anywhere in the sweep is impl-verify at 0.424 of the winner on the outcome-review paraphrase brief, down from 0.426, still under the claim threshold. IMPL-5 round (f140905 working tree, workstream E): registered `OP-05`'s four routing briefs (`docs/audits/operator-findings-20260806-1400.md#OP-05`, re-measured at `…-2007.md#EFF-01`) into the `design` family, all with `design-prototype` as `expected`, none changing any pre-existing brief's numbers because no description was touched. The EN brief ('download the prototype comments, review them and turn it into a goal loop') loses outright to impl-guide (2.4588 vs design-prototype's 1.688, ratio 0.687) — recorded as a fifth `known_limit`, with outcome-review disclosed as a second-place allowance (0.619, via the accidental token 'them'). The PL-no-diacritics brief ties learn-project at exactly 1.0/1.0 — `rank_skills`'s alphabetical tie-break happens to place design-prototype first, which is disclosed as a tie via a `learn-project` allowance rather than read as a clean win. The PL-with-diacritics brief wins outright for design-prototype (2.0) once diacritics restore its own tokens, but review-cycle (0.667, genuinely topical via 'pętlę') and learn-project (0.5, accidental via 'tego') both still clear threshold and are disclosed as allowances. The bare Polish ask is a clean sole claimant (2.0), registered for completeness. No pre-existing known_limit's recorded winner or ratio moved. Re-counting `polish_briefs` against the same non-ASCII predicate `test_every_family_has_a_polish_brief` uses also corrects a pre-existing 8 → 10 drift in this field, independent of the two new non-ASCII entries added this round (`PL_diac`, `bare_PL`); the recorded figure above is the live count, 12."
+  },
+  "impl_03_measurement": {
+    "scope": "Full routing corpus re-measured after the direct-change contract and review-cycle description update.",
+    "direct_change_en": "review-cycle wins at 1.6213; impl-guide (0.961) and conversion-review (0.692) are named topical allowances; the strongest non-allowed competitor is open-threads at 0.435.",
+    "direct_change_pl": "review-cycle wins at 3.0588; the next skill is conversion-review at 0.346, below the claim threshold.",
+    "known_limits": "All five known-limit records were re-measured; the changed experience and design ratios are recorded in their own entries.",
+    "result": "37 briefs, 36 single-owner briefs, 13 Polish briefs, 7 paraphrases, 5 known limits, 0 omissions and 0 false claims."
   },
   "briefs": [
     {
@@ -158,9 +165,10 @@
       "paraphrase": true,
       "known_limit": {
         "measured_winner": "learn-project",
-        "measured_winner_score": 1.4137,
-        "measured_expected_score": 0.1458,
-        "measured_expected_ratio": 0.103,
+        "measured_winner_score": 1.4073,
+        "measured_expected_score": 0.1394,
+        "measured_expected_ratio": 0.099,
+        "impl_03_remeasurement": "Current measurement after the review-cycle description update: learn-project remains the winner at 1.4073; ux-review is 0.1394, or 0.099 of the winner. The historical reason below records the prior rounds and mechanism.",
         "reason": "CR-38 paraphrase: uses 'usable'/'accessible'/'responsively' — natural inflections of ux-review's own 'usability'/'accessibility'/'responsiveness' — but the matcher does no stemming, so a different literal word contributes nothing to ux-review's score no matter how close the meaning is; ux-review reaches only 0.15 (0.104 of the winner). learn-project wins (score 1.4357) on accidental overlap with ordinary connective words ('does', 'this', 'actually' style phrasing), not on topic. Four honestly-worded attempts, including two that reused the same root words in a different grammatical form specifically to test this, all failed to route to ux-review; recorded as a real, structural limit of a no-stemming deterministic matcher rather than a fixable brief. Re-measured under IMPL-6 after outcome-review joined the corpus as the 19th skill: the ratio drifts from a previously recorded 0.107 to 0.104 purely from the resulting document-frequency shift on shared connective tokens (e.g. 'and'); learn-project remains the winner and outcome-review's own score on this brief is negligible after its description dropped 'actually' (the one word that gave it any signal here) as part of the same round. This is a re-record of the same finding, not a new one. Re-recorded again under IMPL-2 for the same mechanism and nothing else: review-cycle's arrival as the 20th description drifts the ratio 0.104 to 0.103 (learn-project 1.4357 to 1.4137, ux-review 0.15 to 0.1458) through the shared connective tokens alone; review-cycle itself reaches only 0.1875 here, on `and` + `with`, and is nowhere near the ranking."
       },
       "note": "Known limit — see `known_limit`. Same disposition as the delivery paraphrase above: not reworded, not tolerated by a lowered threshold."
@@ -222,6 +230,26 @@
     },
     {
       "family": "delivery",
+      "brief": "Change checkout to add a retry action and a failure reason, then use Review Cycle to implement and verify those changes",
+      "expected": ["review-cycle"],
+      "contract": "direct-change-en",
+      "reference_supplied": false,
+      "allowances": {
+        "impl-guide": "Real topical overlap: the brief explicitly asks to implement and verify checkable changes, which are words in impl-guide's planning boundary. Review Cycle remains the owner because the operator names the cycle itself; the allowance records the honest neighbour instead of weakening the global threshold.",
+        "conversion-review": "Real topical overlap: checkout and failure are conversion-review concerns, so a direct checkout change naturally matches that review vocabulary. Review Cycle remains the owner because the operator explicitly asks it to carry the requested outcomes through implementation and verification; this named allowance preserves the global threshold."
+      },
+      "note": "IMPL-03 direct-change contract: an exact target and two checkable requested outcomes are sufficient. No prior review or reference evidence is supplied."
+    },
+    {
+      "family": "delivery",
+      "brief": "Zmień checkout tak, aby miał ponowienie płatności i powód błędu, a potem poprowadź pętlę Review Cycle przez implementację i weryfikację",
+      "expected": ["review-cycle"],
+      "contract": "direct-change-pl",
+      "reference_supplied": false,
+      "note": "IMPL-03 Polish direct-change contract: the same target-plus-outcomes route must win without a prior review or reference evidence."
+    },
+    {
+      "family": "delivery",
       "brief": "Every stage of this gets pushed along by hand and half of them never finish. Keep it going unattended, giving up on a condition we agree beforehand rather than churning away.",
       "expected": ["review-cycle"],
       "paraphrase": true,
@@ -240,13 +268,15 @@
       "expected": ["design-prototype"],
       "known_limit": {
         "measured_winner": "impl-guide",
-        "measured_winner_score": 2.4588,
+        "measured_winner_score": 2.2922,
         "measured_expected_score": 1.688,
-        "measured_expected_ratio": 0.687,
+        "measured_expected_ratio": 0.736,
+        "impl_03_remeasurement": "Current measurement after the review-cycle description update: impl-guide remains the winner at 2.2922; design-prototype is 1.688, or 0.736 of the winner. The historical reason below records the original IMPL-5 measurement.",
         "reason": "IMPL-5: OP-05's own EN brief (`docs/audits/operator-findings-20260806-1400.md#OP-05`), registered verbatim rather than reworded to pass. impl-guide wins outright on 'turn' (unique to its own description, freq=1) plus 'into'/'loop' (freq=2, shared with review-cycle) and 'goal' (freq=3, shared with review-cycle and outcome-review) — the goal-loop clause is impl-guide's own vocabulary, not accidental overlap. design-prototype's own overlap ('comments', unique to it; 'prototype', freq=2) reaches only 0.687 of the winner's score. No description edit is attempted: CLAUDE.md records a description edit moving unrelated skills' ratios through document-frequency compression alone, and OP-05's own notes say this measurement is synthetic — it does not satisfy `families.json`'s `routing_escalation_trigger` condition (2), which needs an actually-observed misroute, not a predicted one — so this stays a recorded, standing limit rather than a golden-set justification."
       },
       "allowances": {
-        "outcome-review": "Scores 0.619 of the winner via the unique token 'them' (from its own description's 'the report that closed them') plus the shared connective tokens 'goal'/'the'/'and'/'review' — accidental overlap with no relation to the goal-loop topic."
+        "outcome-review": "Scores 0.664 of the winner via the unique token 'them' (from its own description's 'the report that closed them') plus the shared connective tokens 'goal'/'the'/'and'/'review' — accidental overlap with no relation to the goal-loop topic.",
+        "review-cycle": "Scores 0.591 of the winner through the genuinely topical `goal loop` clause. The brief still belongs to design-prototype because its requested artifact is prototype comments; this named overlap is honest routing evidence, not a reason to lower the threshold."
       },
       "note": "IMPL-5: the half of `OP-05` the previous round's `IMPL-7` explicitly excluded and `…-2007.md#EFF-01` measured as unmoved — re-measured here at the same four-decimal figures. Registered as the finding's own literal wording per its edge case: never reword this brief to force a pass, and never lower `claim_threshold`."
     },

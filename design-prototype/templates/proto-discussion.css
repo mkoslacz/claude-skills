@@ -48,6 +48,7 @@
 .pd-done {
   opacity: 0.6;
 }
+.pd-deleting { border-style: dashed; background: var(--rp-warn-bg); }
 
 .pd-msg + .pd-msg {
   margin-top: 8px;
@@ -95,7 +96,8 @@
 }
 
 .pd-send,
-.pd-resolve {
+.pd-resolve,
+.pd-delete {
   padding: 8px 14px;
   border: 0;
   border-radius: 10px;
@@ -112,8 +114,14 @@
   color: var(--rp-accent);
   box-shadow: inset 0 0 0 1.5px var(--rp-accent);
 }
+.pd-delete {
+  margin-top: 8px; margin-left: 8px; color: #7D1220; background: #FFF0F2;
+  box-shadow: inset 0 0 0 1.5px #9D1C2C;
+}
+.pd-delete-state { margin: 8px 0 0; color: var(--rp-warn-ink); font-size: 13.5px; }
 .pd-send:disabled,
-.pd-resolve:disabled {
+.pd-resolve:disabled,
+.pd-delete:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }

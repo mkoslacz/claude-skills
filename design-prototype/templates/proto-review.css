@@ -215,6 +215,12 @@
 }
 .rp-tag-open { background: #C2410C; }
 .rp-tag-done { background: #0B5E38; }
+.rp-delete-state { color: #7A3E06; font-size: 13px; }
+.rp-delete-thread {
+  min-height: 34px; margin-top: 10px; padding: 0 12px; border: 1px solid #9D1C2C; border-radius: 8px;
+  color: #7D1220; background: #FFF0F2; font: inherit; font-size: 13px; font-weight: 750; cursor: pointer;
+}
+.rp-delete-thread:disabled { cursor: wait; opacity: .6; }
 
 /* The primary affordance is the hub's own button, so a review page and the hub
    offer the same-looking way out to a screen. Typed as a.rp-btn so it also

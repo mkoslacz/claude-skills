@@ -171,7 +171,12 @@
 
     var title = el('h3');
     var resolved = thread.status === 'resolved';
-    title.appendChild(el('span', 'rp-tag ' + (resolved ? 'rp-tag-done' : 'rp-tag-open'), resolved ? 'resolved' : 'open'));
+    var deleting = thread.status === 'deleting';
+    title.appendChild(el(
+      'span',
+      'rp-tag ' + (resolved ? 'rp-tag-done' : 'rp-tag-open'),
+      deleting ? 'deleting' : (resolved ? 'resolved' : 'open')
+    ));
     title.appendChild(document.createTextNode(' ' + (anchor.label || 'Unlabelled comment')));
     card.appendChild(title);
 
@@ -226,6 +231,24 @@
       );
     }
     card.appendChild(links);
+
+    if (deleting) {
+      card.appendChild(el('p', 'rp-delete-state', 'Deletion is incomplete. This thread is read-only until it finishes.'));
+    }
+    if (layer.canDelete(thread)) {
+      var remove = el('button', 'rp-delete-thread', deleting ? 'Retry deletion' : 'Delete thread');
+      remove.type = 'button';
+      remove.onclick = function () {
+        remove.disabled = true;
+        Promise.resolve(layer.deleteThread(thread)).catch(function (error) {
+          if (window.console && console.error) console.error('[comments.html] deletion failed:', thread.id, error);
+          render(layer);
+        }).finally(function () {
+          remove.disabled = false;
+        });
+      };
+      card.appendChild(remove);
+    }
 
     return card;
   }
@@ -326,6 +349,7 @@
   }
 
   function wire(layer) {
+    var stopCapabilities = null;
     var originalSetThreads = layer.setThreads.bind(layer);
     layer.setThreads = function (threads, merge) {
       originalSetThreads(threads, merge);
@@ -355,6 +379,16 @@
     };
 
     $('cm-signin').onclick = function () { layer.signIn(); };
+
+    stopCapabilities = layer.onCapabilitiesChanged(function () {
+      if (layer.threadsDelivered) render(layer);
+    });
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', function () {
+        if (stopCapabilities) stopCapabilities();
+        layer.destroy();
+      }, { once: true });
+    }
 
     Array.prototype.forEach.call(document.querySelectorAll('#cm-toolbar .rp-chip'), function (chip) {
       chip.onclick = function () {

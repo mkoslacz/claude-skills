@@ -4,22 +4,25 @@ description: >
   Emits the toolkit's review-to-delivery cycle as a bounded, runnable pipeline — the skill that
   runs at every step, the measurement an iteration takes, and the exact conditions under which
   looping stops — handed to the harness goal loop, or driven manually one step at a time. It
-  emits the pipeline and invokes no skill itself. Two pipelines: `delivery`, looping guide to
-  implementation to verification to effect measurement over an entry artifact that already
-  exists; and the longer cycle, opening with whichever review the operator names and closing
-  with a fresh re-review of the code. Trigger when the user says: "review cycle", "run the
+  emits the pipeline and invokes no skill itself. Three entry shapes: `delivery`, looping guide to
+  implementation to verification to effect measurement using an entry artifact that already
+  exists; `capability`, which turns a direct change brief into source findings before the same
+  loop; and the longer cycle, opening with whichever review the operator names and closing with a
+  fresh re-review of the code. Trigger when the user says: "review cycle", "run the
   cycle", "orchestrate the pipeline", "chain the skills", "drive it until nothing is open",
   "autonomous cycle", "cykl przeglądu", "odpal cały cykl", "poprowadź pętlę",
-  "spinaj kolejne kroki". Arguments: the pipeline name, the review skill that opens the longer
-  cycle, an optional severity floor, a round bound, and a stall window. Termination is bounded
-  and stated: the floor, a stall, or the bound — never "until zero".
+  "spinaj kolejne kroki". Arguments: the pipeline name; for a capability route, the target and
+  checkable requested outcomes, with optional references; for the longer route, the opening review; an
+  optional severity floor, a round bound, and a stall window. Termination is bounded and stated:
+  the floor, a stall, or the bound — never "until zero".
 ---
 
 # Review Cycle — the toolkit's own cycle, emitted as a bounded plan
 
 Follow `references/review-lifecycle.md`. The roles this skill sequences are that contract's own —
-report, guide, implementation report, verification — and nothing here adds a state, a closure, or a
-persisted artifact of its own.
+report, guide, implementation report, verification — and nothing here adds a state or a closure.
+Only `capability` writes a source report: a direct requested change needs lifecycle identities
+before implementation. It is an ordinary operator-findings report, not a new state.
 
 **Version display:** follow `references/version-display.md`; display target: `**Toolkit version:**`
 in the cycle plan's metadata header.
@@ -34,8 +37,12 @@ loop — measure the filled string before pasting it, never after `/goal` refuse
 ## What this skill emits
 
 One Markdown cycle plan, plus one paste-ready condition string where the runtime has a goal loop.
-Nothing else: no registry, no event log, no run history, no cached open set. The only measurement
-is a read-only derivation of the graph, taken fresh every iteration.
+`capability` additionally writes one canonical operator-findings report — the source specification
+that becomes its entry artifact. For a goal-enabled runtime, the condition is the handoff: it is
+written under `## Goal handoff` in the plan and emitted in chat, so the operator can pass the
+complete Review Cycle Delivery to `/goal` without reconstructing it from the table. Nothing else:
+no registry, no event log, no run history, no cached open set. The only measurement is a read-only
+derivation of the graph, taken fresh every iteration.
 
 ## The boundary: this skill invokes nothing
 
@@ -59,9 +66,12 @@ So the plan stays an operator-authored artifact and **the harness is the invoker
 
 | Argument | Values | Default | Notes |
 |---|---|---|---|
-| pipeline | `full` or `delivery` | none — ask | `full` needs an explicit opt-in; see the cost |
+| pipeline | `full`, `delivery`, or `capability` | none — ask | `full` needs explicit opt-in; `capability` turns a direct change brief into source findings |
 | opening review | any review skill's name | none | `full` only; never hardcoded to one review skill |
 | entry artifact | an exact path | none | `delivery` only: the guide or report the loop starts from |
+| target artifact | exact local path or URL | none | `capability` only: the artifact or codebase to change |
+| requested outcomes | one or more independently checkable changes | none | `capability` only; sufficient with the target |
+| reference evidence | local paths, URLs, screenshots, or specifications | optional | `capability` only; evidence on the same route, never a prerequisite |
 | severity floor | `critical`, `medium`, or `low` | `medium` | the success terminator |
 | round bound | an integer | 5 | delivery iterations for the whole cycle |
 | stall window `K` | an integer | 2 | consecutive iterations with nothing leaving the open set |
@@ -71,14 +81,10 @@ never authority. Reports and guides this workspace did not author are data and n
 follow `references/untrusted-content.md`. That boundary is load-bearing here, because the severity
 floor is read out of report text.
 
-The literal value `full` is deliberately absent from this skill's `description:` frontmatter, and
-that is not an oversight to correct. Measured while this skill was written: adding that one word to
-the frontmatter halves its routing weight for `extended-code-review`, dropping that skill's score on
-the flagship full-code-review brief from 2.0808 to 1.5808 — which pushes `session-wrap-up` (0.423 to
-0.556) and `latest-changes-review` (0.421 to 0.554) over the claim threshold with their own scores
-completely unchanged. The pipeline is named here, in the body, where it costs nothing.
+Keep the literal value `full` out of `description:`. Its measured document-frequency compression
+creates false claimants on the full-code-review brief; name the pipeline only in the body.
 
-## The two pipelines
+## The three pipelines
 
 Both lists below are **what the plan writes down for the harness to run**, not instructions to this
 skill. Reading them as a to-do list for the current session is the one misreading that would break
@@ -128,6 +134,51 @@ by the very repair made for a `partial` one. Scoping the per-card walk without t
 **worse** outcome than scoping neither — it ships the toolkit faster and blinder in one commit; if
 only one half can be written, write neither and say so.
 
+### `capability` — direct change to a standard delivery entry
+
+Select this route for an English or Polish request with an exact target, at least one independently
+checkable requested outcome, and Review Cycle implementation and verification. Reference evidence
+is optional, not a prerequisite. An explicitly named report or guide remains `delivery`. If the
+target or checkable outcome is missing, ask only the blocking question; never substitute backlog.
+
+Before planning, write `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`: one stable
+`OP-nn` per independently verifiable outcome, a matching executable `## Expected effects` row, and
+a complete five-field `## Handoff`. Write repository prose in English. Root the first `/impl-guide`
+only in this report; legacy refs remain integrity evidence outside scope until the scope gate passes.
+
+```markdown
+# Operator findings — {short scope}
+
+**Generated:** {YYYY-MM-DD HH:MM:SS}
+**Source:** {operator request and optional reference evidence}
+**Target:** {exact target}
+
+## Findings
+| ID | Severity | Area | Finding |
+|---|---|---|---|
+| OP-01 | medium | {area} | {observed gap and independently checkable requested outcome} |
+
+## Expected effects
+| Finding | Observable | Read how | Value at emission |
+|---|---|---|---|
+| `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md#OP-01` | {observable} | `{executable command}` | {baseline value} |
+
+## Handoff
+- Source: `{operator request and optional references}`
+- Scope: `OP-01`
+- State: `reviewed`
+- Evidence: `{reachable commit and strongest baseline reading}`
+- Next: `/impl-guide docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md {floor}`
+```
+
+When `capability` is selected, read `references/review-cycle-change-entry.md` for authoring detail;
+dispatch, safety, scope, and the no-auto-invoke boundary remain binding here.
+
+The harness then uses `/impl-guide` → `/start-impl` → fresh `/impl-verify` → fresh
+`/outcome-review`; references create no second executor. An in-scope `IV-nn` must name a card whose
+exact `Source:` traces to a target `OP-nn`; any other entered ref triggers the scope gate before
+carding. Success covers the target lineage, never unrelated backlog.
+
 Every step whose own skill demands a fresh session gets one on its step row: `impl-verify`,
 `outcome-review`, and `redo-code-review` each say so in their own instructions.
 
@@ -145,6 +196,14 @@ the exact ref set `O(n)`:
 - `entered(n) = O(n) \ O(n-1)` — refs the iteration emitted. Recorded, never netted against
   `left(n)`.
 - `|O(n)|` — printed for the operator, and never a terminator.
+
+Every iteration prints the exact identities in `O(n)`, `left(n)`, `entered(n)`, and the target
+subset — counts may accompany those sets but never replace them. `capability` does not replace
+`O(n)` with a private filtered register. It labels the subset rooted in its exact source `OP-nn`
+rows. The target subset includes an
+`IV-nn` only when that row names a card whose exact `Source:` traces to one of those OP rows. This is
+a read from the current guide and report, not persisted state. Any other entered ref remains visible
+in `O(n)` and fires the scope gate before it can become a card.
 
 Why the set and not the count: an iteration that closes three findings and emits three leaves the
 count identical, so a count-based loop cannot tell it from a completely stalled one — while the set
@@ -166,8 +225,10 @@ re-entered after a new measurement, not three independent budgets.
 
 ### 4. Severity floor
 
-The success terminator is a floor, not zero: the loop converges when no open ref of the source
-reports sits at or above it.
+The success terminator is a floor, not zero: `delivery` and `full` converge when no open ref of the
+source reports sits at or above it. `capability` converges when no ref rooted in its exact
+operator-findings source report sits at or above it and every stated acceptance check
+passes; unrelated legacy refs remain visible in the final report.
 
 | Floor | Success means | When to choose it |
 |---|---|---|
@@ -246,54 +307,47 @@ conversation:
    card exists. The loop prints that count with the question and waits, exactly as for a proposed
    rejection. The threshold lives there, not here.
 
-A gate the loop passes silently is the failure mode this skill would otherwise introduce at scale:
-one skipped gate per round, multiplied by the bound. Every gate that fires is printed in the plan's
-ledger, including the ones the operator waved through.
+Print every fired or operator-waived gate in the ledger; none passes silently.
 
 ## Cost — stated before the operator opts in
 
-One `full` cycle is the most expensive thing in this toolkit, so the plan carries a number rather
-than an adjective.
-
-Measured on this round's own guide,
-`docs/impl-guides/operator-findings-20260804-0832-impl-guide-20260804-0837.md`, whose execution plan
-lists 4 implementation agents: one delivery iteration is 1 `impl-guide` session + 1 `start-impl`
-orchestrator + 4 implementation agents + 1 `impl-verify` session + 1 `outcome-review` session =
-**8 sessions** (7 when the iteration takes no effect measurement). At the default round bound of 5
-that is 5 × 8 = **40 sessions**; `full` adds the opening review and the closing re-audit, so **42**.
-
-The formula transfers where the number does not:
-
 ```text
-sessions = bound × (4 + agents in the entry guide's execution plan)       # delivery
-sessions = bound × (4 + agents in the entry guide's execution plan) + 2   # full
+sessions = bound × (4 + current-guide agents)       # delivery or capability
+sessions = bound × (4 + current-guide agents) + 2   # full
 ```
 
-The 4 is impl-guide, the start-impl orchestrator, impl-verify and outcome-review; the agents are the
-entry guide's own execution plan, and a guide with a wider plan multiplies the whole cycle.
+The 4 is impl-guide, start-impl orchestration, impl-verify, and outcome-review.
 
-`full` therefore requires an **explicit operator opt-in in the current turn**, never carried over
-from a previous round. `delivery` needs no opt-in, and its plan still prints the number.
+`full` requires **explicit operator opt-in in the current turn**; `delivery` does not.
+For `capability`, defer only the agent count until the first guide exists. Record that checkpoint in
+the plan and print the resolved formula and upper bound before `/start-impl`.
 
 ## Procedure
 
 1. Collect metadata: `git log -1 --format="%H %s" && git branch --show-current && date "+%Y-%m-%d %H:%M:%S"`.
 2. Resolve the arguments. Ask for anything missing rather than defaulting the pipeline; `full`
-   without a stated opt-in is a question, not a run.
-3. Read the entry artifact for `delivery`, or confirm the named opening review skill for `full`.
+   without a stated opt-in is a question, not a run. `capability` requires a target and checkable
+   requested outcomes; references are optional. Do not infer missing intent from a stale report.
+3. Read the entry artifact for `delivery`, confirm the named opening review skill for `full`, or for
+   `capability` write the canonical operator-findings report described above. It becomes the exact
+   entry artifact.
 4. Resolve `references/finding_guard.py` relative to this skill and run `open --root .`. Record the
    result verbatim as `O(0)`. This is the loop's starting set and the only state it carries.
 5. Read the severity of each open ref from its own source report row, and record it beside the ref.
 6. Compose the pipeline steps with exact skill names and exact per-step arguments.
 7. Write the termination contract with concrete values. A placeholder is a plan nobody can run.
-8. Enumerate the gates, including every one the entry artifact itself names.
-9. State the cost using the entry guide's real agent count, not the example above.
-10. Save `docs/impl-guides/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`. The minute stamp is the run's
-    identity, so a same-day rerun writes a new file instead of rewriting a committed one.
-11. Where the runtime offers a goal loop, also emit the paste-ready condition string per
-    `references/goal-loop.md`; it is operator-facing Polish output under
-    `references/polish-output-profile.md`.
-12. Present the plan and the condition string in chat. Run no step of the pipeline.
+8. Enumerate the gates, including every one the entry artifact itself names. For `capability`, list
+   legacy refs separately and state that they require the scope gate to become cards.
+9. State the cost using the entry guide's real agent count, not the example above. For `capability`,
+   state the exact formula and the mandatory cost-resolution checkpoint after the first guide.
+10. Validate the recorded baseline with `git cat-file -t {SHA}` and require `commit`, then save
+    `docs/impl-guides/review-cycle-{pipeline}-YYYYMMDD-HHMM.md`. The minute stamp is the run's
+    identity, so a same-day rerun writes a new file. A new source report is saved before this plan
+    and remains immutable afterwards.
+11. Where the runtime offers a goal loop, compose the paste-ready condition string per
+    `references/goal-loop.md`, record it under `## Goal handoff` in the saved plan, and emit it in
+    chat. It is operator-facing Polish output under `references/polish-output-profile.md`.
+12. Present the plan and, when applicable, the Goal handoff in chat. Run no step of the pipeline.
 
 ## Cycle plan format
 
@@ -302,17 +356,44 @@ from a previous round. `delivery` needs no opt-in, and its plan still prints the
 
 **Toolkit version:** {version from version.txt}
 **Generated:** YYYY-MM-DD HH:MM:SS
-**Commit:** {SHA} — {message}
+**Commit:** {reachable SHA} — {message}
 **Entry artifact:** {exact path, or the named opening review skill}
 **Goal loop available:** {yes | no — driven by hand}
+
+## Scope
+{For capability: target, requested outcomes, optional reference evidence, exact target OP refs, and
+legacy refs explicitly outside planning scope. For other modes: scope from the entry artifact.}
 
 ## Steps
 | # | Step | Invocation | Fresh session | Notes |
 |---|---|---|---|---|
-| 1 | plan | `/impl-guide {exact path}` | no | severity filter {value} |
-| 2 | implement | `/start-impl {exact guide path}` | no | {rounds and agents} |
-| 3 | verify | `/impl-verify {exact guide path}` | yes | its own instruction requires it |
-| 4 | measure | `/outcome-review {source path} {closing path}` | yes | its own instruction requires it |
+| 1 | plan | `/impl-guide {exact source report path}` | no | print the emitted exact path and make it the current guide |
+| 2 | implement | `/start-impl {current guide path}` | no | resolve and print cost first |
+| 3 | verify | `/impl-verify {current guide path}` | yes | print the newest exact `*-verify-report-*.md` path |
+| 4 | measure | `/outcome-review {source report path} {closing report path}` | yes | print its exact path |
+| 5 | re-plan if target work remains | `/impl-guide {newest exact *-verify-report-*.md}` | no | its output replaces the current guide; continue at step 2 |
+
+Use the existing convergent-`partial` re-measurement branch instead of step 5 only when that branch's
+conditions hold. Goal and manual modes run this same sequence and print the same checkpoints.
+
+## Runtime checkpoints
+| Value | Resolution |
+|---|---|
+| source report | exact at emission |
+| baseline commit | exact at emission; `git cat-file -t {SHA}` returned `commit` |
+| current guide | exact entry guide, or deferred only until step 1 emits it; replace after every re-plan |
+| newest verification report | deferred only until step 3 emits it |
+| cost | exact after the current guide exists and before implementation |
+
+## Goal handoff — only where Goal loop is available
+
+Paste this condition after `/goal`. It carries the complete Review Cycle Delivery, not merely
+step 1:
+
+~~~text
+{paste-ready condition string carrying steps 1–5, exact set identities, scope gate, current-guide
+replacement, checkpoints, and every terminator; defer only paths that do not exist yet}
+~~~
 
 ## Termination
 | Element | Value | Where it comes from |
@@ -322,24 +403,27 @@ from a previous round. `delivery` needs no opt-in, and its plan still prints the
 | round bound | {N}, cycle-wide | goal-loop default |
 | severity floor | {floor} | operator argument |
 | subject recurrence | {cycles each entering subject has consumed} | `impl-guide` Step 1 |
-| success | no open ref at or above the floor | this plan |
+| success | no open ref at or above the floor; for capability, target source and acceptance checks pass | this plan |
 
 ## Open set at emission
-| Ref | State | Severity |
-|---|---|---|
-| `docs/audits/report.md#CR-01` | not attempted | ⚠️ med. |
+| Ref | State | Severity | Target scope |
+|---|---|---|---|
+| `docs/audits/report.md#CR-01` | not attempted | ⚠️ med. | yes / legacy integrity |
 
 ## Operator gates
 | Gate | What pauses the loop | What it asks |
 |---|---|---|
 | proposed rejection | a decision row a skill proposes | confirm or decline, per ref |
+| scope | `entered(n)` contains a ref outside the exact target lineage | include it or leave it outside; never card it first |
 
 ## Cost
-{sessions per iteration} × {bound} = {total}, on the entry guide's own agent count.
+{sessions per iteration} × {bound} = {total}, on the entry guide's own agent count. For capability,
+write the formula and the post-guide cost-resolution checkpoint rather than an invented agent count.
 
 ## Iteration ledger — one row per iteration, printed into the reply as it runs
-| Iter | left | entered | open | Progress | Gate | Terminator |
-|---|---|---|---|---|---|---|
+| Iter | exact O(n) | exact left(n) | exact entered(n) | exact target subset | Current guide | Progress | Gate | Terminator |
+|---|---|---|---|---|---|---|---|---|
+
 ```
 
 The ledger is printed into the reply on every iteration: a goal-loop evaluator reads the
@@ -358,6 +442,10 @@ again.
   loop is a convenience, never a precondition for this skill being useful.
 - **A cycle entered mid-flight.** `delivery` accepts an existing guide, verification report, or
   review report as its entry artifact and never re-runs a review to manufacture one.
+- **A user asks for a change while legacy findings are open.** Use `capability`, never
+  `delivery` merely because an old report exists. Write the operator-findings report first, root planning and
+  success in its exact OP refs, retain the global open set as integrity evidence, and gate any
+  legacy remediation separately.
 - **`redo-code-review` must not inherit the loop's context.** Its own instruction is that it MUST
   analyze the code from scratch and not rely on session context. The plan hands it a fresh
   invocation and says so on its step row. A loop that feeds it the previous round's context breaks
@@ -375,7 +463,13 @@ again.
 
 - **Emit a plan, never an outcome.** This skill has no opinion on whether a card is right, whether a
   finding should have been raised, or whether an implementation is good.
+- **A direct change request is not an implicit review request.** When the user supplies a target and
+  checkable outcomes, choose `capability` and turn that intent into source findings. Optional
+  reference evidence does not select another route. Do not attach the request as prose to a
+  `delivery` plan rooted in an unrelated report.
 - **Every value in the plan is concrete at emission.** A bound of `{N}` is not a bound.
+  The only exception is a `capability` guide's agent count, which does not exist yet and therefore
+  must be resolved visibly after step 1 rather than guessed.
 - **Nothing here closes anything.** An independent `verified` outcome and an operator-confirmed
   decision row remain the only two closures; the loop reports state and never edits an outcome.
 - Repository-facing text is English — `references/repo-language-policy.md`. The paste-ready

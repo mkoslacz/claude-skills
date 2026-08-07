@@ -475,10 +475,22 @@ without this configuration remains an ordinary `file://`-openable artifact.
    `body.dataset`; it fetches and validates `comments.config.json` against the
    paired schema as data. The layer is a drop-in beside the panel, not an
    application dependency.
-4. A reviewer signs in, enters comment mode, clicks the relevant element,
-   writes the thread, replies in the pin popover, and resolves it when the
-   answer is accepted. The layer subscribes to the store, so workshop pins
+4. A reviewer signs in and enters comment mode. A persistent, high-contrast
+   instruction says to select a target; no composer opens until the reviewer
+   clicks one valid point. Cancel, Escape, sign-out, an error, or entering
+   comment mode again removes the selection state. After the target click, the
+   reviewer writes the thread, replies in the pin popover, and resolves it when
+   the answer is accepted. The layer subscribes to the store, so workshop pins
    update for everyone in the room.
+
+Only an exact owner gets **Delete thread**:
+`allowed/{verified-email}` with `{ "user": "owner" }`. Owner is a
+Firebase-project-wide role, not scoped by `prototypeId`; smoke-test one owner
+and one ordinary reviewer. It makes a one-way `open|resolved → deleting`
+transition: messages are deleted in bounded batches and the parent is deleted
+last; an authoritative listener on that thread document confirms it. Only when
+enabling owner deletion or review pages, read
+`references/design-prototype-review-pages.md` for the full contract.
 
 `?nopanel=1` is export mode for this layer too: it returns before building a
 pin, detached tray or sign-in control. Missing `comments.config.json` and
@@ -503,24 +515,11 @@ screen or state changes:
 - `label`
 - `text`
 
-The layer tries the selector, then the visible text. If neither resolves, it
-marks the thread orphaned and puts it in the detached tray — archive a thread;
-never silently lose it. A `#c=<threadId>` deep link restores page, language,
-viewport and the stored panel state before opening the pin.
-
-`page` is judged first and it is the whole resolved **path**: a file name alone
-makes `docs/listing.html` and `/listing.html` one page, and language siblings
-have identical markup, so the selector alone cannot tell them apart. A thread
-belonging to another page renders as nothing here — not a pin, and emphatically
-not detached, because this page cannot establish that another page's markup
-broke and saying so writes a false orphan marker on every load. It stays
-reachable through its deep link and the overview. A thread with **no** page
-belongs to no page rather than to every one: the same rule, not an exception.
-
-`comments.html` lists every thread in one place, and the changelog and use-case
-pages take comments of their own through this same layer. Only when you publish
-those pages, `references/design-prototype-review-pages.md` carries that
-overview, its two link kinds, and the inline-discussion module.
+Every anchor contains exactly all ten fields and no others. Browser and Admin
+SDK validate this contract before any write; Rules cannot universally type-check
+values under dynamic map keys. Only when enabling stakeholder comments, read
+`references/design-prototype-review-pages.md` for field bounds, the Rules
+boundary, emulator gate, safe rollout, and restoration behaviour.
 
 ### The workshop loop and its boundary
 

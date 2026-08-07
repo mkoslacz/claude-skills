@@ -29,6 +29,7 @@
   'use strict';
 
   var document = global.document;
+  var activeMounts = new WeakMap();
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -117,7 +118,11 @@
 
       list.replaceChildren();
       threads.forEach(function (thread) {
-        var item = el('div', 'pd-thread' + (thread.status === 'resolved' ? ' pd-done' : ''));
+        var deleting = thread.status === 'deleting';
+        var item = el(
+          'div',
+          'pd-thread' + (thread.status === 'resolved' ? ' pd-done' : '') + (deleting ? ' pd-deleting' : '')
+        );
         item.id = 'c-' + thread.id;
         if (Array.isArray(thread.messages)) {
           thread.messages.forEach(function (entry) {
@@ -127,7 +132,9 @@
           item.appendChild(el('p', 'pd-body pd-loading', 'Loading…'));
           state.hydrate(thread);
         }
-        if (layer.user) {
+        if (deleting) {
+          item.appendChild(el('p', 'pd-delete-state', 'Deletion is incomplete. This thread is read-only.'));
+        } else if (layer.user) {
           item.appendChild(composer(thread));
           if (thread.status !== 'resolved') {
             var done = el('button', 'pd-resolve', 'Resolve');
@@ -146,6 +153,19 @@
             item.appendChild(done);
           }
         }
+        if (typeof layer.canDelete === 'function' && layer.canDelete(thread)) {
+          var remove = el('button', 'pd-delete', deleting ? 'Retry deletion' : 'Delete thread');
+          remove.type = 'button';
+          remove.onclick = function () {
+            remove.disabled = true;
+            Promise.resolve(layer.deleteThread(thread)).catch(function (error) {
+              state.fail(section, 'Deletion did not finish. Retry deletion.', error);
+            }).finally(function () {
+              remove.disabled = false;
+            });
+          };
+          item.appendChild(remove);
+        }
         list.appendChild(item);
       });
 
@@ -159,6 +179,8 @@
 
   function mount(layer, options) {
     if (!layer) return null;
+    var previous = activeMounts.get(layer);
+    if (previous) previous.destroy();
     var settings = options || {};
     var root = settings.root || document;
     var marked = Array.prototype.slice.call(root.querySelectorAll('[data-c]'));
@@ -209,8 +231,24 @@
       redraw();
     };
 
+    var stopCapabilities = typeof layer.onCapabilitiesChanged === 'function'
+      ? layer.onCapabilitiesChanged(redraw)
+      : function () {};
+    var destroyed = false;
+    function destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      stopCapabilities();
+      if (activeMounts.get(layer) === mounted) activeMounts.delete(layer);
+    }
+    var mounted = { destroy: destroy, redraw: redraw };
+    activeMounts.set(layer, mounted);
+    if (typeof global.addEventListener === 'function') {
+      global.addEventListener('pagehide', destroy, { once: true });
+    }
+
     redraw();
-    return { redraw: redraw };
+    return mounted;
   }
 
   global.protoDiscussion = { mount: mount };

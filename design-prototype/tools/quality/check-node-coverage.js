@@ -93,7 +93,7 @@ function parseCoverageReport(output) {
   if (typeof output !== 'string') throw new TypeError('coverage output must be text');
   const files = {};
   for (const rawLine of output.split(/\r?\n/)) {
-    const line = rawLine.replace(/^\s*ℹ\s?/, '').trim();
+    const line = rawLine.replace(/^\s*(?:ℹ|#)\s?/, '').trim();
     const columns = line.split('|').map(value => value.trim());
     if (columns.length < 4) continue;
     const [file, lines, branches, functions] = columns;
@@ -105,7 +105,7 @@ function parseCoverageReport(output) {
     if (!file || Object.values(parsed).some(value => value === null)) continue;
     files[file] = parsed;
   }
-  const match = output.match(/(?:^|\n)\s*ℹ?\s*tests\s+(\d+)\s*$/m);
+  const match = output.match(/(?:^|\n)\s*(?:ℹ\s*|#\s*)?tests\s+(\d+)\s*$/m);
   if (!match) throw new ExecutableQualityError('COVERAGE_REPORT_INVALID', 'missing Node test count');
   return { files, tests: Number(match[1]) };
 }

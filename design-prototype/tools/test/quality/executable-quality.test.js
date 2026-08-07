@@ -46,6 +46,14 @@ test('the Node executable-quality ratchet accepts a complete native coverage fix
   assert.equal(assertNodeCoverage(report, baseline()), report);
 });
 
+test('the Node executable-quality ratchet accepts the current hash-prefixed test-count line', () => {
+  const currentNodeOutput = fs.readFileSync(FIXTURE, 'utf8').replaceAll('ℹ ', '# ');
+  const report = parseCoverageReport(currentNodeOutput);
+  assert.equal(report.tests, 52);
+  assert.deepEqual(report.files['converter-policy.js'], { branches: 70, functions: 100, lines: 90 });
+  assert.equal(assertNodeCoverage(report, baseline()), report);
+});
+
 test('the Node executable-quality ratchet rejects missing scope, low coverage, and deleted tests', () => {
   const report = parseCoverageReport(fs.readFileSync(FIXTURE, 'utf8'));
   assert.throws(

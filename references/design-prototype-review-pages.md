@@ -100,6 +100,69 @@ client**, because two clients mean two auth states and the reviewer gets to watc
 them disagree — and passes `overview: true`, for the same reason the document
 pages do.
 
+**Owner controls, deletion, and anchors.**
+
+When deletion is enabled, create the exact Firestore record
+`allowed/{verified-email}` with `{ "user": "owner" }` by console or Admin SDK
+before deploying `templates/comments.rules`. This is a Firebase-project-wide
+role, not a `prototypeId` role: use a separate Firebase project where that
+scope is too broad. The signed-in account's verified email must match exactly;
+missing, malformed, stale, differently cased, hosted-domain, and ordinary
+allowlist records grant nothing. Publish `proto-comments.js`,
+`proto-comments.css`, `proto-discussion.js`, `proto-discussion.css`,
+`comments.html`, and the review-page CSS, then smoke-test an owner and a
+reviewer. Remove legacy `comments.config.js`, `protoCommentsConfig`, and
+`PROTO_COMMENTS_CONFIG` assignments.
+
+Deletion is persisted, not a local disappearance: `open|resolved → deleting`
+is one-way; `deleting` is read-only; messages are deleted in bounded batches;
+the parent disappears last. Interrupted work remains visibly `deleting` with
+an idempotent **Retry deletion**. A limited-query row disappearing is not
+evidence: only the authoritative listener for the thread document removes it
+locally.
+
+Each new screen-point thread has exactly these ten anchor fields and no others:
+`page`, `viewport`, `lang`, `state`, `selector`, `selectorKind`, `rx`, `ry`,
+`label`, `text`. `page`, `lang`, `selector`, and `label` are bounded non-empty
+strings; `text` is bounded; `viewport` is `desktop|mobile`; `selectorKind` is
+`data|id|path`; `rx` and `ry` are finite `0..1`; `state` is at most 32 bounded
+string keys with bounded string values. Browser and Admin SDK validate every
+field before writing. Rules enforce the top-level shape, bounds, enums and
+coordinate range, but cannot universally type-check values below dynamic
+`state` keys; the emulator fixture documents that deliberate narrow gap rather
+than claiming false parity.
+
+The layer tries the selector, then visible text. If neither resolves, it marks
+the thread orphaned and places it in the detached tray: archive it, never
+silently lose it. A `#c=<threadId>` deep link restores page, language, viewport,
+and stored panel state before opening the pin.
+
+Judge `page` first as the complete resolved path. A file name alone makes
+`docs/listing.html` and `/listing.html` indistinguishable, while language
+siblings can share markup, so a selector cannot repair a wrong page identity.
+A thread belonging to another page renders nowhere on this page — neither pin
+nor detached tray — because that page cannot establish another page's broken
+markup and must not write a false orphan. It remains reachable by deep link and
+overview. A thread with no `page` belongs to no page, not every page.
+
+**Owner controls are one capability, not UI decoration.** The exact Firestore
+record is `allowed/{verified-email}` with `{ "user": "owner" }`. It is global to
+the Firebase project, so it grants deletion across every `prototypeId` stored
+there; use a separate Firebase project when that blast radius is wrong. A
+hosted-domain match, an ordinary allowlist record, an unverified email, a
+differently cased address, or a stale asynchronous lookup grants nothing. Both
+the overview and inline discussion read the same resolved capability from the
+comment layer and remove their controls immediately when it is lost.
+
+Deletion is a persisted lifecycle rather than a client-side disappearance:
+`open|resolved → deleting` is one-way, `deleting` is read-only, messages are
+removed in batches, and the parent document is deleted last. Interrupted work
+stays visible as **Retry deletion** and is safe to resume. A limited query
+dropping a row is not deletion evidence; only the authoritative listener for
+that thread document may remove it locally. Roll out in the safe order: create
+the exact owner record, deploy `comments.rules`, publish the comment and review
+page templates/assets, then smoke-test an owner and an ordinary reviewer.
+
 **Two link kinds, and they must not share a base.** `pageBase()`/`deepLink()`
 resolve against the origin the reviewer is on, and every in-page consumer takes
 them: `history.replaceState`, `location.assign`, the `needsRestore` comparison,
@@ -167,8 +230,9 @@ schema, the dump's own self-description and PHASE 11 separately took reading
 five places for one answer:
 
 1. **One-time Firebase setup** (PHASE 11): create the Firebase project,
-   enable the Google sign-in provider, deploy `templates/comments.rules`, add
-   the Pages domain to the provider's authorized-domains list, and configure
+   enable the Google sign-in provider, add the Pages domain to the provider's
+   authorized-domains list, create the exact project-wide owner record when
+   deletion is required, deploy `templates/comments.rules`, and configure
    `comments.config.json` from the shipped example and its paired schema.
 2. **`FIREBASE_SERVICE_ACCOUNT`** is a path to a Firebase Admin
    service-account JSON file — an inline key is refused. Point it at a file

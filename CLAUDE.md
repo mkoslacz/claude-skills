@@ -287,6 +287,15 @@ belongs in contiguous on-demand `references/{skill}-areas-{NN}-{NN}.md` files.
   the three review pages) is a **third** language bucket, always English regardless of the product's
   language; the guard sweeps the shipped templates for Polish/Hungarian/Romanian diacritics and
   proves "not translated into one of three named languages", not "is English".
+- Review Cycle accepts a direct English or Polish change brief when it names a target and independently
+  checkable outcomes: it emits one English `OP-nn` source row per outcome before normal planning;
+  references are optional evidence, legacy refs remain outside the first guide until the scope gate,
+  and both manual and Goal handoffs re-plan from the latest verification report.
+- Stakeholder comments are anchor-first and fail closed at browser, Admin, and Firestore boundaries.
+  The only deletion authority is `allowed/{exact verified email}.user == "owner"`; deletion persists
+  `deleting`, removes messages before the parent, retries safely, and relies on authoritative document
+  nonexistence rather than a limited-query removal. The Node 22 coverage parser accepts both `ℹ` and
+  `#` native test-report prefixes; emulator tests own their Java-backed lifecycle.
 - The demo panel **navigates**; it renders no review content. `sheetConfig`, `addContentSheet`,
   `renderChangelog` and `renderUsecases` are gone, `pageLinkConfig` builds one button per configured
   page, and the pinned invariant is that `proto-tools.js` contains **zero** `global.fetch(` call

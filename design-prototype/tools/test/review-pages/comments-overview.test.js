@@ -528,3 +528,39 @@ test("data-c on a row comes from the thread's own id, not from where it lands in
   assert.equal(cards[1].getAttribute('data-c'), 'th-a', 'a moved to second position...');
   assert.equal(cards[2].getAttribute('data-c'), 'th-b', '...and a still answers to its own id there, not to th-1');
 });
+
+test('the overview exposes deletion only to the resolved owner capability and relabels a retry', async () => {
+  const deleted = [];
+  const layer = loadLayer({ overview: true, store: {}, user: { uid: 'owner' } });
+  layer.deleteThread = target => {
+    deleted.push(target.id);
+    return Promise.resolve(true);
+  };
+  const page = await runPage(layer);
+  const groups = page.elements.get('cm-groups');
+
+  layer.setThreads([thread('t1', 'listing.html')]);
+  assert.equal(groups.querySelector('.rp-delete-thread'), null, 'a signed-in user is not implicitly an owner');
+
+  layer.owner = true;
+  layer.ownerResolved = true;
+  layer.notifyCapabilities();
+  let remove = groups.querySelector('.rp-delete-thread');
+  assert.ok(remove, 'the exact owner capability redraws the overview with a delete action');
+  assert.equal(remove.textContent, 'Delete thread');
+  remove.onclick();
+  await Promise.resolve();
+  assert.deepEqual(deleted, ['t1'], 'the action delegates the whole thread to the layer exactly once');
+
+  layer.setThreads([thread('t1', 'listing.html')]);
+  layer.owner = false;
+  layer.notifyCapabilities();
+  assert.equal(groups.querySelector('.rp-delete-thread'), null, 'capability loss removes the action immediately');
+
+  layer.owner = true;
+  layer.setThreads([Object.assign(thread('t1', 'listing.html'), { status: 'deleting' })]);
+  layer.notifyCapabilities();
+  remove = groups.querySelector('.rp-delete-thread');
+  assert.equal(remove.textContent, 'Retry deletion');
+  assert.ok(groups.querySelector('.rp-delete-state'), 'an interrupted deletion is visibly read-only');
+});

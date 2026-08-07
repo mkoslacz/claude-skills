@@ -9,7 +9,7 @@
     "document. These are therefore the current releases as resolved from the registry on",
     "2026-07-27, pinned to their major so a breaking bump cannot arrive silently.",
     "kiwi-schema matters most: it is a 0.x package, so the caret pins the minor as well,",
-    "which is what this pipeline wants \u2014 a change in what the encoder emits shows up as",
+    "which is what this pipeline wants — a change in what the encoder emits shows up as",
     "Figma hanging at '0 of 1 files' with no error message.",
     "The Node floor is >=22: the shipped generator needs zlib.zstdCompressSync and",
     "the executable-quality gate uses Node's native --experimental-test-coverage.",
@@ -20,6 +20,8 @@
   },
   "scripts": {
     "test": "node --test",
+    "test:comments-anchor": "node quality/run-comments-emulator-tests.js anchor",
+    "test:comments-owner": "node quality/run-comments-emulator-tests.js owner",
     "test:coverage": "node quality/run-node-coverage.js",
     "lint": "eslint --max-warnings=0 \"*.js\" \"quality/*.js\" \"test/**/*.js\"",
     "format": "prettier --write \"*.js\" \"*.cjs\" \"quality/*.js\" \"test/**/*.js\" \"*.json\"",
@@ -32,11 +34,15 @@
     "puppeteer-core": "^25.4.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.1",
     "eslint": "10.8.0",
+    "firebase": "12.11.0",
+    "firebase-tools": "15.26.0",
     "prettier": "3.9.6"
   },
   "overrides": {
+    "@opentelemetry/core": "2.8.0",
     "uuid": "^11.1.1"
   },
-  "//overrides": "uuid override: advisory 1119441 (buffer bounds in v3/v5/v6) reaches us only through @google-cloud/* transitive deps of firebase-admin@14, which still resolve uuid<11.1.1. Remove the override once `npm ls uuid` shows every path at >=11.1.1 without it."
+  "//overrides": "@opentelemetry/core 2.8.0 closes advisory 1120821 in firebase-tools' Pub/Sub-only transitive path; uuid closes advisory 1119441 in firebase-admin's Google transitive path. Remove either override once npm ls shows its upstream resolves the safe version unaided."
 }

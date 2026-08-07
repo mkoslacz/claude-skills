@@ -30,20 +30,21 @@ _FIGURE_RE = re.compile(r"^([\d,]+) B\b")
 # a review, mirroring the npm-audit policy.
 TARGET_EXEMPTIONS: dict[str, str] = {
     "design-prototype": (
-        "43,774 B measured 2026-08-06 (docs/audits/operator-findings-20260806-2119.md"
-        "#OP-01/#OP-03/#OP-05): the toolkit's one build skill carries its whole "
+        "43,714 B measured 2026-08-07 (docs/audits/operator-findings-20260806-2119.md"
+        "#OP-01/#OP-03/#OP-05 and docs/audits/operator-findings-20260807-1423-"
+        "design-prototype-comment-controls.md#OP-01/#OP-02): the toolkit's one "
+        "build skill carries its whole "
         "build spine in SKILL.md, and two contract-test suites "
         "(tests/test_design_prototype_scaffold_contract.py, "
         "tests/test_design_prototype_stakeholder_loop.py) slice and pin named "
-        "phase sections of that file — PHASE 0, 6, 9, 11 and 12, 19,327 B "
-        "between them — so the material cannot move to on-demand references; "
+        "phase sections of that file — PHASE 0, 6, 9, 11 and 12 — so the "
+        "material cannot move to on-demand references; "
         "the unpinned remainder is the other phases, the gotchas and the "
-        "workshop rules, which cannot reach the target alone. The +826 B since "
-        "the previous entry is PHASE 9 stating the publishing workflow that "
-        "replaced the branch-writing refresh; the migration route for "
-        "already-published prototypes went to the on-demand "
-        "references/design-prototype-publishing.md instead, which is why the "
-        "growth is that small"
+        "workshop rules, which cannot reach the target alone. PHASE 11 keeps "
+        "the binding anchor-first, exact-owner, and deletion rules; its "
+        "expandable rollout, field bounds, Rules boundary, and restoration "
+        "detail are conditionally loaded from "
+        "references/design-prototype-review-pages.md"
     ),
     "vault-review": (
         "30,166 B measured 2026-08-05 (docs/audits/code-review-report-v12.md#CR-05): "

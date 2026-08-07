@@ -365,6 +365,9 @@ TEMPLATE_SUBSTITUTIONS = {
     "docs/audits/conversion-review-report-v{N}.md": FIXTURE_REPORT_PATH,
     "docs/audits/legal-review-report-v{N}.md": FIXTURE_REPORT_PATH,
     "docs/audits/vault-review-report-v1.md": FIXTURE_REPORT_PATH,
+    "docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md": (
+        FIXTURE_REPORT_PATH
+    ),
     "docs/audits/outcome-review-{source-report-name}-YYYYMMDD-HHMM.md": (
         FIXTURE_REPORT_PATH
     ),

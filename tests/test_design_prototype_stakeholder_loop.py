@@ -221,6 +221,52 @@ class PrototypeStakeholderLoopContractTests(unittest.TestCase):
             f"the tool stopped carrying documented fields: {sorted(documented - tool_fields)}",
         )
 
+    def test_anchor_validation_and_rules_gap_are_documented_as_one_contract(
+        self,
+    ) -> None:
+        phase = normalized(self.phase_eleven)
+        self.assertIn(
+            "Every anchor contains exactly all ten fields and no others.", phase
+        )
+        self.assertIn("validate this contract before any write", phase)
+        self.assertIn(
+            "Rules cannot universally type-check values under dynamic map keys",
+            phase,
+        )
+        self.assertIn("anchor.keys().hasOnly", self.comments_rules)
+        self.assertIn("anchor.keys().hasAll", self.comments_rules)
+        self.assertIn(
+            "data.anchor = validateCommentAnchor(data.anchor);", self.comments_tool
+        )
+        self.assertIn(
+            "const anchor = validateCommentAnchor(thread && thread.anchor);",
+            self.comments_layer,
+        )
+
+    def test_owner_role_rollout_and_deletion_lifecycle_are_explicit(self) -> None:
+        phase = normalized(self.phase_eleven)
+        for fragment in (
+            '`allowed/{verified-email}` with `{ "user": "owner" }`',
+            "Owner is a Firebase-project-wide role, not scoped by `prototypeId`",
+            "smoke-test one owner and one ordinary reviewer",
+            "one-way `open|resolved → deleting` transition",
+            "messages are deleted in bounded batches and the parent is deleted last",
+            "authoritative listener on that thread document",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, phase)
+        self.assertIn(".data.user == 'owner'", self.comments_rules)
+        self.assertIn("request.resource.data.status == 'deleting'", self.comments_rules)
+        self.assertIn("resource.data.status == 'deleting'", self.comments_rules)
+
+    def test_selection_is_documented_as_a_distinct_pre_composer_state(self) -> None:
+        phase = normalized(self.phase_eleven)
+        self.assertIn(
+            "no composer opens until the reviewer clicks one valid point",
+            phase,
+        )
+        self.assertIn("Cancel, Escape, sign-out, an error", phase)
+
     def test_panel_options_and_one_page_link_path_are_pinned(self) -> None:
         """The panel reaches each review page; it no longer renders one itself.
 

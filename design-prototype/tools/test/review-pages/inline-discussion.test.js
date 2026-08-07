@@ -103,7 +103,15 @@ function buildDiscussionContext(options = {}) {
     protocol: 'https:',
     search: '',
   };
-  const browser = { __PROTO_COMMENTS_TESTING__: true, console: { error() {}, info() {} }, location };
+  const pageEvents = {};
+  const browser = {
+    __PROTO_COMMENTS_TESTING__: true,
+    addEventListener: (name, listener) => {
+      pageEvents[name] = listener;
+    },
+    console: { error() {}, info() {} },
+    location,
+  };
   const document = {
     body: { dataset: {} },
     createElement: tag => new Node(tag),
@@ -133,12 +141,12 @@ function buildDiscussionContext(options = {}) {
   const modulePath = path.join(TEMPLATES, 'proto-discussion.js');
   vm.runInNewContext(fs.readFileSync(layerPath, 'utf8'), context, { filename: layerPath });
   vm.runInNewContext(fs.readFileSync(modulePath, 'utf8'), context, { filename: modulePath });
-  return { browser, entries };
+  return { browser, entries, pageEvents };
 }
 
 // The layer and the module, in one context, over one injected store.
 function mountPage(options = {}) {
-  const { browser, entries } = buildDiscussionContext(options);
+  const { browser, entries, pageEvents } = buildDiscussionContext(options);
   const writes = [];
   const store = {
     add: (thread, msg) => {
@@ -161,8 +169,8 @@ function mountPage(options = {}) {
     { prototypeId: 'discussion-test' },
     { overview: true, store, user: options.user }
   );
-  browser.protoDiscussion.mount(layer);
-  return { entries, layer, writes };
+  const mounted = browser.protoDiscussion.mount(layer);
+  return { browser, entries, layer, mounted, pageEvents, writes };
 }
 
 // The layer and the module, over a store built the way production builds one:
@@ -404,4 +412,82 @@ test('a thread whose bodies have not arrived asks for them once and says it is w
   page.layer.setThreads([summary], true);
   await Promise.resolve();
   assert.deepEqual(detail, ['t1'], 'asked once across two redraws, not once per redraw');
+});
+
+test('inline owner controls are capability-driven, and deleting threads are read-only retries', async () => {
+  const page = mountPage({ user: { uid: 'owner' } });
+  const section = discussion(page.entries[0]);
+  const deleted = [];
+  page.layer.deleteThread = target => {
+    deleted.push(target.id);
+    return Promise.resolve(true);
+  };
+
+  page.layer.setThreads([thread('t1', '[data-c="uc-checkout"]')]);
+  assert.equal(section.querySelector('.pd-delete'), null, 'being signed in does not grant owner controls');
+
+  page.layer.owner = true;
+  page.layer.ownerResolved = true;
+  page.layer.notifyCapabilities();
+  let remove = section.querySelector('.pd-delete');
+  assert.ok(remove, 'the verified owner capability redraws the inline discussion');
+  assert.equal(remove.textContent, 'Delete thread');
+  remove.onclick();
+  await Promise.resolve();
+  assert.deepEqual(deleted, ['t1']);
+
+  page.layer.setThreads([thread('t1', '[data-c="uc-checkout"]', { status: 'deleting' })]);
+  remove = section.querySelector('.pd-delete');
+  assert.equal(remove.textContent, 'Retry deletion');
+  assert.ok(section.querySelector('.pd-delete-state'), 'the incomplete state remains visible');
+  assert.equal(section.querySelector('.pd-resolve'), null, 'a deleting thread cannot be resolved');
+  assert.equal(
+    section.find(node => hasClass(node, 'pd-thread'))[0].querySelector('.pd-form'),
+    null,
+    'a deleting thread cannot accept replies'
+  );
+
+  page.layer.owner = false;
+  page.layer.notifyCapabilities();
+  assert.equal(section.querySelector('.pd-delete'), null, 'capability loss removes retry as well');
+});
+
+test('inline failures stay actionable and remount/pagehide release the capability listener', async () => {
+  const page = mountPage({ user: { uid: 'owner' } });
+  const section = discussion(page.entries[0]);
+  const current = thread('t1', '[data-c="uc-checkout"]');
+  page.layer.setThreads([current]);
+
+  page.layer.resolveThread = () => Promise.reject(new Error('resolve denied'));
+  section.querySelector('.pd-resolve').onclick();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(section.querySelector('.pd-error').textContent, 'That comment could not be resolved.');
+
+  page.layer.owner = true;
+  page.layer.ownerResolved = true;
+  page.layer.deleteThread = () => Promise.reject(new Error('delete interrupted'));
+  page.layer.notifyCapabilities();
+  section.querySelector('.pd-delete').onclick();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(section.querySelector('.pd-error').textContent, 'Deletion did not finish. Retry deletion.');
+
+  let detailAttempts = 0;
+  page.layer.loadDetail = () => {
+    detailAttempts += 1;
+    return Promise.reject(new Error('detail denied'));
+  };
+  const summary = thread('t2', '[data-c="uc-checkout"]');
+  delete summary.messages;
+  page.layer.setThreads([summary]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  page.layer.setThreads([summary], true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(detailAttempts, 2, 'a failed hydration is released for the next delivery');
+
+  page.layer.setUser(null);
+  assert.ok(section.querySelector('.pd-signin'), 'the wrapped user update redraws the mounted section');
+  const replacement = page.browser.protoDiscussion.mount(page.layer);
+  assert.ok(replacement, 'a second mount replaces and destroys the first registration');
+  page.pageEvents.pagehide();
+  replacement.destroy();
 });
