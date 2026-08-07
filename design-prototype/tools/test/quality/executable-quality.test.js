@@ -25,6 +25,7 @@ const REPOSITORY_ROOT = path.resolve(TOOLS_ROOT, '..', '..');
 const PROTO_TOOLS_PATH = path.join(REPOSITORY_ROOT, 'design-prototype', 'templates', 'proto-tools.js');
 const COVERAGE_INSTRUMENTED =
   process.execArgv.includes('--experimental-test-coverage') || process.env.NODE_V8_COVERAGE !== undefined;
+const NODE_COVERAGE_RUNTIME_SUPPORTED = Number(process.versions.node.split('.')[0]) === 22;
 
 function baseline() {
   return {
@@ -325,6 +326,7 @@ test('the Node coverage wrapper stores byte-exact external evidence before a bou
 
   const report = runNodeCoverage(['--evidence-file', evidenceFile], {
     root: TOOLS_ROOT,
+    nodeVersion: '22.0.0',
     spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
     stdout: { write: value => summaries.push(String(value)) },
     stderr: { write: () => assert.fail('a passing wrapper run must not replay the child transcript') },
@@ -349,6 +351,34 @@ test('the Node coverage wrapper stores byte-exact external evidence before a bou
   assert.ok(Buffer.byteLength(summary) < 1024, Buffer.byteLength(summary));
 });
 
+test('the Node coverage wrapper rejects an unsupported runtime before evidence allocation or child spawn', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-runtime-test-'));
+  t.after(() => fs.rmSync(directory, { force: true, recursive: true }));
+  for (const version of ['21.9.0', '26.1.0']) {
+    const evidenceFile = path.join(directory, `${version}.log`);
+    let spawned = false;
+
+    assert.throws(
+      () =>
+        runNodeCoverage(['--evidence-file', evidenceFile], {
+          root: TOOLS_ROOT,
+          nodeVersion: version,
+          spawnSync: () => {
+            spawned = true;
+            return { status: 0 };
+          },
+        }),
+      error =>
+        error instanceof NodeCoverageEvidenceError &&
+        error.code === 'NODE_COVERAGE_RUNTIME_UNSUPPORTED' &&
+        new RegExp(`requires Node\\.js 22; received ${version.replaceAll('.', '\\.')}`).test(error.message)
+    );
+
+    assert.equal(spawned, false);
+    assert.equal(fs.existsSync(evidenceFile), false);
+  }
+});
+
 test('the Node coverage wrapper defaults to a fresh external temporary evidence file', t => {
   const childStdout = passingCoverageTranscript();
   const childStderr = Buffer.from('temporary child warning\n', 'utf8');
@@ -359,6 +389,7 @@ test('the Node coverage wrapper defaults to a fresh external temporary evidence 
   ).node.minimum_tests;
   const report = runNodeCoverage([], {
     root: TOOLS_ROOT,
+    nodeVersion: '22.0.0',
     spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
     stdout: { write: value => summaries.push(String(value)) },
     stderr: { write: () => assert.fail('a passing wrapper run must not write stderr') },
@@ -389,6 +420,7 @@ test('the Node coverage wrapper rejects unsafe evidence paths before starting th
     () =>
       runNodeCoverage(['--evidence-file', path.join(REPOSITORY_ROOT, 'coverage.log')], {
         root: TOOLS_ROOT,
+        nodeVersion: '22.0.0',
         spawnSync: () => {
           spawned = true;
           return { status: 0 };
@@ -413,6 +445,7 @@ test('the Node coverage wrapper retains malformed ratchet output without a succe
     () =>
       runNodeCoverage(['--evidence-file', evidenceFile], {
         root: TOOLS_ROOT,
+        nodeVersion: '22.0.0',
         spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
         stdout: { write: value => summaries.push(String(value)) },
         stderr: { write: value => diagnostics.push(Buffer.from(value)) },
@@ -446,6 +479,7 @@ test('the Node coverage wrapper reports an fsync persistence failure without a s
       () =>
         runNodeCoverage(['--evidence-file', evidenceFile], {
           root: TOOLS_ROOT,
+          nodeVersion: '22.0.0',
           spawnSync: () => ({ status: 0, stderr: childStderr, stdout: childStdout }),
           stdout: { write: value => summaries.push(String(value)) },
         }),
@@ -471,6 +505,7 @@ test('the Node coverage wrapper retains and replays a failed child transcript wi
     process.exitCode = undefined;
     const report = runNodeCoverage(['--evidence-file', evidenceFile], {
       root: TOOLS_ROOT,
+      nodeVersion: '22.0.0',
       spawnSync: () => ({ status: 17, stderr: childStderr, stdout: childStdout }),
       stdout: { write: () => assert.fail('a failed child must not print a success summary') },
       stderr: { write: value => errors.push(Buffer.from(value)) },
@@ -494,7 +529,7 @@ test('the Node coverage wrapper retains and replays a failed child transcript wi
 
 test(
   'the local coverage package command emits independently verifiable explicit and default receipts',
-  { skip: COVERAGE_INSTRUMENTED, timeout: 120000 },
+  { skip: COVERAGE_INSTRUMENTED || !NODE_COVERAGE_RUNTIME_SUPPORTED, timeout: 120000 },
   t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-coverage-package-test-'));
     t.after(() => fs.rmSync(directory, { force: true, recursive: true }));

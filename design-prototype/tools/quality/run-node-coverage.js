@@ -16,6 +16,7 @@ const evidence = require('./evidence-utils.js');
 const { digest, inside } = evidence;
 
 const FAILURE_TAIL_BYTES = 2048;
+const REQUIRED_NODE_MAJOR = 22;
 
 class NodeCoverageEvidenceError extends Error {
   constructor(code, message) {
@@ -116,6 +117,19 @@ function parseArguments(argv) {
   return { evidenceFile, tests };
 }
 
+function nodeMajor(version) {
+  const match = /^(\d+)(?:\.|$)/.exec(String(version));
+  return match ? Number(match[1]) : null;
+}
+
+function assertSupportedRuntime(version) {
+  if (nodeMajor(version) === REQUIRED_NODE_MAJOR) return;
+  throw new NodeCoverageEvidenceError(
+    'NODE_COVERAGE_RUNTIME_UNSUPPORTED',
+    `native coverage requires Node.js ${REQUIRED_NODE_MAJOR}; received ${version}`
+  );
+}
+
 function writeFailure(evidence, transcript, stderr) {
   const tail = transcript.subarray(Math.max(0, transcript.length - FAILURE_TAIL_BYTES));
   stderr.write(
@@ -138,11 +152,13 @@ function successReceipt(report, evidence) {
 
 function run(argv = process.argv.slice(2), overrides = {}) {
   const runtime = overrides.execPath || process.execPath;
+  const runtimeVersion = overrides.nodeVersion === undefined ? process.versions.node : overrides.nodeVersion;
   const spawn = overrides.spawnSync || spawnSync;
   const root = overrides.root || path.resolve(__dirname, '..');
   const stdout = overrides.stdout || process.stdout;
   const stderr = overrides.stderr || process.stderr;
   const { evidenceFile, tests } = parseArguments(argv);
+  assertSupportedRuntime(runtimeVersion);
   const destination = openEvidence(root, evidenceFile);
   let result;
   try {
@@ -199,6 +215,8 @@ module.exports = {
   NodeCoverageEvidenceError,
   digest,
   externalEvidencePath,
+  assertSupportedRuntime,
+  nodeMajor,
   parseArguments,
   repositoryRoot,
   run,
