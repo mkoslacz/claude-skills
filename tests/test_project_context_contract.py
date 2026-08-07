@@ -16,6 +16,7 @@ from tests.test_skill_behaviour import (
 ROOT = Path(__file__).resolve().parents[1]
 DISCOVERY_RECORD = ROOT / "references" / "discovery-record.md"
 LEARN_PROJECT = ROOT / "learn-project" / "SKILL.md"
+CLAUDE_MD_TEMPLATE = ROOT / "references" / "claude-md-template.md"
 
 SECTION_HEADING = re.compile(
     r"^## `((?:facts|gotchas|gaps|injection_attempts)\[\])`$", re.MULTILINE
@@ -36,6 +37,20 @@ BRIEF_BOUNDARY = (
     "Each launched agent receives its slice of the tree, the record shape in "
     "`references/discovery-record.md`, `references/untrusted-content.md`, and the "
     "expected base commit."
+)
+
+COMMAND_RULE = "A command that does not work today is a finding, not a list entry."
+STAMP_RULE = (
+    "Stamp that commit into the header of CLAUDE.md and of every file this run "
+    "writes under docs/."
+)
+SPLIT_CRITERION = (
+    'Ask not "is this true" but "will a session waste time not knowing this before '
+    'it learns the task".'
+)
+PROVENANCE_RULE = (
+    "A provenance stamp is not volatile state: it records when a claim was true, "
+    "and it is what makes staleness detectable."
 )
 
 ORIGINAL_SEQUENTIAL_PATH = """Read 5-10 most important files — entry points, main modules, configuration:
@@ -205,6 +220,7 @@ class LearnProjectFanoutContractTests(unittest.TestCase):
                 self.assertIn(rule, self.skill)
 
     def test_coverage_is_written_into_the_artifacts(self) -> None:
+        normalized = self.collapsed.replace("`", "")
         for field in (
             "files actually opened",
             "tracked files",
@@ -212,7 +228,7 @@ class LearnProjectFanoutContractTests(unittest.TestCase):
             "CLAUDE.md and every generated discovery artifact",
         ):
             with self.subTest(field=field):
-                self.assertIn(field, self.collapsed)
+                self.assertIn(field, normalized)
 
     def test_cost_is_evaluated_before_current_turn_opt_in_and_launch(self) -> None:
         formula = "discovery sessions = 1 orchestrator + N slice agents"
@@ -226,6 +242,150 @@ class LearnProjectFanoutContractTests(unittest.TestCase):
     def test_frontmatter_description_and_memory_budget_are_unchanged(self) -> None:
         self.assertIn(ORIGINAL_DESCRIPTION, self.skill)
         self.assertLess(invocation_bytes("learn-project"), 60_292)
+
+
+class LearnProjectProcedureTests(unittest.TestCase):
+    """IMPL-3/4 — synthesis admits only verified, provenance-backed rows."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.skill = LEARN_PROJECT.read_text(encoding="utf-8")
+        cls.record = DISCOVERY_RECORD.read_text(encoding="utf-8")
+        cls.collapsed = " ".join(cls.skill.split())
+
+    def test_inherited_context_is_judged_with_four_routed_verdicts(self) -> None:
+        self.assertNotIn("keep what's good", self.skill)
+        for verdict, route in (
+            ("CONFIRMED", "facts[]"),
+            ("PARTLY_WRONG", "gotchas[]"),
+            ("WRONG", "gotchas[]"),
+            ("UNVERIFIABLE", "gaps[]"),
+        ):
+            with self.subTest(verdict=verdict):
+                row = re.search(
+                    rf"^\s*\| `{verdict}` \| (.*?) \| `(.*?)`(?: .*?)?\|$",
+                    self.skill,
+                    re.MULTILINE,
+                )
+                self.assertIsNotNone(row, f"missing defined verdict row: {verdict}")
+                assert row is not None
+                self.assertTrue(row.group(1).strip(), f"undefined verdict: {verdict}")
+                self.assertEqual(row.group(2), route)
+
+        self.assertIn("sceptically by default", self.skill)
+        self.assertIn("its own adversarial agent", self.skill)
+        self.assertIn(
+            "docs/context/inherited-context-audit-YYYYMMDD-HHMM.md", self.skill
+        )
+        self.assertIn("`## Claim verdicts`", self.skill)
+        self.assertIn("not a `## Findings` table under `docs/audits/`", self.skill)
+        self.assertIn("write no empty audit", self.skill)
+        for verdict in ("CONFIRMED", "PARTLY_WRONG", "WRONG", "UNVERIFIABLE"):
+            with self.subTest(record_verdict=verdict):
+                self.assertIn(verdict, self.record)
+
+    def test_a_command_is_executed_before_it_is_recorded(self) -> None:
+        self.assertEqual(self.skill.count(COMMAND_RULE), 1)
+        run = self.skill.index(
+            "Before a command can enter `CLAUDE.md`, run the command"
+        )
+        synthesis = self.skill.index("### Phase 2: Synthesis")
+        self.assertLess(run, synthesis)
+        self.assertIn("add a `gaps[]` entry naming", self.skill)
+        self.assertIn("then add a `CLAUDE.md` line", self.skill)
+        self.assertIn("`CI-only`", self.skill)
+        self.assertIn("name that workflow file and job", self.skill)
+        self.assertIn("writes outside the tree", self.skill)
+
+    def test_runtime_version_comes_from_the_lock_intersection(self) -> None:
+        lock_rule = (
+            "derive its compatible version from the lock file as the intersection of "
+            "all constraints, never from the manifest"
+        )
+        self.assertIn(lock_rule, self.collapsed)
+        ecosystems = (
+            "composer.lock",
+            "package-lock.json",
+            "poetry.lock",
+            "Cargo.lock",
+            "go.sum",
+            ".tool-versions",
+        )
+        self.assertGreaterEqual(
+            sum(name in self.skill for name in ecosystems),
+            4,
+            "the rule no longer names a cross-ecosystem lock/pin class",
+        )
+        self.assertIn("manifest↔lock divergence", self.skill)
+        self.assertIn(
+            "one opened `path:line` evidence point from each source", self.collapsed
+        )
+        self.assertIn("If no lock or pin exists", self.skill)
+
+    def test_level_two_output_has_a_named_producer(self) -> None:
+        for output in (
+            "docs/context/project-architecture-YYYYMMDD-HHMM.md",
+            "docs/context/project-intelligence-YYYYMMDD-HHMM.md",
+            "docs/context/debugging-playbook-YYYYMMDD-HHMM.md",
+        ):
+            with self.subTest(output=output):
+                self.assertIn(output, self.skill)
+        self.assertIn("Write the non-empty Phase 2 transcriptions", self.skill)
+        self.assertIn("directory creation alone does not complete this", self.collapsed)
+        self.assertIn("never overwrite an existing file", self.collapsed)
+
+    def test_level_two_rows_are_transcribed_without_paraphrase(self) -> None:
+        for rule in (
+            "Render level 2 programmatically from discovery-record row objects",
+            "may drop rows and may reorder them",
+            "may never restate a row in different words",
+            "deterministic non-LLM renderer",
+            "claim and `path:line` evidence byte-for-byte",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, self.collapsed)
+        self.assertIn("Lossless level-2 transcription", self.record)
+
+    def test_every_written_artifact_carries_the_reconnaissance_commit(self) -> None:
+        self.assertEqual(self.skill.count(STAMP_RULE), 1)
+        self.assertEqual(self.skill.count("`git rev-parse HEAD`"), 1)
+        self.assertIn("`git status --porcelain`", self.skill)
+        self.assertIn("uncommitted work is not", self.collapsed)
+        self.assertIn("`git diff <sha>..HEAD -- <path>`", self.skill)
+        self.assertIn("documentation areas that are now suspect", self.skill)
+        self.assertIn("unavailable — no commit", self.collapsed)
+
+
+class ClaudeMdTemplateContractTests(unittest.TestCase):
+    """IMPL-5 — one split criterion and a durable provenance carve-out."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.template = CLAUDE_MD_TEMPLATE.read_text(encoding="utf-8")
+        cls.skill = LEARN_PROJECT.read_text(encoding="utf-8")
+
+    def test_the_template_owns_the_single_level_split_criterion(self) -> None:
+        self.assertEqual(self.template.count(SPLIT_CRITERION), 1)
+        self.assertNotIn(SPLIT_CRITERION, self.skill)
+        self.assertIn(
+            "canonical level-1/level-2 split criterion from\n"
+            "`references/claude-md-template.md`",
+            self.skill,
+        )
+        self.assertIn("each line is a standing tax", self.template)
+        self.assertIn("costs nothing until a session opens it", self.template)
+
+    def test_the_volatile_state_rule_carves_out_a_provenance_stamp(self) -> None:
+        self.assertEqual(self.template.count(PROVENANCE_RULE), 1)
+        self.assertIn("branch, test counts, stashes", self.template)
+        self.assertIn("Do NOT write volatile state", self.template)
+
+    def test_the_header_carries_the_provenance_and_dirty_tree_marker(self) -> None:
+        header = (
+            "- Documentation provenance: {reconnaissance commit SHA}"
+            "{; tree was dirty at discovery start, if true}"
+        )
+        self.assertEqual(self.template.count(header), 1)
 
 
 if __name__ == "__main__":

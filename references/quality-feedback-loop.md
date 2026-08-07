@@ -3,7 +3,7 @@
 Shared reference for kickstart, learn-project, extended-code-review, redo-code-review, latest-changes-review, impl-verify, and start-impl.
 Describes how to set up **objective, tool-based quality feedback** in a project — signals that come from real tools, not LLM opinions.
 
-> **TL;DR:** Tier 1 (tests, lint, build) — always. Tier 2 (branch coverage) — if meaningful business logic. Tier 3 (mutation, security, bundle size, a11y gate on UI projects) — mature projects only. Fast tier (<30s) runs per change, full tier (<10 min) runs pre-merge. Coverage is a soft gate — mutation score is the real quality signal. Fallback: mutation+coverage → coverage only → skip.
+> **TL;DR:** Tier 1 (tests, lint, build) — always. Tier 2 (branch coverage) — if meaningful business logic. Tier 3 (mutation, security, bundle size, a11y gate on UI projects) — mature projects only. Fast tier (<30s) runs per change, full tier (<10 min) runs pre-merge. Coverage is a soft gate — mutation score is the real quality signal. Fallback: mutation+coverage → coverage only → CI-only disclosure → skip.
 
 ---
 
@@ -52,11 +52,16 @@ Before running the feedback loop, determine what's available and act accordingly
 
 1. **Mutation + coverage exist** → run both (tier 3 project)
 2. **Only coverage exists** → run coverage, skip mutation, note "mutation not configured" in report
-3. **Neither exists** → skip quality gates entirely (tier 1 project)
+3. **Tests run in CI but cannot run here (`CI-only`)** → name the CI workflow file and job, disclose the local limit, claim no local test signal, and never file the ❌ critical no-test finding
+4. **Neither exists** → skip quality gates entirely (tier 1 project)
+
+`CI-only` can coexist with missing coverage: disclose the local limit instead of treating the suite as absent; the tooling branch still describes which deeper signals exist.
 
 ### No Tests Exist
 
 If the project has zero tests (no test runner, no test files), quality gates can't run. This is distinct from "tests exist but coverage isn't configured" (tier 1).
+
+A CI-only suite is a local-environment limit, never a "no test infrastructure" finding.
 
 - **In kickstart / learn-project:** flag as critical gap; add test infrastructure setup as a priority
 - **In start-impl:** the first card in the implementation should establish test infrastructure (runner, example test, CI hook) before any feature cards. Without this, no quality feedback loop is possible

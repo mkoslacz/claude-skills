@@ -9,12 +9,17 @@ For existing files, update in place — don't paste this template over existing 
 - Large project (50+ modules, multiple services): ~300-500 lines
 - **Hard cap: 500 lines.** If you need more, the project needs splitting, not a longer CLAUDE.md.
 
-**The test:** every line must answer "would a new session waste time without this?" If removing a line changes nothing — cut it.
+Ask not "is this true" but "will a session waste time not knowing this before it learns the task".
+
+`CLAUDE.md` is loaded into every request forever, so each line is a standing tax; a level-2 file
+costs nothing until a session opens it. If removing a line changes nothing, cut it.
 
 Be concrete (paths, names, commands), not abstract.
 
 ```markdown
 # {Project Name}
+
+- Documentation provenance: {reconnaissance commit SHA}{; tree was dirty at discovery start, if true}
 
 ## Overview
 [2-3 sentences: what it is, who it's for, what problem it solves]
@@ -107,6 +112,7 @@ E.g., "When creating a new module, follow src/modules/health/:
 ## Session Handoff
 [Only present when previous session ended mid-task. Remove once completed.
 Do NOT write volatile state (branch, test counts, stashes) — always stale by next session.
+A provenance stamp is not volatile state: it records when a claim was true, and it is what makes staleness detectable.
 A fresh session runs `git status` and test commands to get current state.]
 What I was doing: [task]
 Where I stopped: [exact point]
