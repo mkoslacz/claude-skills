@@ -124,10 +124,18 @@ def region(text: str, start: str, end: str) -> str:
     return text[start_index:end_index]
 
 
-def direct_entry(text: str) -> str:
+def capability_entry(text: str) -> str:
     return region(
         text,
-        "### `capability` — direct change to a standard delivery entry",
+        "### `capability` — reference-backed change to a standard delivery entry",
+        "### `direct-change` — reference-free change to a standard delivery entry",
+    )
+
+
+def direct_change_entry(text: str) -> str:
+    return region(
+        text,
+        "### `direct-change` — reference-free change to a standard delivery entry",
         "## Termination",
     )
 
@@ -160,9 +168,34 @@ def parse_report(text: str) -> Any:
 
 
 class ReviewCycleChangeBriefContractTests(unittest.TestCase):
+    def test_a_capability_brief_requires_reference_evidence(self) -> None:
+        skill = read(SKILL_PATH)
+        capability_entry_text = normalized(capability_entry(skill))
+        procedure = normalized(section(skill, "## Procedure"))
+        entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
+
+        self.assertIn(
+            "one concrete reference artifact or specification", capability_entry_text
+        )
+        self.assertIn("ask only for that evidence and stop", capability_entry_text)
+        self.assertIn(
+            "never silently downgrade to `direct-change`",
+            capability_entry_text,
+        )
+        self.assertIn("the first `/impl-guide` source", normalized(skill))
+        self.assertIn("`capability` requires one exact target", entry_reference)
+        self.assertIn("never silently downgrade to `direct-change`", entry_reference)
+        self.assertRegex(
+            procedure,
+            re.compile(
+                r"`capability` requires a target, reference evidence, and checkable requested outcomes",
+                re.IGNORECASE,
+            ),
+        )
+
     def test_a_direct_change_brief_needs_no_review_or_reference(self) -> None:
         skill = read(SKILL_PATH)
-        direct_entry_text = normalized(direct_entry(skill))
+        direct_entry_text = normalized(direct_change_entry(skill))
         procedure = normalized(section(skill, "## Procedure"))
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
 
@@ -170,17 +203,19 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
             "at least one independently checkable requested outcome",
             direct_entry_text,
         )
+        self.assertIn("without reference evidence", direct_entry_text)
         self.assertIn(
-            "Reference evidence is optional, not a prerequisite", direct_entry_text
+            "Reference evidence is optional, not a prerequisite for `direct-change`",
+            direct_entry_text,
         )
-        self.assertIn(
-            "explicitly named report or guide remains `delivery`", direct_entry_text
-        )
-        self.assertIn("it is not a prerequisite", entry_reference)
-        self.assertNotRegex(
+        self.assertIn("A named report or guide remains `delivery`", direct_entry_text)
+        self.assertIn("without reference evidence", entry_reference)
+        self.assertRegex(
             procedure,
-            re.compile(r"`capability` requires[^.]*reference contract", re.IGNORECASE),
-            "the procedure still blocks a complete direct brief on reference material",
+            re.compile(
+                r"`direct-change` requires a target and checkable requested outcomes without reference evidence",
+                re.IGNORECASE,
+            ),
         )
 
         cases = {
@@ -258,7 +293,7 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         self.assertRegex(condition, re.compile(r"(?:najnowsz|latest|newest)", re.I))
 
     def test_legacy_findings_stay_outside_the_first_guide(self) -> None:
-        direct_entry_text = normalized(direct_entry(read(SKILL_PATH)))
+        direct_entry_text = normalized(direct_change_entry(read(SKILL_PATH)))
         entry_reference = normalized(read(ENTRY_REFERENCE_PATH))
         self.assertIn(
             "Root the first `/impl-guide` only in this report", direct_entry_text
@@ -319,11 +354,11 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         boundary = normalized(
             section(skill, "## The boundary: this skill invokes nothing")
         )
-        direct_entry_text = normalized(direct_entry(skill))
+        direct_entry_text = normalized(direct_change_entry(skill))
         self.assertIn("the harness is the invoker", boundary)
         self.assertIn("It never runs a review skill", boundary)
         self.assertIn("The harness then uses `/impl-guide`", direct_entry_text)
-        self.assertIn("writes a source report", normalized(skill))
+        self.assertIn("write a source report", normalized(skill))
 
     def test_new_repository_artifacts_are_english_except_for_the_goal_condition(
         self,
@@ -389,10 +424,16 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
     def test_contract_mutations_redden_the_exact_named_set(self) -> None:
         probes = (
             (
+                "test_a_capability_brief_requires_reference_evidence",
+                SKILL_PATH,
+                "artifact or specification",
+                "optional evidence",
+            ),
+            (
                 "test_a_direct_change_brief_needs_no_review_or_reference",
                 SKILL_PATH,
-                "is optional, not a prerequisite",
-                "is required as a prerequisite",
+                "without reference evidence",
+                "with required reference evidence",
             ),
             (
                 "test_the_handoff_replans_from_the_latest_verification",
