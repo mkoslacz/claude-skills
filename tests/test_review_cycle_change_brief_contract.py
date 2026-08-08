@@ -23,6 +23,7 @@ from tests.support import load_guard
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_PATH = ROOT / "review-cycle" / "SKILL.md"
 ENTRY_REFERENCE_PATH = ROOT / "references" / "review-cycle-change-entry.md"
+INTAKE_REFERENCE_PATH = ROOT / "references" / "operator-intake-research.md"
 CAPABILITY_PLAN_PATH = (
     ROOT / "docs" / "impl-guides" / "review-cycle-capability-20260807-1237.md"
 )
@@ -60,6 +61,36 @@ REPRESENTATIVE_DIRECT_CHANGE_REPORT = f"""# Operator findings — payment recove
 **Source:** operator request in Polish; no reference evidence supplied
 **Target:** `checkout/`
 
+## Brief coverage
+
+| Brief ID | Operator requirement | Evidence | Findings |
+|---|---|---|---|
+| B-01 | A failed payment can be retried. | E-01, E-02 | OP-01 |
+| B-02 | A failed payment exposes its reason. | E-01, E-03 | OP-02 |
+
+## Research evidence
+
+| Evidence ID | Kind | Exact source | Reading / boundary | Status | Supports |
+|---|---|---|---|---|---|
+| E-01 | operator | request in Polish | defines both requested outcomes | observed | B-01, B-02; OP-01, OP-02 |
+| E-02 | local | `checkout/retry.py`; retry test | no retry action or passing test exists | observed | B-01; OP-01 |
+| E-03 | local | `checkout/failure.py`; failure-reason test | no machine-readable reason exists | observed | B-02; OP-02 |
+| E-04 | web | not used | local code and tests settle every material claim | not-needed | B-01, B-02 |
+
+## Conflicts
+
+None.
+
+## Assumptions
+
+None.
+
+## Gate decisions
+
+| Gate | Evidence | Decision | Status |
+|---|---|---|---|
+| G-WEB | E-02, E-03 | `Web: skip`; local evidence is decisive | not-triggered |
+
 ## Findings
 
 | ID | Severity | Area | Finding |
@@ -73,6 +104,13 @@ REPRESENTATIVE_DIRECT_CHANGE_REPORT = f"""# Operator findings — payment recove
 |---|---|---|---|
 | `docs/audits/operator-findings-direct-change-contract.md#OP-01` | a failed payment exposes one retry action | `python3 -m unittest tests.test_payments.PaymentTests.test_retry_action` | command fails because no retry action exists |
 {OP_02_EFFECT_ROW}
+
+## Execution preview
+
+| Finding | What changes | How success is checked | Evidence / assumption | Out of scope |
+|---|---|---|---|---|
+| OP-01 | add retry behavior | retry test passes | E-01, E-02; no assumptions | unrelated payment flows |
+| OP-02 | expose a machine-readable failure reason | failure-reason test passes | E-01, E-03; no assumptions | support UI redesign |
 
 ## Handoff
 
@@ -168,6 +206,24 @@ def parse_report(text: str) -> Any:
 
 
 class ReviewCycleChangeBriefContractTests(unittest.TestCase):
+    def test_both_change_routes_dispatch_to_shared_research_before_op_emission(
+        self,
+    ) -> None:
+        entry = normalized(
+            section(read(ENTRY_REFERENCE_PATH), "## Mandatory researched intake")
+        )
+        contract = normalized(
+            section(read(INTAKE_REFERENCE_PATH), "## Mandatory conditional dispatch")
+        )
+
+        self.assertIn("**MUST** read and complete", entry)
+        self.assertIn("`references/operator-intake-research.md`", entry)
+        self.assertIn("both `capability` and `direct-change`", entry)
+        self.assertIn("Do not allocate the report path or write an `OP-nn` row", entry)
+        self.assertIn("stops without an artifact", entry)
+        self.assertIn("Both callers **MUST** complete this contract", contract)
+        self.assertIn("before allocating an operator-findings report path", contract)
+
     def test_a_capability_brief_requires_reference_evidence(self) -> None:
         skill = read(SKILL_PATH)
         capability_entry_text = normalized(capability_entry(skill))
@@ -265,6 +321,47 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
         )
         self.assertEqual(set(artifact.handoff), GUARD.HANDOFF_FIELDS)
         self.assertEqual(artifact.handoff["Scope"], "`OP-01`, `OP-02`")
+
+    def test_representative_report_keeps_the_researched_trace_and_preview(self) -> None:
+        report = REPRESENTATIVE_DIRECT_CHANGE_REPORT
+        headings = (
+            "## Brief coverage",
+            "## Research evidence",
+            "## Conflicts",
+            "## Assumptions",
+            "## Gate decisions",
+            "## Findings",
+            "## Expected effects",
+            "## Execution preview",
+            "## Handoff",
+        )
+        positions = [report.find(heading) for heading in headings]
+
+        self.assertNotIn(-1, positions)
+        self.assertEqual(positions, sorted(positions))
+        coverage = section(report, "## Brief coverage")
+        preview = section(report, "## Execution preview")
+        for brief_id, evidence_id, finding_id in (
+            ("B-01", "E-02", "OP-01"),
+            ("B-02", "E-03", "OP-02"),
+        ):
+            with self.subTest(brief=brief_id):
+                self.assertRegex(
+                    coverage,
+                    re.compile(
+                        rf"^\| {brief_id} \|.*\b{evidence_id}\b.*\b{finding_id}\b",
+                        re.MULTILINE,
+                    ),
+                )
+                self.assertRegex(
+                    preview,
+                    re.compile(
+                        rf"^\| {finding_id} \|.*\b{evidence_id}\b",
+                        re.MULTILINE,
+                    ),
+                )
+        self.assertIn("`Web: skip`", section(report, "## Gate decisions"))
+        self.assertIn("no assumptions", preview)
 
     def test_the_handoff_replans_from_the_latest_verification(self) -> None:
         skill = normalized(read(SKILL_PATH))
@@ -423,6 +520,12 @@ class ReviewCycleChangeBriefContractTests(unittest.TestCase):
 
     def test_contract_mutations_redden_the_exact_named_set(self) -> None:
         probes = (
+            (
+                "test_both_change_routes_dispatch_to_shared_research_before_op_emission",
+                ENTRY_REFERENCE_PATH,
+                "**MUST** read and complete",
+                "may read",
+            ),
             (
                 "test_a_capability_brief_requires_reference_evidence",
                 SKILL_PATH,

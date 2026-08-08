@@ -106,6 +106,22 @@ VERIFIED = """# Verification
 - Next: `none`
 """
 
+SELECTIVE_REVERIFICATION = """# Selective re-verification
+
+## Card verification
+| Card | Outcome | Evidence |
+|---|---|---|
+| `docs/impl-guides/guide.md#IMPL-01` | not checked | prior verified closure retained |
+| `docs/impl-guides/guide.md#IMPL-02` | verified | test:second |
+
+## Handoff
+- Source: `docs/impl-guides/guide.md`, `docs/impl-guides/impl-repair.md`
+- Scope: `docs/impl-guides/guide.md#{IMPL-01,IMPL-02}`
+- State: `verified`
+- Evidence: `test:suite`
+- Next: `none`
+"""
+
 REVERIFIED = """# Re-verification
 
 ## Card verification
@@ -1468,6 +1484,24 @@ class FindingGuardTests(unittest.TestCase):
                     )
                 ],
             )
+
+    def test_cumulative_verified_survives_later_not_checked(self) -> None:
+        """The Markdown graph keeps A closed while a selective pass repairs B.
+
+        The executable phase contract validates report order; the existing guard
+        remains the authority for the optimistic union of immutable Markdown rows.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/audits/review.md", SOURCE)
+            self.write(root, "docs/impl-guides/guide.md", GUIDE)
+            self.write(root, "docs/impl-guides/verify.md", VERIFICATION)
+            self.write(root, "docs/impl-guides/reverify.md", SELECTIVE_REVERIFICATION)
+
+            analysis = GUARD.analyze(root)
+
+            self.assertEqual(analysis.errors, [])
+            self.assertEqual(GUARD.open_findings(analysis), [])
 
     def test_rejects_a_dangling_finding_reference(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

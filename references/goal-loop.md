@@ -2,6 +2,10 @@
 
 Single source of truth for **impl-guide goal mode** (`--goal`). When goal mode runs, impl-guide produces a package you hand to Claude Code's built-in `/goal` command so it drives the implement → verify → re-plan loop autonomously until a verifiable end state.
 
+For a delivery package that carries selective repair, cumulative verification, multiple effect sources,
+or an outcome queue, read `references/prototype-delivery-phase-machine.md`; this file keeps the
+goal-specific handoff shape while that reference owns the delivery transitions.
+
 `/goal` IS the orchestrator. The toolkit only generates its input — there is no orchestrator skill.
 
 ## How `/goal` consumes the package (binding constraints)

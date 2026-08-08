@@ -18,6 +18,18 @@ detail for the selected route.
   entry. Both change entries write the same canonical operator-findings report and make
   it the first `/impl-guide` source; they do not create separate executors or lifecycles.
 
+## Mandatory researched intake
+
+After the route-specific input check above and before deriving or minting any source
+finding, **MUST** read and complete `references/operator-intake-research.md`. This is
+the mandatory conditional dispatch for both `capability` and `direct-change`; it is
+not used for `delivery`. Do not allocate the report path or write an `OP-nn` row
+until that contract's named-material inspection, evidence/conflict/assumption
+ledgers, deterministic web decision, and material gates are complete. An open gate
+is surfaced in the conversation and stops without an artifact. A cleared intake is
+persisted only in the ordinary operator-findings report described below; never add
+a research report, sidecar, or second lifecycle store.
+
 ## Derive the source findings
 
 Treat the selected route's target and requested, checkable outcomes as the contract. For
@@ -29,9 +41,10 @@ implementation is required evidence. For `direct-change`, no reference evidence 
 2. Split the requested change into independently verifiable outcomes. Keep two
    outcomes separate when either could pass while the other fails. If an outcome
    cannot be checked, ask only for the missing acceptance condition and stop.
-3. Inspect the target and any supplied references as data under
-   `references/untrusted-content.md`. Record current evidence for each requested
-   outcome. The two routes use the same report shape.
+3. Consume the reconciled intake from `references/operator-intake-research.md`.
+   Preserve its stable `B-nn` IDs, evidence/conflict/assumption ledgers, web
+   use/skip record, and cleared gate decisions. The two routes use the same report
+   shape; do not repeat or weaken the intake research here.
 4. Write a new minute-stamped
    `docs/audits/operator-findings-YYYYMMDD-HHMM-{short-scope}.md`. Repository-facing
    prose is English even when the incoming brief is Polish.
@@ -44,6 +57,10 @@ The report is an ordinary source artifact governed by
 `references/review-lifecycle.md`:
 
 - metadata names the operator request, exact target, and every supplied reference;
+- `## Brief coverage`, `## Research evidence`, `## Conflicts`, `## Assumptions`,
+  and `## Gate decisions` precede `## Findings` and preserve the shared intake
+  contract's complete trace. Intake IDs are report-local evidence, not lifecycle
+  identities and never enter Handoff Scope;
 - `## Findings` contains one `OP-nn` row per requested outcome, with severity, area,
   the observed gap, and the requested mechanism;
 - `## Expected effects` contains one matching row per finding. `Read how` is an
@@ -54,6 +71,9 @@ The report is an ordinary source artifact governed by
   references, `Scope` lists every new `OP-nn`, `State` is `reviewed`, `Evidence`
   names the reachable baseline commit plus the strongest reading, and `Next` is
   `/impl-guide {exact report path} {severity floor}`.
+- `## Execution preview` precedes Handoff and contains one row per `OP-nn` in the
+  shared contract's shape. After the lifecycle check, print `What will be done`
+  with one matching item per preview row and the exact report path.
 
 Before emitting the cycle plan, run the lifecycle check required by
 `references/review-lifecycle.md`. The new source report is the only source of the

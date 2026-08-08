@@ -250,6 +250,16 @@
     },
     {
       "family": "delivery",
+      "brief": "Przygotuj impl guide z rozmowy, rozbij ustalenia na tasks i workstreams:\n- ponowienie płatności\n- sprawdzalny powód błędu",
+      "expected": ["impl-guide"],
+      "contract": "researched-intake-pl",
+      "reference_supplied": false,
+      "execution_preview": true,
+      "web_decision": "skip",
+      "note": "IMPL-05 Polish bullet-list intake: the operator names the existing impl-guide entry point, both bullets remain stable brief items, local checkout evidence determines the baseline, and the response owes the execution preview plus a recorded deterministic web skip."
+    },
+    {
+      "family": "delivery",
       "brief": "Every stage of this gets pushed along by hand and half of them never finish. Keep it going unattended, giving up on a condition we agree beforehand rather than churning away.",
       "expected": ["review-cycle"],
       "paraphrase": true,

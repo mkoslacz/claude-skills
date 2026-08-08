@@ -1,5 +1,7 @@
 {
-  "_comment": "Manifest for dump-frames.js + generate-fig.js. Copy to the prototype root as prototype.json. Every path is relative to this file. One frame entry = one editable Figma frame; a frame is a page URL plus the demo state its query params pin, so states export without a click.",
+  "_comment": "Manifest for the canonical product contract plus dump-frames.js + generate-fig.js. Copy to the prototype root as prototype.json. product-contract.json is the only editable product/data/API source; generated views follow it. Every path is relative to this file. One frame entry = one editable Figma frame; a frame is a page URL plus the demo state its query params pin, so states export without a click.",
+
+  "productContract": "product-contract.json",
 
   "fileName": "Acme — Desktop + Mobile",
   "canvasName": "Acme — Desktop + Mobile",

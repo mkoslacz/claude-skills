@@ -1,0 +1,701 @@
+{
+  "$schema": "https://openai.com/codex/design-prototype/product-contract.schema.json",
+  "schemaVersion": "1.0.0",
+  "contractId": "PC-ACME-BOOKING",
+  "revision": "1.0.0",
+  "lineage": {
+    "previousRevision": null,
+    "previousDigest": null,
+    "changeId": "CHANGE-INITIAL-1",
+    "evidence": ["SOURCE-OPERATOR-1"]
+  },
+  "sources": [
+    {
+      "id": "SOURCE-OPERATOR-1",
+      "name": "Booking workshop decision log",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "workshop decision WD-001"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The operator confirmed the booking flow and API boundary."
+      },
+      "retirement": null,
+      "kind": "operator",
+      "locator": "workshop://booking/WD-001",
+      "revision": "2026-08-08",
+      "observedAt": "2026-08-08T12:00:00Z"
+    }
+  ],
+  "implementationTargets": [
+    {
+      "id": "TARGET-WEB-APP",
+      "name": "Booking web application",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 target boundary"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The workshop selected the web application as implementation target."
+      },
+      "retirement": null,
+      "kind": "repository",
+      "locator": "repository://acme/booking-web",
+      "baseline": null,
+      "concerns": ["api", "data", "testing", "ui"]
+    }
+  ],
+  "roles": [
+    {
+      "id": "ROLE-GUEST",
+      "name": "Guest",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 actor"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Guests may create bookings without signing in."
+      },
+      "retirement": null,
+      "description": "A customer creating a booking.",
+      "permissionIds": []
+    }
+  ],
+  "features": [
+    {
+      "id": "FEATURE-BOOKING-CREATE",
+      "name": "Create booking",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 primary goal"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The complete prototype must create and confirm a booking."
+      },
+      "retirement": null,
+      "goal": "Create a persisted booking and render its confirmation.",
+      "roleIds": ["ROLE-GUEST"],
+      "acceptanceIds": ["ACCEPTANCE-BOOKING-CONFIRMED"]
+    }
+  ],
+  "screens": [
+    {
+      "id": "SCREEN-CHECKOUT",
+      "name": "Checkout",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 checkout screen"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Checkout owns the visible booking action."
+      },
+      "retirement": null,
+      "path": "checkout.html",
+      "featureIds": ["FEATURE-BOOKING-CREATE"],
+      "stateIds": ["STATE-BOOKING-DRAFT", "STATE-BOOKING-CONFIRMED"],
+      "visibleActionIds": ["ACTION-BOOKING-SUBMIT"]
+    }
+  ],
+  "states": [
+    {
+      "id": "STATE-BOOKING-DRAFT",
+      "name": "Booking draft",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 pre-submit state"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The form starts as an editable booking draft."
+      },
+      "retirement": null,
+      "axis": "booking",
+      "value": "draft",
+      "kind": "normal",
+      "screenIds": ["SCREEN-CHECKOUT"]
+    },
+    {
+      "id": "STATE-BOOKING-CONFIRMED",
+      "name": "Booking confirmed",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 post-submit state"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "A successful response renders the confirmed state."
+      },
+      "retirement": null,
+      "axis": "booking",
+      "value": "confirmed",
+      "kind": "normal",
+      "screenIds": ["SCREEN-CHECKOUT"]
+    }
+  ],
+  "entities": [
+    {
+      "id": "ENTITY-BOOKING",
+      "name": "Booking",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 booking data"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The API persists booking records."
+      },
+      "retirement": null,
+      "owner": "Booking domain",
+      "sourceOfTruthIntegrationId": "INTEGRATION-BOOKING-API",
+      "persistence": {
+        "mode": "persisted",
+        "consistency": "read-after-write for a single booking",
+        "cache": "no client cache before confirmation"
+      },
+      "invariants": ["A confirmed booking has an identifier, guest and non-negative total."]
+    },
+    {
+      "id": "ENTITY-GUEST",
+      "name": "Guest",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [
+        {
+          "sourceId": "SOURCE-OPERATOR-1",
+          "locator": "WD-001 guest data"
+        }
+      ],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "A booking retains the guest identity required for fulfilment."
+      },
+      "retirement": null,
+      "owner": "Customer domain",
+      "sourceOfTruthIntegrationId": "INTEGRATION-BOOKING-API",
+      "persistence": {
+        "mode": "persisted",
+        "consistency": "written atomically with booking creation",
+        "cache": "not cached by the prototype"
+      },
+      "invariants": ["A guest reference resolves to exactly one guest."]
+    }
+  ],
+  "fields": [
+    {
+      "id": "FIELD-BOOKING-ID",
+      "name": "Booking identifier",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 response identifier" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The API returns a stable booking UUID."
+      },
+      "retirement": null,
+      "entityId": "ENTITY-BOOKING",
+      "fieldName": "id",
+      "type": "uuid",
+      "required": true,
+      "nullable": false,
+      "default": "assigned-at-creation",
+      "enumValues": [],
+      "validation": {
+        "minimum": null,
+        "maximum": null,
+        "minLength": 36,
+        "maxLength": 36,
+        "pattern": null,
+        "format": "uuid"
+      },
+      "computed": { "enabled": false, "expression": null }
+    },
+    {
+      "id": "FIELD-BOOKING-GUEST-ID",
+      "name": "Guest reference",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 guest relation" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Booking creation names the guest."
+      },
+      "retirement": null,
+      "entityId": "ENTITY-BOOKING",
+      "fieldName": "guestId",
+      "type": "uuid",
+      "required": true,
+      "nullable": false,
+      "default": "provided-at-creation",
+      "enumValues": [],
+      "validation": {
+        "minimum": null,
+        "maximum": null,
+        "minLength": 36,
+        "maxLength": 36,
+        "pattern": null,
+        "format": "uuid"
+      },
+      "computed": { "enabled": false, "expression": null }
+    },
+    {
+      "id": "FIELD-BOOKING-STATUS",
+      "name": "Booking status",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 booking lifecycle" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Creation transitions draft to confirmed."
+      },
+      "retirement": null,
+      "entityId": "ENTITY-BOOKING",
+      "fieldName": "status",
+      "type": "string",
+      "required": true,
+      "nullable": false,
+      "default": "draft",
+      "enumValues": ["draft", "confirmed"],
+      "validation": {
+        "minimum": null,
+        "maximum": null,
+        "minLength": 1,
+        "maxLength": 32,
+        "pattern": null,
+        "format": null
+      },
+      "computed": { "enabled": false, "expression": null }
+    },
+    {
+      "id": "FIELD-BOOKING-TOTAL",
+      "name": "Booking total",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 pricing total" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The booking persists the accepted total."
+      },
+      "retirement": null,
+      "entityId": "ENTITY-BOOKING",
+      "fieldName": "total",
+      "type": "number",
+      "required": true,
+      "nullable": false,
+      "default": 0,
+      "enumValues": [],
+      "validation": {
+        "minimum": 0,
+        "maximum": null,
+        "minLength": null,
+        "maxLength": null,
+        "pattern": null,
+        "format": "decimal"
+      },
+      "computed": { "enabled": false, "expression": null }
+    },
+    {
+      "id": "FIELD-GUEST-EMAIL",
+      "name": "Guest email",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 guest contact" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "A safe example address represents guest contact."
+      },
+      "retirement": null,
+      "entityId": "ENTITY-GUEST",
+      "fieldName": "email",
+      "type": "string",
+      "required": true,
+      "nullable": false,
+      "default": "guest@example.com",
+      "enumValues": [],
+      "validation": {
+        "minimum": null,
+        "maximum": null,
+        "minLength": 3,
+        "maxLength": 254,
+        "pattern": null,
+        "format": "email"
+      },
+      "computed": { "enabled": false, "expression": null }
+    },
+    {
+      "id": "FIELD-GUEST-ID",
+      "name": "Guest identifier",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 guest identifier" }],
+      "decision": { "state": "accepted", "sourceId": "SOURCE-OPERATOR-1", "rationale": "Guest references use UUIDs." },
+      "retirement": null,
+      "entityId": "ENTITY-GUEST",
+      "fieldName": "id",
+      "type": "uuid",
+      "required": true,
+      "nullable": false,
+      "default": "provided-at-creation",
+      "enumValues": [],
+      "validation": {
+        "minimum": null,
+        "maximum": null,
+        "minLength": 36,
+        "maxLength": 36,
+        "pattern": null,
+        "format": "uuid"
+      },
+      "computed": { "enabled": false, "expression": null }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "RELATIONSHIP-BOOKING-GUEST",
+      "name": "Booking belongs to guest",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 guest relation" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Each booking belongs to one guest."
+      },
+      "retirement": null,
+      "fromEntityId": "ENTITY-BOOKING",
+      "toEntityId": "ENTITY-GUEST",
+      "cardinality": "many_to_one",
+      "required": true,
+      "invariants": ["Booking.guestId resolves to Guest.id."],
+      "persistence": "Foreign-key equivalent enforced by the booking API."
+    }
+  ],
+  "businessRules": [
+    {
+      "id": "RULE-BOOKING-TOTAL-NONNEGATIVE",
+      "name": "Non-negative total",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 price validation" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Invalid totals block submission."
+      },
+      "retirement": null,
+      "statement": "Booking total must be zero or greater before submission.",
+      "appliesToIds": ["FEATURE-BOOKING-CREATE", "ACTION-BOOKING-SUBMIT", "FIELD-BOOKING-TOTAL"]
+    }
+  ],
+  "integrations": [
+    {
+      "id": "INTEGRATION-BOOKING-API",
+      "name": "Booking API",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 API boundary" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The prototype models one booking integration."
+      },
+      "retirement": null,
+      "kind": "internal",
+      "owner": "Booking platform team",
+      "sourceOfTruth": "Booking service persistence",
+      "dependency": "HTTPS JSON API, current contract must be revalidated before implementation",
+      "operationIds": [
+        "ACTION-BOOKING-SUBMIT",
+        "ENDPOINT-BOOKING-CREATE",
+        "EVENT-BOOKING-CONFIRMED",
+        "JOB-BOOKING-CONFIRMATION"
+      ]
+    }
+  ],
+  "endpoints": [
+    {
+      "id": "ENDPOINT-BOOKING-CREATE",
+      "name": "Create booking endpoint",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 proposed API" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The proposed endpoint is sufficient for prototype handoff."
+      },
+      "retirement": null,
+      "integrationId": "INTEGRATION-BOOKING-API",
+      "method": "POST",
+      "path": "/v1/bookings",
+      "auth": { "mode": "none", "roleIds": ["ROLE-GUEST"], "permissionRules": [] },
+      "request": {
+        "entityId": "ENTITY-BOOKING",
+        "fieldIds": ["FIELD-BOOKING-GUEST-ID", "FIELD-BOOKING-TOTAL"],
+        "example": { "guestId": "00000000-0000-4000-8000-000000000001", "total": 299.0 }
+      },
+      "response": {
+        "entityId": "ENTITY-BOOKING",
+        "fieldIds": ["FIELD-BOOKING-ID", "FIELD-BOOKING-STATUS", "FIELD-BOOKING-TOTAL"],
+        "example": { "id": "00000000-0000-4000-8000-000000000002", "status": "confirmed", "total": 299.0 }
+      },
+      "errors": [
+        {
+          "status": 422,
+          "code": "INVALID_TOTAL",
+          "condition": "The total is negative.",
+          "example": { "code": "INVALID_TOTAL" }
+        },
+        {
+          "status": 503,
+          "code": "BOOKING_UNAVAILABLE",
+          "condition": "Persistence is unavailable.",
+          "example": { "code": "BOOKING_UNAVAILABLE" }
+        }
+      ],
+      "pagination": { "mode": "none", "requestFieldIds": [], "responseFieldIds": [] },
+      "idempotency": {
+        "mode": "key",
+        "keyFieldId": "FIELD-BOOKING-GUEST-ID",
+        "scope": "one booking creation per guest and checkout attempt"
+      },
+      "rateLimit": {
+        "policy": "60 creation attempts per guest session per hour",
+        "retryAfter": "Retry-After response header on throttling"
+      },
+      "eventIds": ["EVENT-BOOKING-CONFIRMED"],
+      "jobIds": ["JOB-BOOKING-CONFIRMATION"]
+    }
+  ],
+  "events": [
+    {
+      "id": "EVENT-BOOKING-CONFIRMED",
+      "name": "Booking confirmed event",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": false,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 confirmation side effect" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The event decouples confirmation delivery."
+      },
+      "retirement": null,
+      "integrationId": "INTEGRATION-BOOKING-API",
+      "producerActionId": "ACTION-BOOKING-SUBMIT",
+      "payload": {
+        "entityId": "ENTITY-BOOKING",
+        "fieldIds": ["FIELD-BOOKING-ID", "FIELD-BOOKING-STATUS"],
+        "example": { "id": "00000000-0000-4000-8000-000000000002", "status": "confirmed" }
+      },
+      "consumerJobIds": ["JOB-BOOKING-CONFIRMATION"],
+      "ordering": "Published after the booking transaction commits."
+    }
+  ],
+  "jobs": [
+    {
+      "id": "JOB-BOOKING-CONFIRMATION",
+      "name": "Deliver booking confirmation",
+      "epistemicStatus": "proposed",
+      "lifecycle": "active",
+      "material": false,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 confirmation delivery" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "Delivery is asynchronous after persistence."
+      },
+      "retirement": null,
+      "integrationId": "INTEGRATION-BOOKING-API",
+      "triggerEventIds": ["EVENT-BOOKING-CONFIRMED"],
+      "input": {
+        "entityId": "ENTITY-BOOKING",
+        "fieldIds": ["FIELD-BOOKING-ID", "FIELD-BOOKING-STATUS"],
+        "example": { "id": "00000000-0000-4000-8000-000000000002", "status": "confirmed" }
+      },
+      "output": {
+        "entityId": "ENTITY-BOOKING",
+        "fieldIds": ["FIELD-BOOKING-ID"],
+        "example": { "id": "00000000-0000-4000-8000-000000000002" }
+      },
+      "retry": { "maximumAttempts": 3, "backoff": "exponential with jitter" },
+      "ordering": "Starts only after EVENT-BOOKING-CONFIRMED."
+    }
+  ],
+  "acceptanceCriteria": [
+    {
+      "id": "ACCEPTANCE-BOOKING-CONFIRMED",
+      "name": "Booking confirmation is rendered",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 observable outcome" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "A rendered booking identifier proves the effect."
+      },
+      "retirement": null,
+      "featureId": "FEATURE-BOOKING-CREATE",
+      "statement": "A valid submission persists the booking and renders its identifier and confirmed status.",
+      "observable": "The checkout surface shows the returned booking identifier and confirmed status.",
+      "behaviorTestRefs": ["behavior/booking-create.api.test.js"]
+    }
+  ],
+  "actions": [
+    {
+      "id": "ACTION-BOOKING-SUBMIT",
+      "name": "Submit booking",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 visible checkout action" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "The visible action creates a real persisted result."
+      },
+      "retirement": null,
+      "featureId": "FEATURE-BOOKING-CREATE",
+      "screenIds": ["SCREEN-CHECKOUT"],
+      "actorRoleIds": ["ROLE-GUEST"],
+      "fromStateId": "STATE-BOOKING-DRAFT",
+      "toStateId": "STATE-BOOKING-CONFIRMED",
+      "dataEffects": [
+        {
+          "entityId": "ENTITY-BOOKING",
+          "fieldIds": ["FIELD-BOOKING-GUEST-ID", "FIELD-BOOKING-STATUS", "FIELD-BOOKING-TOTAL"],
+          "operation": "create"
+        }
+      ],
+      "transport": {
+        "kind": "endpoint",
+        "endpointId": "ENDPOINT-BOOKING-CREATE",
+        "integrationId": "INTEGRATION-BOOKING-API"
+      },
+      "acceptanceIds": ["ACCEPTANCE-BOOKING-CONFIRMED"],
+      "useCaseStepRefs": [{ "useCaseId": "USECASE-BOOKING-CREATE", "stepId": "STEP-BOOKING-SUBMIT" }],
+      "businessRuleIds": ["RULE-BOOKING-TOTAL-NONNEGATIVE"],
+      "implementationTargetIds": ["TARGET-WEB-APP"],
+      "observableEffect": {
+        "kind": "rendered_result",
+        "targetRef": "booking.confirmation",
+        "description": "Render the confirmed booking identifier and status returned by the API."
+      },
+      "visibility": "visible"
+    }
+  ],
+  "useCases": [
+    {
+      "id": "USECASE-BOOKING-CREATE",
+      "name": "Guest creates booking",
+      "epistemicStatus": "observed",
+      "lifecycle": "active",
+      "material": true,
+      "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 main use case" }],
+      "decision": {
+        "state": "accepted",
+        "sourceId": "SOURCE-OPERATOR-1",
+        "rationale": "This use case owns the primary booking effect."
+      },
+      "retirement": null,
+      "featureId": "FEATURE-BOOKING-CREATE",
+      "actorRoleId": "ROLE-GUEST",
+      "goal": "Persist a valid booking and see its confirmation.",
+      "preconditions": ["Checkout has a valid guest reference and non-negative total."],
+      "trigger": "The guest activates the submit booking control.",
+      "stateIds": ["STATE-BOOKING-DRAFT", "STATE-BOOKING-CONFIRMED"],
+      "screenIds": ["SCREEN-CHECKOUT"],
+      "businessRuleIds": ["RULE-BOOKING-TOTAL-NONNEGATIVE"],
+      "steps": [
+        {
+          "id": "STEP-BOOKING-SUBMIT",
+          "name": "Submit and render booking",
+          "epistemicStatus": "observed",
+          "lifecycle": "active",
+          "material": true,
+          "evidence": [{ "sourceId": "SOURCE-OPERATOR-1", "locator": "WD-001 submission step" }],
+          "decision": {
+            "state": "accepted",
+            "sourceId": "SOURCE-OPERATOR-1",
+            "rationale": "The step completes only after the rendered API result."
+          },
+          "retirement": null,
+          "actionId": "ACTION-BOOKING-SUBMIT",
+          "fromStateId": "STATE-BOOKING-DRAFT",
+          "toStateId": "STATE-BOOKING-CONFIRMED",
+          "acceptanceIds": ["ACCEPTANCE-BOOKING-CONFIRMED"],
+          "expectedEffect": "The booking is persisted and its identifier and status are rendered."
+        }
+      ]
+    }
+  ]
+}

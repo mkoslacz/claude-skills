@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openai.com/codex/design-prototype/product-contract.schema.json",
+  "title": "Design Prototype canonical product contract",
+  "description": "The single editable product, behavior, data, API and integration source for a prototype package. The companion product-contract.js validator enforces cross-record traces, safety and additive lineage that JSON Schema cannot express.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "contractId",
+    "revision",
+    "lineage",
+    "sources",
+    "implementationTargets",
+    "roles",
+    "features",
+    "screens",
+    "states",
+    "entities",
+    "fields",
+    "relationships",
+    "businessRules",
+    "integrations",
+    "endpoints",
+    "events",
+    "jobs",
+    "acceptanceCriteria",
+    "actions",
+    "useCases"
+  ],
+  "properties": {
+    "$schema": { "const": "https://openai.com/codex/design-prototype/product-contract.schema.json" },
+    "schemaVersion": { "const": "1.0.0" },
+    "contractId": { "$ref": "#/$defs/id" },
+    "revision": { "$ref": "#/$defs/semver" },
+    "lineage": { "$ref": "#/$defs/lineage" },
+    "sources": { "$ref": "#/$defs/records" },
+    "implementationTargets": { "$ref": "#/$defs/records" },
+    "roles": { "$ref": "#/$defs/records" },
+    "features": { "$ref": "#/$defs/records" },
+    "screens": { "$ref": "#/$defs/records" },
+    "states": { "$ref": "#/$defs/records" },
+    "entities": { "$ref": "#/$defs/records" },
+    "fields": { "$ref": "#/$defs/records" },
+    "relationships": { "$ref": "#/$defs/records" },
+    "businessRules": { "$ref": "#/$defs/records" },
+    "integrations": { "$ref": "#/$defs/records" },
+    "endpoints": { "$ref": "#/$defs/records" },
+    "events": { "$ref": "#/$defs/records" },
+    "jobs": { "$ref": "#/$defs/records" },
+    "acceptanceCriteria": { "$ref": "#/$defs/records" },
+    "actions": { "$ref": "#/$defs/records" },
+    "useCases": { "$ref": "#/$defs/records" }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "lineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["previousRevision", "previousDigest", "changeId", "evidence"],
+      "properties": {
+        "previousRevision": { "oneOf": [{ "$ref": "#/$defs/semver" }, { "type": "null" }] },
+        "previousDigest": {
+          "oneOf": [{ "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }, { "type": "null" }]
+        },
+        "changeId": { "$ref": "#/$defs/id" },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceId", "locator"],
+      "properties": {
+        "sourceId": { "$ref": "#/$defs/id" },
+        "locator": { "type": "string", "minLength": 1 }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "sourceId", "rationale"],
+      "properties": {
+        "state": { "enum": ["accepted", "pending", "not_required"] },
+        "sourceId": { "$ref": "#/$defs/id" },
+        "rationale": { "type": "string", "minLength": 1 }
+      }
+    },
+    "retirement": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decisionSourceId", "rationale", "supersededById"],
+          "properties": {
+            "decisionSourceId": { "$ref": "#/$defs/id" },
+            "rationale": { "type": "string", "minLength": 1 },
+            "supersededById": { "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] }
+          }
+        }
+      ]
+    },
+    "record": {
+      "type": "object",
+      "required": ["id", "name", "epistemicStatus", "lifecycle", "material", "evidence", "decision", "retirement"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1 },
+        "epistemicStatus": {
+          "enum": ["observed", "inferred", "proposed", "unresolved", "not_applicable"]
+        },
+        "lifecycle": { "enum": ["active", "retired", "superseded"] },
+        "material": { "type": "boolean" },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/evidence" }
+        },
+        "decision": { "$ref": "#/$defs/decision" },
+        "retirement": { "$ref": "#/$defs/retirement" }
+      }
+    },
+    "records": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/record" }
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entityId", "fieldIds", "example"],
+      "properties": {
+        "entityId": { "oneOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "fieldIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "example": {}
+      }
+    }
+  }
+}
